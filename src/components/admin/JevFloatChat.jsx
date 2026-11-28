@@ -47,11 +47,11 @@ export default function JevFloatChat({
           type="button"
           className="jev-float-launch"
           aria-expanded={false}
+          aria-label="Abrir IA"
           aria-controls="jev-float-panel"
           onClick={() => setOpen(true)}
         >
-          <b aria-hidden="true">G</b>
-          <span>Gemini</span>
+          <b>IA</b>
         </button>
       )}
     </div>

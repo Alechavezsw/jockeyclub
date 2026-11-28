@@ -3,7 +3,7 @@ import { DESK_RULE_MARK, DESK_RULES, deskRule } from "./deskBrain.js";
 
 type StaffClient = ReturnType<typeof createClient>;
 
-const MODELS = ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-2.5-flash"];
+const MODELS = ["gemini-3.8-flash", "gemini-4-hydrogen", "gemini-2.5-flash"];
 
 const TOOLS = [{
   functionDeclarations: [
@@ -293,15 +293,23 @@ function scrub(text: string, key: string) {
   return text.replaceAll(key, "").replace(/\s+/g, " ").trim().slice(0, 180);
 }
 
-async function generate(key: string, model: string, body: Record<string, unknown>) {
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-      body: JSON.stringify(body),
-    },
-  );
+const INTERACTION_TOOLS = (TOOLS[0].functionDeclarations as {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}[]).map((fn) => ({
+  type: "function",
+  name: fn.name,
+  description: fn.description,
+  parameters: fn.parameters,
+}));
+
+async function createInteraction(key: string, model: string, body: Record<string, unknown>) {
+  const response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+    body: JSON.stringify({ model, store: false, ...body }),
+  });
   if (!response.ok) {
     const err = scrub(await response.text(), key);
     throw new Error(`${response.status} ${err}`);
@@ -309,8 +317,24 @@ async function generate(key: string, model: string, body: Record<string, unknown
   return response.json();
 }
 
-function partsOf(payload: { candidates?: { content?: { parts?: Record<string, unknown>[] } }[] }) {
-  return payload?.candidates?.[0]?.content?.parts || [];
+function stepText(step: Record<string, unknown>) {
+  if (typeof step.text === "string") return step.text;
+  const content = step.content;
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content.map((block) => String((block as { text?: string })?.text || "")).join("");
+  }
+  return "";
+}
+
+function replyText(payload: { output_text?: string; steps?: Record<string, unknown>[] }) {
+  const direct = String(payload?.output_text || "").trim();
+  if (direct) return direct;
+  return (payload?.steps || [])
+    .filter((step) => step.type !== "function_call" && step.type !== "thought")
+    .map((step) => stepText(step))
+    .join("")
+    .trim();
 }
 
 export async function runDeskTurn(
@@ -325,7 +349,7 @@ export async function runDeskTurn(
     return {
       text: JSON.stringify({
         verdict: "Sin la capa de Gemini",
-        text: "Puedo leer el libro de esta sesión, pero ahora no está la clave para consultar la base.",
+        text: "IA puede leer el libro de esta sesión, pero ahora no está la clave de Gemini para consultar la base.",
         next: "Reintentá en un momento.",
       }),
       source: "libro",
@@ -333,51 +357,52 @@ export async function runDeskTurn(
     };
   }
 
-  const contents: { role: string; parts: Record<string, unknown>[] }[] = messages.slice(-8).map((row) => ({
-    role: row.role === "assistant" ? "model" : "user",
-    parts: [{ text: clip(row.content, 4000) }],
-  }));
+  const transcript = messages.slice(-8).map((row) => (
+    `${row.role === "assistant" ? "IA" : "Empleado"}: ${clip(row.content, 1500)}`
+  )).join("\n");
+  const opening = [{
+    type: "user_input",
+    content: [{ type: "text", text: `${systemPrompt(brief, guide)}\n\nConversación:\n${transcript}` }],
+  }];
   const lookups: { label: string; detail: string }[] = [];
   const seen = new Set<string>();
 
   for (const model of MODELS) {
-    const thread = contents.map((row) => ({ role: row.role, parts: row.parts }));
+    const history: Record<string, unknown>[] = opening.map((row) => ({ ...row }));
     try {
       for (let round = 0; round < 4; round += 1) {
         const forcing = round === 3;
-        const payload = await generate(key, model, {
-          systemInstruction: { parts: [{ text: systemPrompt(brief, guide) }] },
-          contents: thread,
-          tools: forcing ? undefined : TOOLS,
-          toolConfig: forcing ? undefined : { functionCallingConfig: { mode: "AUTO" } },
-          generationConfig: {
-            maxOutputTokens: 1400,
-            temperature: 0.2,
-            ...(forcing ? { responseMimeType: "application/json" } : {}),
-          },
+        const payload = await createInteraction(key, model, {
+          input: history,
+          ...(forcing ? {} : { tools: INTERACTION_TOOLS }),
         });
-        const parts = partsOf(payload);
-        const calls = parts.filter((part) => part.functionCall);
-        const text = parts.map((part) => String(part.text || "")).join("").trim();
+        const steps = (payload?.steps || []) as Record<string, unknown>[];
+        const calls = steps.filter((step) => step.type === "function_call");
+        const text = replyText(payload);
         if (!calls.length) {
           if (!text) break;
           return { text, source: "gemini", lookups };
         }
-        thread.push({ role: "model", parts });
-        const responses = [];
-        for (const part of calls) {
-          const call = part.functionCall as { name?: string; args?: Record<string, unknown> };
-          const name = String(call?.name || "");
-          const args = call?.args && typeof call.args === "object" ? call.args : {};
+        history.push(...steps);
+        for (const step of calls) {
+          const name = String(step.name || "");
+          const raw = step.arguments ?? step.args;
+          const args = raw && typeof raw === "object"
+            ? raw as Record<string, unknown>
+            : {};
           const result = await runTool(db, name, args) as Record<string, unknown>;
           const mark = `${name}:${JSON.stringify(args)}`;
           if (!seen.has(mark)) {
             seen.add(mark);
             lookups.push(lookupOf(name, args, result));
           }
-          responses.push({ functionResponse: { name, response: result } });
+          history.push({
+            type: "function_result",
+            name,
+            call_id: step.id || step.call_id,
+            result: [{ type: "text", text: JSON.stringify(result).slice(0, 6000) }],
+          });
         }
-        thread.push({ role: "user", parts: responses });
         if (forcing) break;
       }
     } catch (error) {

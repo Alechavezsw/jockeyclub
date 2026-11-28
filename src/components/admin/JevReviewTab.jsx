@@ -330,10 +330,10 @@ export default function JevReviewTab({
     <section className="jev" aria-label="IA Jockey, consulta y revisión del club">
       <JevRooms room={room} onChange={setRoom} />
       <div hidden={room !== 'consulta'}>
-        <section className="jev-float-invite" aria-label="Chat de Gemini">
+        <section className="jev-float-invite" aria-label="Chat de IA">
           <div>
             <p className="jev-desk-kicker">Consulta</p>
-            <h2 className="jev-desk-name">Gemini</h2>
+            <h2 className="jev-desk-name">IA</h2>
             <p className="jev-desk-sub">
               El chat está en la esquina del panel. Preguntale por un socio, un recibo o una regla: lee la base y marca lo que consultó.
             </p>
