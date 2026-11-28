@@ -28729,10 +28729,131 @@ ul.sys-set-hint {
 @media (prefers-reduced-motion: reduce) {
   .jev-desk-live i { box-shadow: none; }
 }
+.jev-desk-plate-side {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+.jev-float {
+  position: fixed;
+  right: max(1rem, env(safe-area-inset-right));
+  bottom: max(1rem, env(safe-area-inset-bottom));
+  z-index: 1100;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.65rem;
+  pointer-events: none;
+}
+.jev-float-panel,
+.jev-float-launch {
+  pointer-events: auto;
+}
+.jev-float-panel {
+  width: min(24rem, calc(100vw - 2rem));
+}
+.jev-float-panel[hidden] {
+  display: none;
+}
+.jev-desk.is-float {
+  width: 100%;
+  max-height: min(26rem, calc(100dvh - 23rem));
+  padding: 0.85rem 0.9rem 0.8rem;
+  gap: 0.6rem;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  overflow: hidden;
+  background:
+    linear-gradient(165deg, rgba(202, 57, 12, 0.22), transparent 42%),
+    var(--bg-secondary);
+  box-shadow: 0 22px 48px rgba(6, 14, 10, 0.45);
+}
+.jev-desk.is-float .jev-desk-name {
+  font-size: 1.7rem;
+}
+.jev-desk.is-float .jev-desk-log {
+  max-height: none;
+  min-height: 0;
+}
+.jev-desk.is-float .jev-desk-form {
+  grid-template-columns: 1fr auto;
+}
+.jev-float-close,
+.jev-float-launch,
+.jev-float-invite .jev-desk-starters button {
+  border: 1px solid rgba(202, 57, 12, 0.55);
+  background: transparent;
+  color: var(--primary-gold);
+  font: inherit;
+  cursor: pointer;
+}
+.jev-float-close {
+  padding: 0.3rem 0.7rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+}
+.jev-float-close:hover,
+.jev-float-launch:hover,
+.jev-float-invite .jev-desk-starters button:hover {
+  background: rgba(202, 57, 12, 0.12);
+}
+.jev-float-launch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-height: 3.1rem;
+  padding: 0.35rem 0.9rem 0.35rem 0.4rem;
+  border-radius: 999px;
+  background:
+    linear-gradient(155deg, rgba(202, 57, 12, 0.18), transparent 55%),
+    var(--surface-card);
+  box-shadow: 0 12px 28px rgba(6, 14, 10, 0.28);
+}
+.jev-float-launch b {
+  display: grid;
+  place-items: center;
+  width: 2.35rem;
+  height: 2.35rem;
+  border-radius: 50%;
+  background: var(--primary-gold);
+  color: #fff;
+  font-family: 'Playfair Display', Georgia, serif;
+  font-size: 1.2rem;
+  font-weight: 600;
+  line-height: 1;
+}
+.jev-float-launch span {
+  font-family: 'Playfair Display', Georgia, serif;
+  font-size: 1.05rem;
+  letter-spacing: 0.01em;
+  color: var(--text-strong);
+}
+.jev-float-close:focus-visible,
+.jev-float-launch:focus-visible {
+  outline: 2px solid var(--primary-gold);
+  outline-offset: 2px;
+}
+.jev-float-invite {
+  display: grid;
+  gap: 0.9rem;
+  padding: 1.25rem 1.35rem 1.2rem;
+  border-radius: 18px;
+  border: 1px solid rgba(202, 57, 12, 0.28);
+  background:
+    linear-gradient(155deg, rgba(202, 57, 12, 0.12), transparent 46%),
+    var(--surface-card);
+}
+.jev-float-invite .jev-desk-starters button {
+  margin-top: 0;
+  padding: 0.35rem 0.8rem;
+  border-radius: 999px;
+  font-size: 0.82rem;
+}
 @media (max-width: 720px) {
   .jev-desk-form,
   .jev-desk-board { grid-template-columns: 1fr; }
   .jev-desk-plate { flex-direction: column; align-items: start; }
+  .jev-desk.is-float .jev-desk-form { grid-template-columns: 1fr; }
+  .jev-float-panel { width: min(24rem, calc(100vw - 1.25rem)); }
 }
 
 .jev-manual {

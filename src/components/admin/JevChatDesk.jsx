@@ -49,6 +49,16 @@ function consultaStarters(monthLabel = 'este mes') {
   ];
 }
 
+const FLOAT_HELLO = {
+  verdict: 'Preguntame.',
+  text: 'Leo la base y las reglas. Pasame un número, un recibo o una regla.',
+  figures: [],
+  next: null,
+  go: null,
+};
+
+const seenFloatAsks = new Set();
+
 const REVIEW_STARTERS = [
   { id: 'prioriza', label: 'Priorizá', ask: 'Con la revisión pendiente, ¿por dónde conviene empezar hoy y por qué? Ordená los 3 primeros bloques.' },
   { id: 'plata', label: 'La plata', ask: 'En la revisión, qué hay de plata: sin identificar, cuotas, caja. Qué imputar primero.' },
@@ -84,7 +94,9 @@ function JevSlip({ row, goToTab }) {
       <p className="jev-slip-meta">
         <span>{row.role === 'user' ? 'Consulta' : 'Dictamen'}</span>
         <time dateTime={row.at}>{slipTime(row.at)}</time>
-        {row.role === 'assistant' ? <em>{row.source === 'gemini' ? 'Gemini' : 'Libro'}</em> : null}
+        {row.role === 'assistant' && row.source ? (
+          <em>{row.source === 'gemini' ? 'Gemini' : 'Libro'}</em>
+        ) : null}
       </p>
       {row.verdict ? <h3 className="jev-slip-verdict">{row.verdict}</h3> : null}
       <p className="jev-slip-text">{row.text}</p>
@@ -129,7 +141,12 @@ export default function JevChatDesk({
   poolSettings = {},
   variant = 'consulta',
   reviewItems = null,
+  layout = 'desk',
+  onClose,
+  seedAsk = '',
+  active = true,
 }) {
+  const floating = layout === 'float';
   const isReview = variant === 'revision';
   const queue = useMemo(
     () => reviewItems || brief.reviewItems || [],
@@ -146,13 +163,18 @@ export default function JevChatDesk({
     {
       id: 'open',
       role: 'assistant',
-      source: 'libro',
       at: new Date().toISOString(),
-      ...(isReview
-        ? openingReviewBriefing({ ...brief, today: todayISODateAR() }, queue)
-        : openingBriefing({ ...brief, today: todayISODateAR() })),
+      ...(floating
+        ? FLOAT_HELLO
+        : {
+          source: 'libro',
+          ...(isReview
+            ? openingReviewBriefing({ ...brief, today: todayISODateAR() }, queue)
+            : openingBriefing({ ...brief, today: todayISODateAR() })),
+        }),
     },
   ]);
+  const fieldRef = useRef(null);
   useEffect(() => {
     try {
       const draft = sessionStorage.getItem('jockey-jev-draft');
@@ -214,6 +236,7 @@ export default function JevChatDesk({
   }, [brief.activos, brief.bien, isReview, queue, reading]);
 
   useEffect(() => {
+    if (floating) return undefined;
     const open = isReview
       ? openingReviewBriefing({ ...brief, today: brief.today || todayISODateAR() }, queue)
       : openingBriefing({ ...brief, today: brief.today || todayISODateAR() });
@@ -222,9 +245,10 @@ export default function JevChatDesk({
         ? { ...row, ...open, source: 'libro' }
         : row
     )));
+    return undefined;
   }, [
     brief.activos, brief.bien, brief.collected, brief.deudores, brief.fichas, brief.liquidated,
-    brief.monthLabel, brief.today, isReview, queueKey,
+    brief.monthLabel, brief.today, floating, isReview, queueKey,
   ]);
 
   useEffect(() => {
@@ -286,29 +310,59 @@ export default function JevChatDesk({
       .finally(() => setBusy(false));
   };
 
+  useEffect(() => {
+    const raw = String(seedAsk || '');
+    if (!raw || seenFloatAsks.has(raw)) return undefined;
+    seenFloatAsks.add(raw);
+    const ask = raw.replace(/\n\d+$/, '').trim();
+    if (ask) send(ask);
+    return undefined;
+  }, [seedAsk]);
+
+  useEffect(() => {
+    if (!floating || !active) return undefined;
+    fieldRef.current?.focus();
+    return undefined;
+  }, [active, floating]);
+
+  const shownStarters = floating
+    ? starters.filter((item) => item.room !== 'manual').slice(0, 4)
+    : starters;
+
   return (
-    <section className="jev-desk" aria-label={isReview ? 'Jev, revisión del club' : 'Jev, consulta del club'}>
+    <section className={floating ? 'jev-desk is-float' : 'jev-desk'} aria-label={isReview ? 'Jev, revisión del club' : 'Gemini, consulta del club'}>
       <header className="jev-desk-plate">
         <div>
-          <p className="jev-desk-kicker">{isReview ? 'Revisión' : 'Consulta'}</p>
-          <h2 className="jev-desk-name">Jev</h2>
-          <p className="jev-desk-sub">
-            {isReview
-              ? 'Lee la cola de revisión y el libro de esta sesión. Prioriza y te lleva a la sección.'
-              : 'Gemini lee la base y las reglas del club, y contesta con lo que consultó.'}
-          </p>
+          <p className="jev-desk-kicker">{floating ? 'Chat' : isReview ? 'Revisión' : 'Consulta'}</p>
+          <h2 className="jev-desk-name">{floating ? 'Gemini' : 'Jev'}</h2>
+          {floating ? null : (
+            <p className="jev-desk-sub">
+              {isReview
+                ? 'Lee la cola de revisión y el libro de esta sesión. Prioriza y te lleva a la sección.'
+                : 'Gemini lee la base y las reglas del club, y contesta con lo que consultó.'}
+            </p>
+          )}
         </div>
-        <p className="jev-desk-live" aria-live="polite">
-          <i />
-          <span>{busy ? 'Gemini está consultando…' : 'Gemini listo'}</span>
-        </p>
+        <div className="jev-desk-plate-side">
+          <p className="jev-desk-live" aria-live="polite">
+            <i />
+            <span>{busy ? 'Consultando…' : 'Listo'}</span>
+          </p>
+          {floating ? (
+            <button type="button" className="jev-float-close" onClick={onClose}>
+              Cerrar
+            </button>
+          ) : null}
+        </div>
       </header>
 
-      <div className="jev-desk-board" aria-label="Lectura en vivo">
-        {tiles.map((tile) => (
-          <JevTile key={tile.label} {...tile} />
-        ))}
-      </div>
+      {floating ? null : (
+        <div className="jev-desk-board" aria-label="Lectura en vivo">
+          {tiles.map((tile) => (
+            <JevTile key={tile.label} {...tile} />
+          ))}
+        </div>
+      )}
 
       <div className="jev-desk-log" ref={scroller}>
         {messages.map((row) => (
@@ -318,7 +372,7 @@ export default function JevChatDesk({
       </div>
 
       <div className="jev-desk-starters">
-        {starters.map((item) => (
+        {shownStarters.map((item) => (
           <button
             key={item.id}
             type="button"
@@ -344,8 +398,9 @@ export default function JevChatDesk({
         }}
       >
         <label className="jev-desk-field">
-          <span>Consultá el libro</span>
+          <span>{floating ? 'Preguntale a Gemini' : 'Consultá el libro'}</span>
           <textarea
+            ref={fieldRef}
             value={input}
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={(event) => {

@@ -13,6 +13,7 @@ import { todayISODateAR } from '../../lib/arDate';
 import ModalDialog from '../ModalDialog';
 import DuesDueBanner from './DuesDueBanner';
 import JevChatDesk from './JevChatDesk';
+import { openJevFloat } from './jevFloatBus';
 import JevForecastRoom from './JevForecastRoom';
 import JevManual from './JevManual';
 
@@ -329,13 +330,20 @@ export default function JevReviewTab({
     <section className="jev" aria-label="IA Jockey, consulta y revisión del club">
       <JevRooms room={room} onChange={setRoom} />
       <div hidden={room !== 'consulta'}>
-        <JevChatDesk
-          brief={brief}
-          goToTab={goToTab}
-          onOpenManual={() => setRoom('manual')}
-          members={members}
-          poolSettings={poolSettings}
-        />
+        <section className="jev-float-invite" aria-label="Chat de Gemini">
+          <div>
+            <p className="jev-desk-kicker">Consulta</p>
+            <h2 className="jev-desk-name">Gemini</h2>
+            <p className="jev-desk-sub">
+              El chat está en la esquina del panel. Preguntale por un socio, un recibo o una regla: lee la base y marca lo que consultó.
+            </p>
+          </div>
+          <div className="jev-desk-starters">
+            <button type="button" onClick={() => openJevFloat()}>Abrir el chat</button>
+            <button type="button" onClick={() => openJevFloat('Si cobro la cuota de noviembre el 27, ¿es anticipada? Decime la regla y el importe de un socio individual.')}>La regla</button>
+            <button type="button" onClick={() => setRoom('manual')}>Manual</button>
+          </div>
+        </section>
       </div>
       {room === 'manual' ? <JevManual goToTab={goToTab} /> : null}
       {room === 'revision' && showCollection ? (
