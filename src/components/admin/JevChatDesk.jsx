@@ -95,7 +95,7 @@ function JevSlip({ row, goToTab }) {
         <span>{row.role === 'user' ? 'Consulta' : 'Dictamen'}</span>
         <time dateTime={row.at}>{slipTime(row.at)}</time>
         {row.role === 'assistant' && row.source ? (
-          <em>{row.source === 'gemini' ? 'Gemini' : 'Libro'}</em>
+          <em>{row.source === 'gemini' ? 'IA' : 'Libro'}</em>
         ) : null}
       </p>
       {row.verdict ? <h3 className="jev-slip-verdict">{row.verdict}</h3> : null}
@@ -330,23 +330,23 @@ export default function JevChatDesk({
     : starters;
 
   return (
-    <section className={floating ? 'jev-desk is-float' : 'jev-desk'} aria-label={isReview ? 'Jev, revisión del club' : 'Gemini, consulta del club'}>
+    <section className={floating ? 'jev-desk is-float' : 'jev-desk'} aria-label={isReview ? 'Jev, revisión del club' : 'IA, consulta del club'}>
       <header className="jev-desk-plate">
         <div>
           <p className="jev-desk-kicker">{floating ? 'Chat' : isReview ? 'Revisión' : 'Consulta'}</p>
-          <h2 className="jev-desk-name">{floating ? 'Gemini' : 'Jev'}</h2>
+          <h2 className="jev-desk-name">{floating ? 'IA' : 'Jev'}</h2>
           {floating ? null : (
             <p className="jev-desk-sub">
               {isReview
                 ? 'Lee la cola de revisión y el libro de esta sesión. Prioriza y te lleva a la sección.'
-                : 'Gemini lee la base y las reglas del club, y contesta con lo que consultó.'}
+                : 'IA lee la base y las reglas del club, y contesta con lo que consultó.'}
             </p>
           )}
         </div>
         <div className="jev-desk-plate-side">
           <p className="jev-desk-live" aria-live="polite">
             <i />
-            <span>{busy ? 'Consultando…' : 'Listo'}</span>
+            <span>{busy ? (floating ? 'IA está consultando…' : 'Consultando…') : 'Listo'}</span>
           </p>
           {floating ? (
             <button type="button" className="jev-float-close" onClick={onClose}>
@@ -368,7 +368,7 @@ export default function JevChatDesk({
         {messages.map((row) => (
           <JevSlip key={row.id} row={row} goToTab={goToTab} />
         ))}
-        {busy ? <p className="jev-desk-wait">Gemini está cruzando la ficha con las reglas…</p> : null}
+        {busy ? <p className="jev-desk-wait">{floating ? 'IA está cruzando la ficha con las reglas…' : 'Jev está cruzando la ficha con las reglas…'}</p> : null}
       </div>
 
       <div className="jev-desk-starters">
@@ -398,7 +398,7 @@ export default function JevChatDesk({
         }}
       >
         <label className="jev-desk-field">
-          <span>{floating ? 'Preguntale a Gemini' : 'Consultá el libro'}</span>
+          <span>{floating ? 'Preguntale a IA' : 'Consultá el libro'}</span>
           <textarea
             ref={fieldRef}
             value={input}
