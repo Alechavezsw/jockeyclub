@@ -1004,23 +1004,30 @@ export default function MembersWithAppPanel({
             { id: 'clear', label: 'al día / exentos', value: stats.clear },
             {
               id: 'incoming',
-              label: stats.incoming > 0
-                ? `entrantes · ${stats.incomingDues} cuota · ${stats.incomingBookings} reserva`
-                : 'pagos entrantes',
+              label: 'pagos entrantes',
               value: stats.incoming,
+              alert: true,
             },
           ].map((opt) => (
             <button
               key={opt.id}
               type="button"
-              className={`members-app-desk__filter${listFilter === opt.id ? ' is-on' : ''}${opt.id === 'incoming' && opt.value > 0 ? ' is-alert' : ''}`}
+              className={`members-app-desk__filter${listFilter === opt.id ? ' is-on' : ''}${opt.alert ? ' is-incoming' : ''}`}
               aria-pressed={listFilter === opt.id}
+              aria-label={opt.alert ? `pagos entrantes, ${opt.value}` : undefined}
+              title={opt.alert
+                ? `${stats.incomingDues} de cuota · ${stats.incomingBookings} de reserva`
+                : undefined}
               onClick={() => {
                 setListFilter((prev) => (prev === opt.id && opt.id !== 'all' ? 'all' : opt.id));
                 if (opt.id === 'incoming') clearPick();
               }}
             >
-              <strong>{opt.value}</strong>
+              {opt.alert ? (
+                <span className="members-app-desk__filter-badge">{opt.value}</span>
+              ) : (
+                <strong>{opt.value}</strong>
+              )}
               <span>{opt.label}</span>
             </button>
           ))}

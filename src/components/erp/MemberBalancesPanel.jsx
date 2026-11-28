@@ -603,6 +603,7 @@ function MemberBalancesContent({
               label="Boleto de pago"
               hint="Imprimir liquidación"
               tone="emerald"
+              helpId="tool.boleto"
               onClick={() => openBoleto()}
             />
           </div>

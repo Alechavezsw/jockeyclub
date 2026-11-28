@@ -61,7 +61,15 @@ import {
   reservationStatusBucket,
   revertEventImputation,
 } from '../../domain/accounting/eventImputation';
-import { countOverdueMembers, getOverdueMembers } from '../../domain/members/dues';
+import { countOverdueMembers, getOverdueMembers, isDuesExemptMember } from '../../domain/members/dues';
+import {
+  appPaymentRequestMemberId,
+  groupOpenAppPaymentRequests,
+  isAppPaymentAuto,
+  withAppPaymentHandled,
+} from '../../domain/members/appPaymentRequests';
+import { billingAccountMember } from '../../domain/members/households';
+import { repos } from '../../data/bootstrap';
 import DuesControlTab from '../admin/DuesControlTab';
 import OverdueDuesStrip from '../admin/OverdueDuesStrip';
 import FeeChartAccountsPanel from './FeeChartAccountsPanel';
@@ -72,6 +80,7 @@ import DetailedCurrentAccountsPanel from './DetailedCurrentAccountsPanel';
 import MemberCreditPurchasesPanel from './MemberCreditPurchasesPanel';
 import PaymentReceiptsPanel from './PaymentReceiptsPanel';
 import CuotasDeskToolbar from './CuotasDeskToolbar';
+import AppPaymentsDesk from './AppPaymentsDesk';
 import CuotasIaReviewModal from './CuotasIaReviewModal';
 import { mergeDuesSettings } from '../../domain/system/clubSettings';
 
@@ -137,6 +146,8 @@ export default function CuotasPanel({
   setDuesSettings,
   membersLoading = false,
   membersProgress = { loaded: 0, total: 0 },
+  messages = [],
+  setMessages,
 }) {
   const { user } = useAuth();
   const roleSource = user?.roles?.length ? user.roles : user?.role;
@@ -188,6 +199,8 @@ export default function CuotasPanel({
   const [sendReceipts, setSendReceipts] = useState(true);
   const [detectedFormat, setDetectedFormat] = useState('');
   const [collectOpen, setCollectOpen] = useState(false);
+  const [collectSeed, setCollectSeed] = useState(null);
+  const [appRequestId, setAppRequestId] = useState('');
 
   const [evSocio, setEvSocio] = useState('');
   const [evSpace, setEvSpace] = useState('all');
@@ -231,6 +244,56 @@ export default function CuotasPanel({
     () => (needOverdueList ? getOverdueMembers(deferredMembers) : []),
     [needOverdueList, deferredMembers],
   );
+  const appPaymentCount = useMemo(
+    () => groupOpenAppPaymentRequests(messages).dues.length,
+    [messages],
+  );
+  const markAppRequestHandled = async (messageId) => {
+    if (!messageId) return;
+    const handledAt = new Date().toISOString();
+    const patch = (prev) => (prev || []).map((row) => (
+      String(row.id) === String(messageId) ? withAppPaymentHandled(row, handledAt) : row
+    ));
+    if (typeof setMessages === 'function') setMessages(patch);
+    if (!isSupabaseConfigured) return;
+    try {
+      await repos.updateMessage(messageId, {
+        isRead: true,
+        metaMerge: { paymentHandled: true, paymentHandledAt: handledAt },
+      });
+    } catch {
+      /* el aviso sigue en pantalla si la base no guardó */
+    }
+  };
+  const openAppPayment = (msg, member) => {
+    if (isAppPaymentAuto(msg)) {
+      void markAppRequestHandled(msg.id);
+      setFlash('Mercado Pago se acredita solo. El aviso quedó cerrado.');
+      return;
+    }
+    const number = appPaymentRequestMemberId(msg);
+    const found = member
+      || (members || []).find((row) => String(row.memberId) === String(number))
+      || null;
+    if (!found) {
+      setCollectSeed(null);
+      setAppRequestId('');
+      setCollectOpen(true);
+      setFlash(number
+        ? `No está en el padrón cargado. Buscalo por Nº ${number}.`
+        : 'Buscá al socio para imputar este aviso.');
+      return;
+    }
+    if (isDuesExemptMember(found)) {
+      setFlash('Esta categoría no abona cuota. Cerrá el aviso si corresponde.');
+      return;
+    }
+    const holder = billingAccountMember(found, members) || found;
+    if (holder !== found) setFlash('La cuota va a la cuenta del titular.');
+    setCollectSeed(holder);
+    setAppRequestId(msg.id || '');
+    setCollectOpen(true);
+  };
   const overdueCount = useMemo(() => {
     if (!padronReady) return null;
     if (needOverdueList) return overdueMembers.length;
@@ -251,8 +314,10 @@ export default function CuotasPanel({
     setView(balancesOnly ? 'balances' : 'hub');
   };
   const goDesk = (next) => {
-    if (balancesOnly && ['import_collections', 'impute_events', 'mora', 'collect_dues'].includes(next)) return;
+    if (balancesOnly && ['import_collections', 'impute_events', 'mora', 'collect_dues', 'app_payments'].includes(next)) return;
     if (next === 'collect_dues') {
+      setCollectSeed(null);
+      setAppRequestId('');
       setCollectOpen(true);
       return;
     }
@@ -1188,6 +1253,18 @@ export default function CuotasPanel({
     );
   }
 
+  if (view === 'app_payments') {
+    return (
+      <AppPaymentsDesk
+        messages={messages}
+        members={members}
+        onBack={goHome}
+        onImpute={openAppPayment}
+        onCloseRequest={(msg) => { void markAppRequestHandled(msg?.id); }}
+      />
+    );
+  }
+
   if (view === 'mora') {
     return (
       <div className="fade-in cuotas-panel">
@@ -1663,6 +1740,7 @@ export default function CuotasPanel({
         afterCollect={({ unpaidCount = 0, unpaidTotal = 0, unpaidMonth = '', unpaidBody = null }) => (
           <CuotasDeskToolbar
             onGo={goDesk}
+            operateBadges={{ app_payments: appPaymentCount }}
             activeResumen={hubPanel || ''}
             onResumen={(id) => {
               const next = hubPanel === id ? null : id;
@@ -2060,7 +2138,11 @@ export default function CuotasPanel({
 
       <CollectDuesDeskFlow
         open={collectOpen}
-        onClose={() => setCollectOpen(false)}
+        seedMember={collectSeed}
+        onClose={() => {
+          setCollectOpen(false);
+          setCollectSeed(null);
+        }}
         members={members}
         setMembers={setMembers}
         addJournalEntry={addJournalEntry}
@@ -2071,6 +2153,8 @@ export default function CuotasPanel({
         paymentTolerance={duesSettings?.paymentTolerance}
         tierCatalog={tierCatalog}
         onCollected={({ message, member: paidMember, payment }) => {
+          if (appRequestId) void markAppRequestHandled(appRequestId);
+          setAppRequestId('');
           const text = message || 'Cobro registrado.';
           setSuccessBanner({
             message: text,

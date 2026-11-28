@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ImagePlus, Mail, MessageSquare, Search, Send, Sparkles, Users, UserRound, X } from 'lucide-react';
+import { Check, ChevronDown, ImagePlus, Mail, MessageSquare, Search, Send, Sparkles, Users, UserRound, X } from 'lucide-react';
 import { askJevCompose } from '../../data/jevChat';
 import { repos } from '../../data/bootstrap';
 import { signAlertImage, uploadAlertImage } from '../../data/storage';
@@ -34,6 +34,67 @@ const MAIL_REASONS = {
   'not-operational': 'No está operativo',
 };
 
+export function MailSendMeter({ run, onDismiss, onSeeSent, anchor = false, compact = false }) {
+  if (!run) return null;
+  const sent = Number(run.sent) || 0;
+  const failed = Number(run.failed) || 0;
+  const total = Number(run.total) || 0;
+  const doneCount = sent + failed;
+  const percent = run.status === 'done' || run.status === 'error'
+    ? 100
+    : (total > 0 ? Math.max(6, Math.min(100, Math.round((doneCount / total) * 100))) : null);
+  const title = run.status === 'done'
+    ? 'Terminó el envío'
+    : run.status === 'error'
+      ? 'El envío se cortó'
+      : 'Enviando mails';
+  const detail = total > 0
+    ? `${doneCount} de ${total}`
+    : `${sent} enviado${sent === 1 ? '' : 's'}`;
+  return (
+    <div
+      id={anchor ? 'ops-mail-run' : undefined}
+      className={`ops-mail-run is-${run.status || 'sending'}`}
+      role="status"
+      aria-live="polite"
+    >
+      <div className="ops-mail-run-head">
+        <span className="ops-mail-run-mark" aria-hidden="true">
+          {run.status === 'done' ? <Check size={16} /> : <Mail size={16} />}
+        </span>
+        <div>
+          <strong>{title}</strong>
+          <p>
+            {run.subject ? `${run.subject} · ` : ''}
+            {detail}
+            {failed ? ` · ${failed} no ${failed === 1 ? 'salió' : 'salieron'}` : ''}
+            {run.note ? ` · ${run.note}` : ''}
+          </p>
+        </div>
+      </div>
+      <div className="ops-mail-run-track" aria-hidden="true">
+        <span
+          className={`ops-mail-run-fill${percent == null ? ' is-unknown' : ''}`}
+          style={percent == null ? undefined : { width: `${percent}%` }}
+        />
+      </div>
+      {run.message ? <p className="ops-mail-run-error">{run.message}</p> : null}
+      {compact || run.status === 'sending' ? null : (
+        <div className="ops-mail-run-actions">
+          {run.status === 'done' && typeof onSeeSent === 'function' ? (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onSeeSent}>
+              Ver enviados
+            </button>
+          ) : null}
+          <button type="button" className="btn btn-primary btn-sm" onClick={onDismiss}>
+            Entendido
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 const EMPTY_PICK = {
   firstName: '',
   lastName: '',
@@ -63,6 +124,8 @@ export default function NoticeComposeCard({
   replyToId = '',
   channel = 'both',
   onSent,
+  mailRun = null,
+  onRunChange,
 }) {
   const [audience, setAudience] = useState('all');
   const [sendDm, setSendDm] = useState(channel !== 'mail');
@@ -86,7 +149,6 @@ export default function NoticeComposeCard({
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [ok, setOk] = useState('');
-  const [progress, setProgress] = useState('');
   const [showAdvancedPick, setShowAdvancedPick] = useState(false);
 
   useEffect(() => {
@@ -335,7 +397,6 @@ export default function NoticeComposeCard({
     e.preventDefault();
     setError('');
     setOk('');
-    setProgress('');
     if (!sendDm && !sendMail) {
       setError('Elegí mensaje interno, mail, o los dos.');
       return;
@@ -372,6 +433,22 @@ export default function NoticeComposeCard({
     }
 
     setBusy('send');
+    const mailTotal = sendMail
+      ? (Number(preview?.counts?.recipients) || (audience === 'one' ? 1 : 0))
+      : 0;
+    const mailSubject = subject.trim();
+    const publishRun = (patch) => {
+      if (typeof onRunChange === 'function') onRunChange(patch);
+    };
+    if (sendMail) {
+      publishRun({
+        status: 'sending',
+        sent: 0,
+        failed: 0,
+        total: mailTotal,
+        subject: mailSubject,
+      });
+    }
     try {
       const bits = [];
       if (sendDm) {
@@ -388,6 +465,8 @@ export default function NoticeComposeCard({
       }
       if (sendMail) {
         let mailed;
+        let lastSent = 0;
+        let lastFailed = 0;
         try {
           const images = await mailImageUrls();
           mailed = await repos.sendClubMailCampaign({
@@ -397,22 +476,42 @@ export default function NoticeComposeCard({
             memberNumber: audience === 'one' ? recipientId : '',
             previewId: preview?.previewId,
             images,
-            onProgress: ({ sent, failed, more }) => {
-              setProgress(more
-                ? `Enviando mails… ${sent} enviados${failed ? `, ${failed} no salieron` : ''}`
-                : '');
+            onProgress: ({ sent, failed }) => {
+              lastSent = Number(sent) || 0;
+              lastFailed = Number(failed) || 0;
+              publishRun({
+                status: 'sending',
+                sent: lastSent,
+                failed: lastFailed,
+                total: mailTotal,
+                subject: mailSubject,
+              });
             },
           });
         } catch (err) {
           const detail = err?.message || 'el mail no salió';
+          publishRun({
+            status: 'error',
+            sent: lastSent,
+            failed: lastFailed,
+            total: mailTotal,
+            subject: mailSubject,
+            message: detail,
+            note: bits.length ? 'El mensaje interno sí salió.' : '',
+          });
           throw new Error(
             bits.length ? `El mensaje interno salió. El mail no: ${detail}` : detail,
             { cause: err },
           );
         }
-        bits.push(mailed.sent === 1 ? '1 mail aceptado por Resend' : `${mailed.sent} mails aceptados por Resend`);
-        if (mailed.failed) bits.push(`${mailed.failed} no los aceptó el proveedor`);
-        bits.push('eso no confirma que ya llegaron');
+        publishRun({
+          status: 'done',
+          sent: mailed.sent,
+          failed: mailed.failed || 0,
+          total: mailTotal || mailed.sent + (mailed.failed || 0),
+          subject: mailSubject,
+          note: bits.some((bit) => bit.includes('mensaje interno')) ? 'El mensaje interno también salió.' : '',
+        });
       }
       setSubject('');
       setContent('');
@@ -422,8 +521,7 @@ export default function NoticeComposeCard({
       });
       setAiPrompt('');
       setConfirmMass(false);
-      setProgress('');
-      resetOk(`Enviado: ${bits.join(' · ')}.`);
+      if (!sendMail) resetOk(`Enviado: ${bits.join(' · ')}.`);
       if (typeof onSent === 'function') onSent({ mail: sendMail, dm: sendDm });
     } catch (err) {
       setError(err?.message || 'No se pudo enviar.');
@@ -686,8 +784,8 @@ export default function NoticeComposeCard({
           {error ? (
             <div role="alert" className="ops-notice-err">{error}</div>
           ) : null}
-          {progress ? (
-            <p className="ops-notice-progress">{progress}</p>
+          {mailRun?.status === 'sending' ? (
+            <MailSendMeter run={mailRun} compact />
           ) : null}
 
           <label className="form-label" htmlFor="ops-notice-subject">Asunto</label>
@@ -892,7 +990,9 @@ export default function NoticeComposeCard({
           >
             <Send size={16} />
             {busy === 'send'
-              ? 'Enviando…'
+              ? (mailRun?.total
+                ? `Enviando ${((Number(mailRun.sent) || 0) + (Number(mailRun.failed) || 0))} de ${mailRun.total}`
+                : 'Enviando…')
               : confirmMass
                 ? 'Confirmar envío'
                 : (channels ? `Enviar ${channels}` : 'Enviar')}
