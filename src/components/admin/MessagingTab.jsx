@@ -27,6 +27,7 @@ import { visibleMailboxAddress } from '../../domain/messaging/clubMailSearch';
 import { useAuth } from '../../context/AuthContext';
 import { repos } from '../../data/bootstrap';
 import NoticeComposeCard, { MailSendMeter } from './NoticeComposeCard';
+import { HelpSlot } from '../ui/ActionHelp';
 import { CLUB_BANK_ACCOUNTS } from '../../domain/members/clubBanks';
 import { signedDuesReceiptUrl } from '../../data/storage';
 import {
@@ -533,8 +534,8 @@ export default function MessagingTab({
         {SECTIONS.map(({ id, label, kicker, hint, Icon }) => {
           const unread = id === 'mail' ? unreadInbox : id === 'md' ? unreadOps : 0;
           return (
+            <HelpSlot key={id} className="ops-msg-room-slot" helpId={`msg.${id}`} helpLabel={label}>
             <button
-              key={id}
               type="button"
               role="tab"
               aria-selected={section === id}
@@ -553,6 +554,7 @@ export default function MessagingTab({
                 <span className="ops-msg-tab-badge" aria-label={`${unread} sin leer`}>{unread}</span>
               ) : null}
             </button>
+            </HelpSlot>
           );
         })}
       </div>
@@ -574,38 +576,44 @@ export default function MessagingTab({
               </div>
               <div className="ops-msg-pane-tools">
                 <div className="ops-msg-seg" role="tablist" aria-label="Recibidos o enviados">
-                  <button
-                    type="button"
-                    className={`ops-msg-seg-btn${mailBox === 'in' ? ' is-on' : ''}`}
-                    onClick={() => setMailBox('in')}
-                  >
-                    Recibidos
-                    {unreadInbox > 0 ? ` (${unreadInbox})` : ''}
-                  </button>
-                  <button
-                    type="button"
-                    className={`ops-msg-seg-btn${mailBox === 'out' ? ' is-on' : ''}`}
-                    onClick={() => setMailBox('out')}
-                  >
-                    Enviados
-                  </button>
+                  <HelpSlot inline helpId="msg.inbox" helpLabel="Recibidos">
+                    <button
+                      type="button"
+                      className={`ops-msg-seg-btn${mailBox === 'in' ? ' is-on' : ''}`}
+                      onClick={() => setMailBox('in')}
+                    >
+                      Recibidos
+                      {unreadInbox > 0 ? ` (${unreadInbox})` : ''}
+                    </button>
+                  </HelpSlot>
+                  <HelpSlot inline helpId="msg.outbox" helpLabel="Enviados">
+                    <button
+                      type="button"
+                      className={`ops-msg-seg-btn${mailBox === 'out' ? ' is-on' : ''}`}
+                      onClick={() => setMailBox('out')}
+                    >
+                      Enviados
+                    </button>
+                  </HelpSlot>
                 </div>
-                <button
-                  type="button"
-                  className={`btn btn-sm${showMailCompose ? ' btn-secondary' : ' btn-primary'}`}
-                  aria-expanded={showMailCompose}
-                  aria-controls="ops-compose-form"
-                  onClick={() => {
-                    if (showMailCompose) {
-                      setShowMailCompose(false);
-                      return;
-                    }
-                    openCompose('mail');
-                  }}
-                >
-                  <PenLine size={14} aria-hidden="true" />
-                  {showMailCompose ? 'Cerrar redacción' : 'Nuevo mail'}
-                </button>
+                <HelpSlot inline helpId="msg.compose" helpLabel="Nuevo mail">
+                  <button
+                    type="button"
+                    className={`btn btn-sm${showMailCompose ? ' btn-secondary' : ' btn-primary'}`}
+                    aria-expanded={showMailCompose}
+                    aria-controls="ops-compose-form"
+                    onClick={() => {
+                      if (showMailCompose) {
+                        setShowMailCompose(false);
+                        return;
+                      }
+                      openCompose('mail');
+                    }}
+                  >
+                    <PenLine size={14} aria-hidden="true" />
+                    {showMailCompose ? 'Cerrar redacción' : 'Nuevo mail'}
+                  </button>
+                </HelpSlot>
               </div>
             </div>
             {mailRun ? (
@@ -829,52 +837,60 @@ export default function MessagingTab({
               </div>
               <div className="ops-msg-pane-tools">
                 <div className="ops-msg-seg" role="tablist" aria-label="Recibidos o enviados">
-                  <button
-                    type="button"
-                    className={`ops-msg-seg-btn${mdBox === 'in' ? ' is-on' : ''}`}
-                    onClick={() => {
-                      setMdBox('in');
-                      setSelectedId(null);
-                    }}
-                  >
-                    Recibidos
-                    {unreadOps > 0 ? ` (${unreadOps})` : ''}
-                  </button>
-                  <button
-                    type="button"
-                    className={`ops-msg-seg-btn${mdBox === 'out' ? ' is-on' : ''}`}
-                    onClick={() => {
-                      setMdBox('out');
-                      setSelectedId(null);
-                    }}
-                  >
-                    Enviados
-                  </button>
+                  <HelpSlot inline helpId="msg.md_inbox" helpLabel="Recibidos">
+                    <button
+                      type="button"
+                      className={`ops-msg-seg-btn${mdBox === 'in' ? ' is-on' : ''}`}
+                      onClick={() => {
+                        setMdBox('in');
+                        setSelectedId(null);
+                      }}
+                    >
+                      Recibidos
+                      {unreadOps > 0 ? ` (${unreadOps})` : ''}
+                    </button>
+                  </HelpSlot>
+                  <HelpSlot inline helpId="msg.md_outbox" helpLabel="Enviados">
+                    <button
+                      type="button"
+                      className={`ops-msg-seg-btn${mdBox === 'out' ? ' is-on' : ''}`}
+                      onClick={() => {
+                        setMdBox('out');
+                        setSelectedId(null);
+                      }}
+                    >
+                      Enviados
+                    </button>
+                  </HelpSlot>
                 </div>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => navigate('/mensajes')}
-                >
-                  <ExternalLink size={14} /> Vista completa
-                </button>
-                <button
-                  type="button"
-                  className={`btn btn-sm${showMdCompose ? ' btn-secondary' : ' btn-primary'}`}
-                  aria-expanded={showMdCompose}
-                  aria-controls="ops-compose-form"
-                  onClick={() => {
-                    if (showMdCompose) {
-                      setShowMdCompose(false);
-                      setReplyToId('');
-                      return;
-                    }
-                    openCompose('md');
-                  }}
-                >
-                  <PenLine size={14} aria-hidden="true" />
-                  {showMdCompose ? 'Cerrar redacción' : 'Nuevo MD'}
-                </button>
+                <HelpSlot inline helpId="msg.md_full" helpLabel="Vista completa">
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => navigate('/mensajes')}
+                  >
+                    <ExternalLink size={14} /> Vista completa
+                  </button>
+                </HelpSlot>
+                <HelpSlot inline helpId="msg.md_compose" helpLabel="Nuevo MD">
+                  <button
+                    type="button"
+                    className={`btn btn-sm${showMdCompose ? ' btn-secondary' : ' btn-primary'}`}
+                    aria-expanded={showMdCompose}
+                    aria-controls="ops-compose-form"
+                    onClick={() => {
+                      if (showMdCompose) {
+                        setShowMdCompose(false);
+                        setReplyToId('');
+                        return;
+                      }
+                      openCompose('md');
+                    }}
+                  >
+                    <PenLine size={14} aria-hidden="true" />
+                    {showMdCompose ? 'Cerrar redacción' : 'Nuevo MD'}
+                  </button>
+                </HelpSlot>
               </div>
             </div>
 

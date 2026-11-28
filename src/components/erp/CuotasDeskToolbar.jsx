@@ -12,6 +12,7 @@ import {
   Upload,
   Wallet,
 } from 'lucide-react';
+import { HelpSlot } from '../ui/ActionHelp';
 
 const CONSULT = [
   { id: 'consult_debt', icon: AlertTriangle, label: 'Consultar deuda', hint: 'Cuota + intereses · PDF', tone: 'danger' },
@@ -30,26 +31,28 @@ const OPERATE = [
   { id: 'app_payments', icon: Smartphone, label: 'Pagos por la app', hint: 'Avisos del socio', tone: 'danger' },
 ];
 
-export function CuotasTool({ icon: Icon, label, hint, tone = 'gold', current = false, badge = 0, onClick }) {
+export function CuotasTool({ icon: Icon, label, hint, tone = 'gold', current = false, badge = 0, helpId = '', onClick }) {
   const count = Number(badge) || 0;
   return (
-    <button
-      type="button"
-      className={`cuotas-tool tone-${tone}${current ? ' is-current' : ''}`}
-      onClick={onClick}
-      aria-current={current ? 'page' : undefined}
-    >
-      {count > 0 ? (
-        <span className="cuotas-tool-badge" aria-label={`${count} pagos entrantes`}>{count > 99 ? '99+' : count}</span>
-      ) : null}
-      <i className="cuotas-tool-icon" aria-hidden="true">
-        <Icon size={17} strokeWidth={2.15} />
-      </i>
-      <span className="cuotas-tool-copy">
-        <strong>{label}</strong>
-        {hint ? <small>{hint}</small> : null}
-      </span>
-    </button>
+    <HelpSlot className="cuotas-tool-slot" helpId={helpId} helpLabel={label}>
+      <button
+        type="button"
+        className={`cuotas-tool tone-${tone}${current ? ' is-current' : ''}`}
+        onClick={onClick}
+        aria-current={current ? 'page' : undefined}
+      >
+        {count > 0 ? (
+          <span className="cuotas-tool-badge" aria-label={`${count} pagos entrantes`}>{count > 99 ? '99+' : count}</span>
+        ) : null}
+        <i className="cuotas-tool-icon" aria-hidden="true">
+          <Icon size={17} strokeWidth={2.15} />
+        </i>
+        <span className="cuotas-tool-copy">
+          <strong>{label}</strong>
+          {hint ? <small>{hint}</small> : null}
+        </span>
+      </button>
+    </HelpSlot>
   );
 }
 
