@@ -40,6 +40,7 @@ import { cobranzasSeed } from '../domain/accounting/cobranzas';
 import { composeClubFinance, financeFromMonthlySummary, financeFromSummary, lilaContabilidadFromSnapshots } from '../domain/accounting/opsFinanceSnapshot';
 import { useSnapshotSeed } from '../hooks/useSnapshots';
 import { todayISODateAR } from '../lib/arDate';
+import JevFloatChat from '../components/admin/JevFloatChat';
 
 const AccountingTab = lazy(() => import('../components/AccountingTab'));
 const StaffTab = lazy(() => import('../components/StaffTab'));
@@ -1899,6 +1900,11 @@ export default function AdminView({
       </Suspense>
       </div>
       </div>
+      <JevFloatChat
+        members={members}
+        poolSettings={poolSettings}
+        goToTab={goToTab}
+      />
     </div>
   );
 }
