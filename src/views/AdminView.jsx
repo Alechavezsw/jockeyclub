@@ -25,6 +25,7 @@ import {
   ROLE_PANEL_META,
 } from '../domain/auth/roles';
 import { keepPageAtTop, preventButtonScroll } from '../lib/scrollPage';
+import { HelpSlot } from '../components/ui/ActionHelp';
 import { countOverdueMembers, getUpcomingDuesMembers } from '../domain/members/dues';
 import { groupOpenAppPaymentRequests } from '../domain/members/appPaymentRequests';
 import { isLiveMember, isTitularMember, mergeMemberRecord } from '../domain/members/households';
@@ -1149,39 +1150,43 @@ export default function AdminView({
         <nav id="admin-rail-nav" className="admin-rail-nav">
           <div className="admin-rail-pin">
             {permittedTabs.includes('dashboard') && (
-              <button
-                type="button"
-                className={`admin-rail-item is-pin${activeTab === 'dashboard' ? ' is-active' : ''}`}
-                onMouseDown={preventButtonScroll}
-                onMouseEnter={() => prefetchTab('dashboard')}
-                onFocus={() => prefetchTab('dashboard')}
-                onClick={() => setActiveTab('dashboard')}
-                aria-current={activeTab === 'dashboard' ? 'page' : undefined}
-                title="Inicio"
-              >
-                <span className="admin-rail-icon" aria-hidden="true">
-                  <LayoutDashboard size={18} strokeWidth={activeTab === 'dashboard' ? 2.4 : 2} />
-                </span>
-                <span className="admin-rail-label">Inicio</span>
-              </button>
+              <HelpSlot className="admin-rail-line" helpId="rail.dashboard" helpLabel="Inicio">
+                <button
+                  type="button"
+                  className={`admin-rail-item is-pin${activeTab === 'dashboard' ? ' is-active' : ''}`}
+                  onMouseDown={preventButtonScroll}
+                  onMouseEnter={() => prefetchTab('dashboard')}
+                  onFocus={() => prefetchTab('dashboard')}
+                  onClick={() => setActiveTab('dashboard')}
+                  aria-current={activeTab === 'dashboard' ? 'page' : undefined}
+                  title="Inicio"
+                >
+                  <span className="admin-rail-icon" aria-hidden="true">
+                    <LayoutDashboard size={18} strokeWidth={activeTab === 'dashboard' ? 2.4 : 2} />
+                  </span>
+                  <span className="admin-rail-label">Inicio</span>
+                </button>
+              </HelpSlot>
             )}
             {permittedTabs.includes('jev') && (
-              <button
-                type="button"
-                className={`admin-rail-item is-pin is-ai${activeTab === 'jev' ? ' is-active' : ''}`}
-                onMouseDown={preventButtonScroll}
-                onMouseEnter={() => prefetchTab('jev')}
-                onFocus={() => prefetchTab('jev')}
-                onClick={() => setActiveTab('jev')}
-                aria-current={activeTab === 'jev' ? 'page' : undefined}
-                title="IA Jockey"
-                aria-label="IA Jockey"
-              >
-                <span className="admin-rail-icon" aria-hidden="true">
-                  <Sparkles size={18} strokeWidth={activeTab === 'jev' ? 2.4 : 2} />
-                </span>
-                <span className="admin-rail-label">IA Jockey</span>
-              </button>
+              <HelpSlot className="admin-rail-line" helpId="rail.jev" helpLabel="IA Jockey">
+                <button
+                  type="button"
+                  className={`admin-rail-item is-pin is-ai${activeTab === 'jev' ? ' is-active' : ''}`}
+                  onMouseDown={preventButtonScroll}
+                  onMouseEnter={() => prefetchTab('jev')}
+                  onFocus={() => prefetchTab('jev')}
+                  onClick={() => setActiveTab('jev')}
+                  aria-current={activeTab === 'jev' ? 'page' : undefined}
+                  title="IA Jockey"
+                  aria-label="IA Jockey"
+                >
+                  <span className="admin-rail-icon" aria-hidden="true">
+                    <Sparkles size={18} strokeWidth={activeTab === 'jev' ? 2.4 : 2} />
+                  </span>
+                  <span className="admin-rail-label">IA Jockey</span>
+                </button>
+              </HelpSlot>
             )}
           </div>
 
@@ -1224,48 +1229,51 @@ export default function AdminView({
                     const childActive = (tab.children || []).some((child) => child.key === activeTab);
                     return (
                       <div key={tab.key} className={`admin-rail-branch${childActive ? ' has-active-child' : ''}`}>
-                        <button
-                          type="button"
-                          onMouseDown={preventButtonScroll}
-                          onMouseEnter={() => prefetchTab(tab.key)}
-                          onFocus={() => prefetchTab(tab.key)}
-                          onClick={() => setActiveTab(tab.key)}
-                          className={`admin-rail-item is-sub${tab.key === 'colonia' ? ' is-colonia' : ''}${isActive ? ' is-active' : ''}${childActive ? ' is-parent-active' : ''}`}
-                          aria-current={isActive ? 'page' : undefined}
-                          title={tab.badgeAlert && tab.badge
-                            ? `${tab.label} · ${tab.badge} pagos entrantes`
-                            : tab.label}
-                        >
-                          <span className="admin-rail-icon" aria-hidden="true">
-                            <Icon size={15} strokeWidth={isActive || childActive ? 2.4 : 2} />
-                            {tab.badge ? (
-                              <span className={`admin-rail-badge${tab.badgeAlert ? ' is-alert' : ''}`} aria-hidden="true">
-                                {tab.badgeAlert ? (tab.badge > 99 ? '99+' : tab.badge) : (tab.badge > 9 ? '9+' : tab.badge)}
-                              </span>
-                            ) : null}
-                          </span>
-                          <span className="admin-rail-label">{tab.label}</span>
-                        </button>
+                        <HelpSlot className="admin-rail-line" helpId={`rail.${tab.key}`} helpLabel={tab.label}>
+                          <button
+                            type="button"
+                            onMouseDown={preventButtonScroll}
+                            onMouseEnter={() => prefetchTab(tab.key)}
+                            onFocus={() => prefetchTab(tab.key)}
+                            onClick={() => setActiveTab(tab.key)}
+                            className={`admin-rail-item is-sub${tab.key === 'colonia' ? ' is-colonia' : ''}${isActive ? ' is-active' : ''}${childActive ? ' is-parent-active' : ''}`}
+                            aria-current={isActive ? 'page' : undefined}
+                            title={tab.badgeAlert && tab.badge
+                              ? `${tab.label} · ${tab.badge} pagos entrantes`
+                              : tab.label}
+                          >
+                            <span className="admin-rail-icon" aria-hidden="true">
+                              <Icon size={15} strokeWidth={isActive || childActive ? 2.4 : 2} />
+                              {tab.badge ? (
+                                <span className={`admin-rail-badge${tab.badgeAlert ? ' is-alert' : ''}`} aria-hidden="true">
+                                  {tab.badgeAlert ? (tab.badge > 99 ? '99+' : tab.badge) : (tab.badge > 9 ? '9+' : tab.badge)}
+                                </span>
+                              ) : null}
+                            </span>
+                            <span className="admin-rail-label">{tab.label}</span>
+                          </button>
+                        </HelpSlot>
                         {(tab.children || []).map((child) => {
                           const ChildIcon = child.icon;
                           const isChildActive = activeTab === child.key;
                           return (
-                            <button
-                              key={child.key}
-                              type="button"
-                              onMouseDown={preventButtonScroll}
-                              onMouseEnter={() => prefetchTab(child.key)}
-                              onFocus={() => prefetchTab(child.key)}
-                              onClick={() => setActiveTab(child.key)}
-                              className={`admin-rail-item is-sub is-nested${isChildActive ? ' is-active' : ''}`}
-                              aria-current={isChildActive ? 'page' : undefined}
-                              title={child.label}
-                            >
-                              <span className="admin-rail-icon" aria-hidden="true">
-                                <ChildIcon size={14} strokeWidth={isChildActive ? 2.4 : 2} />
-                              </span>
-                              <span className="admin-rail-label">{child.label}</span>
-                            </button>
+                            <HelpSlot key={child.key} className="admin-rail-line" helpId={`rail.${child.key}`} helpLabel={child.label}>
+                              <button
+                                type="button"
+                                onMouseDown={preventButtonScroll}
+                                onMouseEnter={() => prefetchTab(child.key)}
+                                onFocus={() => prefetchTab(child.key)}
+                                onClick={() => setActiveTab(child.key)}
+                                className={`admin-rail-item is-sub is-nested${isChildActive ? ' is-active' : ''}`}
+                                aria-current={isChildActive ? 'page' : undefined}
+                                title={child.label}
+                              >
+                                <span className="admin-rail-icon" aria-hidden="true">
+                                  <ChildIcon size={14} strokeWidth={isChildActive ? 2.4 : 2} />
+                                </span>
+                                <span className="admin-rail-label">{child.label}</span>
+                              </button>
+                            </HelpSlot>
                           );
                         })}
                       </div>

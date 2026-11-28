@@ -2,7 +2,7 @@ import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, sta
 import { useNavigate, useLocation } from 'react-router-dom';
 import { keepPageAtTop } from './lib/scrollPage';
 import Navbar from './components/Navbar';
-import ButtonHelpLayer from './components/ui/ButtonHelpLayer';
+import { HelpMarksToggle } from './components/ui/ActionHelp';
 import SessionDeskGate from './views/SessionDeskGate';
 import PublicRoutes from './app/routes/PublicRoutes';
 import ClubRoutes from './app/routes/ClubRoutes';
@@ -2462,7 +2462,7 @@ function ClubPortal() {
           </p>
         </footer>
       )}
-      {!isStandaloneOps ? <ButtonHelpLayer /> : null}
+      {!isStandaloneOps && userRole && userRole !== 'member' ? <HelpMarksToggle /> : null}
     </div>
   );
 }

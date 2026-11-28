@@ -3,6 +3,46 @@ import { createPortal } from 'react-dom';
 import { actionHelpText, hasActionHelp } from '../../domain/help/actionHelp';
 
 const bus = new EventTarget();
+const MARKS_KEY = 'jockey-help-marks';
+
+function marksStartVisible() {
+  try {
+    return localStorage.getItem(MARKS_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+export function HelpMarksToggle() {
+  const [shown, setShown] = useState(marksStartVisible);
+
+  useLayoutEffect(() => {
+    document.documentElement.classList.toggle('help-marks-off', !shown);
+    if (!shown) bus.dispatchEvent(new Event('hide'));
+    return () => document.documentElement.classList.remove('help-marks-off');
+  }, [shown]);
+
+  const label = shown ? 'Sacar signos' : 'Ver signos';
+  return (
+    <button
+      type="button"
+      className="button-help-toggle"
+      aria-pressed={shown}
+      aria-label={label}
+      onClick={() => {
+        const next = !shown;
+        setShown(next);
+        try {
+          localStorage.setItem(MARKS_KEY, next ? 'on' : 'off');
+        } catch {
+          /* El aparato no guarda la preferencia. */
+        }
+      }}
+    >
+      {label}
+    </button>
+  );
+}
 
 function placePop(button, pop) {
   const rect = button.getBoundingClientRect();
@@ -40,8 +80,13 @@ export default function ActionHelp({ id, label, text }) {
     const onOpen = (event) => {
       if (event.detail !== uid) setOpen(false);
     };
+    const onHide = () => setOpen(false);
     bus.addEventListener('open', onOpen);
-    return () => bus.removeEventListener('open', onOpen);
+    bus.addEventListener('hide', onHide);
+    return () => {
+      bus.removeEventListener('open', onOpen);
+      bus.removeEventListener('hide', onHide);
+    };
   }, [uid]);
 
   useLayoutEffect(() => {

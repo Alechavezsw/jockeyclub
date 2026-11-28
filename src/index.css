@@ -26876,29 +26876,38 @@ a.ops-outline-btn {
   outline: 2px solid var(--primary-gold);
   outline-offset: 2px;
 }
-.button-help-layer {
-  position: fixed;
-  inset: 0;
-  z-index: 3600;
-  pointer-events: none;
+html.help-marks-off .action-help {
+  display: none;
+}
+html.help-marks-off .help-slot.admin-rail-line.has-help > .admin-rail-item {
+  padding-right: var(--rail-item-pad);
+}
+html.help-marks-off .help-slot.admin-rail-line.has-help > .admin-rail-item.is-sub {
+  padding-right: 0.35rem;
+}
+html.help-marks-off .help-slot.cuotas-tool-slot.has-help > .cuotas-tool {
+  padding-right: 0.7rem;
+}
+html.help-marks-off .help-slot.ops-msg-room-slot.has-help > .ops-msg-room {
+  padding-right: 0.95rem;
 }
 .button-help-toggle {
   position: fixed;
   z-index: 3601;
-  left: max(0.75rem, env(safe-area-inset-left));
-  bottom: max(0.85rem, env(safe-area-inset-bottom));
-  pointer-events: auto;
-  min-height: 2rem;
-  padding: 0.3rem 0.7rem;
+  left: max(0.35rem, env(safe-area-inset-left));
+  bottom: max(0.35rem, env(safe-area-inset-bottom));
+  height: 1.05rem;
+  padding: 0 0.38rem;
   border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--primary-gold) 55%, var(--border-glass));
-  background: color-mix(in srgb, var(--surface-card, #12201c) 94%, #fff);
-  color: var(--text-primary);
+  border: 1px solid color-mix(in srgb, var(--text-muted) 45%, var(--border-glass));
+  background: color-mix(in srgb, var(--surface-card, #12201c) 90%, transparent);
+  color: var(--text-muted);
   font: inherit;
-  font-size: 0.75rem;
+  font-size: 0.58rem;
   font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.01em;
   cursor: pointer;
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
 }
 .button-help-toggle:hover,
 .button-help-toggle[aria-pressed='false'] {
@@ -26912,14 +26921,8 @@ a.ops-outline-btn {
 }
 @media (max-width: 860px) {
   .button-help-toggle {
-    bottom: calc(5.15rem + env(safe-area-inset-bottom));
+    bottom: calc(3.65rem + env(safe-area-inset-bottom));
   }
-}
-.action-help-btn--float {
-  position: fixed;
-  z-index: 3600;
-  pointer-events: auto;
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--bg-card, #0b1210) 55%, transparent);
 }
 .action-help-pop {
   position: fixed;
