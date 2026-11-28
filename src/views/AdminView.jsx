@@ -41,6 +41,7 @@ import { composeClubFinance, financeFromMonthlySummary, financeFromSummary, lila
 import { useSnapshotSeed } from '../hooks/useSnapshots';
 import { todayISODateAR } from '../lib/arDate';
 import JevFloatChat from '../components/admin/JevFloatChat';
+import { safeDeskAction } from '../domain/assistant/deskActions';
 
 const AccountingTab = lazy(() => import('../components/AccountingTab'));
 const StaffTab = lazy(() => import('../components/StaffTab'));
@@ -1901,9 +1902,15 @@ export default function AdminView({
       </div>
       </div>
       <JevFloatChat
+        operatorName={user?.fullName || ''}
+        operatorRole={userRole}
         members={members}
         poolSettings={poolSettings}
         goToTab={goToTab}
+        onAct={(accion) => {
+          const safe = safeDeskAction(accion);
+          if (safe) navigate(safe.path);
+        }}
       />
     </div>
   );

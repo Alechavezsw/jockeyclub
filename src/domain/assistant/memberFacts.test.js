@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   findMemberInQuery,
+  memberChoices,
   memberFacts,
   memberFactsForPrompt,
   memberInsight,
@@ -208,5 +209,11 @@ describe('memberInsight', () => {
     const insight = memberInsight(memberFacts(adherente, { today: '2026-10-20', members: all }));
     expect(insight.verdict).toMatch(/adherente/);
     expect(insight.text).toMatch(/titular/);
+  });
+
+  it('no elige un Pérez si hay dos', () => {
+    const choices = memberChoices('abrime a Pérez', [titular, adherente, vitalicio]);
+    expect(choices.map((row) => row.memberId).sort()).toEqual(['1001', '1002']);
+    expect(memberChoices('abrime a Rosa Gómez', [titular, adherente, vitalicio])).toHaveLength(1);
   });
 });

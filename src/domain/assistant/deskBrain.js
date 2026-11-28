@@ -1,4 +1,6 @@
 /** Libro de reglas del escritorio. Jev no inventa: si no está acá o en la base, lo dice. */
+import { safeDeskAction } from './deskActions';
+
 export const DESK_RULE_MARK = 'El mes que ya empezó no es cuota anticipada.';
 
 export const DESK_RULES = Object.freeze({
@@ -92,6 +94,7 @@ export function preferDeskReply(local, remote) {
         focus: null,
         lookups: [],
         source: 'gemini',
+        accion: null,
       };
     }
     return {
@@ -103,6 +106,7 @@ export function preferDeskReply(local, remote) {
       focus: local?.focus || null,
       lookups: [],
       source: 'libro',
+      accion: safeDeskAction(remote?.accion),
     };
   }
   const figures = Array.isArray(parsed.figures) && parsed.figures.length
@@ -117,5 +121,6 @@ export function preferDeskReply(local, remote) {
     focus: parsed.focus || local?.focus || null,
     lookups: Array.isArray(remote.lookups) ? remote.lookups.slice(0, 6) : [],
     source: 'gemini',
+    accion: safeDeskAction(remote?.accion),
   };
 }

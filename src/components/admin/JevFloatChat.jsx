@@ -7,6 +7,9 @@ export default function JevFloatChat({
   members = [],
   poolSettings = {},
   goToTab,
+  onAct,
+  operatorName = '',
+  operatorRole = '',
 }) {
   const [open, setOpen] = useState(false);
   const [seed, setSeed] = useState('');
@@ -38,7 +41,10 @@ export default function JevFloatChat({
           members={members}
           poolSettings={poolSettings}
           goToTab={goToTab}
+          onAct={onAct}
           seedAsk={seed}
+          operatorName={operatorName}
+          operatorRole={operatorRole}
           onClose={() => setOpen(false)}
         />
       </div>

@@ -7,6 +7,7 @@ import {
   manualPromptFor,
   shotForLesson,
 } from './appManual';
+import { casoForLesson } from './manualCases';
 
 describe('appManual', () => {
   it('cubre el rail, la caja y lo que está afuera', () => {
@@ -39,6 +40,24 @@ describe('appManual', () => {
     const shot = shotForLesson(APP_MANUAL.find((lesson) => lesson.id === 'liquidar-mes'));
     expect(shot.src).toMatch(/dues\.jpg/);
     expect(shot.caption).toMatch(/Cuotas/);
+  });
+
+  it('cada oficio trae un caso con socios de práctica', () => {
+    const missing = APP_MANUAL.filter((lesson) => !casoForLesson(lesson)?.pasos?.length).map((lesson) => lesson.id);
+    expect(missing).toEqual([]);
+    const cobro = casoForLesson(APP_MANUAL.find((lesson) => lesson.id === 'cobrar-socio'));
+    expect(cobro.numero).toBe('900201');
+    expect(cobro.vista).toBe('cobro');
+    expect(casoForLesson(APP_MANUAL.find((lesson) => lesson.id === 'pasar-porteria')).vista).toBe('puerta-no');
+    expect(casoForLesson(APP_MANUAL.find((lesson) => lesson.id === 'anular-cobro')).vista).toBe('anular');
+    const ids = new Set(APP_MANUAL.map((lesson) => lesson.id));
+    expect(ids.has('colonia')).toBe(true);
+    expect(ids.has('suscripciones')).toBe(true);
+    expect(ids.has('grupo-familiar')).toBe(true);
+    expect(ids.has('sin-identificar')).toBe(true);
+    expect(casoForLesson(APP_MANUAL.find((lesson) => lesson.id === 'colonia-cobro')).vista).toBe('colonia');
+    expect(cobro.pasos.join(' ')).toMatch(/900202/);
+    expect(cobro.pasos.join(' ')).toMatch(/154\.000/);
   });
 
   it('explica la cuota vigente: reglas, anulación y Mercado Pago', () => {

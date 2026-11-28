@@ -34,6 +34,18 @@ describe('escritorio de Jev', () => {
     expect(book).toContain('490.000');
     expect(edge).toContain('buscar_socio');
     expect(edge).toContain('ficha');
+    expect(edge).toContain('archivo');
+    expect(edge).toContain('deskBook');
+    expect(edge).toContain('3 de noviembre de 2026');
+    expect(edge).toContain('Si no sabe');
+    expect(edge).toContain('name: "hacer"');
+    expect(edge).toContain('name: "vivo"');
+    expect(edge).toContain('resumen_dia');
+    expect(edge).toContain('resumen_mes');
+    expect(edge).toContain('cierre');
+    expect(edge).toContain('propuesta');
+    expect(edge).toContain('colonia');
+    expect(book).toContain('CÓMO SE USA LA APP');
   });
 
   it('prioriza a Gemini cuando leyó de verdad y si no, el libro', () => {
@@ -63,5 +75,18 @@ describe('escritorio de Jev', () => {
     expect(fallen.source).toBe('libro');
     expect(fallen.text).toBe('Activos 10.');
     expect(fallen.figures[0].value).toBe('10');
+
+    const moved = preferDeskReply(local, {
+      source: 'gemini',
+      text: JSON.stringify({ verdict: '', text: 'Te abro la ficha.', tab: null }),
+      accion: { tipo: 'abrir_ficha', path: '/panel/members/100689', etiqueta: 'Te abro la ficha.' },
+    });
+    expect(moved.accion?.path).toBe('/panel/members/100689');
+    const blocked = preferDeskReply(local, {
+      source: 'gemini',
+      text: JSON.stringify({ verdict: '', text: 'No.' }),
+      accion: { path: 'https://evil.example' },
+    });
+    expect(blocked.accion).toBeNull();
   });
 });
