@@ -12386,6 +12386,101 @@ a.ops-outline-btn {
   flex: 1 1 auto;
   min-width: 10rem;
 }
+.ops-mail-run {
+  display: grid;
+  gap: 0.65rem;
+  padding: 0.85rem 0.95rem;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--primary-gold, #c4a35a) 55%, var(--border-glass));
+  background: color-mix(in srgb, var(--primary-gold, #c4a35a) 12%, transparent);
+  color: var(--text-primary);
+}
+.ops-mail-run.is-done {
+  border-color: color-mix(in srgb, var(--emerald-accent, #096755) 55%, var(--border-glass));
+  background: color-mix(in srgb, var(--emerald-accent, #096755) 14%, transparent);
+}
+.ops-mail-run.is-error {
+  border-color: color-mix(in srgb, var(--danger-accent, #ef4444) 55%, var(--border-glass));
+  background: color-mix(in srgb, var(--danger-accent, #ef4444) 12%, transparent);
+}
+.ops-mail-run-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+}
+.ops-mail-run-head strong {
+  display: block;
+  font-size: 0.95rem;
+}
+.ops-mail-run-head p {
+  margin: 0.15rem 0 0;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+.ops-mail-run-mark {
+  width: 1.85rem;
+  height: 1.85rem;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  color: #1a1208;
+  background: var(--primary-gold, #c4a35a);
+}
+.ops-mail-run.is-done .ops-mail-run-mark {
+  color: #fff;
+  background: var(--emerald-accent, #096755);
+}
+.ops-mail-run.is-error .ops-mail-run-mark {
+  color: #fff;
+  background: var(--danger-accent, #ef4444);
+}
+.ops-mail-run-track {
+  height: 0.55rem;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+}
+.ops-mail-run-fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: var(--primary-gold, #c4a35a);
+  transition: width 0.28s ease;
+}
+.ops-mail-run.is-done .ops-mail-run-fill {
+  background: var(--emerald-accent, #096755);
+}
+.ops-mail-run.is-error .ops-mail-run-fill {
+  background: var(--danger-accent, #ef4444);
+}
+.ops-mail-run-fill.is-unknown {
+  width: 38%;
+  animation: opsMailRunSlide 1.15s ease-in-out infinite;
+}
+.ops-mail-run-error {
+  margin: 0;
+  font-size: 0.82rem;
+  color: #f87171;
+}
+.ops-mail-run-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+@keyframes opsMailRunSlide {
+  0% { transform: translateX(-70%); }
+  100% { transform: translateX(240%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ops-mail-run-fill,
+  .ops-mail-run-fill.is-unknown {
+    animation: none;
+    transition: none;
+  }
+}
 .ops-msg-nro {
   color: var(--emerald-accent);
   font-variant-numeric: tabular-nums;
@@ -13741,6 +13836,12 @@ a.ops-outline-btn {
   background: #f59e0b;
   border: 1px solid color-mix(in srgb, #fff 35%, #f59e0b);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--bg-card, #0b1210) 70%, transparent);
+}
+
+.admin-rail-badge.is-alert {
+  color: #fff;
+  background: var(--danger-accent);
+  border-color: color-mix(in srgb, #fff 28%, var(--danger-accent));
 }
 
 .admin-rail-item.is-sub .admin-rail-icon {
@@ -26705,9 +26806,142 @@ a.ops-outline-btn {
   grid-template-columns: repeat(auto-fill, minmax(11.6rem, 1fr));
   gap: 0.5rem;
 }
+.help-slot {
+  position: relative;
+  min-width: 0;
+}
+.help-slot.is-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+}
+.help-slot.cuotas-tool-slot,
+.help-slot.ops-msg-room-slot {
+  display: flex;
+}
+.help-slot.cuotas-tool-slot > .cuotas-tool,
+.help-slot.ops-msg-room-slot > .ops-msg-room {
+  flex: 1 1 auto;
+  width: 100%;
+}
+.help-slot.has-help:not(.is-inline) > .action-help {
+  position: absolute;
+  z-index: 3;
+  top: 0.28rem;
+  right: 0.28rem;
+}
+.help-slot.admin-rail-line.has-help > .action-help {
+  top: 50%;
+  right: 0.12rem;
+  transform: translateY(-50%);
+}
+.help-slot.admin-rail-line.has-help > .admin-rail-item {
+  padding-right: 1.65rem;
+}
+.help-slot.cuotas-tool-slot.has-help > .action-help {
+  top: auto;
+  bottom: 0.22rem;
+  right: 0.22rem;
+  transform: none;
+}
+.help-slot.cuotas-tool-slot.has-help > .cuotas-tool,
+.help-slot.ops-msg-room-slot.has-help > .ops-msg-room {
+  padding-right: 1.65rem;
+}
+.action-help {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+.action-help-btn {
+  width: 1.15rem;
+  height: 1.15rem;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--text-muted) 50%, var(--border-glass));
+  background: color-mix(in srgb, var(--surface-card, #12201c) 92%, #fff);
+  color: var(--text-secondary);
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.action-help-btn:hover,
+.action-help-btn[aria-expanded='true'] {
+  color: #1a1208;
+  background: var(--primary-gold);
+  border-color: var(--primary-gold);
+}
+.action-help-btn:focus-visible {
+  outline: 2px solid var(--primary-gold);
+  outline-offset: 2px;
+}
+.button-help-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 3600;
+  pointer-events: none;
+}
+.button-help-toggle {
+  position: fixed;
+  z-index: 3601;
+  left: max(0.75rem, env(safe-area-inset-left));
+  bottom: max(0.85rem, env(safe-area-inset-bottom));
+  pointer-events: auto;
+  min-height: 2rem;
+  padding: 0.3rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--primary-gold) 55%, var(--border-glass));
+  background: color-mix(in srgb, var(--surface-card, #12201c) 94%, #fff);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
+}
+.button-help-toggle:hover,
+.button-help-toggle[aria-pressed='false'] {
+  color: #1a1208;
+  background: var(--primary-gold);
+  border-color: var(--primary-gold);
+}
+.button-help-toggle:focus-visible {
+  outline: 2px solid var(--primary-gold);
+  outline-offset: 2px;
+}
+@media (max-width: 860px) {
+  .button-help-toggle {
+    bottom: calc(5.15rem + env(safe-area-inset-bottom));
+  }
+}
+.action-help-btn--float {
+  position: fixed;
+  z-index: 3600;
+  pointer-events: auto;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--bg-card, #0b1210) 55%, transparent);
+}
+.action-help-pop {
+  position: fixed;
+  z-index: 4000;
+  display: grid;
+  gap: 0.28rem;
+  padding: 0.7rem 0.8rem;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--primary-gold) 48%, var(--border-glass));
+  background: var(--surface-card, #12201c);
+  color: var(--text-primary);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.32);
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+.action-help-pop strong {
+  font-size: 0.86rem;
+}
 .cuotas-tool {
   --tool-accent: var(--primary-gold);
   --tool-soft: color-mix(in srgb, var(--primary-gold) 18%, transparent);
+  position: relative;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
@@ -26722,6 +26956,85 @@ a.ops-outline-btn {
   cursor: pointer;
   box-shadow: inset 3px 0 0 var(--tool-accent);
   transition: border-color 0.16s ease, background 0.16s ease;
+}
+.cuotas-app-pay {
+  display: grid;
+  gap: 0.85rem;
+  margin-top: 0.85rem;
+}
+.cuotas-app-pay-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+}
+.cuotas-app-pay-head h3 {
+  margin: 0;
+}
+.cuotas-app-pay-head p {
+  margin: 0.2rem 0 0;
+  color: var(--text-muted);
+  font-size: 0.86rem;
+}
+.cuotas-app-pay-count {
+  margin-left: auto;
+  min-width: 1.6rem;
+  height: 1.6rem;
+  padding: 0 0.4rem;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  background: var(--danger-accent);
+}
+.cuotas-app-pay-empty {
+  margin: 0;
+  color: var(--text-muted);
+}
+.cuotas-app-pay-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.45rem;
+}
+.cuotas-app-pay-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.7rem 0.8rem;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--danger-accent) 28%, var(--border-glass));
+  background: color-mix(in srgb, var(--danger-accent) 6%, var(--surface-card));
+}
+.cuotas-app-pay-list strong {
+  display: block;
+}
+.cuotas-app-pay-list span {
+  color: var(--text-muted);
+  font-size: 0.82rem;
+}
+.cuotas-tool-badge {
+  position: absolute;
+  top: 0.35rem;
+  right: 0.45rem;
+  min-width: 1.2rem;
+  height: 1.2rem;
+  padding: 0 0.32rem;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.68rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  color: #fff;
+  background: var(--danger-accent);
+  border: 1px solid color-mix(in srgb, #fff 28%, var(--danger-accent));
 }
 .cuotas-tool.tone-emerald {
   --tool-accent: var(--emerald-accent);
@@ -30775,12 +31088,31 @@ button.debit-moves-row:disabled {
   color: var(--text-primary);
 }
 
-.members-app-desk__filter.is-alert:not(.is-on) {
-  border-color: color-mix(in srgb, var(--primary-gold) 40%, var(--border-glass));
+.members-app-desk__filter.is-incoming {
+  border-color: color-mix(in srgb, #fff 16%, var(--danger-accent));
+  background: var(--danger-accent);
+  color: #fff;
+  font-weight: 700;
 }
 
-.members-app-desk__filter.is-alert strong {
-  color: var(--primary-gold);
+.members-app-desk__filter.is-incoming.is-on {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger-accent) 40%, transparent);
+}
+
+.members-app-desk__filter-badge {
+  min-width: 1.2rem;
+  height: 1.2rem;
+  padding: 0 0.32rem;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.7rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  color: var(--danger-accent);
+  background: #fff;
 }
 
 .members-app-desk__incoming {

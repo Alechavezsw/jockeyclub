@@ -555,3 +555,177 @@
     margin-top: 0.85rem;
   }
 }
+
+/* =========================================================================
+   12. OPERAR EN EL CELULAR
+   -------------------------------------------------------------------------
+   El riel dejaba de ser columna y se apilaba arriba: habia que abrirlo,
+   scrollear y recien ahi ver la pantalla. Abajo quedan los destinos del
+   dia. El menu completo sale como hoja, encima, y se cierra al elegir.
+   ========================================================================= */
+
+.admin-dock,
+.admin-rail-backdrop {
+  display: none;
+}
+
+@media (max-width: 860px) {
+  .app-container:has(.admin-dock) .main-content {
+    padding-bottom: calc(5.2rem + env(safe-area-inset-bottom));
+  }
+
+  .app-container:has(.admin-dock) .app-footer {
+    display: none;
+  }
+
+  .admin-shell .admin-rail {
+    height: 0;
+    min-height: 0;
+    overflow: visible;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .admin-shell .admin-rail-brand {
+    display: none;
+  }
+
+  .admin-dock {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 180;
+    margin: 0;
+    padding: 0.2rem 0.15rem env(safe-area-inset-bottom);
+    background: var(--bg-secondary);
+    border-top: 1px solid color-mix(in srgb, var(--primary-gold) 32%, var(--border-glass));
+    box-shadow: 0 -10px 24px rgba(0, 0, 0, 0.28);
+  }
+
+  .admin-dock-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    min-height: 3.15rem;
+    padding: 0.28rem 0.1rem 0.4rem;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.12rem;
+    font: inherit;
+    font-size: 0.68rem;
+    font-weight: 650;
+    line-height: 1.1;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  .admin-dock-btn.is-on {
+    color: var(--primary-gold);
+  }
+
+  .admin-dock-icon {
+    position: relative;
+    display: flex;
+  }
+
+  .admin-dock-badge {
+    position: absolute;
+    top: -6px;
+    right: -12px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 3px;
+    border-radius: 8px;
+    background: var(--danger-accent);
+    color: #fff;
+    font-size: 0.6rem;
+    font-weight: 800;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .admin-rail-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 160;
+    border: 0;
+    padding: 0;
+    background: rgba(0, 0, 0, 0.5);
+    cursor: pointer;
+  }
+
+  .admin-shell.is-rail-open .admin-rail-nav {
+    display: flex;
+    position: fixed;
+    z-index: 170;
+    left: 0.55rem;
+    right: 0.55rem;
+    bottom: calc(4.35rem + env(safe-area-inset-bottom));
+    max-height: min(70dvh, 34rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0.55rem 0.4rem 0.7rem;
+    border-radius: 16px;
+    border: 1px solid color-mix(in srgb, var(--primary-gold) 28%, var(--border-glass));
+    background: var(--bg-secondary);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.4);
+  }
+
+  .admin-shell .jev-float {
+    bottom: calc(4.7rem + env(safe-area-inset-bottom));
+  }
+
+  .btn,
+  .cuotas-tool,
+  .admin-rail-item,
+  .admin-rail-group-btn {
+    touch-action: manipulation;
+  }
+}
+
+@media (max-width: 767px) {
+  .cuotas-actions {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+    gap: 0.45rem;
+    padding-bottom: 0.15rem;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .cuotas-actions::-webkit-scrollbar {
+    display: none;
+  }
+
+  .cuotas-tool,
+  .cuotas-tool-slot {
+    flex: 0 0 9.6rem;
+    min-height: 3.15rem;
+    scroll-snap-align: start;
+  }
+
+  .cuotas-tool-slot .cuotas-tool {
+    flex: 1 1 auto;
+    width: 100%;
+    min-height: 3.15rem;
+  }
+
+  .members-padron-row,
+  .cuotas-app-pay-list > li {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 72px;
+  }
+}

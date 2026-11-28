@@ -7,6 +7,7 @@ import {
   ListTree,
   Receipt,
   Search,
+  Smartphone,
   Ticket,
   Upload,
   Wallet,
@@ -26,9 +27,11 @@ const OPERATE = [
   { id: 'collect_dues', icon: Banknote, label: 'Cobrar cuota', hint: 'Buscar socio y cobrar', tone: 'emerald' },
   { id: 'import_collections', icon: Upload, label: 'Importar cobranzas', hint: 'Excel débitos + boleto', tone: 'emerald' },
   { id: 'mora', icon: Search, label: 'Control de mora', hint: 'Quién debe hoy', tone: 'warn' },
+  { id: 'app_payments', icon: Smartphone, label: 'Pagos por la app', hint: 'Avisos del socio', tone: 'danger' },
 ];
 
-export function CuotasTool({ icon: Icon, label, hint, tone = 'gold', current = false, onClick }) {
+export function CuotasTool({ icon: Icon, label, hint, tone = 'gold', current = false, badge = 0, onClick }) {
+  const count = Number(badge) || 0;
   return (
     <button
       type="button"
@@ -36,6 +39,9 @@ export function CuotasTool({ icon: Icon, label, hint, tone = 'gold', current = f
       onClick={onClick}
       aria-current={current ? 'page' : undefined}
     >
+      {count > 0 ? (
+        <span className="cuotas-tool-badge" aria-label={`${count} pagos entrantes`}>{count > 99 ? '99+' : count}</span>
+      ) : null}
       <i className="cuotas-tool-icon" aria-hidden="true">
         <Icon size={17} strokeWidth={2.15} />
       </i>
@@ -52,6 +58,7 @@ export default function CuotasDeskToolbar({
   onGo,
   onBack,
   extraOperate = [],
+  operateBadges = {},
   consultOnly = false,
   resumen = [],
   activeResumen = '',
@@ -82,6 +89,7 @@ export default function CuotasDeskToolbar({
                   label={tool.label}
                   hint={tool.hint}
                   tone={tool.tone || 'gold'}
+                  helpId={`resumen.${tool.id}`}
                   current={activeResumen === tool.id}
                   onClick={() => onResumen?.(tool.id)}
                 />
@@ -104,6 +112,7 @@ export default function CuotasDeskToolbar({
                 label={tool.label}
                 hint={tool.hint}
                 tone={tool.tone || 'gold'}
+                helpId={`tool.${tool.id}`}
                 current={current === tool.id}
                 onClick={() => onGo?.(tool.id)}
               />
@@ -114,17 +123,22 @@ export default function CuotasDeskToolbar({
         <div className="cuotas-desk-band">
           <p className="cuotas-desk-label">Operar</p>
           <div className="cuotas-actions">
-            {OPERATE.map((tool) => (
+            {OPERATE.map((tool) => {
+              const count = Number(operateBadges[tool.id]) || 0;
+              return (
               <CuotasTool
                 key={tool.id}
                 icon={tool.icon}
                 label={tool.label}
-                hint={tool.hint}
+                hint={count > 0 ? `${count} por imputar` : tool.hint}
                 tone={tool.tone}
+                badge={count}
+                helpId={`tool.${tool.id}`}
                 current={current === tool.id}
                 onClick={() => onGo?.(tool.id)}
               />
-            ))}
+              );
+            })}
             {extraOperate.map((tool) => (
               <CuotasTool
                 key={tool.id || tool.label}
@@ -132,6 +146,7 @@ export default function CuotasDeskToolbar({
                 label={tool.label}
                 hint={tool.hint}
                 tone={tool.tone || 'emerald'}
+                helpId={tool.helpId || `tool.${tool.id || ''}`}
                 current={current === tool.id}
                 onClick={tool.onClick}
               />

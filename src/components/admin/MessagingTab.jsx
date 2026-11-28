@@ -26,7 +26,7 @@ import { groupMailCampaigns } from '../../domain/messaging/clubNotice';
 import { visibleMailboxAddress } from '../../domain/messaging/clubMailSearch';
 import { useAuth } from '../../context/AuthContext';
 import { repos } from '../../data/bootstrap';
-import NoticeComposeCard from './NoticeComposeCard';
+import NoticeComposeCard, { MailSendMeter } from './NoticeComposeCard';
 import { CLUB_BANK_ACCOUNTS } from '../../domain/members/clubBanks';
 import { signedDuesReceiptUrl } from '../../data/storage';
 import {
@@ -169,6 +169,7 @@ export default function MessagingTab({
   );
   const [virtualSentLogs, setVirtualSentLogs] = useState([]);
   const [showMailCompose, setShowMailCompose] = useState(false);
+  const [mailRun, setMailRun] = useState(null);
   const [showMdCompose, setShowMdCompose] = useState(false);
   const [waSearchQuery, setWaSearchQuery] = useState('');
 
@@ -252,6 +253,11 @@ export default function MessagingTab({
     setSection('md');
     setShowMdCompose(true);
   }, [replyToId]);
+
+  useEffect(() => {
+    if (!mailRun?.status) return;
+    document.getElementById('ops-mail-run')?.scrollIntoView({ block: 'nearest' });
+  }, [mailRun?.status]);
 
   const opsInbox = useMemo(() => (
     [...(messages || [])]
@@ -602,6 +608,17 @@ export default function MessagingTab({
                 </button>
               </div>
             </div>
+            {mailRun ? (
+              <MailSendMeter
+                anchor
+                run={mailRun}
+                onDismiss={() => setMailRun(null)}
+                onSeeSent={() => {
+                  setMailBox('out');
+                  void loadMails();
+                }}
+              />
+            ) : null}
             {mailArrivalNotice ? (
               <div className="ops-msg-arrival" role="status">
                 <Bell size={15} aria-hidden="true" />
@@ -787,6 +804,8 @@ export default function MessagingTab({
               onSendMessage={onSendMessage}
               senderName={user?.fullName || 'Administración Jockey Club'}
               channel="mail"
+              mailRun={mailRun}
+              onRunChange={setMailRun}
               onSent={() => { void loadMails(); }}
             />
           ) : null}

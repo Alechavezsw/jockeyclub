@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, Search, X } from 'lucide-react';
 import ModalDialog from '../ModalDialog';
 import CollectDuesModal from './CollectDuesModal';
@@ -111,6 +111,7 @@ export default function CollectDuesDeskFlow({
   paymentTolerance,
   tierCatalog = [],
   onCollected,
+  seedMember = null,
 }) {
   const [query, setQuery] = useState('');
   const [remoteHits, setRemoteHits] = useState([]);
@@ -208,7 +209,10 @@ export default function CollectDuesDeskFlow({
     };
   }, [open, hitKey]);
 
-  const pickMember = async (row) => {
+  const pickToken = useRef(0);
+  const pickMember = async (row, token = 0) => {
+    const still = () => !token || token === pickToken.current;
+    if (!still()) return;
     setError('');
     if (isDuesExemptMember(row)) {
       setError('Vitalicio, fundador y comisión no abonan cuota social.');
@@ -220,6 +224,7 @@ export default function CollectDuesDeskFlow({
     // puede seguir mostrando meses ya cobrados y volver a marcarlos.
     setRemoteBusy(true);
     next = await hydrateCollectMember(next);
+    if (!still()) return;
     setRemoteBusy(false);
     if (isDuesExemptMember(next)) {
       setError('Vitalicio, fundador y comisión no abonan cuota social.');
@@ -231,6 +236,17 @@ export default function CollectDuesDeskFlow({
     }
     setMember(next);
   };
+
+  const seedId = String(seedMember?.memberId || '');
+  useEffect(() => {
+    if (!open || !seedId) return undefined;
+    const token = ++pickToken.current;
+    const row = (members || []).find((item) => String(item.memberId) === seedId) || seedMember;
+    void pickMember(row, token);
+    return () => { pickToken.current += 1; };
+    // pickMember lee el padrón del render en que se abre el cobro.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- seedId + open alcanzan
+  }, [open, seedId]);
 
   const handleConfirm = async (payload) => {
     if (!member) return;

@@ -26,6 +26,7 @@ import {
 } from '../domain/auth/roles';
 import { keepPageAtTop, preventButtonScroll } from '../lib/scrollPage';
 import { countOverdueMembers, getUpcomingDuesMembers } from '../domain/members/dues';
+import { groupOpenAppPaymentRequests } from '../domain/members/appPaymentRequests';
 import { isLiveMember, isTitularMember, mergeMemberRecord } from '../domain/members/households';
 import { useAuth } from '../context/AuthContext';
 import { repos } from '../data/bootstrap';
@@ -626,11 +627,25 @@ export default function AdminView({
   useLayoutEffect(() => {
     keepPageAtTop();
   }, [activeTab]);
+
+  useEffect(() => {
+    if (!railMenuOpen) return undefined;
+    const onKey = (event) => {
+      if (event.key === 'Escape') setRailMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [railMenuOpen]);
   const showConcessionsTab = canAccessConcessions(userRole) || (user?.roles || []).some((r) => canAccessConcessions(r.roleKey || r));
   const showQrGateTab = canAccessQrGate(userRole) || (user?.roles || []).some((r) => canAccessQrGate(r.roleKey || r));
 
-  const navGroups = useMemo(() => (
-    [
+  const incomingDues = useMemo(
+    () => groupOpenAppPaymentRequests(messages).dues.length,
+    [messages],
+  );
+
+  const navGroups = useMemo(() => {
+    return [
       {
         id: 'ops',
         label: 'Operación',
@@ -646,7 +661,13 @@ export default function AdminView({
               { key: 'members_stats', icon: BarChart3, label: 'Estadísticas' },
             ],
           },
-          { key: 'dues', icon: ShieldAlert, label: liquidateDues ? 'Cuotas' : 'Saldos' },
+          {
+            key: 'dues',
+            icon: ShieldAlert,
+            label: liquidateDues ? 'Cuotas' : 'Saldos',
+            badge: incomingDues || null,
+            badgeAlert: true,
+          },
           { key: 'subscriptions', icon: CreditCard, label: 'Suscripciones' },
           {
             key: 'bookings',
@@ -771,8 +792,8 @@ export default function AdminView({
             return children.length ? { ...tab, children } : { ...tab, children: undefined };
           }),
       }))
-      .filter((group) => group.tabs.length > 0)
-  ), [permittedTabs, showConcessionsTab, showQrGateTab, userRole, liquidateDues, reservations, messages]);
+      .filter((group) => group.tabs.length > 0);
+  }, [permittedTabs, showConcessionsTab, showQrGateTab, userRole, liquidateDues, reservations, messages, incomingDues]);
 
   const tabOrChildMatches = (tab, key) => (
     tab.key === key || (tab.children || []).some((child) => child.key === key)
@@ -985,7 +1006,7 @@ export default function AdminView({
   };
 
   return (
-    <div className="admin-shell">
+    <div className={`admin-shell${railMenuOpen ? ' is-rail-open' : ''}`}>
       <style>{`
         /* Animaciones del Scanner QR */
         .scanner-visualizer {
@@ -1211,12 +1232,16 @@ export default function AdminView({
                           onClick={() => setActiveTab(tab.key)}
                           className={`admin-rail-item is-sub${tab.key === 'colonia' ? ' is-colonia' : ''}${isActive ? ' is-active' : ''}${childActive ? ' is-parent-active' : ''}`}
                           aria-current={isActive ? 'page' : undefined}
-                          title={tab.label}
+                          title={tab.badgeAlert && tab.badge
+                            ? `${tab.label} · ${tab.badge} pagos entrantes`
+                            : tab.label}
                         >
                           <span className="admin-rail-icon" aria-hidden="true">
                             <Icon size={15} strokeWidth={isActive || childActive ? 2.4 : 2} />
                             {tab.badge ? (
-                              <span className="admin-rail-badge" aria-hidden="true">{tab.badge > 9 ? '9+' : tab.badge}</span>
+                              <span className={`admin-rail-badge${tab.badgeAlert ? ' is-alert' : ''}`} aria-hidden="true">
+                                {tab.badgeAlert ? (tab.badge > 99 ? '99+' : tab.badge) : (tab.badge > 9 ? '9+' : tab.badge)}
+                              </span>
                             ) : null}
                           </span>
                           <span className="admin-rail-label">{tab.label}</span>
@@ -1403,6 +1428,8 @@ export default function AdminView({
           paymentPlans={paymentPlans}
           membersLoading={membersLoading}
           membersProgress={membersProgress}
+          messages={messages}
+          setMessages={setMessages}
         />
       )}
 
@@ -1901,6 +1928,56 @@ export default function AdminView({
       </Suspense>
       </div>
       </div>
+      <nav className="admin-dock" aria-label="Accesos del panel">
+        {[
+          { key: 'dashboard', label: 'Inicio', icon: LayoutDashboard },
+          { key: 'members', label: 'Socios', icon: Users },
+          { key: 'dues', label: liquidateDues ? 'Cuotas' : 'Saldos', icon: ShieldAlert, badge: incomingDues },
+          { key: 'caja', label: 'Caja', icon: Wallet },
+          { key: 'access', label: 'Ingresos', icon: DoorOpen },
+          { key: 'messaging', label: 'Mensajes', icon: Phone },
+        ].filter((item) => permittedTabs.includes(item.key)).slice(0, 4).map((item) => {
+          const Icon = item.icon;
+          const on = activeTab === item.key || activeTab.startsWith(`${item.key}_`);
+          return (
+            <button
+              key={item.key}
+              type="button"
+              className={`admin-dock-btn${on ? ' is-on' : ''}`}
+              aria-current={on ? 'page' : undefined}
+              onClick={() => setActiveTab(item.key)}
+            >
+              <span className="admin-dock-icon" aria-hidden="true">
+                <Icon size={18} strokeWidth={on ? 2.4 : 2} />
+                {item.badge > 0 ? (
+                  <span className="admin-dock-badge">{item.badge > 99 ? '99+' : item.badge}</span>
+                ) : null}
+              </span>
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          className={`admin-dock-btn${railMenuOpen ? ' is-on' : ''}`}
+          aria-expanded={railMenuOpen}
+          aria-controls="admin-rail-nav"
+          onClick={() => setRailMenuOpen((open) => !open)}
+        >
+          <span className="admin-dock-icon" aria-hidden="true">
+            {railMenuOpen ? <X size={18} strokeWidth={2.2} /> : <Menu size={18} strokeWidth={2.2} />}
+          </span>
+          <span>{railMenuOpen ? 'Cerrar' : 'Menú'}</span>
+        </button>
+      </nav>
+      {railMenuOpen ? (
+        <button
+          type="button"
+          className="admin-rail-backdrop"
+          aria-label="Cerrar menú"
+          onClick={() => setRailMenuOpen(false)}
+        />
+      ) : null}
       <JevFloatChat
         operatorName={user?.fullName || ''}
         operatorRole={userRole}
@@ -1915,3 +1992,4 @@ export default function AdminView({
     </div>
   );
 }
+
