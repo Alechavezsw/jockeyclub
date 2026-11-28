@@ -93,6 +93,27 @@ export function findMemberInQuery(query = '', members = []) {
   return best && !tie ? best : null;
 }
 
+/** Si el apellido coincide con varios, no se elige uno. */
+export function memberChoices(query = '', members = [], limit = 4) {
+  const unique = findMemberInQuery(query, members);
+  if (unique) return [unique];
+  const stop = new Set([
+    'abrime', 'abri', 'abrir', 'abreme', 'llevame', 'lleva', 'mostrame', 'mostra', 'anda',
+    'ficha', 'socio', 'socia', 'cobrale', 'cobrar', 'cobro', 'para', 'con', 'del', 'las', 'los',
+  ]);
+  const text = fold(query);
+  const tokens = text.split(' ').filter((token) => token.length >= 3 && !stop.has(token) && !/^\d+$/.test(token));
+  if (!tokens.length || !members?.length) return [];
+  const hits = [];
+  for (const member of members) {
+    const name = fold(member?.name || member?.fullName);
+    if (!name || !tokens.every((token) => name.includes(token))) continue;
+    hits.push(member);
+    if (hits.length > limit) break;
+  }
+  return hits;
+}
+
 export function memberFacts(member, { today = new Date(), poolSettings = {}, members = [] } = {}) {
   if (!member) return null;
   const when = asDay(today);

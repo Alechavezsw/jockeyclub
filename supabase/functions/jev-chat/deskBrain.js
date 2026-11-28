@@ -46,6 +46,26 @@ Jev solo lee. No cobra, no liquida, no cambia una ficha y no manda un mail.`,
 
 export const DESK_TOPICS = Object.freeze(Object.keys(DESK_RULES));
 
+const APP_HOW = `CÓMO SE USA LA APP
+Socios: Operación → Socios. El número de padrón es la llave. Cada persona del grupo tiene su número y su credencial. La cuota y el alquiler van a la cuenta del titular. Si el titular está al día, el grupo está al día.
+Categorías que no pagan cuota social: vitalicio, fundador y comisión. Los titulares que abonan sí. Si hay abono de tenis, son $ 12.000 al mes, sin el 10 %, aparte de la cuota.
+Cuotas: Operación → Cuotas. El día 1 se liquida el mes. Liquidan el superadministrador y el contador. Caja y pileta miran saldos; no liquidan. Hasta que el mes no está liquidado, no es deuda. En noviembre nadie debe diciembre.
+Cobrar: ficha del titular → Cobrar. Se ofrecen los meses atrasados y el mes en curso si ya se liquidó. No se ofrece un mes que no empezó, salvo un adelanto pedido, ni un mes ya pago. Cada mes entra entero, no se parte. El 10 % se suma al cobrar si ese mes venció y el medio no es débito. El recibo nombra los meses en español. El comprobante sale solo al mail y al portal.
+Adelanto: meses que todavía no empezaron. Solo capital, sin 10 %. Cuando ese mes se liquide, ya figura pago.
+Descuento de mostrador: baja el dinero que entra. No cambia el capital ni el 10 %.
+Reservas: Operación → Reservas. Salón y Espacio Verde: seña del 50 % a la cuenta del titular, aparte de la cuota. Comisión no paga esos salones ni Espacio Verde. Canchas y pileta se pagan.
+Pileta: Entrada pileta es el ingreso. Pileta es la caja del canon. En temporada, desde el 11, sin la cuota del mes no entra a pileta ni a la sede.
+Caja: Gestión → Operación. Efectivo, bancos, cheques y cobranzas. Un cobro acreditado a un socio manda el comprobante solo.
+Portal del socio: https://www.jockeyclubsj.com.ar/cuenta. Ahí paga y ve la cuenta. Las reservas las hace en el portal. No usa el panel.
+Archivo: los Excel de LILA cortan el 3 de noviembre de 2026. Lo de hoy se lee en la base.`;
+
+export function deskBook() {
+  const rules = Object.entries(DESK_RULES)
+    .map(([key, text]) => `${key.toUpperCase()}\n${text}`)
+    .join("\n\n");
+  return `${rules}\n\n${APP_HOW}`;
+}
+
 export function deskRule(topic) {
   const key = String(topic || '')
     .normalize('NFD')

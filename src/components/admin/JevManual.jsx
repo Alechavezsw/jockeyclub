@@ -3,8 +3,9 @@ import {
   APP_MANUAL,
   MANUAL_GROUPS,
   matchManualLessons,
-  shotForLesson,
 } from '../../domain/assistant/appManual';
+import { scenesFor } from '../../domain/assistant/manualScenes';
+import ManualCapture from './ManualCapture';
 
 function fold(value) {
   return String(value || '')
@@ -35,7 +36,7 @@ export default function JevManual({ goToTab }) {
   );
 
   const active = hits.find((lesson) => lesson.id === activeId) || hits[0] || APP_MANUAL[0];
-  const shot = shotForLesson(active);
+  const scenes = scenesFor(active);
 
   const openLesson = (id) => {
     setActiveId(id);
@@ -48,7 +49,7 @@ export default function JevManual({ goToTab }) {
           <p className="jev-desk-kicker">Manual</p>
           <h2 className="jev-desk-name">Cómo se usa</h2>
           <p className="jev-desk-sub">
-            Oficio, quién y paso a paso — alineado con la app de hoy (puerta, cuota, Jev, reservas).
+            Cada oficio muestra la captura de esa pantalla y lo que esa captura tiene.
           </p>
         </div>
         <p className="jev-desk-live" aria-live="polite">
@@ -103,26 +104,13 @@ export default function JevManual({ goToTab }) {
             <p className="jev-desk-kicker">{MANUAL_GROUPS.find((group) => group.id === active.group)?.label}</p>
             <h3>{active.title}</h3>
             <p className="jev-manual-who">{active.who}</p>
-            {shot ? (
-              <figure className="jev-manual-shot">
-                <div className="jev-manual-shot-mat">
-                  <img
-                    src={shot.src}
-                    alt={`Captura de ${shot.caption}`}
-                    width={960}
-                    height={600}
-                    loading="lazy"
-                    onError={(event) => {
-                      event.currentTarget.closest('figure')?.setAttribute('hidden', '');
-                    }}
-                  />
-                </div>
-                <figcaption>Captura · {shot.caption}</figcaption>
-              </figure>
-            ) : null}
-            <ol>
-              {active.steps.map((step) => (
-                <li key={step}>{step}</li>
+            <ol className="jev-manual-scenes">
+              {scenes.map((scene, index) => (
+                <li key={`${scene.shot}-${index}`} className={scene.title ? undefined : 'is-step'}>
+                  {scene.title ? <h4>{scene.title}</h4> : null}
+                  <ManualCapture caso={{ id: scene.shot, pantalla: scene.title || active.title }} />
+                  <p>{scene.text}</p>
+                </li>
               ))}
             </ol>
             {active.dont ? <p className="jev-manual-dont">{active.dont}</p> : null}
