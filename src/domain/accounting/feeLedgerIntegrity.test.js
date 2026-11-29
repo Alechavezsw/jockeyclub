@@ -278,6 +278,10 @@ describe('feeLedgerIntegrity — Natalia 100827', () => {
     })).toBe(false);
     expect(paymentCoversPeriod([{ paidAt: '2026-10-15', periodDueOns: [] }], '2026-10')).toBe(false);
     expect(paymentCoversPeriod([{ paidAt: '2026-11-20', periodDueOns: ['2026-10-10'] }], '2026-10')).toBe(true);
+    expect(paymentCoversPeriod([{ periodLabel: '11/2026, 12/2026', periodDueOns: ['2026-11-10'] }], '2026-12')).toBe(false);
+    expect(imputationFullyCoversPeriod([
+      { dueOn: '2026-12-10', capital: 4400, capitalOpen: 0 },
+    ], '2026-12', 70000)).toBe(false);
     expect(imputationFullyCoversPeriod([
       { dueOn: '2026-10-10', capital: 35000, capitalOpen: 35000 },
     ], '2026-10', 70000)).toBe(false);

@@ -22638,6 +22638,14 @@ a.ops-outline-btn {
   font-weight: 800;
 }
 
+.pool-entrance-card.is-granted .pool-household h4,
+.pool-entrance-card.is-granted .pool-household-list button,
+.pool-entrance-card.is-granted .pool-household-list button strong,
+.pool-entrance-card.is-granted .pool-household-list button span,
+.pool-entrance-card.is-granted .pool-household-list em {
+  color: #fff;
+}
+
 .pool-entrance-facts > div.is-ok dd {
   color: var(--emerald-accent);
 }
@@ -23035,6 +23043,19 @@ a.ops-outline-btn {
 .pool-canon-banner span {
   font-size: 1.2rem;
   font-weight: 700;
+}
+
+.pool-canon-banner .pool-canon-download {
+  background: #fff;
+  color: #14532d;
+  border: 1px solid #fff;
+  font-weight: 800;
+}
+
+.pool-canon-banner .pool-canon-download:hover:not(:disabled) {
+  background: #f0fdf4;
+  color: #14532d;
+  border-color: #fff;
 }
 
 .pool-household-list {

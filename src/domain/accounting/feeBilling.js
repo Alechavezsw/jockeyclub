@@ -21,6 +21,7 @@ import { addDaysISODate, todayISODateAR, todayAR } from '../../lib/arDate';
 import { money } from '../money';
 import { feePackForPeriod } from './feePackConcepts';
 import { resolveDiscountRules } from './discountApplication';
+import { adminPartialReconcileNote, adminReconcileNote } from './feeLedgerIntegrity';
 
 /** Liquidación mensual de cuotas (Accessin / LILA). */
 
@@ -431,6 +432,7 @@ export function buildFeePeriodCharges(members = [], period, today = new Date(), 
     // Caso particular: meta.duesFreeThrough (AAAA-MM) deja ese mes y los anteriores sin cargo.
     // El resto del padrón no lo tiene. El mes siguiente se liquida normal.
     const freeThrough = String(member.duesFreeThrough || member.meta?.duesFreeThrough || '').slice(0, 7);
+    const coveredThrough = String(member.duesCoveredThrough || member.meta?.duesCoveredThrough || '').slice(0, 7);
     const periodKey = `${period.year}-${pad2(period.month)}`;
     if (/^\d{4}-\d{2}$/.test(freeThrough) && periodKey <= freeThrough) return [];
     const dueOn = `${period.year}-${pad2(period.month)}-${pad2(duesDueDayForMember(member))}`;
@@ -443,7 +445,12 @@ export function buildFeePeriodCharges(members = [], period, today = new Date(), 
         ...(Array.isArray(member.meta?.prepaidSocialDueOns) ? member.meta.prepaidSocialDueOns : []),
       ].map((value) => String(value || '').slice(0, 10)),
     );
-    const socialAlreadyPaid = coveredSocial.has(dueOn) || prepaidMeta.has(dueOn);
+    const adminFull = Boolean(adminReconcileNote(member, periodKey))
+      && !adminPartialReconcileNote(member, periodKey);
+    const socialAlreadyPaid = coveredSocial.has(dueOn)
+      || prepaidMeta.has(dueOn)
+      || adminFull
+      || (/^\d{4}-\d{2}$/.test(coveredThrough) && periodKey <= coveredThrough);
     return duesChargeSlicesForMember(member, periodDate, { rules })
       .filter((slice) => !skipSocial || isAddOnDuesTierId(slice.tierId))
       .map((slice) => {

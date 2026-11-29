@@ -575,13 +575,14 @@ describe('liquidateFeePeriod', () => {
     expect(adjusted.deltas).toEqual([]);
   });
 
-  it('Alameda queda sin cargo hasta diciembre 2026 y en enero paga la cuota normal', () => {
+  it('Alameda queda sin cargo hasta enero 2027 y en febrero paga la cuota normal', () => {
     const alameda = {
       memberId: '9624',
       status: 'active',
       tier: 'socio_familiar',
       cuotaCategories: ['SOCIO FAMILIAR'],
-      duesFreeThrough: '2026-12',
+      duesFreeThrough: '2027-01',
+      duesCoveredThrough: '2027-01',
     };
     const otro = {
       memberId: '1',
@@ -600,8 +601,14 @@ describe('liquidateFeePeriod', () => {
       { year: 2027, month: 1 },
       new Date('2027-01-01T12:00:00-03:00'),
     );
-    expect(january).toEqual([
-      expect.objectContaining({ memberId: '9624', addAmount: 70000, dueOn: '2027-01-10' }),
+    expect(january).toEqual([]);
+    const february = buildFeePeriodCharges(
+      [alameda],
+      { year: 2027, month: 2 },
+      new Date('2027-02-01T12:00:00-03:00'),
+    );
+    expect(february).toEqual([
+      expect.objectContaining({ memberId: '9624', addAmount: 70000, dueOn: '2027-02-10' }),
     ]);
   });
 });

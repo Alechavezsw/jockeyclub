@@ -51,6 +51,7 @@ import { BrandSplash, JockeyWordmark, SilksBand } from './components/brand/Jocke
 import { notifyNextOnWaitlist } from './domain/reservations/waitlist';
 import { clubCancelledReservationNotice } from './domain/reservations/clubCancelNotice';
 import { bootstrapShellFromDb, bootstrapDeferredFromDb, bootstrapMembersFromDb, bootstrapErpFromDb, repos } from './data/bootstrap';
+import { MEMBER_LIVE_TABLES, clubLiveBucket, clubLiveTables, pullClubLiveBucket } from './data/clubLive';
 import { drainAccessOutbox, enqueueAccessLog } from './domain/credentials/accessOutbox';
 import { useDailyBackup } from './hooks/useDailyBackup';
 import { todayAR } from './lib/arDate';
@@ -215,6 +216,8 @@ function ClubPortal() {
   const [dbSyncing, setDbSyncing] = useState(false);
   // Espejo de hydratedRef para lo que se muestra en pantalla (una ref no re-renderiza).
   const [dbHydrated, setDbHydrated] = useState(false);
+  // Un refresco en vivo ya pintó ese bloque: la carga inicial no lo pisa con un corte viejo.
+  const liveFreshRef = useRef({});
   const [dbError, setDbError] = useState('');
   const [memberDbIds, setMemberDbIds] = useState({});
 
@@ -1339,13 +1342,50 @@ function ClubPortal() {
           bootstrapDeferredFromDb({ role })
             .then((deferred) => {
               if (cancelled || !deferred) return;
-              applyAppPatch(deferred.app || {});
+              const appPatch = { ...(deferred.app || {}) };
+              const fresh = liveFreshRef.current;
+              if (fresh.pool) delete appPatch.poolAccesses;
+              if (fresh.door) delete appPatch.entryLogs;
+              if (fresh.bookings) {
+                delete appPatch.reservations;
+                delete appPatch.waitlist;
+              }
+              if (fresh.news) {
+                delete appPatch.newsList;
+                delete appPatch.rsvpList;
+              }
+              if (fresh.desk) {
+                delete appPatch.claims;
+                delete appPatch.guestPasses;
+                delete appPatch.surveys;
+              }
+              if (fresh.access) delete appPatch.portalAccessRequests;
+              if (fresh.staff) {
+                delete appPatch.staffMembers;
+                delete appPatch.staffHrRecords;
+              }
+              if (fresh.settings) {
+                delete appPatch.clubSettings;
+                delete appPatch.duesSettings;
+                delete appPatch.poolSettings;
+                delete appPatch.systemRules;
+                delete appPatch.paymentPlans;
+                delete appPatch.tierCatalog;
+                delete appPatch.disciplineCatalog;
+                delete appPatch.facilityCatalog;
+                delete appPatch.isZondaActive;
+              }
+              applyAppPatch(appPatch);
               if (deferred.erp) {
                 erp.applyErpHydration({
-                  alerts: deferred.erp.alerts,
-                  alertAcks: deferred.erp.alertAcks,
-                  clubEvents: deferred.erp.clubEvents,
-                  eventRegistrations: deferred.erp.eventRegistrations,
+                  ...(fresh.alerts ? {} : {
+                    alerts: deferred.erp.alerts,
+                    alertAcks: deferred.erp.alertAcks,
+                  }),
+                  ...(fresh.events ? {} : {
+                    clubEvents: deferred.erp.clubEvents,
+                    eventRegistrations: deferred.erp.eventRegistrations,
+                  }),
                 });
               }
             })
@@ -1359,15 +1399,21 @@ function ClubPortal() {
           const erpJob = bootstrapErpFromDb({
             onPartial: (partial) => {
               if (cancelled || !partial) return;
-              erp.applyErpHydration(partial);
+              const next = { ...partial };
+              if (liveFreshRef.current.cash) {
+                delete next.cashSessions;
+                delete next.unidentifiedCollections;
+              }
+              erp.applyErpHydration(next);
             },
           })
             .then((heavy) => {
               if (cancelled || !heavy) return;
-              if (Array.isArray(heavy.journalEntries) && heavy.journalEntries.length) {
+              if (!liveFreshRef.current.journal && Array.isArray(heavy.journalEntries) && heavy.journalEntries.length) {
                 setJournalEntries(heavy.journalEntries);
               }
-              erp.applyErpHydration({
+              const cashFresh = liveFreshRef.current.cash;
+              const erpPatch = {
                 chartOfAccounts: heavy.chartOfAccounts,
                 cashRegisters: heavy.cashRegisters,
                 cashSessions: heavy.cashSessions,
@@ -1386,7 +1432,15 @@ function ClubPortal() {
                 paymentOrders: heavy.paymentOrders,
                 concessions: heavy.concessions,
                 canonPayments: heavy.canonPayments,
-              });
+              };
+              if (cashFresh) {
+                delete erpPatch.cashSessions;
+                delete erpPatch.cashMovements;
+                delete erpPatch.expenses;
+                delete erpPatch.otherIncomes;
+                delete erpPatch.unidentifiedCollections;
+              }
+              erp.applyErpHydration(erpPatch);
             })
             .catch(() => {});
 
@@ -1824,14 +1878,15 @@ function ClubPortal() {
 
     let channel = null;
     if (supabase) {
-      channel = supabase
-        .channel('members-live')
-        .on(
+      channel = supabase.channel('members-live');
+      for (const table of MEMBER_LIVE_TABLES) {
+        channel = channel.on(
           'postgres_changes',
-          { event: '*', schema: 'public', table: 'members' },
+          { event: '*', schema: 'public', table },
           schedule,
-        )
-        .subscribe();
+        );
+      }
+      channel.subscribe();
     }
 
     return () => {
@@ -1841,6 +1896,124 @@ function ClubPortal() {
       if (channel) supabase?.removeChannel(channel);
     };
   }, [cloudMode, isAuthenticated, dbReady, role, refreshMembersLive]);
+
+  const clubLiveRef = useRef({ role: '', memberId: '', settingsKey: '', applyErp: () => {} });
+  clubLiveRef.current.role = role;
+  clubLiveRef.current.memberId = user?.memberId || '';
+  clubLiveRef.current.applyErp = erp.applyErpHydration;
+
+  useEffect(() => {
+    if (!cloudMode || !isAuthenticated || !dbHydrated || !supabase) return undefined;
+    const timers = new Map();
+
+    const paintSetting = (key, value) => {
+      if (key === 'club' && value && typeof value === 'object') {
+        const next = mergeClubSettings(value);
+        setClubSettings(next);
+        setRuntimeClubSettings(next);
+      } else if (key === 'dues' && value && typeof value === 'object') {
+        const next = mergeDuesSettings(value);
+        setDuesSettings(next);
+        setRuntimeDueDay(next.dueDay);
+      } else if (key === 'pool') {
+        setPoolSettings(mergePoolSettings(value));
+      } else if (key === 'system' && value && typeof value === 'object') {
+        setSystemRules(mergeSystemRules(value));
+      } else if (key === SETTINGS_KEYS.paymentPlans || key === 'paymentPlans') {
+        setPaymentPlans(ensureOfficialPaymentPlans(Array.isArray(value) ? value : []));
+      } else if (key === 'zonda') {
+        setIsZondaActive(Boolean(value?.active));
+      } else if (key === 'member_tiers' && Array.isArray(value)) {
+        const cleaned = mergeOfficialTiers(stripExampleTiers(value));
+        const next = cleaned.length ? cleaned : value;
+        setTierCatalog(next);
+        setRuntimeTierCatalog(next);
+      } else if (key === 'disciplines_catalog' && Array.isArray(value)) {
+        setDisciplineCatalog(value);
+      } else if (key === 'facility_catalog' && value && typeof value === 'object') {
+        setFacilityCatalog(value);
+      }
+    };
+
+    const applyBucket = async (bucket) => {
+      const currentRole = clubLiveRef.current.role;
+      const staff = canAccessAdmin(currentRole) || currentRole === 'gate_operator';
+      const admin = canAccessAdmin(currentRole);
+      if (bucket === 'own') {
+        if (staff || !clubLiveRef.current.memberId) return;
+        const row = await repos.getMemberByNumber(clubLiveRef.current.memberId, { withPayments: true });
+        if (row) setOwnMember(row);
+        return;
+      }
+      const opsOnly = bucket === 'pool' || bucket === 'door';
+      const adminOnly = bucket === 'cash' || bucket === 'journal' || bucket === 'desk' || bucket === 'events' || bucket === 'staff' || bucket === 'access';
+      if (opsOnly && !staff) return;
+      if (adminOnly && !admin) return;
+
+      const patch = await pullClubLiveBucket(bucket, {
+        repos,
+        today: todayAR(),
+        settingsKey: clubLiveRef.current.settingsKey,
+        memberNumber: staff ? '' : clubLiveRef.current.memberId,
+      });
+      if (!patch) return;
+      liveFreshRef.current[bucket] = true;
+      if (Array.isArray(patch.poolAccesses)) setPoolAccesses(patch.poolAccesses);
+      if (Array.isArray(patch.entryLogs)) setEntryLogs(patch.entryLogs);
+      if (Array.isArray(patch.reservations)) setReservations(pickReservations(patch.reservations));
+      if (Array.isArray(patch.waitlist)) setWaitlist(patch.waitlist);
+      if (Array.isArray(patch.claims)) setClaims(patch.claims);
+      if (Array.isArray(patch.newsList)) setNewsList(patch.newsList);
+      if (Array.isArray(patch.rsvpList)) setRsvpList(patch.rsvpList);
+      if (Array.isArray(patch.guestPasses)) setGuestPasses(patch.guestPasses);
+      if (Array.isArray(patch.surveys)) setSurveys(patch.surveys);
+      if (Array.isArray(patch.portalAccessRequests)) setPortalAccessRequests(patch.portalAccessRequests);
+      if (Array.isArray(patch.staffMembers)) setStaffMembers(patch.staffMembers);
+      if (Array.isArray(patch.staffHrRecords)) setStaffHrRecords(patch.staffHrRecords);
+      if (Array.isArray(patch.journalEntries)) setJournalEntries(patch.journalEntries);
+      if (patch.setting) paintSetting(patch.setting.key, patch.setting.value);
+      if (patch.erp) clubLiveRef.current.applyErp(patch.erp);
+    };
+
+    const running = new Set();
+    const again = new Set();
+    const runBucket = (bucket) => {
+      if (running.has(bucket)) {
+        again.add(bucket);
+        return;
+      }
+      running.add(bucket);
+      void applyBucket(bucket).catch(() => {}).finally(() => {
+        running.delete(bucket);
+        if (again.delete(bucket)) runBucket(bucket);
+      });
+    };
+    const schedule = (bucket) => {
+      if (!bucket) return;
+      window.clearTimeout(timers.get(bucket));
+      timers.set(bucket, window.setTimeout(() => runBucket(bucket), 400));
+    };
+
+    let channel = supabase.channel('club-live');
+    for (const table of clubLiveTables()) {
+      channel = channel.on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table },
+        (payload) => {
+          if (table === 'app_settings') {
+            clubLiveRef.current.settingsKey = payload?.new?.key || payload?.old?.key || '';
+          }
+          schedule(clubLiveBucket(table));
+        },
+      );
+    }
+    channel.subscribe();
+
+    return () => {
+      timers.forEach((timer) => window.clearTimeout(timer));
+      supabase.removeChannel(channel);
+    };
+  }, [cloudMode, isAuthenticated, dbHydrated]);
 
   const setMessagesDb = useCallback((updater) => {
     setMessages((prev) => {
