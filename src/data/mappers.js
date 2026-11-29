@@ -28,10 +28,29 @@ export function adherentFromRow(row) {
   };
 }
 
+/** Apto de pileta cuando el listado trae extractos de meta, sin el jsonb entero. */
+export function poolMedicalPatchFromRow(row) {
+  if (!row || typeof row !== 'object') return null;
+  const meta = row.meta && typeof row.meta === 'object' ? row.meta : {};
+  const expires = row.pool_medical_expires || row.poolMedicalExpiresAt || meta.poolMedicalExpiresAt || null;
+  const talon = row.pool_medical_talon || row.poolMedicalTalonario || meta.poolMedicalTalonario || null;
+  const uploaded = row.pool_medical_uploaded || row.poolMedicalUploadedAt || meta.poolMedicalUploadedAt || null;
+  const file = row.pool_medical_file || row.poolMedicalFileName || meta.poolMedicalFileName || null;
+  const status = row.pool_medical_status || row.poolMedicalStatus || meta.poolMedicalStatus || null;
+  if (!expires && !talon && !uploaded && !file) return null;
+  return {
+    poolMedicalExpiresAt: expires || null,
+    poolMedicalTalonario: talon || null,
+    poolMedicalUploadedAt: uploaded || null,
+    poolMedicalFileName: file || null,
+    poolMedicalStatus: status || 'approved',
+  };
+}
+
 export function memberFromRow(row, payments = []) {
   if (!row) return null;
   const meta = row.meta && typeof row.meta === 'object' ? row.meta : {};
-  return {
+  const mapped = {
     ...meta,
     meta,
     id: row.id,
@@ -107,6 +126,12 @@ export function memberFromRow(row, payments = []) {
     // La grilla trae birth_date y no address. Si address no vino en el SELECT, es padrón corto.
     recordScope: Object.prototype.hasOwnProperty.call(row, 'address') ? 'full' : 'list',
   };
+  const medical = poolMedicalPatchFromRow(row);
+  if (medical) {
+    Object.assign(mapped, medical);
+    mapped.meta = { ...(mapped.meta && typeof mapped.meta === 'object' ? mapped.meta : {}), ...medical };
+  }
+  return mapped;
 }
 
 export function memberToRow(member) {

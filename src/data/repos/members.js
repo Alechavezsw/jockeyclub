@@ -14,7 +14,7 @@ import {
 } from '../../domain/members/operationalVisibility';
 import { resolveStoredMemberTier } from '../../domain/members/tiers';
 import { todayAR } from '../../lib/arDate';
-import { supabase } from '../../lib/supabase';
+import { isSupabaseConfigured, supabase } from '../../lib/supabase';
 import { isUuid, sb, fetchAllRows, fetchAllRowsParallel, audit } from './shared.js';
 import { createPortalUser, replaceProfileRoles } from './profiles.js';
 import { portalIdentityConflict } from '../../domain/auth/identityConflict.js';
@@ -66,6 +66,11 @@ const MEMBERS_LIST_SELECT = [
   'birth_date',
   'baja_fecha:meta->>bajaFecha',
   'pending_baja:meta->>pendingBaja',
+  'pool_medical_expires:meta->>poolMedicalExpiresAt',
+  'pool_medical_talon:meta->>poolMedicalTalonario',
+  'pool_medical_uploaded:meta->>poolMedicalUploadedAt',
+  'pool_medical_file:meta->>poolMedicalFileName',
+  'pool_medical_status:meta->>poolMedicalStatus',
 ].join(', ');
 
 /** Solo listado de bajas / inactivos: el padrón activo no los necesita. */
@@ -207,6 +212,11 @@ function listRowToMember(row) {
   if (row.reactivate_actor || row.reactivateActorName) {
     member.reactivateActorName = row.reactivate_actor || row.reactivateActorName;
     member.reactivateRegistradaAt = row.reactivate_registrada || row.reactivateRegistradaAt || null;
+  }
+  const medical = M.poolMedicalPatchFromRow(row);
+  if (medical) {
+    Object.assign(member, medical);
+    member.meta = { ...(member.meta && typeof member.meta === 'object' ? member.meta : {}), ...medical };
   }
   return member;
 }
@@ -608,6 +618,11 @@ const MEMBERS_GATE_SELECT = [
   'profile_id',
   'baja_fecha:meta->>bajaFecha',
   'pending_baja:meta->>pendingBaja',
+  'pool_medical_expires:meta->>poolMedicalExpiresAt',
+  'pool_medical_talon:meta->>poolMedicalTalonario',
+  'pool_medical_uploaded:meta->>poolMedicalUploadedAt',
+  'pool_medical_file:meta->>poolMedicalFileName',
+  'pool_medical_status:meta->>poolMedicalStatus',
 ].join(', ');
 
 const MEMBER_SEARCH_CACHE = new Map();
@@ -812,7 +827,7 @@ function buildMemberSearch(req, _raw, q, digits, nameLike) {
 let gateIndexCache = null;
 let gateIndexPromise = null;
 
-/** Padrón liviano para la puerta: ~5k filas, 6 columnas. */
+/** Padrón liviano para la puerta: sin foto ni meta completo. El apto viaja en columnas sueltas. */
 export async function listMembersGateIndex() {
   if (gateIndexCache?.length) return gateIndexCache;
   if (gateIndexPromise) return gateIndexPromise;
@@ -836,6 +851,42 @@ export async function listMembersGateIndex() {
     gateIndexPromise = null;
   });
   return gateIndexPromise;
+}
+
+const POOL_MEDICAL_LOOKUP_SELECT = [
+  'member_number',
+  'pool_medical_expires:meta->>poolMedicalExpiresAt',
+  'pool_medical_talon:meta->>poolMedicalTalonario',
+  'pool_medical_uploaded:meta->>poolMedicalUploadedAt',
+  'pool_medical_file:meta->>poolMedicalFileName',
+  'pool_medical_status:meta->>poolMedicalStatus',
+].join(', ');
+
+/** La búsqueda liviana no trae el apto. Lo completa para las filas que se están mostrando. */
+export async function attachPoolMedicalMarks(members = []) {
+  const list = (members || []).filter((row) => row?.memberId);
+  const pending = list.filter((row) => !row.poolMedicalChecked && !M.poolMedicalPatchFromRow(row));
+  if (!pending.length || !isSupabaseConfigured) {
+    return list.map((row) => (row.poolMedicalChecked ? row : { ...row, poolMedicalChecked: true }));
+  }
+  const numbers = [...new Set(pending.map((row) => String(row.memberId)))].slice(0, 40);
+  const rows = await unwrap(
+    sb().from('members').select(POOL_MEDICAL_LOOKUP_SELECT).in('member_number', numbers),
+    'No se pudo leer el apto de pileta',
+  );
+  const byNumber = new Map((rows || []).map((row) => [String(row.member_number), row]));
+  return list.map((member) => {
+    const patch = M.poolMedicalPatchFromRow(byNumber.get(String(member.memberId)) || {});
+    return {
+      ...member,
+      poolMedicalChecked: true,
+      ...(patch || {}),
+      meta: {
+        ...(member.meta && typeof member.meta === 'object' ? member.meta : {}),
+        ...(patch || {}),
+      },
+    };
+  });
 }
 
 /** Recalcula y guarda mora/saldo del socio autenticado desde sus pagos. */

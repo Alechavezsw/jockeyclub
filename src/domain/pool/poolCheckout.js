@@ -4,10 +4,7 @@ import { todayAR } from '../../lib/arDate';
 import {
   journalAccountForPayment,
 } from '../members/clubBanks';
-import {
-  POOL_DESK_PAYMENT_METHODS,
-  poolMethodLabel,
-} from './poolAccess';
+import { poolMethodLabel } from './poolAccess';
 
 
 export const POOL_MP_PENDING = 'El canon de Mercado Pago se acredita cuando confirma el pago.';
@@ -72,10 +69,13 @@ export function applyPoolAccountPass(members = [], accountEntries = []) {
  * asiento + cargo/pago en la cuenta del socio (sin mover la deuda de cuota).
  * La asistencia no cobra. Mercado Pago lo acredita el webhook.
  */
-export async function chargePoolCanon({ entry, member, recordPoolCanon, bankId = null }) {
+export async function chargePoolCanon({ entry, member, recordPoolCanon, bankId = null, splits: splitsArg = null }) {
   const amount = Number(entry?.payment?.amount) || 0;
   const rawMethod = String(entry?.payment?.method || 'efectivo').trim().toLowerCase();
   const method = rawMethod === 'pos' || rawMethod === 'pago pos' ? 'tarjeta' : rawMethod;
+  const splits = Array.isArray(splitsArg)
+    ? splitsArg.filter((row) => Number(row?.amount) > 0.009)
+    : [];
   const memberDbId = member?.id || entry?.memberDbId || null;
   if (amount <= 0 || method === 'asistencia') {
     return { ...entry, memberDbId, accountEntries: [] };
@@ -86,22 +86,68 @@ export async function chargePoolCanon({ entry, member, recordPoolCanon, bankId =
     }
     throw new Error(POOL_MP_PENDING);
   }
-  if (!POOL_DESK_PAYMENT_METHODS.includes(method)) {
-    throw new Error('Medio de pago inválido para el canon de pileta.');
-  }
   if (typeof recordPoolCanon !== 'function') {
     throw new Error('No se pudo registrar el canon. Reintentá en unos segundos.');
   }
   const who = entry.kind === 'guest'
     ? `${entry.guestName || 'invitado'} (anfitrión ${member?.name || entry.memberName || 'socio'})`
     : (member?.name || entry.memberName || 'socio');
-  const bankJournal = journalAccountForPayment(method, bankId);
+  const concept = `Canon pileta — ${who}`;
+  if (method === 'mixto') {
+    const sum = Math.round(splits.reduce((total, row) => total + Number(row.amount), 0) * 100) / 100;
+    if (splits.length < 2 || Math.abs(sum - amount) > 0.05) {
+      throw new Error('Medio de pago inválido para el canon de pileta.');
+    }
+    let journalEntryId = null;
+    let cashMovementId = null;
+    let bankJournal = null;
+    for (const line of splits) {
+      const lineMethod = line.method === 'pos' || line.method === 'pago pos' ? 'tarjeta' : line.method;
+      if (!['efectivo', 'transferencia', 'tarjeta'].includes(lineMethod)) {
+        throw new Error('Medio de pago inválido para el canon de pileta.');
+      }
+      const lineBank = journalAccountForPayment(lineMethod, line.bankId || bankId);
+      const savedLine = await recordPoolCanon({
+        amount: line.amount,
+        concept,
+        memberDbId,
+        date: entry.date,
+        method: lineMethod,
+        bankJournal: lineBank,
+      });
+      journalEntryId = journalEntryId || savedLine?.journalEntry?.id || null;
+      cashMovementId = cashMovementId || savedLine?.movement?.id || null;
+      if (lineMethod !== 'efectivo') bankJournal = lineBank;
+    }
+    const chargedMix = {
+      ...entry,
+      memberDbId,
+      journalEntryId,
+      cashMovementId,
+      payment: {
+        ...(entry.payment || {}),
+        method: 'mixto',
+        methodLabel: poolMethodLabel('mixto'),
+        bankJournal,
+        splits,
+      },
+    };
+    return {
+      ...chargedMix,
+      accountEntries: buildPoolAccountEntries({ entry: chargedMix, member }),
+    };
+  }
+  const rpcMethod = method === 'a_cuenta' ? 'efectivo' : method;
+  if (!['efectivo', 'transferencia', 'tarjeta', 'debito'].includes(rpcMethod)) {
+    throw new Error('Medio de pago inválido para el canon de pileta.');
+  }
+  const bankJournal = journalAccountForPayment(rpcMethod, bankId);
   const saved = await recordPoolCanon({
     amount,
-    concept: `Canon pileta — ${who}`,
+    concept,
     memberDbId,
     date: entry.date,
-    method,
+    method: rpcMethod,
     bankJournal,
   });
   const charged = {
@@ -111,9 +157,9 @@ export async function chargePoolCanon({ entry, member, recordPoolCanon, bankId =
     cashMovementId: saved?.movement?.id || null,
     payment: {
       ...(entry.payment || {}),
-      method: method === 'pos' ? 'tarjeta' : method,
+      method,
       methodLabel: poolMethodLabel(method),
-      bankJournal: (method === 'transferencia' || method === 'debito' || method === 'tarjeta' || method === 'pos')
+      bankJournal: (rpcMethod === 'transferencia' || rpcMethod === 'debito' || rpcMethod === 'tarjeta')
         ? bankJournal
         : null,
     },

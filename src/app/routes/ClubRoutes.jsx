@@ -314,6 +314,7 @@ export default function ClubRoutes({
       poolSettings={poolSettings}
       setPoolSettings={setPoolSettings}
       onSendMessage={sendMessage}
+      paymentPlans={paymentPlans}
     />
   ) : (
     <Navigate to="/panel" replace />
@@ -336,6 +337,7 @@ export default function ClubRoutes({
       setEntryLogs={setEntryLogsDb}
       poolSettings={poolSettings}
       onSendMessage={sendMessage}
+      paymentPlans={paymentPlans}
     />
   ) : (
     <Navigate to="/panel" replace />

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Search, X, CheckCircle2, AlertCircle, Download } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -14,14 +14,12 @@ import {
   mergePoolSearchHits,
   poolEntranceVerdict,
   guestDayAccessesForHost,
-  poolMethodUsesCash,
-  poolMethodUsesBank,
   poolMethodLabel,
   memberPoolHistory,
 } from '../domain/pool/poolAccess';
 import { todayISODateAR } from '../lib/arDate';
 import { isSupabaseConfigured } from '../lib/supabase';
-import { searchMembersDirectory, listMembersGateIndex, getMemberByNumber } from '../data/repos';
+import { searchMembersDirectory, listMembersGateIndex, getMemberByNumber, attachPoolMedicalMarks } from '../data/repos';
 import { poolIngressToAccessLog } from '../domain/credentials/accessLog';
 import {
   applyPoolAccountPass,
@@ -34,7 +32,7 @@ import { downloadPaymentReceiptPdf } from '../domain/members/exportPaymentReceip
 import { familyPrincipalOf, memberNumberOf } from '../domain/members/households';
 import { CLUB_BANK_ACCOUNTS } from '../domain/members/clubBanks';
 import MercadoPagoCheckout from '../components/MercadoPagoCheckout';
-import PaymentMethodTiles from '../components/PaymentMethodTiles';
+import CollectMethodForm from '../components/CollectMethodForm';
 import { listHouseholdByPrincipal, listPoolAccesses } from '../data/repos';
 import { isPoolSeasonLive } from '../domain/pool/poolSeason';
 import { SEASON_DUES_GATE_COPY } from '../domain/pool/seasonDuesGate';
@@ -76,6 +74,7 @@ export default function PoolEntranceView({
   setEntryLogs,
   poolSettings = DEFAULT_POOL_SETTINGS,
   onSendMessage = null,
+  paymentPlans = [],
 }) {
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -93,6 +92,9 @@ export default function PoolEntranceView({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [payMethod, setPayMethod] = useState('efectivo');
+  const payDraftRef = useRef({ method: 'efectivo', bankId: '', ready: true, splits: null, blockReason: '' });
+  const [payReady, setPayReady] = useState(true);
+  const [payNeedsCash, setPayNeedsCash] = useState(true);
   const [payBankId, setPayBankId] = useState(CLUB_BANK_ACCOUNTS[0]?.id || 'macro');
   const [household, setHousehold] = useState([]);
   const [chargeIds, setChargeIds] = useState([]);
@@ -144,6 +146,8 @@ export default function PoolEntranceView({
   const selected = useMemo(() => {
     if (!selectedId) return null;
     const id = String(selectedId);
+    const full = picked && String(picked.memberId) === id && picked.recordScope === 'full' ? picked : null;
+    if (full) return full;
     return directory.find((m) => String(m.memberId) === id)
       || members.find((m) => String(m.memberId) === id)
       || remoteHits.find((m) => String(m.memberId) === id)
@@ -219,6 +223,33 @@ export default function PoolEntranceView({
     }));
   }, [directory, remoteHits, query, poolAccesses, today, settings]);
 
+  const medicalAskedRef = useRef(new Set());
+  const hitKey = hits.map((row) => String(row.member?.memberId || '')).join('|');
+  useEffect(() => {
+    if (!isSupabaseConfigured || !hitKey) return undefined;
+    const pending = hits
+      .map((row) => row.member)
+      .filter((member) => (
+        member?.memberId
+        && !member.poolMedicalChecked
+        && !member.poolMedicalExpiresAt
+        && !member.poolMedicalTalonario
+        && !member.meta?.poolMedicalExpiresAt
+        && !medicalAskedRef.current.has(String(member.memberId))
+      ));
+    if (!pending.length) return undefined;
+    pending.forEach((member) => medicalAskedRef.current.add(String(member.memberId)));
+    let cancel = false;
+    attachPoolMedicalMarks(pending).then((rows) => {
+      if (cancel || !rows?.length) return;
+      const byId = new Map(rows.map((row) => [String(row.memberId), row]));
+      const paint = (list) => list.map((row) => byId.get(String(row.memberId)) || row);
+      setDirectory((prev) => paint(prev));
+      setRemoteHits((prev) => paint(prev));
+    }).catch(() => {});
+    return () => { cancel = true; };
+  }, [hitKey, hits]);
+
   useEffect(() => {
     const raw = query.trim();
     const digits = raw.replace(/\D/g, '');
@@ -232,6 +263,7 @@ export default function PoolEntranceView({
     const timer = window.setTimeout(() => {
       setSearching(true);
       searchMembersDirectory(raw, { limit: 20 })
+        .then((rows) => attachPoolMedicalMarks(rows || []))
         .then((rows) => {
           if (!cancelled) setRemoteHits(rows || []);
         })
@@ -277,8 +309,14 @@ export default function PoolEntranceView({
       setError('Elegí al menos una persona del grupo con canon pendiente.');
       return;
     }
-    if (payMethod === 'mercadopago') {
+    const draft = payDraftRef.current || {};
+    const method = draft.method || payMethod;
+    if (method === 'mercadopago') {
       setError('Usá el QR de Mercado Pago para este medio.');
+      return;
+    }
+    if (draft.ready === false) {
+      setError(draft.blockReason || 'Completá el medio de pago.');
       return;
     }
     setBusy(true);
@@ -292,7 +330,7 @@ export default function PoolEntranceView({
         const { entry, accesses: next } = enableMemberPoolAccess({
           member: person,
           accesses,
-          method: payMethod,
+          method,
           today,
           settings,
           actorName,
@@ -303,9 +341,10 @@ export default function PoolEntranceView({
           entry,
           member: person,
           recordPoolCanon,
-          bankId: poolMethodUsesBank(payMethod) ? payBankId : null,
+          bankId: draft.bankId || payBankId,
+          splits: method === 'mixto' ? draft.splits : null,
         });
-        const circle = verifyPoolCanonCircle({ entry, charged, method: payMethod });
+        const circle = verifyPoolCanonCircle({ entry, charged, method });
         if (!circle.ok) throw new Error(`Canon incompleto: ${circle.issues.join(' · ')}`);
         accesses = withChargedPoolEntry(next, entry, charged);
         setPoolAccesses(accesses);
@@ -574,36 +613,24 @@ export default function PoolEntranceView({
             <p className="pool-pay-note">En mora. No puede pagar pileta hasta regularizar la cuota social.</p>
           ) : paying.length > 0 ? (
             <div className="pool-entrance-paybox">
-              <PaymentMethodTiles
-                value={payMethod}
-                onChange={setPayMethod}
+              <CollectMethodForm
+                amount={paying.reduce((sum, row) => sum + (Number(row.snap.seasonAmountDue) || 0), 0)}
+                formatCurrency={formatCurrency}
                 disabled={busy}
+                paymentPlans={paymentPlans}
                 ariaLabel="Método de pago del canon de temporada"
-              />
-              {payMethod === 'efectivo' ? (
-                <p className="pool-pay-note">
-                  Confirme el cobro en efectivo. Se registrará en <strong>Caja General</strong>.
-                </p>
-              ) : null}
-              {poolMethodUsesBank(payMethod) ? (
-                <div className="form-group" style={{ marginBottom: '0.85rem' }}>
-                  <label className="form-label" htmlFor="pool-entrance-bank">Alias</label>
-                  <select
-                    id="pool-entrance-bank"
-                    className="form-input"
-                    value={payBankId}
-                    onChange={(e) => setPayBankId(e.target.value)}
-                    disabled={busy}
-                  >
-                    {CLUB_BANK_ACCOUNTS.map((bank) => (
-                      <option key={bank.id} value={bank.id}>
-                        {bank.alias || bank.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ) : null}
-              {payMethod === 'mercadopago' ? (
+                onDraft={(next) => {
+                  payDraftRef.current = next;
+                  setPayMethod(next.method);
+                  setPayReady(next.ready !== false);
+                  setPayNeedsCash(
+                    next.method === 'efectivo'
+                    || next.method === 'a_cuenta'
+                    || (next.splits || []).some((row) => row.method === 'efectivo'),
+                  );
+                  if (next.bankId) setPayBankId(next.bankId);
+                }}
+                mercadoPago={payMethod === 'mercadopago' ? (
                 <MercadoPagoCheckout
                   kind="pool"
                   mode="qr"
@@ -619,12 +646,14 @@ export default function PoolEntranceView({
                       setError(err?.message || 'El pago entró. Recargá la puerta para verlo.');
                     }
                   }}
-                />
-              ) : (
+                  />
+              ) : null}
+              />
+              {payMethod === 'mercadopago' ? null : (
                 <button
                   type="button"
                   className="btn btn-primary pool-entrance-pay"
-                  disabled={busy || paying.length === 0 || (poolMethodUsesCash(payMethod) && cashClosed)}
+                  disabled={busy || !payReady || paying.length === 0 || (payNeedsCash && cashClosed)}
                   onClick={() => { void handleCharge(paying.map((row) => row.person)); }}
                 >
                   {eval_.medical?.ok && paying.length === 1 ? 'Cobrar temporada e ingresar' : 'Cobrar temporada'}

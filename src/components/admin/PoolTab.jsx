@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Waves, Search, UserCheck, Upload, UserPlus,
   CheckCircle2, AlertTriangle, X, Trash2, FileHeart, ClipboardList, Download,
@@ -15,7 +15,6 @@ import {
   poolGuestQuote,
   openGuestBooklets,
   revokePoolAccess,
-  listDayAccesses,
   poolDayStats,
   poolSeasonStats,
   poolAccessReportRows,
@@ -24,8 +23,6 @@ import {
   poolSearchFlags,
   memberPoolHistory,
   isPoolDayCashOpen,
-  poolMethodUsesCash,
-  poolMethodUsesBank,
   poolMethodLabel,
 } from '../../domain/pool/poolAccess';
 import {
@@ -44,7 +41,7 @@ import { CLUB_BANK_ACCOUNTS } from '../../domain/members/clubBanks';
 import { todayISODateAR } from '../../lib/arDate';
 import MercadoPagoCheckout from '../MercadoPagoCheckout';
 import ModalDialog from '../ModalDialog';
-import PaymentMethodTiles from '../PaymentMethodTiles';
+import CollectMethodForm from '../CollectMethodForm';
 import { isDuesExemptMember } from '../../domain/members/dues';
 
 function poolDuesOwed(member) {
@@ -124,6 +121,7 @@ export default function PoolTab({
   setEntryLogs,
   poolSettings = DEFAULT_POOL_SETTINGS,
   onSendMessage = null,
+  paymentPlans = [],
 }) {
   const { user } = useAuth();
   const actorName = user?.fullName || user?.name || user?.email || '';
@@ -138,6 +136,12 @@ export default function PoolTab({
   const [flash, setFlash] = useState('');
   const [error, setError] = useState('');
   const [payMethod, setPayMethod] = useState('efectivo');
+  const canonDraftRef = useRef({ method: 'efectivo', rpcMethod: 'efectivo', bankId: '', ready: true, splits: null, blockReason: '' });
+  const guestDraftRef = useRef({ method: 'efectivo', rpcMethod: 'efectivo', bankId: '', ready: true, splits: null, blockReason: '' });
+  const [canonReady, setCanonReady] = useState(true);
+  const [guestReady, setGuestReady] = useState(true);
+  const [canonNeedsCash, setCanonNeedsCash] = useState(true);
+  const [guestNeedsCash, setGuestNeedsCash] = useState(true);
   const [guestMethod, setGuestMethod] = useState('efectivo');
   const [guestWithPool, setGuestWithPool] = useState(true);
   const [payBankId, setPayBankId] = useState(CLUB_BANK_ACCOUNTS[0]?.id || 'macro');
@@ -191,7 +195,6 @@ export default function PoolTab({
     ? chargeTargets
     : (eval_.canPayCanon && selected ? [{ person: selected, snap: eval_ }] : []);
 
-  const dayList = useMemo(() => listDayAccesses(poolAccesses, today), [poolAccesses, today]);
   const stats = useMemo(() => poolDayStats(poolAccesses, today), [poolAccesses, today]);
   const seasonStats = useMemo(() => poolSeasonStats(poolAccesses, today), [poolAccesses, today]);
   const reportRows = useMemo(
@@ -371,10 +374,12 @@ export default function PoolTab({
   };
 
   const settleCanon = async (person, accesses) => {
+    const draft = canonDraftRef.current || {};
+    const method = draft.method || payMethod;
     const { entry, accesses: next } = enableMemberPoolAccess({
       member: person,
       accesses,
-      method: payMethod,
+      method,
       today,
       settings,
       actorName,
@@ -389,9 +394,10 @@ export default function PoolTab({
       entry,
       member: person,
       recordPoolCanon,
-      bankId: poolMethodUsesBank(payMethod) ? payBankId : null,
+      bankId: draft.bankId || payBankId,
+      splits: method === 'mixto' ? draft.splits : null,
     });
-    const circle = verifyPoolCanonCircle({ entry, charged, method: payMethod });
+    const circle = verifyPoolCanonCircle({ entry, charged, method });
     if (!circle.ok) {
       throw new Error(`Canon incompleto: ${circle.issues.join(' · ')}`);
     }
@@ -420,8 +426,13 @@ export default function PoolTab({
       setError('Elegí al menos una persona del grupo con canon pendiente.');
       return;
     }
-    if (payMethod === 'mercadopago') {
+    const draft = canonDraftRef.current || {};
+    if ((draft.method || payMethod) === 'mercadopago') {
       setError('Usá el QR de Mercado Pago para este medio.');
+      return;
+    }
+    if (draft.ready === false) {
+      setError(draft.blockReason || 'Completá el medio de pago.');
       return;
     }
     setBusy(true);
@@ -501,18 +512,25 @@ export default function PoolTab({
 
   const handleEnableGuest = async (useBook = false) => {
     if (!selected) return;
-    if (!useBook && guestMethod === 'mercadopago') {
+    const guestDraft = guestDraftRef.current || {};
+    if (!useBook && (guestDraft.method || guestMethod) === 'mercadopago') {
       setError('Usá el QR de Mercado Pago para este medio.');
+      return;
+    }
+    if (!useBook && guestDraft.ready === false) {
+      setError(guestDraft.blockReason || 'Completá el medio de pago.');
       return;
     }
     setBusy(true);
     setError('');
     try {
+      const guestDraft = guestDraftRef.current || {};
+      const guestPayMethod = guestDraft.method || guestMethod;
       const { entry, accesses } = enableGuestPoolAccess({
         host: selected,
         guestName,
         accesses: poolAccesses,
-        method: guestMethod,
+        method: guestPayMethod,
         withPool: guestWithPool,
         useBook,
         today,
@@ -529,9 +547,10 @@ export default function PoolTab({
         entry,
         member: selected,
         recordPoolCanon,
-        bankId: poolMethodUsesBank(guestMethod) ? guestBankId : null,
+        bankId: guestDraft.bankId || guestBankId,
+        splits: guestPayMethod === 'mixto' ? guestDraft.splits : null,
       });
-      const circle = verifyPoolCanonCircle({ entry, charged, method: guestMethod });
+      const circle = verifyPoolCanonCircle({ entry, charged, method: guestPayMethod });
       if (!circle.ok) {
         throw new Error(`Canon incompleto: ${circle.issues.join(' · ')}`);
       }
@@ -572,8 +591,14 @@ export default function PoolTab({
 
   const handleSellBook = async () => {
     if (!selected) return;
-    if (guestMethod === 'mercadopago') {
+    const guestDraft = guestDraftRef.current || {};
+    const guestPayMethod = guestDraft.method || guestMethod;
+    if (guestPayMethod === 'mercadopago') {
       setError('Usá el QR de Mercado Pago para este medio.');
+      return;
+    }
+    if (guestDraft.ready === false) {
+      setError(guestDraft.blockReason || 'Completá el medio de pago.');
       return;
     }
     setBusy(true);
@@ -583,7 +608,7 @@ export default function PoolTab({
         host: selected,
         accesses: poolAccesses,
         withPool: guestWithPool,
-        method: guestMethod,
+        method: guestPayMethod,
         today,
         settings,
         actorName,
@@ -592,9 +617,10 @@ export default function PoolTab({
         entry,
         member: selected,
         recordPoolCanon,
-        bankId: poolMethodUsesBank(guestMethod) ? guestBankId : null,
+        bankId: guestDraft.bankId || guestBankId,
+        splits: guestPayMethod === 'mixto' ? guestDraft.splits : null,
       });
-      const circle = verifyPoolCanonCircle({ entry, charged, method: guestMethod });
+      const circle = verifyPoolCanonCircle({ entry, charged, method: guestPayMethod });
       if (!circle.ok) {
         throw new Error(`Canon incompleto: ${circle.issues.join(' · ')}`);
       }
@@ -635,8 +661,8 @@ export default function PoolTab({
           <h2 className="serif-font">{settings.seasonLabel}</h2>
           <div className="pool-lanes" aria-hidden="true"><i /><i /><i /><i /></div>
           <p>
-            Habilitar cobra el canon de temporada: efectivo en Caja General, transferencia o débito en el banco,
-            Pago POS en tarjetas a cobrar. Mercado Pago se acredita cuando confirma. No es la cuota social.
+            Habilitar cobra el canon de temporada con los mismos medios y el mismo formulario que una cuota.
+            Mercado Pago se acredita cuando confirma. No es la cuota social y no lleva el 10&nbsp;% de mora.
           </p>
         </div>
         <div className="pool-hero-kpis">
@@ -911,41 +937,24 @@ export default function PoolTab({
                 <div className="pool-pay">
                   {paying.length > 0 ? (
                     <>
-                      <PaymentMethodTiles
-                        value={payMethod}
-                        onChange={setPayMethod}
+                      <CollectMethodForm
+                        amount={paying.reduce((sum, row) => sum + (Number(row.snap.seasonAmountDue) || 0), 0)}
+                        formatCurrency={formatCurrency}
                         disabled={busy}
+                        paymentPlans={paymentPlans}
                         ariaLabel="Método de pago del canon de temporada"
-                      />
-                      {payMethod === 'efectivo' ? (
-                        <p className="pool-pay-note">
-                          Confirme el cobro en efectivo. Se registrará en <strong>Caja General</strong>.
-                        </p>
-                      ) : null}
-                      {poolMethodUsesBank(payMethod) ? (
-                        <div className="form-group" style={{ marginBottom: '0.85rem' }}>
-                          <label className="form-label" htmlFor="pool-pay-bank">Alias</label>
-                          <select
-                            id="pool-pay-bank"
-                            className="form-input"
-                            value={payBankId}
-                            onChange={(e) => setPayBankId(e.target.value)}
-                            disabled={busy}
-                          >
-                            {CLUB_BANK_ACCOUNTS.map((bank) => (
-                              <option key={bank.id} value={bank.id}>
-                                {bank.alias || bank.name}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      ) : null}
-                      {payMethod === 'tarjeta' || payMethod === 'pos' ? (
-                        <p className="pool-pay-note">
-                          Pago POS: queda en <strong>Tarjetas a cobrar</strong> con el asiento y el ingreso.
-                        </p>
-                      ) : null}
-                      {payMethod === 'mercadopago' ? (
+                        onDraft={(draft) => {
+                          canonDraftRef.current = draft;
+                          setPayMethod(draft.method);
+                          setCanonReady(draft.ready !== false);
+                          setCanonNeedsCash(
+                            draft.method === 'efectivo'
+                            || draft.method === 'a_cuenta'
+                            || (draft.splits || []).some((row) => row.method === 'efectivo'),
+                          );
+                          if (draft.bankId) setPayBankId(draft.bankId);
+                        }}
+                        mercadoPago={payMethod === 'mercadopago' ? (
                         <MercadoPagoCheckout
                           kind="pool"
                           mode="qr"
@@ -959,13 +968,16 @@ export default function PoolTab({
                             showFlash(`Pago Mercado Pago · ${selected.name}`);
                           }}
                         />
-                      ) : (
+                      ) : null}
+                      />
+                      {payMethod === 'mercadopago' ? null : (
                         <button
                           type="button"
                           className="btn btn-primary pool-enable-btn"
                           disabled={
                             busy
-                            || (poolMethodUsesCash(payMethod) && !dayCashOpen)
+                            || !canonReady
+                            || (canonNeedsCash && !dayCashOpen)
                             || paying.length === 0
                           }
                           onClick={() => { void handleChargeCanon(paying.map((row) => row.person)); }}
@@ -1042,36 +1054,24 @@ export default function PoolTab({
                       placeholder="Apellido y nombre"
                     />
                   </div>
-                  <PaymentMethodTiles
-                    value={guestMethod}
-                    onChange={setGuestMethod}
+                  <CollectMethodForm
+                    amount={guestQuote.amount}
+                    formatCurrency={formatCurrency}
                     disabled={busy}
+                    paymentPlans={paymentPlans}
                     ariaLabel="Método de pago del invitado"
-                  />
-                  {guestMethod === 'efectivo' ? (
-                    <p className="pool-pay-note">
-                      Confirme el cobro en efectivo. Se registrará en <strong>Caja General</strong>.
-                    </p>
-                  ) : null}
-                  {poolMethodUsesBank(guestMethod) ? (
-                    <div className="form-group" style={{ marginBottom: '0.85rem' }}>
-                      <label className="form-label" htmlFor="pool-guest-bank">Alias</label>
-                      <select
-                        id="pool-guest-bank"
-                        className="form-input"
-                        value={guestBankId}
-                        onChange={(e) => setGuestBankId(e.target.value)}
-                        disabled={busy}
-                      >
-                        {CLUB_BANK_ACCOUNTS.map((bank) => (
-                          <option key={bank.id} value={bank.id}>
-                            {bank.alias || bank.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  ) : null}
-                  {guestMethod === 'mercadopago' ? (
+                    onDraft={(draft) => {
+                      guestDraftRef.current = draft;
+                      setGuestMethod(draft.method);
+                      setGuestReady(draft.ready !== false);
+                      setGuestNeedsCash(
+                        draft.method === 'efectivo'
+                        || draft.method === 'a_cuenta'
+                        || (draft.splits || []).some((row) => row.method === 'efectivo'),
+                      );
+                      if (draft.bankId) setGuestBankId(draft.bankId);
+                    }}
+                    mercadoPago={guestMethod === 'mercadopago' ? (
                     <MercadoPagoCheckout
                       kind="pool"
                       mode="qr"
@@ -1087,12 +1087,14 @@ export default function PoolTab({
                         showFlash('Invitado pago por Mercado Pago');
                       }}
                     />
-                  ) : (
+                  ) : null}
+                  />
+                  {guestMethod === 'mercadopago' ? null : (
                     <>
                       <button
                         type="button"
                         className="btn btn-primary"
-                        disabled={busy || (poolMethodUsesCash(guestMethod) && !dayCashOpen) || !guestName.trim() || hostGuests.length >= settings.maxGuestsPerMember}
+                        disabled={busy || !guestReady || (guestNeedsCash && !dayCashOpen) || !guestName.trim() || hostGuests.length >= settings.maxGuestsPerMember}
                         onClick={() => handleEnableGuest(false)}
                         style={{ width: '100%', marginTop: '0.65rem' }}
                       >
@@ -1101,7 +1103,7 @@ export default function PoolTab({
                       <button
                         type="button"
                         className="btn btn-secondary"
-                        disabled={busy || (poolMethodUsesCash(guestMethod) && !dayCashOpen)}
+                        disabled={busy || !guestReady || (guestNeedsCash && !dayCashOpen)}
                         onClick={handleSellBook}
                         style={{ width: '100%', marginTop: '0.4rem' }}
                       >
@@ -1168,43 +1170,6 @@ export default function PoolTab({
             ) : null}
           </ModalDialog>
         </section>
-
-        <aside className="pool-side">
-          <section className="glass-card pool-panel">
-            <h3>Ingresos de hoy</h3>
-            <p className="ops-muted" style={{ marginTop: '0.45rem' }}>
-              {dayList.length
-                ? `${dayList.length} · el detalle completo está en Resumen.`
-                : 'Todavía no hay ingresos registrados.'}
-            </p>
-            {dayList.length > 0 ? (
-              <ul className="pool-day-list">
-                {dayList.slice(0, 8).map((a) => (
-                  <li key={a.id}>
-                    <div>
-                      <strong>{a.kind === 'guest' ? a.guestName : a.memberName}</strong>
-                      <span>
-                        {a.kind === 'guest' ? `Invitado de ${a.memberName}` : 'Socio'}
-                        {' · '}
-                        {a.payment?.method === 'asistencia'
-                          ? 'Asistió'
-                          : `${formatCurrency(a.payment?.amount || 0)} · ${poolMethodLabel(a.payment?.method) || '—'}`}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      title="Revocar"
-                      onClick={() => setPoolAccesses(revokePoolAccess(poolAccesses, a.id))}
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-          </section>
-        </aside>
       </div>
 
       <section className="glass-card pool-panel pool-stats-panel">

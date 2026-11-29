@@ -15,6 +15,7 @@ const ADMIN_SECTIONS = [
   { key: 'disciplines', title: 'Disciplinas', keywords: 'disciplinas deportes' },
   { key: 'pool', title: 'Pileta', keywords: 'pileta natacion canon' },
   { key: 'pool_gate', title: 'Entrada pileta', keywords: 'entrada pileta puerta apto invitado' },
+  { key: 'pool_day', title: 'Ingresos de hoy', keywords: 'ingresos de hoy pileta canon recaudado dia' },
   { key: 'access', title: 'Ingresos', keywords: 'ingresos porteria acceso' },
   { key: 'gate_income', title: 'Ingresos portería', keywords: 'ingresos porteria rendicion estacionamiento rindio' },
   { key: 'gate_porter_books', title: 'Lo que lleva cada portero', keywords: 'portero acumulado rendicion dia lleva cada portero libros' },
@@ -107,7 +108,7 @@ export function searchSession({
   const allowed = new Set(tabs);
 
   ADMIN_SECTIONS.forEach((section) => {
-    const permittedKey = section.key === 'pool_gate'
+    const permittedKey = section.key === 'pool_gate' || section.key === 'pool_day'
       ? 'pool'
       : section.key === 'gate_porter_books'
         ? 'gate_income'
@@ -125,7 +126,7 @@ export function searchSession({
       kind: 'section',
       title: section.title,
       keywords: section.keywords,
-      subtitle: section.key === 'pool_gate'
+      subtitle: section.key === 'pool_gate' || section.key === 'pool_day'
         ? 'Pileta'
         : section.key === 'gate_porter_books'
           ? 'Ingresos portería'
