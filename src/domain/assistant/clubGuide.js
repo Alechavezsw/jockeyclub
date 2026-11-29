@@ -76,6 +76,13 @@ export const CLUB_GUIDE = [
     teach: 'Ingresos de hoy está debajo de Pileta. Muestra quién entró hoy, el canon y el medio. No cobra. El cobro se hace en Pileta.',
   },
   {
+    id: 'estadistica-pileta',
+    tab: 'pool_stats',
+    title: 'Números de la pileta',
+    keywords: 'numeros pileta edades dias impagos flujos canon temporada',
+    teach: 'Estadística está debajo de Pileta. Lee la temporada: edades, días, cuántos pagaron, cuánto entró, cuántos faltan y por qué medio. No cobra.',
+  },
+  {
     id: 'disciplinas',
     tab: 'disciplines',
     title: 'Disciplinas',
@@ -249,7 +256,7 @@ export const CLUB_TOOLS = [
 
 export const ALL_GUIDE_TOPICS = [...CLUB_GUIDE, ...CLUB_TOOLS];
 
-export const JEV_TABS = 'dashboard|jev|members|members_app|members_amet|members_tenis|members_stats|dues|bookings|disciplines|pool|pool_gate|pool_day|access|qr_gate|accounting|staff|teachers|events|alerts|claims|messaging|news|reports|surveys|system|settings|settings_bookings|migration|concessions';
+export const JEV_TABS = 'dashboard|jev|members|members_app|members_amet|members_tenis|members_stats|dues|bookings|disciplines|pool|pool_gate|pool_day|pool_stats|access|qr_gate|accounting|staff|teachers|events|alerts|claims|messaging|news|reports|surveys|system|settings|settings_bookings|migration|concessions';
 
 export const APP_ROLES = 'Socio (portal), Profesor (/asistencia), Personal, RR.HH., Empleado de administración, Operador de portería, Operario de pileta (puerta y cobro del canon), Cajero, Contador, Administrador (caja y contabilidad), Superadministrador (todo, únicos que crean perfiles).';
 

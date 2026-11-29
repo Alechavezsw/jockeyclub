@@ -22019,6 +22019,208 @@ a.ops-outline-btn {
   min-height: calc(100dvh - 8.5rem);
 }
 
+.pool-stats-lead {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem 1.25rem;
+  margin: 0;
+  padding: 0.2rem 0 0.35rem;
+  border-bottom: 1px solid rgba(125, 211, 252, 0.35);
+}
+
+.pool-stats-lead p {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.pool-stats-lead strong {
+  font-size: clamp(1.35rem, 2.4vw, 1.9rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: #e0f2fe;
+}
+
+.pool-stats-lead span {
+  color: var(--text-muted);
+  font-size: 0.82rem;
+}
+
+.pool-stats-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+  gap: 1rem;
+}
+
+.pool-stats-split h3,
+.pool-stats-page h3 {
+  margin: 0 0 0.75rem;
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #7dd3fc;
+}
+
+.pool-stats-lanes {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  align-items: end;
+}
+
+.pool-stats-lanes li {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.pool-stats-lane {
+  width: 100%;
+  height: 7.5rem;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(14, 116, 144, 0.16);
+  border-radius: 999px;
+}
+
+.pool-stats-lane i {
+  display: block;
+  width: 58%;
+  min-height: 4px;
+  border-radius: 999px;
+  background: #38bdf8;
+}
+
+.pool-stats-lanes strong {
+  font-size: 0.95rem;
+}
+
+.pool-stats-lanes span,
+.pool-stats-lanes em,
+.pool-stats-days em {
+  font-style: normal;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.pool-stats-days {
+  list-style: none;
+  margin: 0.9rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.pool-stats-days li {
+  display: grid;
+  grid-template-columns: 1.1fr auto auto;
+  gap: 0.65rem;
+  align-items: baseline;
+}
+
+.pool-stats-ages {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.pool-stats-ages li {
+  display: grid;
+  grid-template-columns: 4.6rem minmax(0, 1fr) 2rem;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.pool-stats-agebar {
+  display: flex;
+  height: 0.7rem;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.pool-stats-agebar i,
+.pool-stats-legend i {
+  display: block;
+  height: 100%;
+}
+
+.pool-stats-agebar i.is-paid,
+.pool-stats-legend i.is-paid { background: #2dd4bf; }
+.pool-stats-agebar i.is-due,
+.pool-stats-legend i.is-due { background: #fb7185; }
+.pool-stats-agebar i.is-free,
+.pool-stats-legend i.is-free { background: rgba(255, 255, 255, 0.28); }
+
+.pool-stats-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.7rem;
+  margin: 0.75rem 0 0;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.pool-stats-legend i {
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 2px;
+}
+
+.pool-stats-flows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.pool-stats-flows li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 0.8rem;
+  align-items: baseline;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.pool-stats-flows em,
+.pool-stats-quiet {
+  font-style: normal;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+}
+
+.pool-stats-quiet {
+  margin: 0;
+}
+
+.pool-stats-num {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+[data-theme='light'] .pool-stats-lead strong {
+  color: #0e7490;
+}
+
+@media (max-width: 860px) {
+  .pool-stats-lead,
+  .pool-stats-split {
+    grid-template-columns: 1fr;
+  }
+}
+
 .pool-day-head {
   display: flex;
   align-items: flex-end;
@@ -22420,6 +22622,20 @@ a.ops-outline-btn {
   font-size: 0.95rem;
   font-weight: 700;
   color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+
+.pool-fact-check {
+  flex: 0 0 auto;
+  color: currentColor;
+}
+
+.pool-entrance-card.is-granted .pool-entrance-facts > div.is-ok dd {
+  color: #fff;
+  font-weight: 800;
 }
 
 .pool-entrance-facts > div.is-ok dd {
@@ -22777,6 +22993,50 @@ a.ops-outline-btn {
   color: #0284c7;
 }
 
+.pool-household-cap {
+  margin: 0.2rem 0 0;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.pool-household-list li.is-marked em {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: #fff;
+  font-weight: 800;
+}
+
+[data-theme='light'] .pool-household-list li.is-marked em {
+  color: #14532d;
+}
+
+.pool-canon-banner {
+  margin-top: 1rem;
+  padding: 1.7rem 1rem 1.4rem;
+  border-radius: 16px;
+  background: #14532d;
+  color: #fff;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.pool-canon-banner p {
+  margin: 0;
+  font-size: clamp(1.8rem, 4vw, 2.6rem);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.pool-canon-banner span {
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
 .pool-household-list {
   list-style: none;
   margin: 0.4rem 0 0;
@@ -22933,10 +23193,35 @@ a.ops-outline-btn {
   width: fit-content;
 }
 
+.pool-medical-people {
+  list-style: none;
+  margin: 0.35rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.7rem;
+}
+
+.pool-medical-people li {
+  display: grid;
+  gap: 0.2rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.pool-medical-people li:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.pool-medical-people li strong {
+  font-size: 0.95rem;
+  font-weight: 800;
+}
+
 .pool-medical-actions {
   display: grid;
   gap: 0.45rem;
-  margin-top: 0.45rem;
+  margin-top: 0.35rem;
 }
 
 .pool-talonario-row {
