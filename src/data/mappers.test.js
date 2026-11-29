@@ -141,6 +141,23 @@ describe('mappers', () => {
     expect(ui.tier).toBe('socio_individual');
   });
 
+  it('toma el apto de pileta desde extractos de meta', () => {
+    const ui = memberFromRow({
+      member_number: '111591',
+      full_name: 'manuel alejandro Chávez',
+      status: 'active',
+      outstanding_balance: 0,
+      pool_medical_expires: '2027-11-29',
+      pool_medical_talon: '123',
+      pool_medical_file: 'talonario-123',
+      pool_medical_uploaded: '2026-11-29T01:28:16.934Z',
+      pool_medical_status: 'approved',
+    }, []);
+    expect(ui.poolMedicalExpiresAt).toBe('2027-11-29');
+    expect(ui.poolMedicalTalonario).toBe('123');
+    expect(ui.meta.poolMedicalFileName).toBe('talonario-123');
+  });
+
   it('toma familia y cuota desde extractos de meta', () => {
     const ui = memberFromRow({
       member_number: '3501',

@@ -11434,7 +11434,14 @@ a.ops-outline-btn {
 .pool-entrance-paybox {
   display: grid;
   gap: 0.65rem;
-  width: min(100%, 28rem);
+  width: 100%;
+  margin-top: 0.85rem;
+  padding: 0.85rem 0.8rem 0.7rem;
+  border-radius: 14px;
+  text-align: left;
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--bg-primary, #1a1612) 88%, #000);
+  border: 1px solid var(--border-glass);
 }
 .pool-entrance-methods {
   display: flex;
@@ -22000,9 +22007,139 @@ a.ops-outline-btn {
 
 .pool-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(260px, 0.8fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
   align-items: start;
+}
+
+.pool-day-page {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-height: calc(100dvh - 8.5rem);
+}
+
+.pool-day-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.pool-day-head h2 {
+  margin: 0.15rem 0 0;
+  font-size: clamp(1.7rem, 3vw, 2.3rem);
+  letter-spacing: -0.02em;
+}
+
+.pool-day-date {
+  margin: 0.25rem 0 0;
+  color: var(--text-muted);
+  font-size: 0.92rem;
+}
+
+.pool-day-methods {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin: 0;
+  padding: 0;
+}
+
+.pool-day-methods li {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  padding: 0.4rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-glass);
+  background: color-mix(in srgb, var(--bg-tertiary) 70%, transparent);
+  font-size: 0.82rem;
+}
+
+.pool-day-methods strong {
+  font-variant-numeric: tabular-nums;
+}
+
+.pool-day-methods em {
+  font-style: normal;
+  color: var(--text-muted);
+}
+
+.pool-day-book {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 22rem;
+}
+
+.pool-day-book-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+  flex-wrap: wrap;
+}
+
+.pool-day-search {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: min(100%, 18rem);
+  padding: 0.35rem 0.7rem;
+  border-radius: 10px;
+  border: 1px solid var(--border-glass);
+  background: color-mix(in srgb, var(--bg-primary) 80%, transparent);
+}
+
+.pool-day-search svg {
+  color: var(--primary-gold);
+  flex: 0 0 auto;
+}
+
+.pool-day-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  padding: 0.25rem 0;
+}
+
+.pool-day-search input:focus {
+  outline: none;
+}
+
+.pool-day-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.55rem;
+  min-height: 16rem;
+  padding: 2rem 0.2rem 2.5rem;
+}
+
+.pool-day-empty h3 {
+  margin: 0;
+  font-size: 1.35rem;
+  color: var(--text-primary);
+}
+
+.pool-day-empty p {
+  margin: 0 0 0.4rem;
+  max-width: 36rem;
+  color: var(--text-muted);
+}
+
+.pool-gate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.4rem;
 }
 
 .pool-panel {
@@ -22189,8 +22326,43 @@ a.ops-outline-btn {
 }
 
 .pool-entrance-card.is-denied {
-  background: rgba(40, 10, 10, 0.9);
-  color: var(--danger-accent);
+  background: #f7f3ee;
+  color: #1c1917;
+  border-color: #e7b2a4;
+}
+
+.pool-entrance-card.is-denied .pool-entrance-verdict {
+  color: #b42318;
+}
+
+.pool-entrance-card.is-denied h1 {
+  color: #1c1917;
+}
+
+.pool-entrance-card.is-denied .pool-entrance-id,
+.pool-entrance-card.is-denied .pool-entrance-detail {
+  color: #4a433c;
+}
+
+.pool-entrance-card.is-denied .pool-entrance-facts > div {
+  background: #fff;
+  border-color: rgba(180, 35, 24, 0.14);
+}
+
+.pool-entrance-card.is-denied .pool-entrance-facts dt {
+  color: #6b6258;
+}
+
+.pool-entrance-card.is-denied .pool-entrance-facts dd {
+  color: #1c1917;
+}
+
+.pool-entrance-card.is-denied .pool-entrance-facts > div.is-ok dd {
+  color: #0f766e;
+}
+
+.pool-entrance-card.is-denied .pool-entrance-facts > div.is-bad dd {
+  color: #b42318;
 }
 
 .pool-entrance-photo {
@@ -22579,8 +22751,8 @@ a.ops-outline-btn {
 }
 
 .pool-member-modal {
-  width: min(42rem, 100%);
-  max-width: 42rem;
+  width: min(92vw, 760px);
+  max-width: 760px;
   margin: 0 auto 2rem;
   padding: 1.15rem 1.2rem 1.25rem;
 }

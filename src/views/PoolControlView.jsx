@@ -24,6 +24,7 @@ export default function PoolControlView({
   poolSettings = DEFAULT_POOL_SETTINGS,
   setPoolSettings,
   onSendMessage = null,
+  paymentPlans = [],
 }) {
   const navigate = useNavigate();
 
@@ -38,13 +39,22 @@ export default function PoolControlView({
             <div className="pool-lanes" aria-hidden="true"><i /><i /><i /><i /></div>
           </div>
         </div>
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          onClick={() => navigate('/panel/dashboard')}
-        >
-          <ArrowLeft size={14} /> Panel
-        </button>
+        <div className="pool-gate-actions">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => navigate('/panel/pool_day')}
+          >
+            Ingresos de hoy
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => navigate('/panel/dashboard')}
+          >
+            <ArrowLeft size={14} /> Panel
+          </button>
+        </div>
       </header>
       <PoolTab
         members={members}
@@ -64,6 +74,7 @@ export default function PoolControlView({
         setEntryLogs={setEntryLogs}
         poolSettings={poolSettings}
         setPoolSettings={setPoolSettings}
+        paymentPlans={paymentPlans}
       />
     </div>
   );

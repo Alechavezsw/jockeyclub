@@ -199,16 +199,17 @@ describe('temporada y apto', () => {
 });
 
 describe('medios del canon', () => {
-  it('ofrece los mismos medios que el club, sin mixto', () => {
+  it('ofrece los mismos medios que el cobro de cuota', () => {
     expect(POOL_PAYMENT_METHODS.map((row) => row.id)).toEqual([
       'efectivo',
+      'a_cuenta',
       'transferencia',
       'tarjeta',
       'debito',
+      'mixto',
       'mercadopago',
     ]);
     expect(POOL_DESK_PAYMENT_METHODS).not.toContain('mercadopago');
-    expect(POOL_DESK_PAYMENT_METHODS).not.toContain('mixto');
     expect(poolMethodLabel('tarjeta')).toBe('Pago POS');
     expect(poolMethodLabel('pos')).toBe('Pago POS');
     expect(poolMethodLabel('debito')).toBe('Débito');
@@ -302,13 +303,13 @@ describe('medios del canon', () => {
     })).rejects.toThrow(POOL_MP_PENDING);
     expect(buildPoolAccountEntries({ entry, member })).toEqual([]);
     await expect(chargePoolCanon({
-      entry: { ...entry, payment: { ...entry.payment, method: 'mixto' } },
+      entry: { ...entry, payment: { ...entry.payment, method: 'cheque' } },
       member,
       recordPoolCanon: recordOk(),
     })).rejects.toThrow(/medio/i);
     expect(() => enableMemberPoolAccess({
       member,
-      method: 'mixto',
+      method: 'cheque',
       today: TODAY,
     })).toThrow(/medio/i);
   });

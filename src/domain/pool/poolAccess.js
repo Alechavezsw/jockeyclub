@@ -31,12 +31,14 @@ export const DEFAULT_POOL_SETTINGS = {
   seasonBlocksUnpaidDues: true,
 };
 
-/** Mismos medios de cobro que en la app (cuotas), sin mixto: el canon de pileta es un solo importe. */
+/** Mismos medios que el cobro de cuota, en el mismo orden. */
 export const POOL_PAYMENT_METHODS = [
   { id: 'efectivo', label: 'Efectivo' },
+  { id: 'a_cuenta', label: 'A cuenta' },
   { id: 'transferencia', label: 'Transferencia' },
   { id: 'tarjeta', label: 'Pago POS' },
   { id: 'debito', label: 'Débito' },
+  { id: 'mixto', label: 'Mixto' },
   { id: 'mercadopago', label: 'Mercado Pago' },
 ];
 
@@ -45,7 +47,7 @@ export const POOL_DESK_PAYMENT_METHODS = POOL_PAYMENT_METHODS
   .map((m) => m.id);
 
 export function poolMethodUsesCash(method) {
-  return method === 'efectivo';
+  return method === 'efectivo' || method === 'a_cuenta';
 }
 
 /** Terminal POS / cupón: no entra en Caja General. */

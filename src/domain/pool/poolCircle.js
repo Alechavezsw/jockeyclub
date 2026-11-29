@@ -44,7 +44,9 @@ export function verifyPoolCanonCircle({
     issues.push('Falta asiento contable');
   }
 
-  if (poolMethodUsesCash(payMethod) && !(charged?.cashMovementId || entry?.cashMovementId)) {
+  const mixNeedsCash = payMethod === 'mixto'
+    && (charged?.payment?.splits || entry?.payment?.splits || []).some((row) => poolMethodUsesCash(row?.method) || row?.method === 'efectivo');
+  if ((poolMethodUsesCash(payMethod) || mixNeedsCash) && !(charged?.cashMovementId || entry?.cashMovementId)) {
     issues.push('Falta movimiento de caja');
   }
 
