@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Search, X, CheckCircle2, AlertCircle, Download } from 'lucide-react';
+import { ArrowLeft, Search, X, CheckCircle2, AlertCircle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import {
   DEFAULT_POOL_SETTINGS,
   mergePoolSettings,
   evaluatePoolAccess,
-  enableMemberPoolAccess,
   recordPoolAttendance,
   searchPoolMembers,
   poolSearchFlags,
@@ -14,41 +13,27 @@ import {
   mergePoolSearchHits,
   poolEntranceVerdict,
   guestDayAccessesForHost,
-  poolMethodLabel,
-  memberPoolHistory,
 } from '../domain/pool/poolAccess';
 import { todayISODateAR } from '../lib/arDate';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { searchMembersDirectory, listMembersGateIndex, getMemberByNumber, attachPoolMedicalMarks } from '../data/repos';
 import { poolIngressToAccessLog } from '../domain/credentials/accessLog';
-import {
-  applyPoolAccountPass,
-  chargePoolCanon,
-  withChargedPoolEntry,
-} from '../domain/pool/poolCheckout';
-import { verifyPoolCanonCircle } from '../domain/pool/poolCircle';
-import { deliverPaymentReceipt } from '../domain/payments/deliverPaymentReceipt';
-import { downloadPaymentReceiptPdf } from '../domain/members/exportPaymentReceiptPdf';
 import { familyPrincipalOf, memberNumberOf } from '../domain/members/households';
-import { CLUB_BANK_ACCOUNTS } from '../domain/members/clubBanks';
-import MercadoPagoCheckout from '../components/MercadoPagoCheckout';
-import CollectMethodForm from '../components/CollectMethodForm';
-import { listHouseholdByPrincipal, listPoolAccesses } from '../data/repos';
+import { listHouseholdByPrincipal } from '../data/repos';
 import { isPoolSeasonLive } from '../domain/pool/poolSeason';
 import { SEASON_DUES_GATE_COPY } from '../domain/pool/seasonDuesGate';
 import { isDuesExemptMember } from '../domain/members/dues';
 
-function poolBoletoPayment(charged, member, today) {
-  return {
-    id: charged?.journalEntryId || charged?.cashMovementId || charged?.id,
-    receiptNumber: charged?.cashMovementId || charged?.journalEntryId || charged?.id,
-    amount: Number(charged?.payment?.amount) || 0,
-    date: charged?.date || today,
-    method: charged?.payment?.method,
-    methodLabel: poolMethodLabel(charged?.payment?.method),
-    concept: charged?.payment?.concept || `Canon pileta temporada · ${member?.name || 'socio'}`,
-    kind: 'pileta',
-  };
+function PoolFact({ ok, bad, label, children }) {
+  return (
+    <div className={ok ? 'is-ok' : bad ? 'is-bad' : ''}>
+      <dt>{label}</dt>
+      <dd>
+        <span>{children}</span>
+        {ok ? <CheckCircle2 className="pool-fact-check" size={20} strokeWidth={2.75} aria-hidden="true" /> : null}
+      </dd>
+    </div>
+  );
 }
 
 function poolDuesOwed(member) {
@@ -62,19 +47,11 @@ function poolDuesOwed(member) {
  */
 export default function PoolEntranceView({
   members = [],
-  setMembers = null,
   formatCurrency,
-  recordPoolCanon,
-  onUpsertMemberAccountEntry = null,
-  dayCashOpen = null,
-  onOpenDayCash,
-  onRefreshDayCash,
   poolAccesses = [],
   setPoolAccesses,
   setEntryLogs,
   poolSettings = DEFAULT_POOL_SETTINGS,
-  onSendMessage = null,
-  paymentPlans = [],
 }) {
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -91,30 +68,7 @@ export default function PoolEntranceView({
   const [searching, setSearching] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [payMethod, setPayMethod] = useState('efectivo');
-  const payDraftRef = useRef({ method: 'efectivo', bankId: '', ready: true, splits: null, blockReason: '' });
-  const [payReady, setPayReady] = useState(true);
-  const [payNeedsCash, setPayNeedsCash] = useState(true);
-  const [payBankId, setPayBankId] = useState(CLUB_BANK_ACCOUNTS[0]?.id || 'macro');
   const [household, setHousehold] = useState([]);
-  const [chargeIds, setChargeIds] = useState([]);
-  const [boletos, setBoletos] = useState([]);
-  const [pdfBusyId, setPdfBusyId] = useState('');
-  // false = la base dice que no hay caja del día abierta; null = todavía no se sabe.
-  const cashClosed = dayCashOpen === false;
-
-  useEffect(() => {
-    if (typeof onRefreshDayCash === 'function') void onRefreshDayCash();
-  }, [onRefreshDayCash]);
-
-  useEffect(() => {
-    if (!cashClosed || typeof onOpenDayCash !== 'function') return undefined;
-    let cancelled = false;
-    void onOpenDayCash().catch(() => {
-      if (!cancelled) setError('No se pudo asegurar la caja para cobrar el canon.');
-    });
-    return () => { cancelled = true; };
-  }, [cashClosed, onOpenDayCash]);
 
   useEffect(() => {
     if (members.length > directory.length) setDirectory(members);
@@ -171,12 +125,6 @@ export default function PoolEntranceView({
     })),
     [household, poolAccesses, today, settings, roster],
   );
-  const chargeTargets = householdSnaps.filter((row) => (
-    chargeIds.includes(String(row.person.memberId)) && row.snap.canPayCanon
-  ));
-  const paying = chargeTargets.length
-    ? chargeTargets
-    : (eval_.canPayCanon && selected ? [{ person: selected, snap: eval_ }] : []);
   const householdPrincipal = selected
     ? (familyPrincipalOf(selected) || memberNumberOf(selected) || '')
     : '';
@@ -184,7 +132,6 @@ export default function PoolEntranceView({
   useEffect(() => {
     if (!selected) {
       setHousehold([]);
-      setChargeIds([]);
       return undefined;
     }
     const local = (directory || []).filter((row) => {
@@ -193,7 +140,6 @@ export default function PoolEntranceView({
       return self === householdPrincipal || group === householdPrincipal;
     });
     setHousehold(local.length ? local : [selected]);
-    setChargeIds([String(selected.memberId)]);
     if (!householdPrincipal || !isSupabaseConfigured) return undefined;
     let cancel = false;
     listHouseholdByPrincipal(householdPrincipal).then((rows) => {
@@ -282,96 +228,6 @@ export default function PoolEntranceView({
       window.clearTimeout(timer);
     };
   }, [query]);
-
-  const rememberBoleto = (charged, member) => {
-    const payment = poolBoletoPayment(charged, member, today);
-    if (!(payment.amount > 0)) return payment;
-    setBoletos((prev) => [{ member, payment }, ...prev.filter((row) => row.payment.id !== payment.id)]);
-    return payment;
-  };
-
-  const handleDownloadBoleto = async (member, payment) => {
-    if (!member || !payment) return;
-    const key = String(payment.id || payment.receiptNumber || member.memberId);
-    setPdfBusyId(key);
-    setError('');
-    try {
-      await downloadPaymentReceiptPdf({ member, payment });
-    } catch (err) {
-      setError(err?.message || 'No se pudo descargar el boleto.');
-    } finally {
-      setPdfBusyId('');
-    }
-  };
-
-  const handleCharge = async (people) => {
-    if (!people?.length) {
-      setError('Elegí al menos una persona del grupo con canon pendiente.');
-      return;
-    }
-    const draft = payDraftRef.current || {};
-    const method = draft.method || payMethod;
-    if (method === 'mercadopago') {
-      setError('Usá el QR de Mercado Pago para este medio.');
-      return;
-    }
-    if (draft.ready === false) {
-      setError(draft.blockReason || 'Completá el medio de pago.');
-      return;
-    }
-    setBusy(true);
-    setError('');
-    try {
-      let accesses = poolAccesses;
-      const names = [];
-      for (const person of people) {
-        const snap = evaluatePoolAccess(person, { accesses, today, settings, members: roster });
-        if (!snap.canPayCanon) continue;
-        const { entry, accesses: next } = enableMemberPoolAccess({
-          member: person,
-          accesses,
-          method,
-          today,
-          settings,
-          actorName,
-          members: roster,
-          requireMedical: false,
-        });
-        const charged = await chargePoolCanon({
-          entry,
-          member: person,
-          recordPoolCanon,
-          bankId: draft.bankId || payBankId,
-          splits: method === 'mixto' ? draft.splits : null,
-        });
-        const circle = verifyPoolCanonCircle({ entry, charged, method });
-        if (!circle.ok) throw new Error(`Canon incompleto: ${circle.issues.join(' · ')}`);
-        accesses = withChargedPoolEntry(next, entry, charged);
-        setPoolAccesses(accesses);
-        for (const row of charged.accountEntries || []) onUpsertMemberAccountEntry?.(row);
-        if (typeof setMembers === 'function' && charged.accountEntries?.length) {
-          setMembers((prev) => applyPoolAccountPass(prev, charged.accountEntries));
-        }
-        if (typeof setEntryLogs === 'function') {
-          const log = poolIngressToAccessLog(charged);
-          if (log) setEntryLogs((prev) => [log, ...(prev || [])]);
-        }
-        const payment = rememberBoleto(charged, person);
-        if (payment.method !== 'mercadopago') {
-          void deliverPaymentReceipt({ member: person, payment, onSendMessage, kind: 'pileta' });
-        }
-        names.push(person.name);
-      }
-      if (!names.length) {
-        setError('Esas personas no tienen canon pendiente.');
-        return;
-      }
-    } catch (err) {
-      setError(err?.message || 'No se pudo cobrar el canon.');
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const handleEnable = async () => {
     if (!selected) return;
@@ -501,15 +357,6 @@ export default function PoolEntranceView({
         </p>
       ) : null}
 
-      {cashClosed ? (
-        <p className="ops-muted" role="status" style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
-          Asegurando la caja para cobrar el canon…
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => { void onOpenDayCash?.(); }}>
-            Reintentar
-          </button>
-        </p>
-      ) : null}
-
       {error ? <p className="conc-error" role="alert">{error}</p> : null}
 
       {selected ? (
@@ -536,39 +383,27 @@ export default function PoolEntranceView({
           <p className="pool-entrance-detail">{verdict.detail}</p>
 
           <dl className="pool-entrance-facts">
-            <div className={selected.status === 'active' ? 'is-ok' : 'is-bad'}>
-              <dt>Cuenta</dt>
-              <dd>{selected.status === 'active' ? 'Habilitada' : selected.status === 'inactive' ? 'Baja' : selected.status}</dd>
-            </div>
-            <div className={dues > 0 ? 'is-bad' : 'is-ok'}>
-              <dt>Cuota social</dt>
-              <dd>{dues > 0 ? `No pagó · ${formatCurrency(dues)}` : 'Pagó / al día'}</dd>
-            </div>
-            <div className={eval_.paidToday ? 'is-ok' : 'is-bad'}>
-              <dt>Canon pileta</dt>
-              <dd>{eval_.seasonPaid || eval_.paidToday
+            <PoolFact ok={selected.status === 'active'} bad={selected.status !== 'active'} label="Cuenta">
+              {selected.status === 'active' ? 'Habilitada' : selected.status === 'inactive' ? 'Baja' : selected.status}
+            </PoolFact>
+            <PoolFact ok={dues <= 0} bad={dues > 0} label="Cuota social">
+              {dues > 0 ? `No pagó · ${formatCurrency(dues)}` : 'Pagó / al día'}
+            </PoolFact>
+            <PoolFact ok={Boolean(eval_.seasonPaid || eval_.paidToday)} bad={!eval_.seasonPaid && !eval_.paidToday} label="Canon pileta">
+              {eval_.seasonPaid || eval_.paidToday
                 ? `Temporada abonada${eval_.seasonReason ? ` · ${eval_.seasonReason}` : ''}`
-                : `Pendiente · ${formatCurrency(eval_.seasonAmountDue ?? settings.memberSeasonFee)}`}</dd>
-            </div>
-            <div className={eval_.medical?.ok ? 'is-ok' : 'is-bad'}>
-              <dt>Apto médico</dt>
-              <dd>
-                {eval_.medical?.label || 'Sin revisación'}
-                {eval_.medical?.expiresAt ? ` · vence ${eval_.medical.expiresAt}` : ''}
-              </dd>
-            </div>
-            <div className={eval_.alreadyIn ? 'is-ok' : ''}>
-              <dt>Hoy en pileta</dt>
-              <dd>{eval_.alreadyIn ? 'Ya ingresó' : 'Todavía no'}</dd>
-            </div>
-            <div>
-              <dt>Invitados hoy</dt>
-              <dd>
-                {guests.length
-                  ? guests.map((g) => g.guestName).join(', ')
-                  : 'Ninguno'}
-              </dd>
-            </div>
+                : `Pendiente · ${formatCurrency(eval_.seasonAmountDue ?? settings.memberSeasonFee)}`}
+            </PoolFact>
+            <PoolFact ok={Boolean(eval_.medical?.ok)} bad={!eval_.medical?.ok} label="Apto médico">
+              {eval_.medical?.label || 'Sin revisación'}
+              {eval_.medical?.expiresAt ? ` · vence ${eval_.medical.expiresAt}` : ''}
+            </PoolFact>
+            <PoolFact ok={Boolean(eval_.alreadyIn)} label="Hoy en pileta">
+              {eval_.alreadyIn ? 'Ya ingresó' : 'Todavía no'}
+            </PoolFact>
+            <PoolFact label="Invitados hoy">
+              {guests.length ? guests.map((g) => g.guestName).join(', ') : 'Ninguno'}
+            </PoolFact>
           </dl>
 
           {householdSnaps.length > 0 ? (
@@ -577,92 +412,22 @@ export default function PoolEntranceView({
               <ul className="pool-household-list">
                 {householdSnaps.map(({ person, snap }) => {
                   const id = String(person.memberId);
-                  const owes = snap.canPayCanon;
                   return (
                     <li key={id} className={id === String(selected.memberId) ? 'is-on' : ''}>
-                      <label>
-                        <input
-                          type="checkbox"
-                          checked={chargeIds.includes(id)}
-                          disabled={busy || !owes}
-                          onChange={() => {
-                            setChargeIds((curr) => (
-                              curr.includes(id) ? curr.filter((item) => item !== id) : [...curr, id]
-                            ));
-                          }}
-                          aria-label={`Cobrar canon de ${person.name}`}
-                        />
-                      </label>
                       <button type="button" onClick={() => pick(person)}>
                         <strong>{person.name}</strong>
                         <span>Nº {person.memberId}</span>
                       </button>
                       <em>
-                        {owes
-                          ? formatCurrency(snap.seasonAmountDue)
-                          : (snap.seasonPaid ? 'Abonado' : (snap.seasonReason || 'Sin cargo'))}
+                        {snap.seasonPaid || snap.paidToday
+                          ? 'Abonado'
+                          : (snap.seasonReason || 'Sin cargo')}
                       </em>
                     </li>
                   );
                 })}
               </ul>
             </section>
-          ) : null}
-
-          {eval_.payBlocked ? (
-            <p className="pool-pay-note">En mora. No puede pagar pileta hasta regularizar la cuota social.</p>
-          ) : paying.length > 0 ? (
-            <div className="pool-entrance-paybox">
-              <CollectMethodForm
-                amount={paying.reduce((sum, row) => sum + (Number(row.snap.seasonAmountDue) || 0), 0)}
-                formatCurrency={formatCurrency}
-                disabled={busy}
-                paymentPlans={paymentPlans}
-                ariaLabel="Método de pago del canon de temporada"
-                onDraft={(next) => {
-                  payDraftRef.current = next;
-                  setPayMethod(next.method);
-                  setPayReady(next.ready !== false);
-                  setPayNeedsCash(
-                    next.method === 'efectivo'
-                    || next.method === 'a_cuenta'
-                    || (next.splits || []).some((row) => row.method === 'efectivo'),
-                  );
-                  if (next.bankId) setPayBankId(next.bankId);
-                }}
-                mercadoPago={payMethod === 'mercadopago' ? (
-                <MercadoPagoCheckout
-                  kind="pool"
-                  mode="qr"
-                  amount={paying.reduce((sum, row) => sum + (Number(row.snap.seasonAmountDue) || 0), 0)}
-                  memberNumber={selected.memberId}
-                  concept={`Canon pileta temporada · ${selected.name}`}
-                  disabled={busy || !eval_.canPayCanon}
-                  onApproved={async () => {
-                    try {
-                      const rows = await listPoolAccesses();
-                      setPoolAccesses(rows);
-                    } catch (err) {
-                      setError(err?.message || 'El pago entró. Recargá la puerta para verlo.');
-                    }
-                  }}
-                  />
-              ) : null}
-              />
-              {payMethod === 'mercadopago' ? null : (
-                <button
-                  type="button"
-                  className="btn btn-primary pool-entrance-pay"
-                  disabled={busy || !payReady || paying.length === 0 || (payNeedsCash && cashClosed)}
-                  onClick={() => { void handleCharge(paying.map((row) => row.person)); }}
-                >
-                  {eval_.medical?.ok && paying.length === 1 ? 'Cobrar temporada e ingresar' : 'Cobrar temporada'}
-                  {paying.length > 1 ? ` · ${paying.length}` : ''}
-                  {' · '}
-                  {formatCurrency(paying.reduce((sum, row) => sum + (Number(row.snap.seasonAmountDue) || 0), 0))}
-                </button>
-              )}
-            </div>
           ) : null}
 
           {eval_.alreadyIn ? (
@@ -677,24 +442,6 @@ export default function PoolEntranceView({
               Habilitar ingreso
             </button>
           ) : null}
-
-          {[
-            ...boletos.filter((row) => String(row.member.memberId) === String(selected.memberId)),
-            ...memberPoolHistory(poolAccesses, selected.memberId)
-              .filter((row) => row.status !== 'revoked' && (Number(row.payment?.amount) || 0) > 0)
-              .slice(0, 1)
-              .map((row) => ({ member: selected, payment: poolBoletoPayment(row, selected, today) })),
-          ].filter((row, index, list) => list.findIndex((item) => item.payment.id === row.payment.id) === index).map((row) => (
-            <button
-              key={row.payment.id}
-              type="button"
-              className="btn btn-secondary pool-boleto-btn"
-              disabled={pdfBusyId === String(row.payment.id)}
-              onClick={() => { void handleDownloadBoleto(row.member, row.payment); }}
-            >
-              <Download size={14} /> Descargar boleto
-            </button>
-          ))}
 
           <button
             type="button"

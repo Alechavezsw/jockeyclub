@@ -36,6 +36,7 @@ import { downloadPaymentReceiptPdf } from '../../domain/members/exportPaymentRec
 import { familyPrincipalOf, memberNumberOf } from '../../domain/members/households';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { listHouseholdByPrincipal, listPoolAccesses } from '../../data/repos';
+import { quoteHouseholdPoolSeason, selectHouseholdCanonIds } from '../../domain/pool/poolSeasonBilling';
 import { poolIngressToAccessLog } from '../../domain/credentials/accessLog';
 import { CLUB_BANK_ACCOUNTS } from '../../domain/members/clubBanks';
 import { todayISODateAR } from '../../lib/arDate';
@@ -72,6 +73,13 @@ function PoolBoletos({ rows, busyId, onDownload }) {
       })}
     </div>
   );
+}
+
+function joinNames(names = []) {
+  const list = names.filter(Boolean);
+  if (list.length <= 1) return list[0] || '';
+  if (list.length === 2) return `${list[0]} y ${list[1]}`;
+  return `${list.slice(0, -1).join(', ')} y ${list[list.length - 1]}`;
 }
 
 function poolBoletoPayment(charged, member, today) {
@@ -146,12 +154,13 @@ export default function PoolTab({
   const [guestWithPool, setGuestWithPool] = useState(true);
   const [payBankId, setPayBankId] = useState(CLUB_BANK_ACCOUNTS[0]?.id || 'macro');
   const [guestBankId, setGuestBankId] = useState(CLUB_BANK_ACCOUNTS[0]?.id || 'macro');
-  const [medicalTalonario, setMedicalTalonario] = useState('');
+  const [medicalTickets, setMedicalTickets] = useState({});
   const [reportSheet, setReportSheet] = useState('day');
   const [household, setHousehold] = useState([]);
   const [chargeIds, setChargeIds] = useState([]);
   const [boletos, setBoletos] = useState([]);
   const [pdfBusyId, setPdfBusyId] = useState('');
+  const [canonBanner, setCanonBanner] = useState(null);
 
   const selected = useMemo(
     () => members.find((m) => m.memberId === selectedId) || null,
@@ -188,12 +197,34 @@ export default function PoolTab({
     [household, poolAccesses, today, settings, roster],
   );
 
-  const chargeTargets = householdSnaps.filter((row) => (
+  const seasonQuote = useMemo(
+    () => (selected
+      ? quoteHouseholdPoolSeason(selected, { today, settings, members: roster, accesses: poolAccesses })
+      : null),
+    [selected, today, settings, roster, poolAccesses],
+  );
+
+  const orderedSnaps = useMemo(() => {
+    const rank = new Map((seasonQuote?.people || []).map((person, index) => [String(person.memberId), index]));
+    return [...householdSnaps].sort((a, b) => (
+      (rank.get(String(a.person.memberId)) ?? 999) - (rank.get(String(b.person.memberId)) ?? 999)
+    ));
+  }, [householdSnaps, seasonQuote]);
+
+  const owingIds = useMemo(
+    () => selectHouseholdCanonIds(orderedSnaps, settings.maxPayingPerHousehold),
+    [orderedSnaps, settings.maxPayingPerHousehold],
+  );
+  const owingKey = owingIds.join('|');
+
+  const chargeTargets = orderedSnaps.filter((row) => (
     chargeIds.includes(String(row.person.memberId)) && row.snap.canPayCanon
   ));
-  const paying = chargeTargets.length
-    ? chargeTargets
-    : (eval_.canPayCanon && selected ? [{ person: selected, snap: eval_ }] : []);
+  const paying = chargeTargets;
+  const householdCanonSettled = owingIds.length === 0 && orderedSnaps.some((row) => (
+    row.snap.seasonPaid || row.snap.paidToday
+  ));
+  const showCanonDone = Boolean(canonBanner) || householdCanonSettled;
 
   const stats = useMemo(() => poolDayStats(poolAccesses, today), [poolAccesses, today]);
   const seasonStats = useMemo(() => poolSeasonStats(poolAccesses, today), [poolAccesses, today]);
@@ -242,7 +273,6 @@ export default function PoolTab({
       return self === householdPrincipal || group === householdPrincipal;
     });
     setHousehold(local.length ? local : [selected]);
-    setChargeIds([String(selected.memberId)]);
     if (!householdPrincipal || !isSupabaseConfigured) return undefined;
     let cancel = false;
     listHouseholdByPrincipal(householdPrincipal).then((rows) => {
@@ -256,6 +286,14 @@ export default function PoolTab({
       }));
     }).catch(() => {});
     return () => { cancel = true; };
+  }, [householdPrincipal]);
+
+  useEffect(() => {
+    setChargeIds(owingKey ? owingKey.split('|') : []);
+  }, [householdPrincipal, owingKey]);
+
+  useEffect(() => {
+    setCanonBanner(null);
   }, [householdPrincipal]);
 
   useEffect(() => {
@@ -286,10 +324,19 @@ export default function PoolTab({
 
   const persistMember = async (next) => {
     if (typeof updateMember === 'function') {
-      await updateMember(next);
-      return;
+      const saved = await updateMember(next);
+      if (!saved) throw new Error('No se pudo guardar el apto médico.');
+      return saved;
     }
     setMembers((prev) => prev.map((m) => (m.memberId === next.memberId ? next : m)));
+    return next;
+  };
+
+  const paintHouseholdMember = (next) => {
+    if (!next?.memberId) return;
+    setHousehold((prev) => prev.map((row) => (
+      String(row.memberId) === String(next.memberId) ? { ...row, ...next } : row
+    )));
   };
 
   const showFlash = (msg) => {
@@ -300,26 +347,39 @@ export default function PoolTab({
   const closeSelected = () => {
     setSelectedId(null);
     setGuestName('');
-    setMedicalTalonario('');
+    setMedicalTickets({});
+    setCanonBanner(null);
     setError('');
   };
 
-  const handleUploadMedical = async (file) => {
-    if (!selected || !file) return;
+  const medicalBase = (person) => (
+    (members || []).find((row) => String(row.memberId) === String(person?.memberId))
+    || person
+  );
+
+  const clearMedicalTicket = (memberId) => {
+    const key = String(memberId || '');
+    setMedicalTickets((curr) => ({ ...curr, [key]: '' }));
+  };
+
+  const handleUploadMedical = async (person, file) => {
+    if (!person || !file) return;
+    const key = String(person.memberId);
     setBusy(true);
     setError('');
     try {
       const dataUrl = await readFileAsDataUrl(file);
-      const next = attachPoolMedical(selected, {
+      const next = attachPoolMedical(medicalBase(person), {
         fileName: file.name,
         dataUrl,
-        talonario: medicalTalonario,
+        talonario: medicalTickets[key],
         actorName,
         validityDays: settings.medicalValidityDays,
       });
-      await persistMember(next);
-      setMedicalTalonario('');
-      showFlash(`Apto médico cargado · ${selected.name}`);
+      const saved = await persistMember(next);
+      paintHouseholdMember(saved || next);
+      clearMedicalTicket(key);
+      showFlash(`Apto médico cargado · ${person.name}`);
     } catch (err) {
       setError(err?.message || 'No se pudo subir la revisación.');
     } finally {
@@ -327,24 +387,26 @@ export default function PoolTab({
     }
   };
 
-  const handleMarkMedicalTalonario = async () => {
-    if (!selected) return;
-    const ticket = String(medicalTalonario || '').trim();
+  const handleMarkMedicalTalonario = async (person) => {
+    if (!person) return;
+    const key = String(person.memberId);
+    const ticket = String(medicalTickets[key] || '').trim();
     if (!ticket) {
-      setError('Indicá el número del talonario de la revisación.');
+      setError(`Indicá el talonario de ${person.name}.`);
       return;
     }
     setBusy(true);
     setError('');
     try {
-      const next = attachPoolMedical(selected, {
+      const next = attachPoolMedical(medicalBase(person), {
         talonario: ticket,
         actorName,
         validityDays: settings.medicalValidityDays,
       });
-      await persistMember(next);
-      setMedicalTalonario('');
-      showFlash(`Apto médico · talón ${ticket} · ${selected.name}`);
+      const saved = await persistMember(next);
+      paintHouseholdMember(saved || next);
+      clearMedicalTicket(key);
+      showFlash(`Apto médico · talón ${ticket} · ${person.name}`);
     } catch (err) {
       setError(err?.message || 'No se pudo marcar la revisación.');
     } finally {
@@ -373,7 +435,7 @@ export default function PoolTab({
     }
   };
 
-  const settleCanon = async (person, accesses) => {
+  const settleCanon = async (person, accesses, { deliver = true } = {}) => {
     const draft = canonDraftRef.current || {};
     const method = draft.method || payMethod;
     const { entry, accesses: next } = enableMemberPoolAccess({
@@ -409,8 +471,9 @@ export default function PoolTab({
       const log = poolIngressToAccessLog(charged);
       if (log) setEntryLogs((prev) => [log, ...(prev || [])]);
     }
-    const payment = rememberBoleto(charged, person);
-    if (payment.method !== 'mercadopago') {
+    const payment = poolBoletoPayment(charged, person, today);
+    if (deliver && payment.amount > 0 && payment.method !== 'mercadopago') {
+      rememberBoleto(charged, person);
       void deliverPaymentReceipt({
         member: person,
         payment,
@@ -439,7 +502,7 @@ export default function PoolTab({
     setError('');
     try {
       let accesses = poolAccesses;
-      const names = [];
+      const chargedRows = [];
       for (const person of people) {
         const snap = evaluatePoolAccess(person, {
           accesses,
@@ -448,18 +511,46 @@ export default function PoolTab({
           members: roster,
         });
         if (!snap.canPayCanon) continue;
-        const settled = await settleCanon(person, accesses);
+        const settled = await settleCanon(person, accesses, { deliver: false });
         accesses = settled.accesses;
         setPoolAccesses(accesses);
-        names.push(person.name);
+        if ((Number(settled.payment?.amount) || 0) > 0) {
+          chargedRows.push({ person, payment: settled.payment });
+        }
       }
-      if (!names.length) {
+      if (!chargedRows.length) {
         setError('Esas personas no tienen canon pendiente.');
         return;
       }
-      showFlash(names.length > 1
-        ? `Canon cobrado · ${names.length} personas`
-        : `Canon cobrado · ${names[0] || 'socio'}`);
+      const names = chargedRows.map((row) => row.person.name);
+      const total = chargedRows.reduce((sum, row) => sum + (Number(row.payment.amount) || 0), 0);
+      const first = chargedRows[0].payment;
+      const titular = roster.find((row) => String(row.memberId) === String(householdPrincipal)) || selected;
+      const combined = {
+        id: `canon-${householdPrincipal || titular?.memberId || 'grupo'}-${today}`,
+        receiptNumber: first.receiptNumber,
+        amount: total,
+        date: today,
+        method: first.method,
+        methodLabel: first.methodLabel,
+        concept: `Canon pileta temporada · ${joinNames(names)}`,
+        kind: 'pileta',
+      };
+      setBoletos([{ member: titular, payment: combined }]);
+      setCanonBanner({ total, count: names.length, names, payment: combined, member: titular });
+      try {
+        await downloadPaymentReceiptPdf({ member: titular, payment: combined });
+      } catch (err) {
+        setError(err?.message || 'El canon quedó cobrado. No se pudo descargar el comprobante.');
+      }
+      if (combined.method !== 'mercadopago') {
+        void deliverPaymentReceipt({
+          member: titular,
+          payment: combined,
+          onSendMessage,
+          kind: 'pileta',
+        });
+      }
     } catch (err) {
       setError(err?.message || 'No se pudo cobrar el canon.');
     } finally {
@@ -796,27 +887,37 @@ export default function PoolTab({
               {error ? <p className="conc-error" role="alert">{error}</p> : null}
               {flash ? <p className="member-action-flash" role="status">{flash}</p> : null}
 
-              {householdSnaps.length > 0 ? (
+              {orderedSnaps.length > 0 ? (
                 <section className="pool-household" aria-label="Grupo familiar">
                   <h4>Grupo familiar</h4>
+                  <p className="pool-household-cap">
+                    {Math.min(
+                      orderedSnaps.filter(({ person, snap }) => (
+                        chargeIds.includes(String(person.memberId)) || snap.seasonPaid || snap.paidToday
+                      )).length,
+                      Number(settings.maxPayingPerHousehold) || 0,
+                    )} de {settings.maxPayingPerHousehold} · tope del grupo
+                  </p>
                   <ul className="pool-household-list">
-                    {householdSnaps.map(({ person, snap }) => {
+                    {orderedSnaps.map(({ person, snap }) => {
                       const id = String(person.memberId);
                       const checked = chargeIds.includes(id);
                       const owes = snap.canPayCanon;
+                      const marked = checked || snap.seasonPaid || snap.paidToday;
                       return (
-                        <li key={id} className={id === String(selected.memberId) ? 'is-on' : ''}>
+                        <li key={id} className={[id === String(selected.memberId) ? 'is-on' : '', marked ? 'is-marked' : ''].filter(Boolean).join(' ')}>
                           <label>
                             <input
                               type="checkbox"
                               checked={checked}
-                              disabled={busy || !owes}
+                              disabled={busy || !owes || showCanonDone}
                               onChange={() => {
-                                setChargeIds((curr) => (
-                                  curr.includes(id)
-                                    ? curr.filter((item) => item !== id)
-                                    : [...curr, id]
-                                ));
+                                setChargeIds((curr) => {
+                                  if (curr.includes(id)) return curr.filter((item) => item !== id);
+                                  const cap = Number(settings.maxPayingPerHousehold) || 0;
+                                  if (cap && curr.length >= cap) return curr;
+                                  return [...curr, id];
+                                });
                               }}
                               aria-label={`Cobrar canon de ${person.name}`}
                             />
@@ -832,9 +933,10 @@ export default function PoolTab({
                             <span>Nº {person.memberId}</span>
                           </button>
                           <em>
+                            {marked ? <CheckCircle2 size={16} aria-hidden /> : null}
                             {owes
                               ? formatCurrency(snap.seasonAmountDue)
-                              : (snap.seasonPaid ? 'Abonado' : (snap.seasonReason || 'Sin cargo'))}
+                              : (snap.seasonPaid || snap.paidToday ? 'Abonado' : (snap.seasonReason || 'Sin cargo'))}
                           </em>
                         </li>
                       );
@@ -856,66 +958,81 @@ export default function PoolTab({
                       : 'Pagó / al día'}
                   </span>
                 </div>
-                <div className={`pool-check ${eval_.medical?.ok ? 'is-ok' : 'is-bad'}`}>
+                <div className={`pool-check ${(orderedSnaps.length ? orderedSnaps : [{ snap: eval_ }]).every((row) => row.snap.medical?.ok) ? 'is-ok' : 'is-bad'}`}>
                   <strong>Apto médico</strong>
-                  <span>
-                    {eval_.medical?.label}
-                    {eval_.medical?.expiresAt ? ` · vence ${eval_.medical.expiresAt}` : ''}
-                  </span>
-                  {eval_.medical?.ok ? (
-                    <span className="pool-file-hint">
-                      <FileHeart size={13} />{' '}
-                      {eval_.medical.doc?.talonario
-                        ? `Talón ${eval_.medical.doc.talonario}`
-                        : (eval_.medical.doc?.fileName || 'Documento cargado')}
-                    </span>
-                  ) : (
-                    <div className="pool-medical-actions">
-                      <p className="pool-pay-note">Se puede marcar ahora o después de cobrar el canon.</p>
-                      <div className="pool-talonario-row">
-                        <input
-                          className="form-input"
-                          type="text"
-                          inputMode="numeric"
-                          autoComplete="off"
-                          placeholder="Nº talonario"
-                          value={medicalTalonario}
-                          disabled={busy}
-                          onChange={(e) => setMedicalTalonario(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              void handleMarkMedicalTalonario();
-                            }
-                          }}
-                          aria-label="Número del talonario de revisación médica"
-                        />
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          disabled={busy || !String(medicalTalonario || '').trim()}
-                          onClick={() => void handleMarkMedicalTalonario()}
-                        >
-                          Marcar
-                        </button>
-                      </div>
-                      <label className="pool-upload">
-                        <Upload size={14} />
-                        Subir archivo
-                        <input
-                          type="file"
-                          accept="image/*,.pdf,application/pdf"
-                          hidden
-                          disabled={busy}
-                          onChange={(e) => {
-                            const file = e.target.files?.[0];
-                            e.target.value = '';
-                            if (file) handleUploadMedical(file);
-                          }}
-                        />
-                      </label>
-                    </div>
-                  )}
+                  <ul className="pool-medical-people">
+                    {(orderedSnaps.length ? orderedSnaps : [{ person: selected, snap: eval_ }]).map(({ person, snap }) => {
+                      const key = String(person.memberId);
+                      const ticket = medicalTickets[key] || '';
+                      const medical = snap.medical;
+                      return (
+                        <li key={key} className={medical?.ok ? 'is-ok' : 'is-bad'}>
+                          <strong>{person.name}</strong>
+                          <span>Nº {person.memberId}</span>
+                          <span>
+                            {medical?.label || 'Sin revisación médica'}
+                            {medical?.expiresAt ? ` · vence ${medical.expiresAt}` : ''}
+                          </span>
+                          {medical?.ok ? (
+                            <span className="pool-file-hint">
+                              <FileHeart size={13} />{' '}
+                              {medical.doc?.talonario
+                                ? `Talón ${medical.doc.talonario}`
+                                : (medical.doc?.fileName || 'Documento cargado')}
+                            </span>
+                          ) : (
+                            <div className="pool-medical-actions">
+                              <div className="pool-talonario-row">
+                                <input
+                                  className="form-input"
+                                  type="text"
+                                  inputMode="numeric"
+                                  autoComplete="off"
+                                  placeholder="Nº talonario"
+                                  value={ticket}
+                                  disabled={busy}
+                                  onChange={(e) => {
+                                    const value = e.target.value;
+                                    setMedicalTickets((curr) => ({ ...curr, [key]: value }));
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      void handleMarkMedicalTalonario(person);
+                                    }
+                                  }}
+                                  aria-label={`Talonario de ${person.name}`}
+                                />
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  disabled={busy || !ticket.trim()}
+                                  onClick={() => void handleMarkMedicalTalonario(person)}
+                                >
+                                  Marcar
+                                </button>
+                              </div>
+                              <label className="pool-upload">
+                                <Upload size={14} />
+                                Subir archivo
+                                <input
+                                  type="file"
+                                  accept="image/*,.pdf,application/pdf"
+                                  hidden
+                                  disabled={busy}
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    e.target.value = '';
+                                    if (file) void handleUploadMedical(person, file);
+                                  }}
+                                />
+                              </label>
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
                 </div>
                 <div className={`pool-check ${eval_.seasonPaid || eval_.paidToday ? 'is-ok' : 'is-bad'}`}>
                   <strong>Canon de temporada</strong>
@@ -928,12 +1045,30 @@ export default function PoolTab({
                 </div>
               </div>
 
+              {showCanonDone ? (
+                <div className="pool-canon-banner" role="status">
+                  <CheckCircle2 size={72} strokeWidth={2.25} aria-hidden />
+                  <p>CANON COBRADO</p>
+                  {canonBanner?.total ? <span>{formatCurrency(canonBanner.total)}</span> : null}
+                  {canonBanner?.payment ? (
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      disabled={pdfBusyId === String(canonBanner.payment.id)}
+                      onClick={() => { void handleDownloadBoleto(canonBanner.member, canonBanner.payment); }}
+                    >
+                      <Download size={16} /> Descargar comprobante
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+
               {eval_.payBlocked && !eval_.alreadyIn ? (
                 <p className="pool-mora-lock" role="status">
                   <AlertTriangle size={16} aria-hidden />
                   En mora. No puede pagar pileta hasta regularizar la cuota social.
                 </p>
-              ) : !eval_.alreadyIn ? (
+              ) : !eval_.alreadyIn && !showCanonDone ? (
                 <div className="pool-pay">
                   {paying.length > 0 ? (
                     <>
@@ -1009,7 +1144,7 @@ export default function PoolTab({
                     </ul>
                   ) : null}
                 </div>
-              ) : (
+              ) : eval_.alreadyIn ? (
                 <div className="pool-guests">
                   <h4><UserPlus size={15} /> Invitados en temporada</h4>
                   <p className="ops-muted">
@@ -1123,16 +1258,18 @@ export default function PoolTab({
                     </>
                   )}
                 </div>
-              )}
+              ) : null}
 
-              <PoolBoletos
-                rows={boletos.filter((row) => (
-                  String(row.member.memberId) === String(selected.memberId)
-                  || chargeIds.includes(String(row.member.memberId))
-                ))}
-                busyId={pdfBusyId}
-                onDownload={handleDownloadBoleto}
-              />
+              {showCanonDone ? null : (
+                <PoolBoletos
+                  rows={boletos.filter((row) => (
+                    String(row.member.memberId) === String(selected.memberId)
+                    || chargeIds.includes(String(row.member.memberId))
+                  ))}
+                  busyId={pdfBusyId}
+                  onDownload={handleDownloadBoleto}
+                />
+              )}
 
               {selectedHistory.length > 0 ? (
                 <section className="pool-history">

@@ -76,6 +76,7 @@ const PortalUserProfilePanel = lazy(() => import('../components/admin/PortalUser
 const TeachersTab = lazy(() => import('../components/admin/TeachersTab'));
 const PoolTab = lazy(() => import('../components/admin/PoolTab'));
 const PoolDayIncomePage = lazy(() => import('../components/admin/PoolDayIncomePage'));
+const PoolSeasonStatsPage = lazy(() => import('../components/admin/PoolSeasonStatsPage'));
 const ColoniaTab = lazy(() => import('../components/admin/ColoniaTab'));
 const SubscriptionsPanel = lazy(() => import('../components/admin/SubscriptionsPanel'));
 const JevReviewTab = lazy(() => import('../components/admin/JevReviewTab'));
@@ -107,6 +108,7 @@ const TAB_PREFETCH = {
   reports: () => import('../components/admin/ReportsTab'),
   pool: () => import('../components/admin/PoolTab'),
   pool_day: () => import('../components/admin/PoolDayIncomePage'),
+  pool_stats: () => import('../components/admin/PoolSeasonStatsPage'),
   colonia: () => import('../components/admin/ColoniaTab'),
   jev: () => import('../components/admin/JevReviewTab'),
   concessions: () => import('../components/admin/ConcessionsTab'),
@@ -270,6 +272,7 @@ export default function AdminView({
       || (routeTab === 'members_stats' && permittedTabs.includes('members'))
       || (routeTab === 'pool_gate' && permittedTabs.includes('pool'))
       || (routeTab === 'pool_day' && permittedTabs.includes('pool'))
+      || (routeTab === 'pool_stats' && permittedTabs.includes('pool'))
       || (routeTab === 'gate_porter_books' && permittedTabs.includes('gate_income'))
       || (routeTab === 'settings_bookings' && permittedTabs.includes('settings'))
       || (routeTab === 'settings_colonia' && permittedTabs.includes('settings'))
@@ -696,6 +699,7 @@ export default function AdminView({
             children: [
               { key: 'pool_gate', icon: TicketCheck, label: 'Entrada pileta' },
               { key: 'pool_day', icon: ClipboardList, label: 'Ingresos de hoy' },
+              { key: 'pool_stats', icon: BarChart3, label: 'Estadística' },
             ],
           },
           { key: 'colonia', icon: Sun, label: 'Colonia' },
@@ -784,7 +788,7 @@ export default function AdminView({
           .map((tab) => {
             if (!tab.children?.length) return tab;
             const children = tab.children.filter((child) => {
-              if (child.key === 'pool_gate' || child.key === 'pool_day') return permittedTabs.includes('pool');
+              if (child.key === 'pool_gate' || child.key === 'pool_day' || child.key === 'pool_stats') return permittedTabs.includes('pool');
               if (child.key === 'gate_porter_books') return permittedTabs.includes('gate_income');
               if (child.key === 'members_app' || child.key === 'members_amet' || child.key === 'members_tenis' || child.key === 'members_stats') {
                 return permittedTabs.includes('members');
@@ -1598,6 +1602,15 @@ export default function AdminView({
         <PoolDayIncomePage
           poolAccesses={poolAccesses}
           setPoolAccesses={setPoolAccesses}
+          formatCurrency={formatCurrency}
+        />
+      )}
+
+      {activeTab === 'pool_stats' && (
+        <PoolSeasonStatsPage
+          members={members}
+          poolAccesses={poolAccesses}
+          poolSettings={poolSettings}
           formatCurrency={formatCurrency}
         />
       )}

@@ -172,6 +172,23 @@ export function quoteHouseholdPoolSeason(member, {
   };
 }
 
+/**
+ * Personas del grupo que todavía deben canon, en el orden recibido, hasta el tope.
+ * Quien ya está sin cargo (tope, menor o temporada paga) no se marca.
+ */
+export function selectHouseholdCanonIds(snaps = [], cap = 4) {
+  const limit = Math.max(0, Number(cap) || 0);
+  const ids = [];
+  for (const row of snaps) {
+    if (!row?.snap?.canPayCanon) continue;
+    if (limit && ids.length >= limit) break;
+    const id = String(row?.person?.memberId || row?.memberId || '');
+    if (!id) continue;
+    ids.push(id);
+  }
+  return ids;
+}
+
 /** Importe a cobrar hoy por una persona (0 si exenta, tope o ya pagó la temporada). */
 export function quotePersonPoolSeason(member, opts = {}) {
   const quote = quoteHouseholdPoolSeason(member, opts);

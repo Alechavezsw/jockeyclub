@@ -4,6 +4,7 @@ import {
   memberHasPoolSeasonPass,
   quoteHouseholdPoolSeason,
   quotePersonPoolSeason,
+  selectHouseholdCanonIds,
 } from './poolSeasonBilling';
 import { mergePoolSettings } from './poolAccess';
 
@@ -122,5 +123,18 @@ describe('quoteHouseholdPoolSeason', () => {
     });
     expect(person.amount).toBe(0);
     expect(person.alreadyPaid).toBe(true);
+  });
+});
+
+describe('selectHouseholdCanonIds', () => {
+  it('marca a quienes deben hasta el tope y deja afuera el sin cargo', () => {
+    const snaps = [
+      { person: { memberId: '1' }, snap: { canPayCanon: true } },
+      { person: { memberId: '2' }, snap: { canPayCanon: true } },
+      { person: { memberId: '3' }, snap: { canPayCanon: false } },
+      { person: { memberId: '4' }, snap: { canPayCanon: true } },
+    ];
+    expect(selectHouseholdCanonIds(snaps, 2)).toEqual(['1', '2']);
+    expect(selectHouseholdCanonIds(snaps, 4)).toEqual(['1', '2', '4']);
   });
 });
