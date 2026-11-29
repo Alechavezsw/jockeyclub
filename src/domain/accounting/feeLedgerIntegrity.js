@@ -25,9 +25,17 @@ function memberNumberOf(member) {
   return String(member?.memberNumber || member?.memberId || member?.id || '').trim();
 }
 
-function coveredThroughYm(member) {
-  const raw = String(member?.duesCoveredThrough || member?.meta?.duesCoveredThrough || '').trim();
+function markThroughYm(member, key) {
+  const raw = String(member?.[key] || member?.meta?.[key] || '').trim();
   return asYm(raw);
+}
+
+function coveredThroughYm(member) {
+  return markThroughYm(member, 'duesCoveredThrough');
+}
+
+function freeThroughYm(member) {
+  return markThroughYm(member, 'duesFreeThrough');
 }
 
 export function adminReconcileNote(member, periodYm) {
@@ -65,24 +73,22 @@ export function adminPartialReconcileNote(member, periodYm) {
 }
 
 /**
- * Pago verificable del período: solo periodDueOns / meta.period / etiqueta explícita.
- * NO usa paid_at del mismo mes calendario.
+ * El pago nombra ese mes en periodDueOns. La etiqueta del recibo no alcanza.
+ * Nombrarlo no significa que el capital esté cubierto.
  */
 export function paymentCoversPeriod(payments = [], periodYm) {
   return (payments || []).some((payment) => {
-    if (!payment || payment.voidedAt || payment.status === 'void' || payment.status === 'anulled') {
+    if (!payment || payment.voidedAt || payment.status === 'void' || payment.status === 'anulled' || payment.status === 'cancelled') {
+      return false;
+    }
+    const scope = String(payment.chargeScope || payment.meta?.chargeScope || '').toLowerCase();
+    if (scope === 'abono_tenis' || scope === 'tenis' || scope === 'pileta' || scope === 'reserva' || scope === 'colonia') {
       return false;
     }
     const dueOns = Array.isArray(payment.periodDueOns)
       ? payment.periodDueOns
       : (Array.isArray(payment.meta?.periodDueOns) ? payment.meta.periodDueOns : []);
-    if (dueOns.some((d) => asYm(d) === periodYm)) return true;
-    const metaPeriod = String(payment.meta?.period || payment.period || '');
-    if (metaPeriod.includes(periodYm)) return true;
-    const label = String(payment.periodLabel || payment.period || payment.concept || '');
-    const [y, m] = periodYm.split('-');
-    if (y && m && (label.includes(periodYm) || label.includes(`${m}/${y}`))) return true;
-    return false;
+    return dueOns.some((due) => asYm(due) === periodYm);
   });
 }
 
@@ -97,12 +103,6 @@ export function imputationFullyCoversPeriod(imputations = [], periodYm, expected
     && asYm(row.dueOn) === periodYm
   ));
   if (!rows.length) return false;
-  if (rows.some((row) => (
-    (Number(row.capital) || 0) > EPS
-    && (Number(row.capitalOpen ?? row.capital_open) || 0) <= EPS
-  ))) {
-    return true;
-  }
   const imputed = money(rows.reduce(
     (sum, row) => sum + (Number(row.capital) || 0) + (Number(row.surcharge) || 0),
     0,
@@ -127,12 +127,19 @@ export function periodIsCoveredOperationally(member, periodYm, {
   if (adminPartialReconcileNote(member, periodYm)) return false;
   if (adminReconcileNote(member, periodYm)) return true;
   const covered = coveredThroughYm(member);
-  if (covered && covered >= periodYm) return true;
-  if (paymentCoversPeriod(payments, periodYm)) return true;
+  const free = freeThroughYm(member);
+  const bonifiedThrough = covered && free
+    ? (covered === free ? covered : [covered, free].sort()[0])
+    : (covered || free);
+  if (bonifiedThrough && bonifiedThrough >= periodYm) return true;
   if (imputationFullyCoversPeriod(imputations, periodYm, expectedCapital)) return true;
   const openPeriods = Array.isArray(member?.duesOpenPeriods) ? member.duesOpenPeriods : [];
   const periodRow = openPeriods.find((row) => asYm(row?.dueOn) === periodYm);
-  if (periodRow && (Number(periodRow.capital) || 0) <= EPS) return true;
+  if (periodRow) {
+    const capital = Number(periodRow.capital) || 0;
+    const open = Number(periodRow.capitalOpen ?? periodRow.capital_open ?? capital) || 0;
+    if (open <= EPS) return true;
+  }
   return false;
 }
 

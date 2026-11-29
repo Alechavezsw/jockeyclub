@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Waves, Search, UserCheck, Upload, UserPlus,
   CheckCircle2, AlertTriangle, X, Trash2, FileHeart, ClipboardList, Download,
+  ChevronLeft, ChevronRight,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -11,7 +12,6 @@ import {
   attachPoolMedical,
   enableMemberPoolAccess,
   enableGuestPoolAccess,
-  sellGuestBooklet,
   poolGuestQuote,
   openGuestBooklets,
   revokePoolAccess,
@@ -44,6 +44,8 @@ import MercadoPagoCheckout from '../MercadoPagoCheckout';
 import ModalDialog from '../ModalDialog';
 import CollectMethodForm from '../CollectMethodForm';
 import { isDuesExemptMember } from '../../domain/members/dues';
+
+const POOL_REPORT_PAGE = 10;
 
 function poolDuesOwed(member) {
   if (!member || isDuesExemptMember(member)) return 0;
@@ -156,6 +158,7 @@ export default function PoolTab({
   const [guestBankId, setGuestBankId] = useState(CLUB_BANK_ACCOUNTS[0]?.id || 'macro');
   const [medicalTickets, setMedicalTickets] = useState({});
   const [reportSheet, setReportSheet] = useState('day');
+  const [reportPage, setReportPage] = useState(0);
   const [household, setHousehold] = useState([]);
   const [chargeIds, setChargeIds] = useState([]);
   const [boletos, setBoletos] = useState([]);
@@ -235,11 +238,16 @@ export default function PoolTab({
     }),
     [poolAccesses, reportSheet, today],
   );
+  const reportPages = Math.max(1, Math.ceil(reportRows.length / POOL_REPORT_PAGE));
+  const reportPageIndex = Math.min(reportPage, reportPages - 1);
+  const reportSlice = reportRows.slice(
+    reportPageIndex * POOL_REPORT_PAGE,
+    reportPageIndex * POOL_REPORT_PAGE + POOL_REPORT_PAGE,
+  );
   const hostGuests = selected
     ? guestDayAccessesForHost(poolAccesses, selected.memberId, today)
     : [];
   const guestQuote = poolGuestQuote(settings, { withPool: guestWithPool });
-  const bookQuote = poolGuestQuote(settings, { withPool: guestWithPool, book: true });
   const openBook = selected
     ? openGuestBooklets(poolAccesses, selected.memberId, guestWithPool)[0]
     : null;
@@ -680,70 +688,6 @@ export default function PoolTab({
     }
   };
 
-  const handleSellBook = async () => {
-    if (!selected) return;
-    const guestDraft = guestDraftRef.current || {};
-    const guestPayMethod = guestDraft.method || guestMethod;
-    if (guestPayMethod === 'mercadopago') {
-      setError('Usá el QR de Mercado Pago para este medio.');
-      return;
-    }
-    if (guestDraft.ready === false) {
-      setError(guestDraft.blockReason || 'Completá el medio de pago.');
-      return;
-    }
-    setBusy(true);
-    setError('');
-    try {
-      const { entry, accesses } = sellGuestBooklet({
-        host: selected,
-        accesses: poolAccesses,
-        withPool: guestWithPool,
-        method: guestPayMethod,
-        today,
-        settings,
-        actorName,
-      });
-      const charged = await chargePoolCanon({
-        entry,
-        member: selected,
-        recordPoolCanon,
-        bankId: guestDraft.bankId || guestBankId,
-        splits: guestPayMethod === 'mixto' ? guestDraft.splits : null,
-      });
-      const circle = verifyPoolCanonCircle({ entry, charged, method: guestPayMethod });
-      if (!circle.ok) {
-        throw new Error(`Canon incompleto: ${circle.issues.join(' · ')}`);
-      }
-      setPoolAccesses(withChargedPoolEntry(accesses, entry, charged));
-      for (const row of charged.accountEntries || []) onUpsertMemberAccountEntry?.(row);
-      if (typeof setMembers === 'function' && charged.accountEntries?.length) {
-        setMembers((prev) => applyPoolAccountPass(prev, charged.accountEntries));
-      }
-      const amount = Number(charged?.payment?.amount) || 0;
-      if (amount > 0) {
-        void deliverPaymentReceipt({
-          member: selected,
-          payment: {
-            amount,
-            date: charged.date || today,
-            method: charged.payment?.method || guestMethod,
-            methodLabel: poolMethodLabel(charged.payment?.method || guestMethod),
-            receiptNumber: charged.cashMovementId || charged.journalEntryId || charged.id,
-            concept: charged.payment?.concept || bookQuote.label,
-          },
-          onSendMessage,
-          kind: 'pileta',
-        });
-      }
-      showFlash(`${bookQuote.label} · ${formatCurrency(amount)}`);
-    } catch (err) {
-      setError(err?.message || 'No se pudo vender la chequera.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
     <div className="fade-in pool-tab">
       <header className="pool-hero glass-card">
@@ -1053,7 +997,7 @@ export default function PoolTab({
                   {canonBanner?.payment ? (
                     <button
                       type="button"
-                      className="btn btn-secondary"
+                      className="btn pool-canon-download"
                       disabled={pdfBusyId === String(canonBanner.payment.id)}
                       onClick={() => { void handleDownloadBoleto(canonBanner.member, canonBanner.payment); }}
                     >
@@ -1148,7 +1092,7 @@ export default function PoolTab({
                 <div className="pool-guests">
                   <h4><UserPlus size={15} /> Invitados en temporada</h4>
                   <p className="ops-muted">
-                    Hasta {settings.maxGuestsPerMember} por día. Con pileta {formatCurrency(settings.guestWithPoolFee)} · chequera de {settings.guestBookSize} {formatCurrency(settings.guestBookWithPoolFee)}. Sin pileta {formatCurrency(settings.guestWithoutPoolFee)} · chequera de {settings.guestBookSize} {formatCurrency(settings.guestBookWithoutPoolFee)}.
+                    Hasta {settings.maxGuestsPerMember} por día. Con pileta {formatCurrency(settings.guestWithPoolFee)}. Sin pileta {formatCurrency(settings.guestWithoutPoolFee)}.
                   </p>
                   <div className="pool-guest-modes" style={{ display: 'flex', gap: '0.4rem', margin: '0.55rem 0' }}>
                     <button
@@ -1234,15 +1178,6 @@ export default function PoolTab({
                         style={{ width: '100%', marginTop: '0.65rem' }}
                       >
                         <UserPlus size={16} /> Sumar invitado · {formatCurrency(guestQuote.amount)}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-secondary"
-                        disabled={busy || !guestReady || (guestNeedsCash && !dayCashOpen)}
-                        onClick={handleSellBook}
-                        style={{ width: '100%', marginTop: '0.4rem' }}
-                      >
-                        Chequera de {bookQuote.passes} · {formatCurrency(bookQuote.amount)}
                       </button>
                       {openBook ? (
                         <button
@@ -1335,7 +1270,7 @@ export default function PoolTab({
             role="tab"
             aria-selected={reportSheet === 'day'}
             className={reportSheet === 'day' ? 'is-on' : ''}
-            onClick={() => setReportSheet('day')}
+            onClick={() => { setReportSheet('day'); setReportPage(0); }}
           >
             Hoy
             <b>{stats.total}</b>
@@ -1345,7 +1280,7 @@ export default function PoolTab({
             role="tab"
             aria-selected={reportSheet === 'season'}
             className={reportSheet === 'season' ? 'is-on' : ''}
-            onClick={() => setReportSheet('season')}
+            onClick={() => { setReportSheet('season'); setReportPage(0); }}
           >
             Temporada
             <b>{seasonStats.seasonEntries}</b>
@@ -1366,7 +1301,7 @@ export default function PoolTab({
               </tr>
             </thead>
             <tbody>
-              {reportRows.map((row) => (
+              {reportSlice.map((row) => (
                 <tr key={row.id}>
                   <td>{row.date}</td>
                   <td>
@@ -1394,7 +1329,7 @@ export default function PoolTab({
                   </td>
                 </tr>
               ))}
-              {!reportRows.length ? (
+              {!reportSlice.length ? (
                 <tr>
                   <td colSpan={8} className="muted">
                     {reportSheet === 'day'
@@ -1406,6 +1341,42 @@ export default function PoolTab({
             </tbody>
           </table>
         </div>
+        {reportRows.length > POOL_REPORT_PAGE ? (
+          <div className="gate-income-pager" aria-live="polite">
+            <span className="gate-income-pager-meta">
+              {reportPageIndex * POOL_REPORT_PAGE + 1}
+              –
+              {Math.min(reportRows.length, (reportPageIndex + 1) * POOL_REPORT_PAGE)}
+              {' de '}
+              {reportRows.length}
+            </span>
+            <div className="gate-income-pager-controls">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={reportPageIndex <= 0}
+                aria-label="Página anterior"
+                onClick={() => setReportPage(reportPageIndex - 1)}
+              >
+                <ChevronLeft size={16} aria-hidden="true" />
+              </button>
+              <span className="gate-income-pager-page">
+                {reportPageIndex + 1}
+                {' / '}
+                {reportPages}
+              </span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={reportPageIndex >= reportPages - 1}
+                aria-label="Página siguiente"
+                onClick={() => setReportPage(reportPageIndex + 1)}
+              >
+                <ChevronRight size={16} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        ) : null}
       </section>
     </div>
   );
