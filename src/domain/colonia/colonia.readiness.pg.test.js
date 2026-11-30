@@ -203,7 +203,13 @@ describe('colonia production readiness', () => {
     expect(planAmountFor(COLONIA_OFFICIAL_TARIFFS_2026_2027, 'no_socio', 'hermano_4')).toBe(0);
 
     const rows = await query(
-      `select member_kind, plan_key, amount::int as amount from public.colonia_tariffs where season_id = $1`,
+      `select distinct on (member_kind, plan_key)
+              member_kind, plan_key, amount::int as amount
+       from public.colonia_tariffs
+       where season_id = $1
+         and effective_from <= current_date
+         and (effective_to is null or effective_to >= current_date)
+       order by member_kind, plan_key, version desc`,
       [seasonId],
     );
     const byKey = Object.fromEntries(rows.rows.map((r) => [`${r.member_kind}:${r.plan_key}`, Number(r.amount)]));

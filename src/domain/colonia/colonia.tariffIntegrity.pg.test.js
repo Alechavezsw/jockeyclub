@@ -79,8 +79,13 @@ async function asAdmin(fn) {
 
 async function tariffMap() {
   const rows = await query(
-    `select member_kind, plan_key, amount::int as amount
-     from public.colonia_tariffs where season_id = $1`,
+    `select distinct on (member_kind, plan_key)
+            member_kind, plan_key, amount::int as amount
+     from public.colonia_tariffs
+     where season_id = $1
+       and effective_from <= current_date
+       and (effective_to is null or effective_to >= current_date)
+     order by member_kind, plan_key, version desc`,
     [seasonId],
   );
   return Object.fromEntries(rows.rows.map((row) => [`${row.member_kind}:${row.plan_key}`, Number(row.amount)]));
@@ -192,6 +197,20 @@ describe('integridad tarifaria de Colonia', () => {
        from public.members where id = $1`,
       [memberId],
     );
+    const archived = await query(
+      `select amount::int as amount
+       from public.colonia_tariffs
+       where season_id = $1 and member_kind = 'no_socio' and plan_key = 'promo_2' and version = 1`,
+      [seasonId],
+    );
+    const versions = await query(
+      `select count(*)::int as total
+       from public.colonia_tariffs
+       where season_id = $1 and member_kind = 'no_socio' and plan_key = 'promo_2'`,
+      [seasonId],
+    );
+    expect(archived.rows[0].amount).toBe(340000);
+    expect(versions.rows[0].total).toBe(2);
     expect(charge.rows[0]).toMatchObject({ amount: 340000, status: 'posted' });
     expect(payment.rows[0]).toMatchObject({ amount: 340000, status: 'confirmed' });
     expect(member.rows[0]).toMatchObject({ balance: 140000, dues: 140000 });

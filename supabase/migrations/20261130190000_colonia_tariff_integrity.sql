@@ -7,8 +7,9 @@ set promotion_periodicity = 'season'
 where code = '2026-2027'
   and promotion_periodicity is distinct from 'season';
 
+-- Cierra la vigencia de la versión abierta que no coincide. El importe histórico queda.
 update public.colonia_tariffs as tariff
-set amount = official.amount
+set effective_to = current_date - 1
 from public.colonia_seasons as season
 join (
   values
@@ -29,7 +30,54 @@ where season.code = '2026-2027'
   and tariff.season_id = season.id
   and tariff.member_kind = official.member_kind
   and tariff.plan_key = official.plan_key
+  and tariff.effective_to is null
+  and tariff.effective_from < current_date
   and tariff.amount is distinct from official.amount;
+
+insert into public.colonia_tariffs (
+  season_id, version, member_kind, plan_key, concept, amount, effective_from
+)
+select
+  season.id,
+  coalesce((
+    select max(existing.version)
+    from public.colonia_tariffs as existing
+    where existing.season_id = season.id
+      and existing.member_kind = official.member_kind
+      and existing.plan_key = official.plan_key
+  ), 0) + 1,
+  official.member_kind,
+  official.plan_key,
+  official.concept,
+  official.amount,
+  current_date
+from public.colonia_seasons as season
+join (
+  values
+    ('any', 'inscripcion', 'colonia_inscripcion', 50000::numeric),
+    ('socio', 'cuota', 'colonia_cuota', 150000::numeric),
+    ('socio', 'temporada', 'colonia_temporada', 390000::numeric),
+    ('socio', 'promo_2', 'colonia_promocion', 280000::numeric),
+    ('socio', 'promo_3', 'colonia_promocion', 410000::numeric),
+    ('socio', 'hermano_4', 'colonia_promocion', 0::numeric),
+    ('no_socio', 'cuota', 'colonia_cuota', 180000::numeric),
+    ('no_socio', 'temporada', 'colonia_temporada', 490000::numeric),
+    ('no_socio', 'promo_2', 'colonia_promocion', 490000::numeric),
+    ('no_socio', 'promo_3', 'colonia_promocion', 490000::numeric),
+    ('no_socio', 'hermano_4', 'colonia_promocion', 0::numeric)
+) as official(member_kind, plan_key, concept, amount)
+  on true
+where season.code = '2026-2027'
+  and not exists (
+    select 1
+    from public.colonia_tariffs as current_tariff
+    where current_tariff.season_id = season.id
+      and current_tariff.member_kind = official.member_kind
+      and current_tariff.plan_key = official.plan_key
+      and current_tariff.amount = official.amount
+      and current_tariff.effective_from <= current_date
+      and (current_tariff.effective_to is null or current_tariff.effective_to >= current_date)
+  );
 
 alter table public.colonia_enrollments
   add column if not exists source text not null default 'admin';
