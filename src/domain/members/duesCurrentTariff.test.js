@@ -412,6 +412,7 @@ describe('cuota a tarifa vigente, por mes', () => {
       paymentHistory: [],
     };
     expect(duesCollectionGate(clear, { amount: 70000, paidOn: TODAY }).blocked).toBe(true);
+    expect(duesCollectionGate(clear, { amount: 70000, paidOn: TODAY, adelanto: true }).blocked).toBe(false);
   });
 
   it('una tarifa editada en el catálogo reemplaza a la oficial, y una tarifa ausente pide revisión', () => {

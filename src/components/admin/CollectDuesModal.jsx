@@ -713,10 +713,12 @@ export default function CollectDuesModal({
     return [...totals.values()];
   }, [selectedRows, account, skipSurcharge, tennisOnly]);
   const quotedAmount = (!tennisOnly && duesExempt) || hydrating ? 0 : split.cash;
+  const chargingAdvance = !tennisOnly && selectedRows.some((row) => row.kind === 'advance');
   const gate = useMemo(() => duesCollectionGate(account, {
     amount: isOnAccount ? (Number(onAccountInput) || 0) : quotedAmount,
     chargeScope: tennisOnly ? 'abono_tenis' : 'social',
     skipSurcharge: tennisOnly || duesMethodSkipsSurcharge(method),
+    adelanto: chargingAdvance,
   }), [
     account,
     isOnAccount,
@@ -724,6 +726,7 @@ export default function CollectDuesModal({
     quotedAmount,
     tennisOnly,
     method,
+    chargingAdvance,
   ]);
   const collectionBlocked = Boolean(gate.blocked) || Boolean(agreementError);
   const onAccountAmount = money(onAccountInput === '' ? 0 : onAccountInput);
@@ -1115,6 +1118,7 @@ export default function CollectDuesModal({
         amount: concession.cash,
         chargeScope: tennisOnly ? 'abono_tenis' : 'social',
         skipSurcharge: tennisOnly || duesMethodSkipsSurcharge(method),
+        adelanto: !tennisOnly && selectedRows.some((row) => row.kind === 'advance'),
       });
     } catch (guardErr) {
       setError(guardErr?.message || 'Cobro pendiente de conciliación administrativa.');
