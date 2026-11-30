@@ -54,6 +54,32 @@ describe('alta de familiar (payload cloud)', () => {
     expect(ui.familyGroupName).toBe(groupName);
     expect(ui.tier).toBe('grupo_familiar_familiar');
     expect(ui.name).toBe('Familiar de Prueba');
+    expect(ui.relationship).toBe('Grupo familiar');
+  });
+
+  it('el parentesco editado pisa el que ya estaba en meta', () => {
+    const member = {
+      name: 'Familiar de Prueba',
+      memberId: '99999111636',
+      tier: 'grupo_familiar_familiar',
+      status: 'active',
+      relationship: 'Cónyuge',
+      meta: {
+        relationship: 'Grupo familiar',
+        familyPrincipalNumber: 111635,
+      },
+    };
+    const row = memberToRow(member);
+    row.meta = { ...collectMemberMeta(member), ...(row.meta || {}) };
+    expect(row.meta.relationship).toBe('Cónyuge');
+    expect(row.meta.familyPrincipalNumber).toBe(111635);
+
+    const ui = memberFromRow({
+      ...row,
+      id: '00000000-0000-4000-8000-000000000003',
+      member_adherents: [],
+    }, []);
+    expect(ui.relationship).toBe('Cónyuge');
   });
 
   it('collectMemberMeta copia familyPrincipalNumber desde el top-level', () => {

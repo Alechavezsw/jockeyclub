@@ -40,7 +40,7 @@ export const ACTION_HELP = {
   'rail.staff': 'Personal del club. No es el padrón de socios.',
   'rail.teachers': 'Profesores y a qué disciplina están asignados.',
   'rail.system': 'Usuarios de la app y altas. Crear un usuario no cobra una cuota.',
-  'rail.settings': 'Opciones del club: tarifas, vencimiento, reservas y colonia.',
+  'rail.settings': 'Opciones del club: tarifas, vencimiento, reservas y colonia. También está el cambio de tu clave.',
   'rail.settings_colonia': 'Tarifas y opciones de la colonia. Sigue siendo una cuenta aparte de la cuota social.',
   'rail.settings_bookings': 'Precios y reglas de las reservas. La seña del alquiler es el 50 %.',
   'rail.migration': 'Pasaje de datos viejos al sistema. No es el padrón del día a día.',

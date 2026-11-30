@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { metaFromListRow } from './repos.js';
+import { applyHouseholdRelationships, metaFromListRow } from './repos.js';
 
 describe('metaFromListRow', () => {
   it('arma meta liviano desde columnas extraídas', () => {
@@ -39,5 +39,25 @@ describe('metaFromListRow', () => {
     });
     expect(cleared.unpaidCapital).toBe(0);
     expect(cleared.duesOpenPeriods).toEqual([]);
+  });
+
+  it('toma el parentesco guardado en meta', () => {
+    expect(metaFromListRow({ relationship: 'Hijo/a' }).relationship).toBe('Hijo/a');
+    expect(metaFromListRow({ meta: { relationship: 'Cónyuge' } }).relationship).toBe('Cónyuge');
+  });
+});
+
+describe('applyHouseholdRelationships', () => {
+  it('completa el parentesco que el listado del hogar no trae', () => {
+    const rows = [
+      { id: 'a', name: 'Ana', relationship: '' },
+      { id: 'b', name: 'Beto', relationship: 'Nieto/a' },
+    ];
+    const next = applyHouseholdRelationships(rows, [
+      { id: 'a', relationship: 'Hijo/a' },
+      { id: 'b', relationship: 'Cónyuge' },
+    ]);
+    expect(next[0].relationship).toBe('Hijo/a');
+    expect(next[1].relationship).toBe('Nieto/a');
   });
 });

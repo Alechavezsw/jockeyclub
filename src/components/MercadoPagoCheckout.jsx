@@ -31,6 +31,7 @@ export default function MercadoPagoCheckout({
   onApproved,
   disabled = false,
   member = null,
+  beforeStart = null,
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -88,12 +89,17 @@ export default function MercadoPagoCheckout({
     setBusy(true);
     setError('');
     try {
+      let number = memberNumber;
+      if (typeof beforeStart === 'function') {
+        const prepared = await beforeStart();
+        if (prepared?.memberId) number = String(prepared.memberId);
+      }
       const created = await createMercadoPagoCheckout({
         kind: nextKind,
         amount,
         discount,
         discountDetail,
-        memberNumber,
+        memberNumber: number,
         concept,
         guestName,
         booking,

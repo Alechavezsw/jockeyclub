@@ -29,7 +29,7 @@ vi.mock('../data/repos', () => ({
   sendAccessInviteEmail: (...args) => sendAccessInviteEmail(...args),
 }));
 
-import SessionStatusBar from './SessionStatusBar';
+import { OwnPasswordControl } from './SessionStatusBar';
 
 afterEach(() => {
   cleanup();
@@ -41,16 +41,16 @@ beforeEach(() => {
   sendAccessInviteEmail.mockResolvedValue({ ok: true, to: 'super.real@gmail.com' });
 });
 
-describe('SessionStatusBar cambiar clave', () => {
+describe('Cambiar clave', () => {
   it('abre el modal con mínimo 6 y Guardar Clave', () => {
-    render(<SessionStatusBar />);
+    render(<OwnPasswordControl />);
     fireEvent.click(screen.getByRole('button', { name: /Cambiar clave/i }));
     expect(screen.getByText('Mínimo 6 caracteres.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Guardar Clave' })).toBeTruthy();
   });
 
   it('guarda la clave y manda mail por Resend', async () => {
-    render(<SessionStatusBar />);
+    render(<OwnPasswordControl />);
     fireEvent.click(screen.getByRole('button', { name: /Cambiar clave/i }));
     const input = screen.getByLabelText(/Nueva clave/i);
     fireEvent.change(input, { target: { value: 'ClaveNueva9' } });
@@ -73,7 +73,7 @@ describe('SessionStatusBar cambiar clave', () => {
 
   it('si falla el mail, la clave igual quedó y avisa', async () => {
     sendAccessInviteEmail.mockRejectedValueOnce(new Error('Resend caído'));
-    render(<SessionStatusBar />);
+    render(<OwnPasswordControl />);
     fireEvent.click(screen.getByRole('button', { name: /Cambiar clave/i }));
     fireEvent.change(screen.getByLabelText(/Nueva clave/i), { target: { value: 'OtraClave1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Guardar Clave' }));
@@ -88,7 +88,7 @@ describe('SessionStatusBar cambiar clave', () => {
 
   it('si Auth falla, muestra error y no manda mail', async () => {
     updateUser.mockResolvedValueOnce({ data: { user: null }, error: { message: 'Weak password' } });
-    render(<SessionStatusBar />);
+    render(<OwnPasswordControl />);
     fireEvent.click(screen.getByRole('button', { name: /Cambiar clave/i }));
     fireEvent.change(screen.getByLabelText(/Nueva clave/i), { target: { value: 'OtraClave1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Guardar Clave' }));

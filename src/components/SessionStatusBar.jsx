@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { KeyRound, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { ROLE_LABELS } from '../domain/auth/roles';
+import { ROLE_LABELS, allowedAdminTabs } from '../domain/auth/roles';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import * as repos from '../data/repos';
 import ChangePasswordDialog from './ChangePasswordDialog';
@@ -24,18 +24,13 @@ export function mailTargetForUser(user) {
   return '';
 }
 
-/** Barra de sesión: quién está logueado, sede y cambio de clave. */
-export default function SessionStatusBar() {
-  const { user, role } = useAuth();
+/** Cambio de la clave de esta sesión. Vive en Configuración. */
+export function OwnPasswordControl({ className = 'btn btn-secondary' }) {
+  const { user } = useAuth();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-
-  const now = new Date().toLocaleString('es-AR', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  });
 
   const saveOwnPassword = async ({ password }) => {
     setBusy(true);
@@ -81,35 +76,21 @@ export default function SessionStatusBar() {
 
   return (
     <>
-      <div className="session-status-bar">
-        <span className="session-status-bar__meta">
-          <ShieldCheck size={13} className="session-status-bar__shield" aria-hidden="true" />
-          Sesión:{' '}
-          <strong>{user?.fullName}</strong>
-          <span> · {ROLE_LABELS[role] || role}</span>
-        </span>
-
-        <span className="session-status-bar__actions">
-          <button
-            type="button"
-            className="session-status-bar__btn"
-            onClick={() => {
-              setError('');
-              setNotice('');
-              setOpen(true);
-            }}
-          >
-            <KeyRound size={12} aria-hidden="true" />
-            Cambiar clave
-          </button>
-          <span className="session-status-bar__seat">Sede Rivadavia · {now}</span>
-        </span>
-      </div>
-
+      <button
+        type="button"
+        className={className}
+        onClick={() => {
+          setError('');
+          setNotice('');
+          setOpen(true);
+        }}
+      >
+        <KeyRound size={14} aria-hidden="true" />
+        Cambiar clave
+      </button>
       {notice ? (
         <p className="session-status-bar__notice" role="status">{notice}</p>
       ) : null}
-
       <ChangePasswordDialog
         open={open}
         onClose={() => (!busy ? setOpen(false) : null)}
@@ -121,5 +102,31 @@ export default function SessionStatusBar() {
         onSubmit={saveOwnPassword}
       />
     </>
+  );
+}
+
+/** Barra de sesión: quién está logueado y la sede. */
+export default function SessionStatusBar() {
+  const { user, role } = useAuth();
+  const now = new Date().toLocaleString('es-AR', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
+  const passwordInSettings = allowedAdminTabs(role).includes('settings');
+
+  return (
+    <div className="session-status-bar">
+      <span className="session-status-bar__meta">
+        <ShieldCheck size={13} className="session-status-bar__shield" aria-hidden="true" />
+        Sesión:{' '}
+        <strong>{user?.fullName}</strong>
+        <span> · {ROLE_LABELS[role] || role}</span>
+      </span>
+
+      <span className="session-status-bar__actions">
+        {passwordInSettings ? null : <OwnPasswordControl className="session-status-bar__btn" />}
+        <span className="session-status-bar__seat">Sede Rivadavia · {now}</span>
+      </span>
+    </div>
   );
 }

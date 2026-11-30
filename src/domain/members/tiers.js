@@ -79,6 +79,21 @@ export function householdIntegranteTierFor(titularTier) {
   return 'grupo_familiar_familiar';
 }
 
+/** El titular ya es un grupo familiar: el integrante no elige categoría. */
+const FAMILY_GROUP_TITULAR_IDS = new Set([
+  'socio_familiar',
+  'socio_familiar_amet',
+  'fundador',
+  'socio_vitalicio',
+]);
+
+export function titularTierCarriesFamilyGroup(tierId) {
+  const key = String(tierId || '').trim().toLowerCase();
+  if (!key) return false;
+  if (key.startsWith('grupo_familiar')) return true;
+  return FAMILY_GROUP_TITULAR_IDS.has(key);
+}
+
 const SEP_FAMILIAR = 60000;
 const SEP_INDIVIDUAL = 36000;
 const OCT_FAMILIAR = 70000;
@@ -334,8 +349,8 @@ export function findTier(tierIdOrName, catalog = getTierCatalog()) {
 export function getTierMonthlyDues(tier, catalog = getTierCatalog()) {
   const found = findTier(tier, catalog);
   if (found) return found.monthlyDues;
-  const fallback = findTier(DEFAULT_MEMBER_TIER, catalog);
-  return fallback?.monthlyDues || 0;
+  // Una categoría desconocida no hereda la tarifa de socio individual.
+  return 0;
 }
 
 /** Nº de categoría Accessin/LILA (columna # de liquidación), p. ej. 2272 = ABONO TENIS. */

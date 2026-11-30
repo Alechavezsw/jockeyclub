@@ -12,6 +12,7 @@ import {
   splitTierDisplayName,
   deriveMemberTier,
   householdIntegranteTierFor,
+  titularTierCarriesFamilyGroup,
   resolveStoredMemberTier,
   mergeOfficialTiers,
   SIN_CATEGORIA_TIER,
@@ -33,6 +34,16 @@ describe('tiers catalog', () => {
     expect(householdIntegranteTierFor('socio_familiar')).toBe('grupo_familiar_familiar');
     expect(householdIntegranteTierFor('socio_vitalicio')).toBe('grupo_familiar_vitalicio');
     expect(householdIntegranteTierFor('fundador')).toBe('grupo_familiar_fundador');
+  });
+
+  it('un grupo familiar fija la categoría del integrante', () => {
+    expect(titularTierCarriesFamilyGroup('socio_familiar')).toBe(true);
+    expect(titularTierCarriesFamilyGroup('socio_familiar_amet')).toBe(true);
+    expect(titularTierCarriesFamilyGroup('fundador')).toBe(true);
+    expect(titularTierCarriesFamilyGroup('socio_vitalicio')).toBe(true);
+    expect(titularTierCarriesFamilyGroup('grupo_familiar_familiar')).toBe(true);
+    expect(titularTierCarriesFamilyGroup('socio_individual')).toBe(false);
+    expect(titularTierCarriesFamilyGroup('socio_individual_amet')).toBe(false);
   });
 
   it('slugify de nombres del padrón', () => {

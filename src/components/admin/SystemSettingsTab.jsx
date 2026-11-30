@@ -21,6 +21,7 @@ import { setRuntimeDueDay } from '../../domain/members/dues';
 import { duesNoticeCalendar } from '../../domain/members/duesNotices';
 import { useAuth } from '../../context/AuthContext';
 import { isSuperAdmin } from '../../domain/auth/roles';
+import { OwnPasswordControl } from '../SessionStatusBar';
 
 function Field({ label, hint, children }) {
   return (
@@ -288,6 +289,15 @@ export default function SystemSettingsTab({
       {note ? <p className="sys-set-note" role="status">{note}</p> : null}
 
       <div className="sys-set-board">
+        <article className="sys-set-card">
+          <header>
+            <p>Tu clave</p>
+            <b>La clave de esta sesión. Mínimo 6 caracteres. Si hay un mail real, se avisa.</b>
+          </header>
+          <div className="sys-set-actions">
+            <OwnPasswordControl />
+          </div>
+        </article>
         <article className="sys-set-card is-wide">
           <header>
             <p>Sede</p>
