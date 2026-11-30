@@ -15,6 +15,7 @@ const stripSeeds = (sql) => sql
 const moduleSql = stripSeeds(readFileSync(join(root, 'supabase/migrations/20261124140000_colonia_verano_module.sql'), 'utf8'));
 const tariffSql = readFileSync(join(root, 'supabase/migrations/20261130190000_colonia_tariff_integrity.sql'), 'utf8');
 const securitySql = readFileSync(join(root, 'supabase/migrations/20261130220000_colonia_security_integrity.sql'), 'utf8');
+const identitySql = readFileSync(join(root, 'supabase/migrations/20261130233000_colonia_identity_interest.sql'), 'utf8');
 
 let cluster;
 let databaseDir;
@@ -40,10 +41,74 @@ create table if not exists public.members (
   member_number text,
   full_name text,
   document_number text,
+  status text not null default 'active',
   outstanding_balance numeric(14,2) default 0,
   profile_id uuid,
   meta jsonb not null default '{}'::jsonb
 );
+create or replace function public.member_calendar_date(p_raw text)
+returns date
+language plpgsql
+immutable
+as $fn$
+declare
+  v text := left(btrim(coalesce(p_raw, '')), 10);
+  y int;
+  m int;
+  d int;
+  leap boolean;
+begin
+  if v !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then
+    return null;
+  end if;
+  y := substr(v, 1, 4)::int;
+  m := substr(v, 6, 2)::int;
+  d := substr(v, 9, 2)::int;
+  if m < 1 or m > 12 or d < 1 then
+    return null;
+  end if;
+  if m in (1, 3, 5, 7, 8, 10, 12) then
+    if d > 31 then return null; end if;
+  elsif m in (4, 6, 9, 11) then
+    if d > 30 then return null; end if;
+  else
+    leap := (y % 4 = 0 and y % 100 <> 0) or (y % 400 = 0);
+    if d > 29 or (d = 29 and not leap) then return null; end if;
+  end if;
+  return make_date(y, m, d);
+exception
+  when others then
+    return null;
+end;
+$fn$;
+create or replace function public.member_is_operational(
+  p_member public.members,
+  p_today date default null
+)
+returns boolean
+language plpgsql
+stable
+as $fn$
+declare
+  v_today date := coalesce(p_today, current_date);
+  v_status text := lower(coalesce(p_member.status::text, ''));
+  v_baja date := public.member_calendar_date(p_member.meta->>'bajaFecha');
+begin
+  if p_member.id is null then
+    return false;
+  end if;
+  if v_status in ('suspended', 'pending', 'baja') then
+    return false;
+  end if;
+  if v_status = 'inactive' then
+    return v_baja is not null and v_baja > v_today;
+  end if;
+  if v_status = 'active' then
+    return v_baja is null or v_baja > v_today;
+  end if;
+  return false;
+end;
+$fn$;
 create table if not exists public.member_dues_entries (
   id uuid primary key default gen_random_uuid(),
   member_id uuid,
@@ -118,6 +183,7 @@ describe('seguridad e integridad de Colonia', () => {
     await query(moduleSql);
     await query(tariffSql);
     await query(securitySql);
+    await query(identitySql);
     await query(`
       insert into public.role_capabilities (capability, role_key) values
         ('colonia.operate', 'admin'),
@@ -216,7 +282,7 @@ describe('seguridad e integridad de Colonia', () => {
          'cuota', $2, 'clave-revocada'
        )`,
       [seasonId, outsiderId],
-    ))).rejects.toThrow(/alumno ajeno/);
+    ))).rejects.toThrow(/revocada/);
     const revoked = await query(
       `select revoked_at is not null as revoked
        from public.colonia_guardian_authorizations
@@ -408,9 +474,277 @@ describe('seguridad e integridad de Colonia', () => {
   });
 
   it('la migración no reescribe cargos ni pagos históricos', () => {
-    expect(securitySql).not.toMatch(/update public\.colonia_charges/i);
-    expect(securitySql).not.toMatch(/update public\.colonia_payments/i);
-    expect(securitySql).not.toMatch(/update public\.members/i);
-    expect(securitySql).not.toMatch(/update public\.journal_entries/i);
+    for (const sql of [securitySql, identitySql]) {
+      expect(sql).not.toMatch(/update public\.colonia_charges/i);
+      expect(sql).not.toMatch(/update public\.colonia_payments/i);
+      expect(sql).not.toMatch(/update public\.members/i);
+      expect(sql).not.toMatch(/update public\.journal_entries/i);
+    }
+  });
+
+  it('deja fuera de la tarifa socio a quien no está operativo', async () => {
+    const inactiveId = randomUUID();
+    const bajaId = randomUUID();
+    const futureId = randomUUID();
+    await query(
+      `insert into public.members (id, member_number, full_name, document_number, status, meta)
+       values
+         ($1, '150', 'Inactivo Gómez', '30111500', 'inactive', '{"familyPrincipalNumber":"100"}'),
+         ($2, '151', 'Baja Gómez', '30111501', 'active', jsonb_build_object('familyPrincipalNumber', '100', 'bajaFecha', (current_date - 1)::text)),
+         ($3, '152', 'Baja futura Gómez', '30111502', 'inactive', jsonb_build_object('familyPrincipalNumber', '100', 'bajaFecha', (current_date + 30)::text))`,
+      [inactiveId, bajaId, futureId],
+    );
+    const inactive = await asRole('member', false, titularUid, (client) => client.query(
+      `select public.colonia_submit_portal_enrollment(
+         $1,
+         '{"full_name":"Inactivo Gómez","document_number":"30111500","birth_date":"2015-03-01","member_kind":"socio"}'::jsonb,
+         '{"full_name":"Titular Gómez"}'::jsonb,
+         'cuota', $2, 'clave-inactivo'
+       ) as payload`,
+      [seasonId, titularId],
+    ));
+    expect(inactive.rows[0].payload.student.member_kind).toBe('no_socio');
+    expect(inactive.rows[0].payload.student.member_id).toBeNull();
+    const pastBaja = await asRole('member', false, titularUid, (client) => client.query(
+      `select public.colonia_submit_portal_enrollment(
+         $1,
+         '{"full_name":"Baja Gómez","document_number":"30.111.501","birth_date":"2015-03-02","member_kind":"socio"}'::jsonb,
+         '{"full_name":"Titular Gómez"}'::jsonb,
+         'cuota', $2, 'clave-baja'
+       ) as payload`,
+      [seasonId, titularId],
+    ));
+    expect(pastBaja.rows[0].payload.student.member_kind).toBe('no_socio');
+    const futureBaja = await asRole('member', false, titularUid, (client) => client.query(
+      `select public.colonia_submit_portal_enrollment(
+         $1,
+         '{"full_name":"Baja futura Gómez","document_number":"30111502","birth_date":"2015-03-03","member_kind":"no_socio"}'::jsonb,
+         '{"full_name":"Titular Gómez"}'::jsonb,
+         'cuota', $2, 'clave-futura'
+       ) as payload`,
+      [seasonId, titularId],
+    ));
+    expect(futureBaja.rows[0].payload.student.member_kind).toBe('socio');
+    expect(futureBaja.rows[0].payload.student.member_id).toBe(futureId);
+  });
+
+  it('bloquea un documento o un número repetido y no inscribe', async () => {
+    const firstId = randomUUID();
+    const secondId = randomUUID();
+    await query(
+      `insert into public.members (id, member_number, full_name, document_number, status, meta)
+       values
+         ($1, '160', 'Duplicado activo', '30111600', 'active', '{"familyPrincipalNumber":"100"}'),
+         ($2, '161', 'Duplicado inactivo', '30.111.600', 'inactive', '{"familyPrincipalNumber":"100"}')`,
+      [firstId, secondId],
+    );
+    await expect(asRole('member', false, titularUid, (client) => client.query(
+      `select public.colonia_submit_portal_enrollment(
+         $1,
+         '{"full_name":"Duplicado","document_number":"30111600","birth_date":"2014-01-01","member_kind":"socio"}'::jsonb,
+         '{"full_name":"Titular Gómez"}'::jsonb,
+         'cuota', $2, 'clave-duplicado'
+       )`,
+      [seasonId, titularId],
+    ))).rejects.toThrow(/Administración tiene que resolver la identidad/);
+    const students = await query(
+      `select count(*)::int as total from public.colonia_students where document_number = '30111600'`,
+    );
+    expect(students.rows[0].total).toBe(0);
+
+    const numberA = randomUUID();
+    const numberB = randomUUID();
+    await query(
+      `insert into public.members (id, member_number, full_name, document_number, status, meta)
+       values
+         ($1, '0170', 'Número A', '30111701', 'active', '{"familyPrincipalNumber":"170"}'),
+         ($2, '170', 'Número B', '30111702', 'inactive', '{"familyPrincipalNumber":"170"}')`,
+      [numberA, numberB],
+    );
+    await expect(asRole('admin', false, randomUUID(), (client) => client.query(
+      `select public.colonia_enroll_family(
+         $1, 'cuota',
+         '{"full_name":"Tutor número","document_number":"27111700"}'::jsonb,
+         '[{"full_name":"Número duplicado","document_number":"40111700","birth_date":"2016-01-01","member_number":"170"}]'::jsonb,
+         null
+       )`,
+      [seasonId],
+    ))).rejects.toThrow(/Administración tiene que resolver la identidad/);
+    const numbered = await query(
+      `select count(*)::int as total from public.colonia_students where full_name = 'Número duplicado'`,
+    );
+    expect(numbered.rows[0].total).toBe(0);
+  });
+
+  it('una autorización revocada gana al grupo familiar', async () => {
+    const siblingId = randomUUID();
+    const studentId = randomUUID();
+    await query(
+      `insert into public.members (id, member_number, full_name, document_number, status, meta)
+       values ($1, '180', 'Hermano Gómez', '30111800', 'active', '{"familyPrincipalNumber":"100"}')`,
+      [siblingId],
+    );
+    await query(
+      `insert into public.colonia_students (id, full_name, document_number, birth_date, member_kind, member_id, identity_key)
+       values ($1, 'Hermano Gómez', '30111800', '2013-05-05', 'socio', $2, 'dni:30111800')`,
+      [studentId, siblingId],
+    );
+    await query(
+      `insert into public.colonia_guardian_authorizations (member_id, student_id, can_enroll, revoked_at)
+       values ($1, $2, true, now())`,
+      [titularId, studentId],
+    );
+    await expect(asRole('member', false, titularUid, (client) => client.query(
+      `select public.colonia_submit_portal_enrollment(
+         $1,
+         '{"full_name":"Hermano Gómez","document_number":"30111800","birth_date":"2013-05-05"}'::jsonb,
+         '{"full_name":"Titular Gómez","relationship":"padre"}'::jsonb,
+         'cuota', $2, 'clave-revocada-hogar'
+       )`,
+      [seasonId, titularId],
+    ))).rejects.toThrow(/revocada/);
+    const enrolled = await query(
+      `select count(*)::int as total
+       from public.colonia_enrollments
+       where portal_meta->>'idempotency_key' = 'clave-revocada-hogar'`,
+    );
+    expect(enrolled.rows[0].total).toBe(0);
+    const stillRevoked = await query(
+      `select revoked_at is not null as revoked
+       from public.colonia_guardian_authorizations
+       where member_id = $1 and student_id = $2`,
+      [titularId, studentId],
+    );
+    expect(stillRevoked.rows[0].revoked).toBe(true);
+  });
+
+  it('comparte fam: o tutor: dentro de la familia y no fusiona otra', async () => {
+    const legacyGuardian = randomUUID();
+    const legacyEnrollment = randomUUID();
+    const legacyStudent = randomUUID();
+    const foreignGuardian = randomUUID();
+    const foreignEnrollment = randomUUID();
+    const foreignStudent = randomUUID();
+    await query(
+      `insert into public.colonia_guardians (id, full_name, document_number) values
+         ($1, 'Tutor legado', '27999111'),
+         ($2, 'Tutor ajeno', '27999222')`,
+      [legacyGuardian, foreignGuardian],
+    );
+    await query(
+      `insert into public.colonia_students (id, full_name, birth_date, member_kind, identity_key, document_number)
+       values
+         ($1, 'Legado uno', '2014-01-01', 'no_socio', 'dni:legado-1', '40999111'),
+         ($2, 'Ajeno uno', '2014-01-02', 'no_socio', 'dni:ajeno-1', '40999222')`,
+      [legacyStudent, foreignStudent],
+    );
+    await query(
+      `insert into public.colonia_enrollments (id, season_id, student_id, guardian_id, plan_key, status, family_key)
+       values
+         ($1, $3, $4, $5, 'cuota', 'pendiente', $6),
+         ($2, $3, $7, $8, 'cuota', 'pendiente', $9)`,
+      [
+        legacyEnrollment, foreignEnrollment, seasonId,
+        legacyStudent, legacyGuardian, `guardian:${legacyGuardian}`,
+        foreignStudent, foreignGuardian, `guardian:${foreignGuardian}`,
+      ],
+    );
+    const first = await asRole('admin', false, randomUUID(), (client) => client.query(
+      `select public.colonia_enroll_family(
+         $1, 'cuota',
+         '{"full_name":"Tutor legado","document_number":"27.999.111"}'::jsonb,
+         '[
+            {"full_name":"Nuevo uno","document_number":"40999112","birth_date":"2016-02-01"},
+            {"full_name":"Nuevo dos","document_number":"40999113","birth_date":"2017-02-01"}
+          ]'::jsonb,
+         null
+       ) as payload`,
+      [seasonId],
+    ));
+    const second = await asRole('admin', false, randomUUID(), (client) => client.query(
+      `select public.colonia_enroll_family(
+         $1, 'cuota',
+         '{"full_name":"Tutor legado","document_number":"27999111"}'::jsonb,
+         '[{"full_name":"Nuevo tres","document_number":"40999114","birth_date":"2018-02-01"}]'::jsonb,
+         null
+       ) as payload`,
+      [seasonId],
+    ));
+    expect(first.rows[0].payload.family_key).toBe('tutor:27999111');
+    expect(second.rows[0].payload.family_key).toBe('tutor:27999111');
+    const keys = await query(
+      `select distinct family_key
+       from public.colonia_enrollments as enroll
+       join public.colonia_students as student on student.id = enroll.student_id
+       where student.full_name in ('Nuevo uno', 'Nuevo dos', 'Nuevo tres')
+          or enroll.id = $1`,
+      [legacyEnrollment],
+    );
+    expect(keys.rows.map((row) => row.family_key)).toEqual(['tutor:27999111']);
+    const foreign = await query(
+      `select family_key from public.colonia_enrollments where id = $1`,
+      [foreignEnrollment],
+    );
+    expect(foreign.rows[0].family_key).toBe(`guardian:${foreignGuardian}`);
+
+    const household = await asRole('admin', false, randomUUID(), (client) => client.query(
+      `select public.colonia_enroll_family(
+         $1, 'cuota',
+         '{"full_name":"Titular Gómez","document_number":"20111000"}'::jsonb,
+         '[
+            {"full_name":"Ana otra vez","document_number":"30111222","birth_date":"2016-04-01","member_number":"101"},
+            {"full_name":"Titular hijo","document_number":"20111000","birth_date":"1980-01-01","member_number":"100"}
+          ]'::jsonb,
+         null
+       ) as payload`,
+      [seasonId],
+    ));
+    expect(household.rows[0].payload.family_key).toBe('fam:100');
+    expect(household.rows[0].payload.enrollments.every((row) => row.member_kind === 'socio')).toBe(true);
+    const foreignAfter = await query(
+      `select family_key from public.colonia_enrollments where id = $1`,
+      [foreignEnrollment],
+    );
+    expect(foreignAfter.rows[0].family_key).toBe(`guardian:${foreignGuardian}`);
+  });
+
+  it('exige el 15 % de la cuota publicada y deja pasar el interés exacto', async () => {
+    const seeded = await seedEnrollment({ plan: 'cuota', family: 'fam:interes', suffix: 'interes' });
+    const { enrollmentId, studentId } = seeded;
+    await query(
+      `update public.colonia_students set member_kind = 'socio' where id = $1`,
+      [studentId],
+    );
+    await asRole('cashier', false, randomUUID(), (client) => client.query(
+      `select public.colonia_post_charge($1, 'colonia_cuota', 'cuota', 150000, 'Cuota socio')`,
+      [enrollmentId],
+    ));
+    await expect(query(
+      `insert into public.colonia_payments (season_id, enrollment_id, student_id, method, amount, status, idempotency_key, meta)
+       values ($1, $2, $3, 'efectivo', 160000, 'pending', 'interes-malo', '{"interestAmount":10000,"interestRate":0.15}')`,
+      [seasonId, enrollmentId, studentId],
+    )).rejects.toThrow(/15 %/);
+    await expect(query(
+      `insert into public.colonia_payments (season_id, enrollment_id, student_id, method, amount, status, idempotency_key, meta)
+       values ($1, $2, $3, 'efectivo', 172500, 'pending', 'interes-tasa', '{"interestAmount":22500,"interestRate":0.2}')`,
+      [seasonId, enrollmentId, studentId],
+    )).rejects.toThrow(/15 %/);
+    await query(
+      `insert into public.colonia_payments (season_id, enrollment_id, student_id, method, amount, status, idempotency_key, meta)
+       values ($1, $2, $3, 'efectivo', 172500, 'pending', 'interes-ok', '{"interestAmount":22500,"interestRate":0.15}')`,
+      [seasonId, enrollmentId, studentId],
+    );
+    await expect(query(
+      `update public.colonia_payments
+       set meta = '{"interestAmount":1,"interestRate":0.15}'
+       where idempotency_key = 'interes-ok'`,
+    )).rejects.toThrow(/15 %/);
+    const kept = await query(
+      `select meta->>'interestAmount' as interest
+       from public.colonia_payments where idempotency_key = 'interes-ok'`,
+    );
+    expect(kept.rows[0].interest).toBe('22500');
+    const balance = await query(`select outstanding_balance::int as balance from public.members where id = $1`, [titularId]);
+    expect(balance.rows[0].balance).toBe(140000);
   });
 });
