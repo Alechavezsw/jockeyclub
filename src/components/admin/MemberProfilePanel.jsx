@@ -35,7 +35,7 @@ import {
   membershipTenureLabel,
   shouldOfferVitalicio,
 } from '../../domain/members/membership';
-import { canRemoveDuesSurcharge, canVoidDuesPayment } from '../../domain/auth/roles';
+import { canAdjustMemberBalance, canRemoveDuesSurcharge, canVoidDuesPayment } from '../../domain/auth/roles';
 import { profileEmailDisplay } from '../../domain/messaging/clubMailSearch';
 import { useAuth } from '../../context/AuthContext';
 import { formatDateTimeAR, formatInstantAR, todayISODateAR } from '../../lib/arDate';
@@ -406,6 +406,13 @@ export default function MemberProfilePanel({
   const [categoryChangeBusy, setCategoryChangeBusy] = useState(false);
   const [collectOpen, setCollectOpen] = useState(false);
   const [collectFlash, setCollectFlash] = useState('');
+  const [regularizeOpen, setRegularizeOpen] = useState(false);
+  const [regularizeBusy, setRegularizeBusy] = useState(false);
+  const [regularizeError, setRegularizeError] = useState('');
+  const [regularizeReason, setRegularizeReason] = useState('');
+  const [regularizeAmount, setRegularizeAmount] = useState('');
+  const [regularizeSnap, setRegularizeSnap] = useState(null);
+  const regularizeKeyRef = useRef('');
   const [cardMember, setCardMember] = useState(null);
   const [familyEdit, setFamilyEdit] = useState(null);
   const [familyEditMsg, setFamilyEditMsg] = useState('');
@@ -436,6 +443,7 @@ export default function MemberProfilePanel({
     return true;
   });
   const canCollect = !selfService && Boolean(setMembers || updateMember);
+  const canRegularize = !selfService && isSupabaseConfigured && canAdjustMemberBalance({ roles, role });
   const disciplineOptions = useMemo(() => {
     const fromCatalog = getDisciplineOptions(disciplineCatalog);
     return fromCatalog.length ? fromCatalog : DISCIPLINE_OPTIONS;
@@ -1116,6 +1124,62 @@ export default function MemberProfilePanel({
     window.setTimeout(() => setCollectFlash(''), 5000);
   };
 
+  const openRegularize = async () => {
+    setRegularizeError('');
+    setRegularizeReason('');
+    setRegularizeSnap(null);
+    setRegularizeOpen(true);
+    regularizeKeyRef.current = crypto.randomUUID();
+    try {
+      const lines = await repos.listFeeLedgerLinesByMemberNumber(member.memberId);
+      const auxiliary = Math.round(lines.reduce((sum, line) => sum + (Number(line.pending) || 0), 0) * 100) / 100;
+      const principal = Math.round((Number(member.outstandingBalance) || 0) * 100) / 100;
+      setRegularizeSnap({ principal, auxiliary });
+      setRegularizeAmount(String(principal > 0 ? principal : ''));
+    } catch (error) {
+      setRegularizeError(error?.message || 'No se pudo leer el saldo.');
+    }
+  };
+
+  const submitRegularize = async () => {
+    if (regularizeBusy || !regularizeSnap) return;
+    const raw = Number(String(regularizeAmount).replace(',', '.'));
+    if (!(raw > 0)) {
+      setRegularizeError('El importe tiene que ser mayor a cero.');
+      return;
+    }
+    setRegularizeBusy(true);
+    setRegularizeError('');
+    try {
+      const result = await repos.regularizarDeudaAdministrativa({
+        memberId: member.id,
+        amount: -raw,
+        expectedBalance: regularizeSnap.principal,
+        expectedAuxiliary: regularizeSnap.auxiliary,
+        reason: regularizeReason,
+        idempotencyKey: regularizeKeyRef.current,
+      });
+      const [fresh, lines] = await Promise.all([
+        repos.getMemberByNumber(member.memberId),
+        repos.listFeeLedgerLinesByMemberNumber(member.memberId),
+      ]);
+      updateMember?.({
+        ...(fresh || member),
+        outstandingBalance: Number(result.outstanding_balance),
+        feeLedgerLines: lines,
+      });
+      setRegularizeOpen(false);
+      setCollectFlash(result.already_applied
+        ? 'Esa regularización ya estaba registrada.'
+        : 'Deuda regularizada. No se generó un cobro.');
+      window.setTimeout(() => setCollectFlash(''), 5000);
+    } catch (error) {
+      setRegularizeError(error?.message || 'No se pudo regularizar la deuda.');
+    } finally {
+      setRegularizeBusy(false);
+    }
+  };
+
   const status = STATUS_COPY[member.status] || STATUS_COPY.pending;
   const appAccess = memberAppAccess(member);
   const duesExempt = isDuesExemptMember(member);
@@ -1295,6 +1359,15 @@ export default function MemberProfilePanel({
               onClick={() => setCollectOpen(true)}
             >
               <Banknote size={14} aria-hidden /> Cobrar
+            </button>
+          ) : null}
+          {canRegularize && hasDebt ? (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm mp-collect-btn"
+              onClick={openRegularize}
+            >
+              Regularizar
             </button>
           ) : null}
           {collectFlash ? <p className="mp-collect-flash">{collectFlash}</p> : null}
@@ -2360,6 +2433,69 @@ export default function MemberProfilePanel({
           </div>
         )}
       </div>
+
+      {regularizeOpen ? (
+        <ModalDialog
+          onClose={() => { if (!regularizeBusy) setRegularizeOpen(false); }}
+          labelledBy="regularize-debt-title"
+          contentClassName="modal-content glass-panel"
+          contentStyle={{
+            width: '94%',
+            maxWidth: 520,
+            background: 'var(--bg-secondary)',
+            border: '1px solid var(--border-glass)',
+            padding: '1.25rem',
+          }}
+        >
+          <h2 id="regularize-debt-title" style={{ marginTop: 0 }}>Regularizar deuda</h2>
+          <p className="mp-list-sub">
+            Baja el saldo de la ficha y el pendiente del libro. No genera cobro, recibo ni ingreso de caja.
+          </p>
+          {regularizeSnap ? (
+            <p>
+              Ficha {formatCurrency(regularizeSnap.principal)}
+              {' · '}
+              Libro {formatCurrency(regularizeSnap.auxiliary)}
+            </p>
+          ) : (
+            <p>Leyendo los saldos…</p>
+          )}
+          <label className="form-group">
+            <span>Importe que se baja</span>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={regularizeAmount}
+              onChange={(event) => setRegularizeAmount(event.target.value)}
+              disabled={regularizeBusy || !regularizeSnap}
+            />
+          </label>
+          <label className="form-group">
+            <span>Motivo</span>
+            <textarea
+              rows={3}
+              value={regularizeReason}
+              onChange={(event) => setRegularizeReason(event.target.value)}
+              disabled={regularizeBusy}
+            />
+          </label>
+          {regularizeError ? <p className="mp-collect-flash">{regularizeError}</p> : null}
+          <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
+            <button type="button" className="btn btn-secondary" disabled={regularizeBusy} onClick={() => setRegularizeOpen(false)}>
+              Cancelar
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={regularizeBusy || !regularizeSnap || regularizeReason.trim().length < 8}
+              onClick={submitRegularize}
+            >
+              {regularizeBusy ? 'Regularizando…' : 'Regularizar'}
+            </button>
+          </div>
+        </ModalDialog>
+      ) : null}
 
       {collectOpen ? (
         <CollectDuesModal
