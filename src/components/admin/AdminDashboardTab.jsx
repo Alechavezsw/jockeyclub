@@ -1,10 +1,10 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  Users, Calendar, DollarSign, Activity, MessageSquare, ClipboardList,
+  Users, Calendar,   DollarSign, Activity, MessageSquare, ClipboardList,
   Radio, BookOpen, ShieldAlert, BellRing, CheckCircle2,
   PartyPopper, FileSpreadsheet, Wind, Newspaper,
-  ChevronRight, AlertTriangle, Waves,
+  ChevronRight, AlertTriangle, Waves, Banknote, Receipt,
 } from 'lucide-react';
 import { useSedeWeather } from '../../hooks/useSedeWeather';
 import { formatObservedClock } from '../../domain/weather/sedeWeather';
@@ -515,34 +515,60 @@ export default function AdminDashboardTab({
           : 'Escribir a socios',
       badge: (msgStats.unanswered || msgStats.unread) || null,
     },
-    {
-      tab: 'bookings',
-      tone: 'emerald',
-      icon: Calendar,
-      title: 'Reservas',
-      hint: bookings.pendingUpcoming > 0
-        ? `${bookings.pendingUpcoming} por confirmar`
-        : bookings.confirmedUpcoming > 0
-          ? `${bookings.confirmedUpcoming} próximas confirmadas`
-          : bookings.todayCount > 0
-            ? `${bookings.todayCount} para hoy`
-            : 'Sin turnos próximos',
-      badge: bookings.pendingUpcoming > 0 ? String(bookings.pendingUpcoming) : null,
-    },
-    {
-      tab: 'news',
-      tone: 'gold',
-      icon: Newspaper,
-      title: 'Revista',
-      hint: 'Novedades en el portal del socio',
-    },
-    {
-      tab: 'reports',
-      tone: 'gold',
-      icon: FileSpreadsheet,
-      title: 'Informes',
-      hint: 'Estadísticas, PDF y exportaciones',
-    },
+    userRole === 'admin'
+      ? {
+        tab: 'pool',
+        tone: 'emerald',
+        icon: Waves,
+        title: 'Pileta',
+        hint: 'Temporada, canon y accesos',
+      }
+      : {
+        tab: 'bookings',
+        tone: 'emerald',
+        icon: Calendar,
+        title: 'Reservas',
+        hint: bookings.pendingUpcoming > 0
+          ? `${bookings.pendingUpcoming} por confirmar`
+          : bookings.confirmedUpcoming > 0
+            ? `${bookings.confirmedUpcoming} próximas confirmadas`
+            : bookings.todayCount > 0
+              ? `${bookings.todayCount} para hoy`
+              : 'Sin turnos próximos',
+        badge: bookings.pendingUpcoming > 0 ? String(bookings.pendingUpcoming) : null,
+      },
+    userRole === 'admin'
+      ? {
+        tab: 'dues',
+        focus: 'collect',
+        tone: 'emerald',
+        icon: Banknote,
+        title: 'Cobrar cuota',
+        hint: 'Buscar socio y cobrar',
+      }
+      : {
+        tab: 'news',
+        tone: 'gold',
+        icon: Newspaper,
+        title: 'Revista',
+        hint: 'Novedades en el portal del socio',
+      },
+    userRole === 'admin'
+      ? {
+        tab: 'dues',
+        focus: 'receipts',
+        tone: 'gold',
+        icon: Receipt,
+        title: 'Comprobantes',
+        hint: 'Descargar o reenviar',
+      }
+      : {
+        tab: 'reports',
+        tone: 'gold',
+        icon: FileSpreadsheet,
+        title: 'Informes',
+        hint: 'Estadísticas, PDF y exportaciones',
+      },
     {
       tab: 'members',
       tone: 'gold',

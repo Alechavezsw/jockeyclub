@@ -575,6 +575,14 @@ export default function AdminView({
       navigate('/entrada-pileta');
       return;
     }
+    if (tabKey === 'dues' && focus === 'collect') {
+      navigate('/panel/dues?cobrar=1');
+      return;
+    }
+    if (tabKey === 'dues' && focus === 'receipts') {
+      navigate('/panel/dues?vista=comprobantes');
+      return;
+    }
     if (tabKey === 'accounting') {
       if (focus && isAccountingBookSubtab(focus)) {
         navigate(`/panel/books?sub=${encodeURIComponent(focus)}`);
