@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { useSedeWeather } from '../../hooks/useSedeWeather';
 import { formatObservedClock } from '../../domain/weather/sedeWeather';
-import { canAccessConcessions } from '../../domain/auth/roles';
+import { canAccessConcessions, isSuperAdmin } from '../../domain/auth/roles';
 import { reviewItemsForAccess } from '../../domain/review/buildClubReview';
 import { isAlertVisible, ALERT_SEVERITY } from '../../domain/alerts/alerts';
 import { poolCanonByDay } from '../../domain/pool/poolAccess';
@@ -191,9 +191,11 @@ export default function AdminDashboardTab({
   const hasAccounting = permittedTabs.includes('accounting')
     || permittedTabs.includes('operation')
     || permittedTabs.includes('books');
+  // Recaudación, contabilidad y padrón: solo el superadmin. Administración no los carga.
+  const showOpsBooks = isSuperAdmin(userRole);
   const [heavyMoney, setHeavyMoney] = useState(false);
   useEffect(() => {
-    if (!hasAccounting) return undefined;
+    if (!showOpsBooks || !hasAccounting) return undefined;
     const arm = () => setHeavyMoney(true);
     if (typeof window.requestIdleCallback === 'function') {
       const id = window.requestIdleCallback(arm, { timeout: 1200 });
@@ -201,9 +203,9 @@ export default function AdminDashboardTab({
     }
     const id = window.setTimeout(arm, 500);
     return () => window.clearTimeout(id);
-  }, [hasAccounting]);
+  }, [hasAccounting, showOpsBooks]);
   const lilaCut = useSnapshotSeed(
-    hasAccounting ? (heavyMoney ? LILA_MONEY_SNAPSHOTS : LILA_MONEY_LIGHT) : NO_SNAPSHOTS,
+    showOpsBooks && hasAccounting ? (heavyMoney ? LILA_MONEY_SNAPSHOTS : LILA_MONEY_LIGHT) : NO_SNAPSHOTS,
     () => {
       const summary = monthlyBalanceSummarySeed();
       const latestCut = financeFromSummary({
@@ -225,17 +227,17 @@ export default function AdminDashboardTab({
       };
     },
   );
-  const lilaMoney = useMemo(
-    () => composeClubFinance({
+  const lilaMoney = useMemo(() => {
+    if (!showOpsBooks) return null;
+    return composeClubFinance({
       lila: lilaCut,
       members,
       journalEntries,
       chartOfAccounts,
       feePeriods,
       today: todayKey,
-    }) || lilaCut,
-    [lilaCut, members, journalEntries, chartOfAccounts, feePeriods, todayKey],
-  );
+    }) || lilaCut;
+  }, [showOpsBooks, lilaCut, members, journalEntries, chartOfAccounts, feePeriods, todayKey]);
   const hasMembers = permittedTabs.includes('members');
 
   const bookings = useMemo(() => buildBookingsSnapshot(reservations), [reservations]);
@@ -285,10 +287,15 @@ export default function AdminDashboardTab({
   );
 
   const deferredMembers = useDeferredValue(members);
-  const accountCut = useMemo(() => summarizeCurrentAccountCut(deferredMembers), [deferredMembers]);
+  const accountCut = useMemo(
+    () => (showOpsBooks ? summarizeCurrentAccountCut(deferredMembers) : { asOf: null }),
+    [showOpsBooks, deferredMembers],
+  );
   const household = useMemo(
-    () => buildPadronHouseholdStats(deferredMembers, { tierCatalog }),
-    [deferredMembers, tierCatalog]
+    () => (showOpsBooks
+      ? buildPadronHouseholdStats(deferredMembers, { tierCatalog })
+      : { titularesActivos: 0, gruposFamiliares: 0, integrantesActivos: 0, byTier: [] }),
+    [showOpsBooks, deferredMembers, tierCatalog]
   );
   const padronTop = useMemo(() => {
     const top = household.byTier.slice(0, 5);
@@ -305,11 +312,11 @@ export default function AdminDashboardTab({
     .toLocaleDateString('es-AR', { month: 'long', year: 'numeric' });
   const moneyMonthLabel = monthRaw.charAt(0).toUpperCase() + monthRaw.slice(1);
   const seededMoves = useSnapshotSeed(
-    hasAccounting && heavyMoney ? CASH_MOVE_SNAPSHOTS : NO_SNAPSHOTS,
+    showOpsBooks && hasAccounting && heavyMoney ? CASH_MOVE_SNAPSHOTS : NO_SNAPSHOTS,
     () => cashMovementsSeed().ACCESSIN_CASH_MOVEMENTS,
   );
   const seededRecent = useSnapshotSeed(
-    hasAccounting ? ['accessinCashSnapshot'] : NO_SNAPSHOTS,
+    showOpsBooks && hasAccounting ? ['accessinCashSnapshot'] : NO_SNAPSHOTS,
     () => cashSeed().ACCESSIN_CASH_SNAPSHOT?.recentMovements || [],
   );
   const cashMoves = useMemo(
@@ -320,16 +327,19 @@ export default function AdminDashboardTab({
     [seededMoves, seededRecent, accessinCashMovements],
   );
   const finance = useMemo(
-    () => buildOpsFinanceSnapshot({
-      members: deferredMembers,
-      journalEntries,
-      chartOfAccounts,
-      getAccountBalance,
-    }),
-    [deferredMembers, journalEntries, chartOfAccounts, getAccountBalance]
+    () => (showOpsBooks
+      ? buildOpsFinanceSnapshot({
+        members: deferredMembers,
+        journalEntries,
+        chartOfAccounts,
+        getAccountBalance,
+      })
+      : { debtTotal: 0, debtors: 0, journalExpenseMonth: 0, todayIncomes: [], recentIncomes: [] }),
+    [showOpsBooks, deferredMembers, journalEntries, chartOfAccounts, getAccountBalance]
   );
 
   const duesBoard = useMemo(() => {
+    if (!showOpsBooks) return null;
     const summarySnapshot = monthlyBalanceSummarySeed().ACCESSIN_MONTHLY_BALANCE_SUMMARY_SNAPSHOT;
     const lilaMonth = duesCollectionFromMonthlySummary({
       snapshot: summarySnapshot,
@@ -390,7 +400,7 @@ export default function AdminDashboardTab({
       reservas: stacked.reservas,
       porteria: stacked.porteria,
     };
-  }, [membersLoading, feePeriods, monthKey, deferredMembers, tierCatalog, cashMoves, todayKey, journalEntries, chartOfAccounts]);
+  }, [showOpsBooks, membersLoading, feePeriods, monthKey, deferredMembers, tierCatalog, cashMoves, todayKey, journalEntries, chartOfAccounts]);
   const liveCollectionRate = duesBoard?.rate ?? 0;
   const standingCaption = duesBoard
     ? `${formatCurrency(duesBoard.recaudado)} de ${formatCurrency(duesBoard.liquidated)} liquidado (cuota)`
@@ -398,15 +408,17 @@ export default function AdminDashboardTab({
   const collectionTone = liveCollectionRate >= 80 ? 'ok' : liveCollectionRate >= 50 ? 'mid' : 'low';
   const debtTotal = finance.debtTotal || totalOutstanding || 0;
   const todayIncomes = useMemo(() => {
+    if (!showOpsBooks) return [];
     const lilaToday = (lilaMoney?.lastIncomes || []).filter((row) => row.date === todayKey);
     return lilaToday.length ? lilaToday : (finance.todayIncomes || []);
-  }, [lilaMoney, todayKey, finance.todayIncomes]);
+  }, [showOpsBooks, lilaMoney, todayKey, finance.todayIncomes]);
 
   const poolMonthRows = useMemo(
-    () => poolCanonByDay(poolAccesses, { month: todayKey.slice(0, 7) }),
-    [poolAccesses, todayKey],
+    () => (showOpsBooks ? poolCanonByDay(poolAccesses, { month: todayKey.slice(0, 7) }) : []),
+    [showOpsBooks, poolAccesses, todayKey],
   );
   const monthIncomeByDay = useMemo(() => {
+    if (!showOpsBooks) return { days: [], max: 1, total: 0 };
     const [y, m] = monthKey.split('-').map(Number);
     const daysInMonth = new Date(y, m, 0).getDate();
     const endDay = todayKey.startsWith(monthKey)
@@ -450,7 +462,7 @@ export default function AdminDashboardTab({
     const max = Math.max(1, ...days.map((row) => row.amount));
     const total = days.reduce((sum, row) => sum + row.amount, 0);
     return { days, max, total };
-  }, [cashMoves, finance.recentIncomes, monthKey, poolMonthRows, todayKey]);
+  }, [showOpsBooks, cashMoves, finance.recentIncomes, monthKey, poolMonthRows, todayKey]);
   const todayIncomeRows = useMemo(() => {
     const poolToday = poolMonthRows.find((row) => row.date === todayKey);
     const base = (todayIncomes || []).filter((row) => !/^canon pileta/i.test(String(row.label || '')));
@@ -458,12 +470,13 @@ export default function AdminDashboardTab({
   }, [poolMonthRows, todayKey, todayIncomes]);
 
   const overdueTop = useMemo(
-    () => getOverdueMembers(deferredMembers).slice(0, 5),
-    [deferredMembers],
+    () => (showOpsBooks ? getOverdueMembers(deferredMembers).slice(0, 5) : []),
+    [showOpsBooks, deferredMembers],
   );
 
   const [offRoster, setOffRoster] = useState(null);
   useEffect(() => {
+    if (!showOpsBooks) return undefined;
     let cancelled = false;
     Promise.all([
       countMembers('inactive'),
@@ -474,7 +487,7 @@ export default function AdminDashboardTab({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [showOpsBooks]);
   const padronStatus = useMemo(() => {
     let active = 0;
     for (const m of deferredMembers) {
@@ -690,6 +703,10 @@ export default function AdminDashboardTab({
       {String(label).replace(/\s*>+\s*$/, '')}
     </button>
   );
+  const showMoneyColumn = (showOpsBooks && hasAccounting) || !hasAccounting;
+  const showRosterColumn = (showOpsBooks && hasMembers)
+    || (!showOpsBooks && !hasMembers)
+    || (permittedTabs.includes('surveys') && surveys.length > 0);
 
   return (
     <div className="fade-in ops-dash">
@@ -701,7 +718,7 @@ export default function AdminDashboardTab({
               {userName} · {formatLongDate()}
             </p>
           ) : null}
-          {(permittedTabs.includes('dues') || permittedTabs.includes('accounting') || permittedTabs.includes('operation')) ? (
+          {showOpsBooks && (permittedTabs.includes('dues') || permittedTabs.includes('accounting') || permittedTabs.includes('operation')) ? (
             <DuesDueBanner
               today={todayKey}
               members={members}
@@ -984,10 +1001,12 @@ export default function AdminDashboardTab({
         </div>
       </section>
 
+      {showMoneyColumn || showRosterColumn ? (
       <section className={`ops-dash-main ${!hasAccounting ? 'ops-dash-main--ops' : ''}`}>
         {/* IZQUIERDA — Contabilidad */}
+        {showMoneyColumn ? (
         <div className="ops-dash-col ops-dash-col--center">
-          {hasAccounting ? (
+          {showOpsBooks && hasAccounting ? (
             <>
               <article className="glass-card ops-card ops-tile ops-tile--money">
                 <header className="ops-card-head ops-card-head--split">
@@ -1174,8 +1193,9 @@ export default function AdminDashboardTab({
             </>
           )}
         </div>
+        ) : null}
 
-        {(hasMembers || (permittedTabs.includes('surveys') && surveys.length > 0)) ? (
+        {showRosterColumn ? (
         <div className="ops-dash-col ops-dash-col--right">
           {!hasMembers ? (
             <article className="glass-card ops-card ops-tile ops-tile--padron">
@@ -1204,7 +1224,7 @@ export default function AdminDashboardTab({
             </article>
           ) : null}
 
-          {hasMembers ? (
+          {showOpsBooks && hasMembers ? (
             <article className="glass-card ops-card ops-padron-card ops-tile ops-tile--padron">
               <header className="ops-card-head ops-card-head--split">
                 <div>
@@ -1305,6 +1325,7 @@ export default function AdminDashboardTab({
         </div>
         ) : null}
       </section>
+      ) : null}
 
     </div>
   );

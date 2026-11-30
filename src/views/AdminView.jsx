@@ -21,6 +21,7 @@ import {
   isAccountingCajaSubtab,
   isAccountingReportSubtab,
   isAccountingTreasurySubtab,
+  isSuperAdmin,
   ROLE_LABELS,
   ROLE_PANEL_META,
 } from '../domain/auth/roles';
@@ -292,12 +293,13 @@ export default function AdminView({
     ? (searchParams.get('sub') || (activeTab === 'caja' ? 'cash' : null))
     : null;
 
-  // El inicio pinta con el resumen y la caja. Los cortes de varios MB entran después,
-  // o al abrir JEV, para no trabar el primer render.
-  const needClubReviewSeeds = activeTab === 'dashboard' || activeTab === 'jev';
+  // Recaudación y padrón del inicio solo los arma el superadmin.
+  // Administración no descarga esos cortes. JEV sí los pide al abrirse.
+  const showOpsBooks = isSuperAdmin(roleSource);
+  const needClubReviewSeeds = activeTab === 'jev' || (showOpsBooks && activeTab === 'dashboard');
   const [idleHeavy, setIdleHeavy] = useState(false);
   useEffect(() => {
-    if (activeTab !== 'dashboard') return undefined;
+    if (!showOpsBooks || activeTab !== 'dashboard') return undefined;
     const arm = () => setIdleHeavy(true);
     if (typeof window.requestIdleCallback === 'function') {
       const id = window.requestIdleCallback(arm, { timeout: 1500 });
@@ -305,7 +307,7 @@ export default function AdminView({
     }
     const id = window.setTimeout(arm, 700);
     return () => window.clearTimeout(id);
-  }, [activeTab]);
+  }, [activeTab, showOpsBooks]);
   const heavySeeds = activeTab === 'jev' || idleHeavy;
   const lilaMetrics = useSnapshotSeed(
     needClubReviewSeeds ? (heavySeeds ? LILA_METRIC_SNAPSHOTS : LILA_METRIC_SNAPSHOTS_LIGHT) : [],
@@ -957,7 +959,7 @@ export default function AdminView({
     return domainAccountBalance(accountId, journalEntries || [], chartOfAccounts);
   };
 
-  const needHeadlineMoney = activeTab === 'dashboard' || activeTab === 'reports';
+  const needHeadlineMoney = activeTab === 'reports' || (showOpsBooks && activeTab === 'dashboard');
   const headlineMoney = useMemo(() => {
     const empty = {
       journalCash: 0,
