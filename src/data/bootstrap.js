@@ -365,7 +365,7 @@ export async function bootstrapOpsDeferredFromDb() {
 }
 
 /** Contabilidad / tesorería / concesiones — después de pintar el shell. */
-export async function bootstrapErpFromDb({ onPartial } = {}) {
+export async function bootstrapErpFromDb({ onPartial, onJournal } = {}) {
   if (!isSupabaseConfigured) return { ...EMPTY_ERP };
 
   const softErp = (p, fb, label) => soft(p, fb, label, ERP_TIMEOUT_MS);
@@ -423,7 +423,9 @@ export async function bootstrapErpFromDb({ onPartial } = {}) {
     () => softErp(repos.listCashMovements(), [], 'cashMovements'),
     () => softErp(repos.listExpenses(), [], 'expenses'),
     () => softErp(repos.listSuppliers(), [], 'suppliers'),
-    () => softErp(repos.listJournalEntries(), [], 'journal'),
+    () => softErp(repos.listJournalEntries({
+      onPage: (partial) => onJournal?.(partial),
+    }), [], 'journal'),
     () => softErp(repos.listRetenciones(), [], 'retenciones'),
     () => softErp(repos.listSupplierPaymentImports(), [], 'supplierPaymentImports'),
     () => softErp(repos.listExpenseImports(), [], 'expenseImports'),

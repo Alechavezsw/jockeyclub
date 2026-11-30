@@ -19,10 +19,15 @@ function mapJournalPage(entries) {
 }
 
 /** Asientos con líneas en la misma respuesta. Antes eran dos viajes (cabecera y un IN enorme). */
-async function listJournalEntriesNested() {
+async function listJournalEntriesNested({ onPage } = {}) {
   const pageSize = 400;
   const pageCount = 15;
   const pages = [];
+  const publish = () => {
+    const mapped = pages.flatMap(mapJournalPage);
+    onPage?.(mapped);
+    return mapped;
+  };
   for (let start = 0; start < pageCount; start += 2) {
     const batch = await Promise.all(
       [0, 1].map((offset) => {
@@ -39,15 +44,16 @@ async function listJournalEntriesNested() {
       }),
     );
     pages.push(...batch);
+    publish();
     const short = batch.some((rows) => (rows || []).length < pageSize);
     if (short) break;
   }
-  return pages.flatMap(mapJournalPage);
+  return publish();
 }
 
-export async function listJournalEntries() {
+export async function listJournalEntries({ onPage } = {}) {
   try {
-    return await listJournalEntriesNested();
+    return await listJournalEntriesNested({ onPage });
   } catch {
     const entries = await unwrap(
       sb().from('journal_entries').select('*').order('entry_date', { ascending: false }).limit(5000),
@@ -60,7 +66,9 @@ export async function listJournalEntries() {
     (lines || []).forEach((line) => {
       (byEntry[line.journal_entry_id] ||= []).push(line);
     });
-    return entries.map((entry) => M.journalFromRow(entry, byEntry[entry.id] || []));
+    const mapped = entries.map((entry) => M.journalFromRow(entry, byEntry[entry.id] || []));
+    onPage?.(mapped);
+    return mapped;
   }
 }
 

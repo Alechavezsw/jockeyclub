@@ -204,6 +204,7 @@ function ClubPortal() {
   const [demoMembers, setDemoMembers] = useState([]);
   const hydratedRef = useRef(false);
   const membersLoadStartedRef = useRef(false);
+  const membersInflightRef = useRef(false);
   const prevDeskRef = useRef(desk);
   useEffect(() => {
     if (prevDeskRef.current === desk) return;
@@ -1241,10 +1242,11 @@ function ClubPortal() {
       // En la puerta / registro público no bajamos los 5k socios: satura el pool.
       const path = typeof window !== 'undefined' ? window.location.pathname : '';
       const skipPadron = path.startsWith('/entrada-pileta') || path.startsWith('/registro');
-      const membersJob = isOps && !skipPadron
-        ? (() => {
-          membersLoadStartedRef.current = true;
-          return bootstrapMembersFromDb({
+      const startMembersJob = () => {
+        if (!isOps || skipPadron) return null;
+        membersLoadStartedRef.current = true;
+        membersInflightRef.current = true;
+        return bootstrapMembersFromDb({
             onProgress: (partial, meta) => {
               if (cancelled) return;
               const loadedNow = meta?.loaded || partial?.length || 0;
@@ -1279,9 +1281,10 @@ function ClubPortal() {
                 urgent: firstPage,
               });
             },
+          }).finally(() => {
+            membersInflightRef.current = false;
           });
-        })()
-        : null;
+      };
       if (isOps && skipPadron) setMembersLoading(false);
 
       try {
@@ -1392,11 +1395,18 @@ function ClubPortal() {
             .catch(() => {});
         };
 
-        // Ops: padrón y ERP en paralelo. El dump no debe tapar cajas ni reportes.
-        // La 1ª página del padrón va sola (repos/members) para no dejar “0 de N”.
+        // El shell ya pintó. El padrón y el diario arrancan en el próximo hueco,
+        // para no competir con la primera pantalla.
         if (isOps) {
           runDeferred();
-          const erpJob = bootstrapErpFromDb({
+          const armHeavy = () => {
+            if (cancelled) return;
+            const membersJob = startMembersJob();
+            const erpJob = bootstrapErpFromDb({
+            onJournal: (partial) => {
+              if (cancelled || liveFreshRef.current.journal) return;
+              if (Array.isArray(partial) && partial.length) setJournalEntries(partial);
+            },
             onPartial: (partial) => {
               if (cancelled || !partial) return;
               const next = { ...partial };
@@ -1484,6 +1494,12 @@ function ClubPortal() {
 
             await erpJob;
           })();
+          };
+          if (typeof window.requestIdleCallback === 'function') {
+            window.requestIdleCallback(armHeavy, { timeout: 800 });
+          } else {
+            window.setTimeout(armHeavy, 400);
+          }
         } else {
           runDeferred();
         }
@@ -1812,8 +1828,10 @@ function ClubPortal() {
   const refreshMembersLive = useCallback(async () => {
     if (!cloudMode || !isAuthenticated) return;
     if (!(canAccessAdmin(role) || role === 'gate_operator')) return;
+    if (membersInflightRef.current) return;
     const gen = membersRefreshGen.current + 1;
     membersRefreshGen.current = gen;
+    membersInflightRef.current = true;
     repos.invalidateMembersListCache();
     try {
       const { members: rawMembers } = await bootstrapMembersFromDb({
@@ -1852,6 +1870,8 @@ function ClubPortal() {
       }
     } catch {
       /* el padrón visible se queda con el último corte */
+    } finally {
+      if (gen === membersRefreshGen.current) membersInflightRef.current = false;
     }
   }, [cloudMode, isAuthenticated, role]);
 
@@ -1860,21 +1880,10 @@ function ClubPortal() {
     if (!(canAccessAdmin(role) || role === 'gate_operator')) return undefined;
 
     let debounce = 0;
-    let lastFocusRefresh = 0;
     const schedule = () => {
       window.clearTimeout(debounce);
-      debounce = window.setTimeout(() => { void refreshMembersLive(); }, 2500);
+      debounce = window.setTimeout(() => { void refreshMembersLive(); }, 8000);
     };
-    const refreshIfStale = () => {
-      if (Date.now() - lastFocusRefresh < 60_000) return;
-      lastFocusRefresh = Date.now();
-      void refreshMembersLive();
-    };
-    const onVis = () => {
-      if (document.visibilityState === 'visible') refreshIfStale();
-    };
-    window.addEventListener('focus', refreshIfStale);
-    document.addEventListener('visibilitychange', onVis);
 
     let channel = null;
     if (supabase) {
@@ -1890,8 +1899,6 @@ function ClubPortal() {
     }
 
     return () => {
-      window.removeEventListener('focus', refreshIfStale);
-      document.removeEventListener('visibilitychange', onVis);
       window.clearTimeout(debounce);
       if (channel) supabase?.removeChannel(channel);
     };
