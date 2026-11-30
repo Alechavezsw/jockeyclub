@@ -38,6 +38,8 @@ describe('paymentPlans', () => {
     expect(findPaymentPlan(plans, 'visa-3')?.label).toBe('Visa 3 cuotas custom');
     expect(findPaymentPlan(plans, 'visa-3')?.allowOperatorOverride).toBe(true);
     expect(findPaymentPlan(plans, 'data-3')?.installments).toBe(3);
+    expect(findPaymentPlan(plans, 'visa-12')?.installments).toBe(12);
+    expect(findPaymentPlan(plans, 'mastercard-12')?.allowOperatorOverride).toBe(true);
     expect(plans.length).toBeGreaterThanOrEqual(DEFAULT_PAYMENT_PLANS.length);
   });
 
