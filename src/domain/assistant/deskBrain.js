@@ -41,7 +41,7 @@ Las promos de hermanos son temporada completa, no una cuota mensual.`,
   pileta: `La pileta no es la cuota social. El apto médico se carga en la ficha. El canon de pileta, si corresponde, se cobra antes de dar el apto por cargado.
 Un no socio de pileta o de colonia puede tener acceso a la app sin cuota social.
 La entrada del día es la pantalla Entrada pileta. El abono de la temporada no se mezcla con la mora de la cuota.`,
-  roles: `Liquidan cuotas: superadministrador y contador. El administrador no entra a Contabilidad. Cajero y portería ven su caja, no el diario.
+  roles: `Liquidan cuotas: superadministrador y contador. El administrador no entra a Contabilidad. El cajero ve su caja, no el diario. Portería solo ve el molinete.
 El profesor entra a asistencia, no al panel.
 Jev solo lee. No cobra, no liquida, no cambia una ficha y no manda un mail.`,
 });

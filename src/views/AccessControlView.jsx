@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  ArrowLeft, CheckCircle2, AlertCircle, Camera, CameraOff, History, CalendarRange, X,
+  ArrowLeft, CheckCircle2, AlertCircle, Camera, CameraOff, History, CalendarRange, LogOut, X,
 } from 'lucide-react';
 import { parseCredentialQRPayload } from '../domain/credentials/qr';
 import {
@@ -35,6 +35,7 @@ import {
 } from '../data/repos';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { useWakeLock } from '../hooks/useWakeLock';
+import { useOptionalAuth } from '../context/AuthContext';
 import QrLiveScanner from '../components/QrLiveScanner';
 import { loadWasmReader } from '../lib/qrWasm';
 
@@ -179,6 +180,8 @@ export default function AccessControlView({
   operatorName = '',
 }) {
   const navigate = useNavigate();
+  const auth = useOptionalAuth();
+  const porterOnly = auth?.role === 'gate_operator';
   const cooldownTimerRef = useRef(null);
   const lastPayloadRef = useRef({ raw: '', at: 0 });
   const lastAdmitRef = useRef({ id: '', at: 0 });
@@ -754,14 +757,25 @@ export default function AccessControlView({
                 <CameraOff size={15} aria-hidden="true" />
               </button>
             )}
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => navigate('/panel')}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-            >
-              <ArrowLeft size={14} /> Panel
-            </button>
+            {porterOnly ? (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => { void auth?.logout?.(); }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+              >
+                <LogOut size={14} aria-hidden="true" /> Salir
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => navigate('/panel')}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+              >
+                <ArrowLeft size={14} /> Panel
+              </button>
+            )}
           </div>
         </header>
 

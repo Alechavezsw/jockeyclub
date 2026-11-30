@@ -320,9 +320,9 @@ export function allowedAdminTabs(role) {
   if (role === 'accountant') {
     return ['dashboard', 'jev', 'dues', 'subscriptions', 'concessions', 'colonia', 'accounting', 'books', 'informes', 'caja', 'operation', 'reports', 'events'];
   }
-  // Operador de portería: caja + portería / ingresos.
+  // Operador de portería: solo el molinete. No entra al panel.
   if (role === 'gate_operator') {
-    return ['dashboard', 'jev', 'members', 'pool', 'access', 'gate_income', 'caja'];
+    return ['access'];
   }
   if (role === 'cashier') {
     return ['dashboard', 'jev', 'members', 'dues', 'subscriptions', 'colonia', 'access', 'gate_income', 'caja', 'operation', 'events'];
@@ -403,7 +403,7 @@ export function allowedAccountingSubtabs(role) {
     return ['colonia', 'cash', 'other_incomes'];
   }
   if (role === 'gate_operator') {
-    return ['cash', 'other_incomes'];
+    return [];
   }
   if (role === 'teacher' || role === 'staff') {
     return ['colonia'];
@@ -610,7 +610,7 @@ export const ROLE_PANEL_META = {
   },
   gate_operator: {
     title: 'Portería',
-    subtitle: 'Control de acceso, ingresos y caja',
+    subtitle: 'Molinete',
   },
   pool_operator: {
     title: 'Pileta',
