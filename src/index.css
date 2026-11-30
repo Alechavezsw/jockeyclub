@@ -18745,6 +18745,13 @@ a.ops-outline-btn {
   flex-wrap: wrap;
 }
 
+.access-logs-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
 .access-logs-kpis {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
