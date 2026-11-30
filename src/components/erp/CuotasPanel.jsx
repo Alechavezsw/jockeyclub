@@ -1,5 +1,6 @@
 import { loadXlsx } from '../../lib/office.js';
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft, CalendarRange, ChevronDown, Download, Eye, FileDown, FileSpreadsheet, History, Loader2, Pencil, Play, RotateCcw, ShieldAlert, Sparkles, Trash2, Upload, Users, Wallet, X,
 } from 'lucide-react';
@@ -238,7 +239,10 @@ export default function CuotasPanel({
   }, [feePeriods, year]);
   // Lista completa solo en Mora o al abrir el strip; el hub cerrado solo necesita el conteo.
   const [overdueOpen, setOverdueOpen] = useState(false);
-  const [hubPanel, setHubPanel] = useState(null);
+  const [searchParams] = useSearchParams();
+  const [hubPanel, setHubPanel] = useState(
+    () => (searchParams.get('resumen') === 'unpaid' ? 'unpaid' : null),
+  );
   const needOverdueList = padronReady && (view === 'mora' || overdueOpen || hubPanel === 'mora');
   const overdueMembers = useMemo(
     () => (needOverdueList ? getOverdueMembers(deferredMembers) : []),

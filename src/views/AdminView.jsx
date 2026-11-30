@@ -688,7 +688,7 @@ export default function AdminView({
             icon: Banknote,
             label: 'Ingresos portería',
             children: [
-              { key: 'gate_porter_books', icon: NotebookTabs, label: 'Lo que lleva cada portero' },
+              { key: 'gate_porter_books', icon: NotebookTabs, label: 'Cuenta' },
             ],
           },
           { key: 'qr_gate', icon: QrCode, label: 'Acceso QR' },

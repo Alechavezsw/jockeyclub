@@ -98,6 +98,7 @@ const BY_LABEL = {
   ingresos: 'rail.access',
   'ingresos porteria': 'rail.gate_income',
   'lo que lleva cada portero': 'rail.gate_porter_books',
+  'cuenta de porteria': 'rail.gate_porter_books',
   'acceso qr': 'rail.qr_gate',
   pileta: 'rail.pool',
   'entrada pileta': 'rail.pool_gate',

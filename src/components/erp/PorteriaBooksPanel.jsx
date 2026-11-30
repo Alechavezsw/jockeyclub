@@ -79,6 +79,12 @@ export default function PorteriaBooksPanel({
     })));
   }, [rows, porters, rendererIsPorter, rendererId]);
 
+  const account = useMemo(() => summaryBooks.reduce((sum, book) => ({
+    today: sum.today + (Number(book.today) || 0),
+    total: sum.total + (Number(book.total) || 0),
+    count: sum.count + (Number(book.count) || 0),
+  }), { today: 0, total: 0, count: 0 }), [summaryBooks]);
+
   const totalPages = Math.max(1, Math.ceil(flatRows.length / PORTERIA_TABLE_PAGE_SIZE));
   const safePage = Math.min(tablePage, totalPages - 1);
   const pageRows = flatRows.slice(
@@ -96,12 +102,12 @@ export default function PorteriaBooksPanel({
     <div className="fade-in gate-income gate-porter-books">
       <header className="gate-porter-books-head">
         <div>
-          <h2 className="gate-porter-books-title">Lo que lleva cada portero</h2>
+          <h2 className="gate-porter-books-title">Cuenta</h2>
           <p className="gate-porter-books-sub">
             {loadingPorters
               ? 'Cargando porteros…'
-              : flatRows.length
-                ? `${flatRows.length} ${flatRows.length === 1 ? 'renglón' : 'renglones'} · ${summaryBooks.length} ${summaryBooks.length === 1 ? 'portero' : 'porteros'}`
+              : account.count
+                ? `${formatCurrency(account.total)} · hoy ${formatCurrency(account.today)} · ${account.count} ${account.count === 1 ? 'rendición' : 'rendiciones'}`
                 : 'Sin movimientos'}
           </p>
         </div>
@@ -133,6 +139,16 @@ export default function PorteriaBooksPanel({
               </tr>
             ))}
           </tbody>
+          {account.count > 0 ? (
+            <tfoot>
+              <tr>
+                <th scope="row">Cuenta</th>
+                <td className="tabular-nums">{formatCurrency(account.today)}</td>
+                <td className="tabular-nums">{formatCurrency(account.total)}</td>
+                <td className="tabular-nums">{account.count}</td>
+              </tr>
+            </tfoot>
+          ) : null}
         </table>
       </div>
 
@@ -161,6 +177,16 @@ export default function PorteriaBooksPanel({
               </tr>
             ))}
           </tbody>
+          {account.count > 0 ? (
+            <tfoot>
+              <tr>
+                <th scope="row">Cuenta</th>
+                <td />
+                <td className="tabular-nums">{account.count}</td>
+                <td className="tabular-nums">{formatCurrency(account.total)}</td>
+              </tr>
+            </tfoot>
+          ) : null}
         </table>
       </div>
 
