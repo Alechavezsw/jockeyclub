@@ -1353,7 +1353,7 @@ export default function ColoniaTab({
       : (String(planKey).startsWith('promo') || planKey === 'hermano_4' ? 'colonia_promocion' : 'colonia_cuota');
     const inscription = Number(enrollQuote.inscriptionEach) || 0;
     const perPupil = enrollQuote.perPupil === true;
-    const slices = [];
+    const saved = [];
     for (let index = 0; index < rosterPreview.length; index += 1) {
       const pupil = rosterPreview[index];
       const savedStudent = await repos.upsertColoniaStudent({
@@ -1375,6 +1375,11 @@ export default function ColoniaTab({
         source: 'admin',
         observations: index === 0 ? (student.notes || null) : null,
       });
+      saved.push({ index, savedEnrollment });
+    }
+    const slices = [];
+    for (const row of saved) {
+      const { index, savedEnrollment } = row;
       let amount = 0;
       if (inscription > 0) {
         await repos.coloniaPostCharge({

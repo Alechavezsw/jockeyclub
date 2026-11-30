@@ -35,6 +35,7 @@ const mig1 = stripSeeds(readFileSync(join(root, 'supabase/migrations/20261124140
 const mig2 = readFileSync(join(root, 'supabase/migrations/20261124150000_colonia_ops_hardening.sql'), 'utf8');
 const mig3 = stripSeeds(readFileSync(join(root, 'supabase/migrations/20261124160000_colonia_prod_readiness.sql'), 'utf8'));
 const mig4 = readFileSync(join(root, 'supabase/migrations/20261124250000_colonia_cuarto_hermano.sql'), 'utf8');
+const tariffSql = readFileSync(join(root, 'supabase/migrations/20261130190000_colonia_tariff_integrity.sql'), 'utf8');
 
 let cluster;
 let databaseDir;
@@ -128,6 +129,7 @@ describe('colonia production readiness', () => {
     await query(mig4);
     await query(mig2);
     await query(mig3);
+    await query(tariffSql);
 
     // Caps reales (mismo mapa que migración 140000 + 160000)
     await query(`

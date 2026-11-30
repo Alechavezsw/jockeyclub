@@ -234,8 +234,13 @@ export default function ColoniaPortalView({
       season: seasonView,
       todayIso,
       authorized: true,
+      siblingCount: (enrollments || []).filter((row) => row.status !== 'cancelada').length + 1,
+      memberKinds: [
+        portalKind,
+        ...(enrollments || []).map((row) => row.student?.member_kind || row.member_kind).filter(Boolean),
+      ],
     }),
-    [step, student, guardian, planKey, seasonView, todayIso],
+    [step, student, guardian, planKey, seasonView, todayIso, enrollments, portalKind],
   );
 
   const quote = useMemo(() => {
