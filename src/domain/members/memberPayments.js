@@ -2855,12 +2855,24 @@ export async function commitDuesCollection(member, payment, { journalEntry = nul
       /* best-effort: el concept Abono tenis alcanza para el dedupe local */
     }
   }
+  const settledBalance = Number(saved.outstandingBalance) || 0;
+  const socialSettled = !tennisOnly && settledBalance <= 0.01;
   const nextMember = {
     ...member,
     outstandingBalance: saved.outstandingBalance,
     nextDueDate,
     lastPaymentDate: saved.payment?.date || member.lastPaymentDate,
     paymentHistory: [mergedPayment, ...history],
+    // La ficha en 0 no puede seguir mostrando un mes abierto: la pileta lo lee como mora.
+    ...(socialSettled ? {
+      duesOpenPeriods: [],
+      unpaidCapital: 0,
+      meta: {
+        ...(member.meta && typeof member.meta === 'object' ? member.meta : {}),
+        duesOpenPeriods: [],
+        unpaidCapital: 0,
+      },
+    } : {}),
   };
   return {
     member: nextMember,
