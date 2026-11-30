@@ -3,6 +3,7 @@
 const ADMIN_SECTIONS = [
   { key: 'dashboard', title: 'Inicio', keywords: 'inicio tablero panel' },
   { key: 'members', title: 'Socios', keywords: 'socios padron ficha alta' },
+  { key: 'members_search', title: 'Buscar socio', keywords: 'buscar socio padrón nombre dni telefono email ficha' },
   { key: 'members_app', title: 'Socios con app', keywords: 'socios app portal acceso credenciales con app' },
   { key: 'members_amet', title: 'AMET', keywords: 'amet cuota familiar individual vencimiento 18 tarifa 2,5' },
   { key: 'members_tenis', title: 'Tenis', keywords: 'tenis abono cancha padron disciplina 12000' },
@@ -113,7 +114,7 @@ export function searchSession({
       ? 'pool'
       : section.key === 'gate_porter_books'
         ? 'gate_income'
-        : (section.key === 'members_app' || section.key === 'members_amet' || section.key === 'members_tenis' || section.key === 'members_stats')
+        : (section.key === 'members_search' || section.key === 'members_app' || section.key === 'members_amet' || section.key === 'members_tenis' || section.key === 'members_stats')
           ? 'members'
           : section.key;
     if (!allowed.has(permittedKey)) return;
@@ -131,7 +132,7 @@ export function searchSession({
         ? 'Pileta'
         : section.key === 'gate_porter_books'
           ? 'Ingresos portería'
-          : (section.key === 'members_app' || section.key === 'members_amet' || section.key === 'members_tenis' || section.key === 'members_stats')
+          : (section.key === 'members_search' || section.key === 'members_app' || section.key === 'members_amet' || section.key === 'members_tenis' || section.key === 'members_stats')
             ? 'Socios'
             : 'Sección',
       path,

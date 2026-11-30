@@ -1,0 +1,139 @@
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { Loader2, Search, X } from 'lucide-react';
+import { memberNumberOf } from '../../domain/members/households';
+import { peekMembersDirectory, searchMembersDirectory } from '../../data/repos';
+import { isSupabaseConfigured } from '../../lib/supabase';
+import { combineMemberLookup, directoryQueryReady, MEMBER_LOOKUP_CAP } from './memberLookup';
+
+const REMOTE_LIMIT = 40;
+
+export default function MemberLookupPanel({ members = [], onOpenProfile }) {
+  const [query, setQuery] = useState('');
+  const [remote, setRemote] = useState({ query: '', rows: [] });
+  const [busy, setBusy] = useState(false);
+  const shown = useDeferredValue(query).trim();
+  const ready = directoryQueryReady(shown);
+
+  const hits = useMemo(() => {
+    const remoteRows = remote.query === shown ? remote.rows : [];
+    return combineMemberLookup(members, remoteRows, shown);
+  }, [members, remote, shown]);
+
+  useEffect(() => {
+    const raw = query.trim();
+    if (!directoryQueryReady(raw) || !isSupabaseConfigured) {
+      setRemote({ query: raw, rows: [] });
+      setBusy(false);
+      return undefined;
+    }
+    const cached = peekMembersDirectory(raw, { limit: REMOTE_LIMIT });
+    if (cached) {
+      setRemote({ query: raw, rows: cached });
+      setBusy(false);
+      return undefined;
+    }
+    setBusy(true);
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => {
+      searchMembersDirectory(raw, { limit: REMOTE_LIMIT, signal: ctrl.signal })
+        .then((rows) => {
+          if (ctrl.signal.aborted) return;
+          setRemote({ query: raw, rows: rows || [] });
+          setBusy(false);
+        })
+        .catch((err) => {
+          if (ctrl.signal.aborted || err?.name === 'AbortError') return;
+          setRemote({ query: raw, rows: [] });
+          setBusy(false);
+        });
+    }, 220);
+    return () => {
+      clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [query]);
+
+  function openHit(member) {
+    const id = member?.memberId;
+    if (!id || typeof onOpenProfile !== 'function') return;
+    onOpenProfile(id);
+  }
+
+  return (
+    <article className="member-lookup">
+      <div className="members-search-hero">
+        <label className="members-search-label" htmlFor="member-lookup-input">
+          Buscar socio
+        </label>
+        <div className="members-search-field">
+          <Search size={20} aria-hidden="true" className="members-search-icon" />
+          <input
+            id="member-lookup-input"
+            type="search"
+            className="members-search-input"
+            placeholder="Nombre, Nº de socio, DNI, email o teléfono…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && hits[0]) {
+                e.preventDefault();
+                openHit(hits[0]);
+              }
+            }}
+            autoFocus
+            autoComplete="off"
+            enterKeyHint="search"
+          />
+          {query ? (
+            <button
+              type="button"
+              className="members-search-clear"
+              onClick={() => setQuery('')}
+              aria-label="Limpiar búsqueda"
+            >
+              <X size={16} />
+            </button>
+          ) : null}
+        </div>
+        <p className="members-search-hint">
+          {!ready ? (
+            'Escribí al menos 2 letras o 3 dígitos.'
+          ) : busy && !hits.length ? (
+            <span className="member-lookup-status">
+              <Loader2 size={14} className="spin" aria-hidden="true" /> Buscando…
+            </span>
+          ) : !hits.length ? (
+            'Sin coincidencias.'
+          ) : hits.length >= MEMBER_LOOKUP_CAP ? (
+            'Seguí escribiendo para afinar.'
+          ) : (
+            `${hits.length.toLocaleString('es-AR')} socio${hits.length === 1 ? '' : 's'}`
+          )}
+        </p>
+      </div>
+
+      {hits.length > 0 ? (
+        <ul className="payment-receipts-hits">
+          {hits.map((row) => {
+            const nro = memberNumberOf(row) || row.memberId;
+            const doc = row.documentNumber || row.dni || '';
+            return (
+              <li key={String(row.memberId)}>
+                <button type="button" className="payment-receipts-hit" onClick={() => openHit(row)}>
+                  <span className="payment-receipts-hit-main">
+                    <strong>{row.name || row.fullName}</strong>
+                    <small>
+                      Nº {nro}
+                      {doc ? ` · DNI ${doc}` : ''}
+                    </small>
+                  </span>
+                  <span className="payment-receipts-hit-cta">Abrir ficha</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+    </article>
+  );
+}

@@ -4,7 +4,7 @@ import {
   Users, Calendar, DollarSign, Activity, ShieldAlert,
   BookOpen, Book, ClipboardList, MessageSquare, Phone, Wallet, PieChart,
   FileSpreadsheet, Radio, Database, BellRing, PartyPopper, Trophy, Store, DoorOpen, QrCode, Newspaper, CreditCard,
-  LayoutDashboard, ChevronRight, Briefcase, Headset, Settings, SlidersHorizontal, Building2, Waves, GraduationCap, Sparkles, TicketCheck, Banknote, Smartphone, BadgePercent, BarChart3, CircleDot, NotebookTabs, Menu, X, Sun,
+  LayoutDashboard, ChevronRight, Briefcase, Headset, Settings, SlidersHorizontal, Building2, Waves, GraduationCap, Sparkles, TicketCheck, Banknote, Smartphone, BadgePercent, BarChart3, CircleDot, NotebookTabs, Menu, X, Sun, Search,
 } from 'lucide-react';
 import { DEFAULT_POOL_SETTINGS } from '../domain/pool/poolAccess';
 import { DEFAULT_CHART_OF_ACCOUNTS, resolveAccountId } from '../domain/accounting/chartOfAccounts';
@@ -51,6 +51,7 @@ const AlertsPanel = lazy(() => import('../components/erp/AlertsPanel'));
 const ClubEventsPanel = lazy(() => import('../components/erp/ClubEventsPanel'));
 const AdminDashboardTab = lazy(() => import('../components/admin/AdminDashboardTab'));
 const MembersTab = lazy(() => import('../components/admin/MembersTab'));
+const MemberLookupPanel = lazy(() => import('../components/admin/MemberLookupPanel'));
 const MembersWithAppPanel = lazy(() => import('../components/admin/MembersWithAppPanel'));
 const AmetMembersPanel = lazy(() => import('../components/admin/AmetMembersPanel'));
 const TenisMembersPanel = lazy(() => import('../components/admin/TenisMembersPanel'));
@@ -96,6 +97,7 @@ const TAB_PREFETCH = {
   operation: () => import('../components/AccountingTab'),
   caja: () => import('../components/AccountingTab'),
   members: () => import('../components/admin/MembersTab'),
+  members_search: () => import('../components/admin/MemberLookupPanel'),
   members_app: () => import('../components/admin/MembersWithAppPanel'),
   members_amet: () => import('../components/admin/AmetMembersPanel'),
   members_tenis: () => import('../components/admin/TenisMembersPanel'),
@@ -266,6 +268,7 @@ export default function AdminView({
     routeTab
     && (
       permittedTabs.includes(routeTab)
+      || (routeTab === 'members_search' && permittedTabs.includes('members'))
       || (routeTab === 'members_app' && permittedTabs.includes('members'))
       || (routeTab === 'members_amet' && permittedTabs.includes('members'))
       || (routeTab === 'members_tenis' && permittedTabs.includes('members'))
@@ -666,6 +669,7 @@ export default function AdminView({
             icon: Users,
             label: 'Socios',
             children: [
+              { key: 'members_search', icon: Search, label: 'Buscar' },
               { key: 'members_app', icon: Smartphone, label: 'Socios con app' },
               { key: 'members_amet', icon: BadgePercent, label: 'AMET' },
               { key: 'members_tenis', icon: CircleDot, label: 'Tenis' },
@@ -794,7 +798,7 @@ export default function AdminView({
             const children = tab.children.filter((child) => {
               if (child.key === 'pool_gate' || child.key === 'pool_day' || child.key === 'pool_stats') return permittedTabs.includes('pool');
               if (child.key === 'gate_porter_books') return permittedTabs.includes('gate_income');
-              if (child.key === 'members_app' || child.key === 'members_amet' || child.key === 'members_tenis' || child.key === 'members_stats') {
+              if (child.key === 'members_search' || child.key === 'members_app' || child.key === 'members_amet' || child.key === 'members_tenis' || child.key === 'members_stats') {
                 return permittedTabs.includes('members');
               }
               if (child.key === 'settings_bookings' || child.key === 'settings_colonia') {
@@ -1321,7 +1325,7 @@ export default function AdminView({
       <div className="admin-main">
       <div className="page-stage">
       {/* Cabecera solo fuera del Inicio (el dashboard ya trae su propia intro) */}
-      {activeTab !== 'dashboard' && activeTab !== 'events' && activeTab !== 'accounting' && activeTab !== 'books' && activeTab !== 'informes' && activeTab !== 'caja' && activeTab !== 'operation' && activeTab !== 'jev' && activeTab !== 'messaging' && activeTab !== 'members_app' && activeTab !== 'members_amet' && activeTab !== 'members_tenis' && activeTab !== 'members_stats' && activeTab !== 'colonia' && activeTab !== 'settings_bookings' && activeTab !== 'settings_colonia' && activeTab !== 'gate_porter_books' && (
+      {activeTab !== 'dashboard' && activeTab !== 'events' && activeTab !== 'accounting' && activeTab !== 'books' && activeTab !== 'informes' && activeTab !== 'caja' && activeTab !== 'operation' && activeTab !== 'jev' && activeTab !== 'messaging' && activeTab !== 'members_search' && activeTab !== 'members_app' && activeTab !== 'members_amet' && activeTab !== 'members_tenis' && activeTab !== 'members_stats' && activeTab !== 'colonia' && activeTab !== 'settings_bookings' && activeTab !== 'settings_colonia' && activeTab !== 'gate_porter_books' && (
         <div className="page-header" style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}>
           <div>
             <h1 className="page-title">{panelMeta.title}</h1>
@@ -1528,6 +1532,13 @@ export default function AdminView({
             paymentTolerance={duesSettings?.paymentTolerance}
           />
         )
+      )}
+
+      {activeTab === 'members_search' && (
+        <MemberLookupPanel
+          members={members}
+          onOpenProfile={(id) => navigate(`/panel/members/${id}`)}
+        />
       )}
 
       {activeTab === 'members_app' && (

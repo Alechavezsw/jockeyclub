@@ -511,6 +511,14 @@ const CASOS = {
     cifras: [{ label: 'Ana', value: 'Con app' }, { label: 'Luis', value: 'Sin app' }],
     pasos: ['Ana (900201) tiene usuario. Luis (900202) todavía no.'],
   }),
+  'buscar-socio': scene(ANA, {
+    pantalla: 'Buscar socio',
+    cifras: [{ label: 'Ana', value: '900201' }],
+    pasos: [
+      'Socios → Buscar. Con «Pérez» o 900201 aparece Ana. La lista no se abre sola.',
+      'Abrir ficha entra a la ficha de Ana (900201). Desde ahí se cobra.',
+    ],
+  }),
   amet: scene(ELENA, {
     pantalla: 'Padrón AMET',
     cifras: [{ label: 'Vence', value: 'Día 18' }, { label: 'Recargo', value: '$ 0' }],
@@ -872,6 +880,7 @@ const VISTA = {
   'portal-socio': 'cuenta-con',
   asistencia: 'asistencia',
   'socios-app': 'lista',
+  'buscar-socio': 'lista',
   amet: 'lista',
   estadisticas: 'lista',
   suscripciones: 'debito',

@@ -3925,6 +3925,21 @@ select.form-input,
   background: color-mix(in srgb, var(--primary-gold) 28%, transparent);
 }
 
+.member-lookup {
+  max-width: 42rem;
+  margin: 0.25rem auto 2rem;
+}
+
+.member-lookup-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.member-lookup-status .spin {
+  animation: cuotas-busy-spin 0.85s linear infinite;
+}
+
 .members-stat-cards {
   display: flex;
   flex-wrap: wrap;

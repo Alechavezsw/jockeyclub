@@ -1116,6 +1116,20 @@ export const APP_MANUAL = [
     dont: 'No le pidas al profesor que cobre. Eso es caja.',
   },
   {
+    id: 'buscar-socio',
+    group: 'ops',
+    title: 'Buscar socio',
+    tab: 'members_search',
+    keywords: 'buscar socio padron nombre dni telefono email ficha',
+    who: 'Quien entra al padrón.',
+    steps: [
+      'Operación → Socios → Buscar. Es solo el buscador: no lista el padrón.',
+      'Escribí al menos 2 letras o 3 dígitos. Vale nombre, número, DNI, mail o teléfono, igual que en el padrón.',
+      'Enter o Abrir ficha abre la ficha de ese socio.',
+    ],
+    dont: 'No uses esta pantalla para altas, bajas ni estadísticas. Eso sigue en Socios.',
+  },
+  {
     id: 'socios-app',
     group: 'ops',
     title: 'Socios con app',
