@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  CalendarDays, ChevronLeft, ChevronRight, DoorOpen, Search, X,
+  CalendarDays, ChevronLeft, ChevronRight, DoorOpen, FileDown, Search, X,
 } from 'lucide-react';
 import {
   ACCESS_ACTIVITIES,
@@ -13,6 +13,7 @@ import {
   normalizeAccessLog,
 } from '../../domain/credentials/accessLog';
 import { todayISODateAR } from '../../lib/arDate';
+import { accessEntryClock, exportDayAccessPdf } from '../../domain/credentials/exportDayAccessPdf';
 
 const WEEKDAYS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 const LIST_PAGE_SIZE = 12;
@@ -77,6 +78,7 @@ export default function AccessLogsTab({ entryLogs = [], poolAccesses = [], onOpe
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [page, setPage] = useState(1);
+  const [pdfBusy, setPdfBusy] = useState(false);
 
   const normalized = useMemo(
     () => dedupeAccessLogs(mergeAccessLogsWithPool(entryLogs, poolAccesses).map(normalizeAccessLog)),
@@ -152,6 +154,17 @@ export default function AccessLogsTab({ entryLogs = [], poolAccesses = [], onOpe
   const safePage = Math.min(page, totalPages);
   const pageRows = filtered.slice((safePage - 1) * LIST_PAGE_SIZE, safePage * LIST_PAGE_SIZE);
   const canGoNextDay = selectedDay && selectedDay < today;
+  const pdfDay = selectedDay || today;
+
+  const downloadDayPdf = () => {
+    if (pdfBusy) return;
+    setPdfBusy(true);
+    void exportDayAccessPdf(normalized, { day: pdfDay })
+      .catch(() => {
+        window.alert('No se pudo generar el PDF del día.');
+      })
+      .finally(() => setPdfBusy(false));
+  };
 
   return (
     <div className="access-logs fade-in">
@@ -165,11 +178,22 @@ export default function AccessLogsTab({ entryLogs = [], poolAccesses = [], onOpe
             Molinete, pases y pileta · día, hora, socio, grupo y actividad
           </p>
         </div>
-        {typeof onOpenGate === 'function' && (
-          <button type="button" className="btn btn-tan btn-sm" onClick={onOpenGate}>
-            Abrir Control QR
+        <div className="access-logs-head-actions">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={downloadDayPdf}
+            disabled={pdfBusy}
+          >
+            <FileDown size={14} aria-hidden="true" />
+            {pdfBusy ? 'Generando…' : 'PDF del día'}
           </button>
-        )}
+          {typeof onOpenGate === 'function' && (
+            <button type="button" className="btn btn-tan btn-sm" onClick={onOpenGate}>
+              Abrir Control QR
+            </button>
+          )}
+        </div>
       </header>
 
       <div className="access-logs-kpis">
@@ -397,7 +421,7 @@ export default function AccessLogsTab({ entryLogs = [], poolAccesses = [], onOpe
                   pageRows.map((log) => (
                     <tr key={log.id}>
                       <td>{log.date}</td>
-                      <td style={{ fontVariantNumeric: 'tabular-nums' }}>{log.time}</td>
+                      <td style={{ fontVariantNumeric: 'tabular-nums' }}>{accessEntryClock(log.time)}</td>
                       <td>
                         <strong style={{ color: 'var(--text-strong)' }}>{log.memberName}</strong>
                         {log.memberId ? (

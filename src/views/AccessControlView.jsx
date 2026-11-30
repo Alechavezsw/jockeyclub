@@ -20,7 +20,9 @@ import {
   tierToGroup,
 } from '../domain/credentials/accessLog';
 import { todayISODateAR } from '../lib/arDate';
-import { mergePoolSearchHits, mergePoolSettings, searchPoolMembers } from '../domain/pool/poolAccess';
+import { mergePoolSearchHits, mergePoolSettings } from '../domain/pool/poolAccess';
+import { buildGateMemberIndex, queryGateMemberIndex } from '../domain/credentials/gateSearch';
+import '../styles/accessGate.css';
 import { clubEntryGate } from '../domain/pool/seasonDuesGate';
 import { familyPrincipalOf, isFamilyDependent, memberNumberOf } from '../domain/members/households';
 import { isOperationalMember } from '../domain/members/operationalVisibility';
@@ -598,9 +600,10 @@ export default function AccessControlView({
     if (cooldownTimerRef.current) clearTimeout(cooldownTimerRef.current);
   }, []);
 
+  const memberIndex = useMemo(() => buildGateMemberIndex(members), [members]);
   const localHits = useMemo(
-    () => searchPoolMembers(members, manualCode, { limit: 8 }),
-    [members, manualCode],
+    () => queryGateMemberIndex(memberIndex, manualCode, 8),
+    [memberIndex, manualCode],
   );
   const hits = useMemo(
     () => mergePoolSearchHits(localHits, remoteHits, { limit: 8 }),
@@ -611,8 +614,9 @@ export default function AccessControlView({
     const raw = manualCode.trim();
     const digits = raw.replace(/\D/g, '');
     const enough = raw.length >= 2 || digits.length >= 3;
-    if (!enough || !isSupabaseConfigured) {
-      setRemoteHits([]);
+    const localEnough = localHits.length >= 8 || (digits.length >= 7 && localHits.length > 0);
+    if (!enough || !isSupabaseConfigured || localEnough) {
+      setRemoteHits((curr) => (curr.length ? [] : curr));
       return undefined;
     }
     let cancelled = false;
@@ -624,12 +628,12 @@ export default function AccessControlView({
         .catch(() => {
           if (!cancelled) setRemoteHits([]);
         });
-    }, 160);
+    }, 320);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [manualCode]);
+  }, [manualCode, localHits]);
 
   const pickExactHit = (list, raw) => {
     const digits = String(raw || '').replace(/\D/g, '');
@@ -714,379 +718,7 @@ export default function AccessControlView({
   );
 
   return (
-    <div className="access-gate fade-in">
-      <style>{`
-        .access-gate {
-          min-height: 100dvh;
-          width: 100%;
-          margin: 0 auto;
-          padding:
-            max(0.65rem, env(safe-area-inset-top))
-            max(1rem, env(safe-area-inset-right))
-            max(1.25rem, env(safe-area-inset-bottom))
-            max(1rem, env(safe-area-inset-left));
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          box-sizing: border-box;
-          background:
-            radial-gradient(ellipse at 50% 0%, rgba(var(--primary-gold-rgb),0.14), transparent 52%),
-            var(--bg-primary, #060e0a);
-        }
-        .access-gate-stack {
-          width: 100%;
-          max-width: 26.5rem;
-          display: flex;
-          flex-direction: column;
-          gap: 0.85rem;
-          flex: 1;
-        }
-        .access-gate-header {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 0.5rem;
-        }
-        .access-gate-header-actions {
-          display: inline-flex;
-          align-items: center;
-          gap: 0.35rem;
-          flex-shrink: 0;
-        }
-        .access-camera-icon-btn {
-          width: 32px;
-          height: 32px;
-          min-width: 32px;
-          min-height: 32px;
-          padding: 0;
-          border-radius: 999px;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-        }
-        .access-gate-brand {
-          display: flex;
-          align-items: center;
-          gap: 0.5rem;
-          min-width: 0;
-        }
-        .access-gate-brand img {
-          width: 44px;
-          height: 44px;
-          flex-shrink: 0;
-        }
-        .access-panel {
-          display: flex;
-          flex-direction: column;
-          gap: 0.85rem;
-          padding: 1rem 1rem 1.1rem;
-          border: 1px solid var(--border-glass);
-          border-radius: 18px;
-          background: var(--bg-secondary);
-        }
-        .access-manual {
-          display: flex;
-          flex-direction: column;
-          gap: 0.5rem;
-          text-align: center;
-        }
-        .access-manual-label {
-          font-size: 0.7rem;
-          font-weight: 700;
-          letter-spacing: 0.08em;
-          text-transform: uppercase;
-          color: var(--text-muted);
-        }
-        .access-manual-row {
-          display: flex;
-          flex-direction: column;
-          gap: 0.55rem;
-        }
-        .access-manual .form-input {
-          width: 100%;
-          min-height: 52px;
-          font-size: 1.05rem;
-          text-align: center;
-          border-radius: 14px;
-        }
-        .access-manual-hint {
-          margin: 0;
-          font-size: 0.74rem;
-          line-height: 1.4;
-          color: var(--text-muted);
-        }
-        .access-manual-hits {
-          list-style: none;
-          margin: 0;
-          padding: 0;
-          display: flex;
-          flex-direction: column;
-          gap: 0.4rem;
-          max-height: min(40vh, 260px);
-          overflow-y: auto;
-          text-align: left;
-        }
-        .access-manual-hits button {
-          width: 100%;
-          text-align: left;
-          padding: 0.7rem 0.85rem;
-          border-radius: 12px;
-          border: 1px solid var(--border-glass);
-          background: var(--bg-tertiary);
-          color: inherit;
-          font: inherit;
-          cursor: pointer;
-          display: flex;
-          flex-direction: column;
-          gap: 0.15rem;
-          min-height: 52px;
-        }
-        .access-manual-hits button:active {
-          border-color: color-mix(in srgb, var(--primary-gold) 55%, var(--border-glass));
-        }
-        .access-manual-hits strong {
-          font-size: 0.95rem;
-          color: var(--text-primary);
-        }
-        .access-manual-hits span {
-          font-size: 0.74rem;
-          color: var(--text-muted);
-          font-variant-numeric: tabular-nums;
-        }
-        .access-camera-error {
-          margin: 0;
-          font-size: 0.8rem;
-          line-height: 1.35;
-          color: var(--danger-accent);
-          text-align: center;
-        }
-        .access-scanner-shell {
-          position: relative;
-          border-radius: 18px;
-          overflow: hidden;
-          border: 1px solid var(--border-glass);
-          background: #020804;
-          width: 100%;
-          aspect-ratio: 3 / 4;
-          min-height: 280px;
-          max-height: min(58dvh, 520px);
-          box-shadow: 0 0 0 1px rgba(var(--primary-gold-rgb),0.15), 0 14px 36px rgba(0,0,0,0.4);
-        }
-        .access-scanner-shell .qr-live {
-          border-radius: 18px;
-        }
-        .access-result-card {
-          position: relative;
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          justify-content: center;
-          gap: 0.35rem;
-          padding: 1.15rem 1rem 1.25rem;
-          border-radius: 18px;
-          text-align: center;
-        }
-        .access-result-close {
-          position: absolute;
-          top: 0.55rem;
-          right: 0.55rem;
-          display: inline-flex;
-          align-items: center;
-          gap: 0.3rem;
-          min-height: 2.1rem;
-          padding: 0.35rem 0.7rem;
-          border-radius: 999px;
-          border: 1px solid rgba(255, 255, 255, 0.28);
-          background: rgba(0, 0, 0, 0.35);
-          color: #fff;
-          font: inherit;
-          font-size: 0.78rem;
-          font-weight: 700;
-          letter-spacing: 0.02em;
-          cursor: pointer;
-          z-index: 2;
-        }
-        .access-result-close:hover,
-        .access-result-close:focus-visible {
-          background: rgba(0, 0, 0, 0.55);
-          outline: 2px solid rgba(255, 255, 255, 0.45);
-          outline-offset: 1px;
-        }
-        .access-result-card.granted {
-          background: rgba(6, 40, 28, 0.92);
-          color: var(--emerald-accent);
-          border: 1px solid rgba(46, 160, 110, 0.35);
-        }
-        .access-result-card.denied {
-          background: rgba(40, 10, 10, 0.94);
-          color: var(--danger-accent);
-          border: 1px solid rgba(200, 70, 70, 0.35);
-        }
-        .access-result-card.denied.warn {
-          background: rgba(52, 36, 6, 0.94);
-          color: #f4c15d;
-          border: 1px solid rgba(244, 193, 93, 0.4);
-        }
-        .access-result-photo {
-          width: 64px;
-          height: 64px;
-          border-radius: 16px;
-          object-fit: cover;
-          border: 2px solid currentColor;
-          margin-bottom: 0.25rem;
-        }
-        .access-result-title {
-          margin: 0.15rem 0 0;
-          font-size: 1.35rem;
-          letter-spacing: 0.04em;
-        }
-        .access-result-detail {
-          margin: 0.2rem 0 0;
-          font-size: 0.9rem;
-          color: #fff;
-          opacity: 0.92;
-          line-height: 1.35;
-        }
-        .access-result-warning {
-          margin: 0.45rem 0 0;
-          padding: 0.3rem 0.8rem;
-          border-radius: 999px;
-          background: rgba(244, 193, 93, 0.18);
-          border: 1px solid rgba(244, 193, 93, 0.55);
-          color: #f4c15d;
-          font-size: 0.8rem;
-          font-weight: 700;
-        }
-        .access-scanner-shell .access-result-card {
-          position: absolute;
-          inset: 0;
-          z-index: 5;
-          border-radius: 0;
-          border: 0;
-          backdrop-filter: blur(6px);
-        }
-        .access-history-toggle {
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          gap: 6px;
-          width: 100%;
-          min-height: 44px;
-        }
-        .access-history {
-          border: 1px solid var(--border-glass);
-          border-radius: 14px;
-          padding: 0.75rem;
-          background: rgba(255,255,255,0.02);
-          max-height: min(36vh, 280px);
-          overflow-y: auto;
-        }
-        .access-history-item {
-          display: flex;
-          justify-content: space-between;
-          gap: 8px;
-          padding: 0.55rem 0;
-          border-bottom: 1px solid var(--border-glass);
-          font-size: 0.8rem;
-        }
-        .access-history-more {
-          width: 100%;
-          margin-top: 0.55rem;
-          min-height: 44px;
-        }
-        .access-today-bookings {
-          border: 1px solid var(--border-glass);
-          border-radius: 18px;
-          padding: 0.9rem 1rem 1rem;
-          background: var(--bg-secondary);
-        }
-        .access-today-bookings-head {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 0.5rem;
-          margin-bottom: 0.65rem;
-        }
-        .access-today-bookings-head strong {
-          display: inline-flex;
-          align-items: center;
-          gap: 0.4rem;
-          font-size: 0.88rem;
-          color: var(--text-gold);
-        }
-        .access-today-bookings-head span {
-          font-size: 0.72rem;
-          color: var(--text-muted);
-          font-variant-numeric: tabular-nums;
-        }
-        .access-today-bookings-list {
-          list-style: none;
-          margin: 0;
-          padding: 0;
-          display: flex;
-          flex-direction: column;
-          gap: 0.35rem;
-          max-height: min(42vh, 320px);
-          overflow-y: auto;
-        }
-        .access-today-bookings-item {
-          display: grid;
-          grid-template-columns: 3.4rem 1fr auto;
-          gap: 0.55rem;
-          align-items: center;
-          padding: 0.55rem 0.15rem;
-          border-bottom: 1px solid var(--border-glass);
-          font-size: 0.82rem;
-        }
-        .access-today-bookings-item:last-child {
-          border-bottom: 0;
-        }
-        .access-today-bookings-time {
-          font-variant-numeric: tabular-nums;
-          font-weight: 700;
-          color: var(--text-primary);
-        }
-        .access-today-bookings-item strong {
-          display: block;
-          color: var(--text-primary);
-          font-size: 0.86rem;
-          line-height: 1.25;
-        }
-        .access-today-bookings-item em {
-          display: block;
-          margin-top: 0.12rem;
-          font-style: normal;
-          font-size: 0.72rem;
-          color: var(--text-muted);
-        }
-        .access-today-bookings-status {
-          font-size: 0.7rem;
-          font-weight: 700;
-          letter-spacing: 0.02em;
-          text-transform: uppercase;
-        }
-        .access-today-bookings-status.is-ok {
-          color: var(--emerald-accent);
-        }
-        .access-today-bookings-status.is-pending {
-          color: #f4c15d;
-        }
-        .access-today-bookings-empty {
-          margin: 0;
-          font-size: 0.82rem;
-          color: var(--text-muted);
-          text-align: center;
-          padding: 0.35rem 0;
-        }
-        @media (orientation: landscape) and (max-height: 480px) {
-          .access-scanner-shell {
-            aspect-ratio: 16 / 10;
-            max-height: min(70dvh, 360px);
-            min-height: 180px;
-          }
-        }
-      `}</style>
-
+    <div className={`access-gate${result && !cameraOn ? ' has-result' : ''}`}>
       <div className="access-gate-stack">
         <header className="access-gate-header">
           <div className="access-gate-brand">
@@ -1133,7 +765,7 @@ export default function AccessControlView({
           </div>
         </header>
 
-        {!cameraOn && renderResultCard()}
+        {!cameraOn && renderResultCard('is-sheet')}
 
         {cameraOn ? (
           <div className="access-scanner-shell">
@@ -1202,7 +834,7 @@ export default function AccessControlView({
                   setManualCode(e.target.value);
                   setManualHint('');
                 }}
-                placeholder="DNI, apellido, N° o pistola…"
+                placeholder="DNI, apellido o N°"
                 inputMode="search"
                 enterKeyHint="search"
                 autoComplete="off"
@@ -1232,7 +864,7 @@ export default function AccessControlView({
             ) : null}
             <p id="access-manual-hint" className="access-manual-hint">
               {manualHint
-                || 'Escribí DNI, apellido o N° y elegí de la lista. Pistola / código: Enter verifica solo.'}
+                || 'DNI, apellido o número. Con la pistola, Enter verifica solo.'}
             </p>
           </form>
 
@@ -1294,14 +926,14 @@ export default function AccessControlView({
           ) : null}
         </section>
 
-        <section className="access-today-bookings" aria-label="Reservas de hoy">
-          <div className="access-today-bookings-head">
+        <details className="access-today-bookings">
+          <summary className="access-today-bookings-head">
             <strong>
               <CalendarRange size={16} aria-hidden="true" />
               Reservas de hoy
             </strong>
             <span>{todayReservations.length}</span>
-          </div>
+          </summary>
           {todayReservations.length === 0 ? (
             <p className="access-today-bookings-empty">No hay reservas para hoy.</p>
           ) : (
@@ -1343,7 +975,7 @@ export default function AccessControlView({
               })}
             </ul>
           )}
-        </section>
+        </details>
       </div>
     </div>
   );
