@@ -182,7 +182,22 @@ describe('app del socio — Colonia', () => {
     expect(wizard({ step: 4, guardian: { ...guardian, emergencyContact: '' } }).errors.some((e) => e.code === 'emergency')).toBe(true);
     expect(wizard({ step: 5, guardian: { ...guardian, authorizedPickup: '' } }).errors.some((e) => e.code === 'pickup')).toBe(true);
     expect(wizard({ step: 6, student: { ...student, shirtSize: '' } }).errors.some((e) => e.code === 'shirt')).toBe(true);
-    expect(wizard({ step: 8, planKey: 'promo_2' }).errors.some((e) => e.code === 'plan')).toBe(false);
+    expect(wizard({ step: 8, planKey: 'promo_2' }).errors.some((e) => e.code === 'plan')).toBe(true);
+    expect(wizard({
+      step: 8,
+      planKey: 'promo_2',
+      siblingCount: 2,
+      season: { ...COLONIA_SEASON_2026_2027, promotionPeriodicity: 'monthly' },
+    }).errors.some((e) => e.code === 'promo_sibling_count')).toBe(false);
+    expect(wizard({ step: 8, planKey: 'hermano_4', siblingCount: 4 }).errors.some((e) => e.code === 'fourth_sibling_count')).toBe(false);
+    expect(wizard({ step: 8, planKey: 'hermano_4', siblingCount: 5 }).errors.some((e) => e.code === 'fifth_sibling_undefined')).toBe(true);
+    expect(wizard({
+      step: 8,
+      planKey: 'promo_2',
+      siblingCount: 2,
+      memberKinds: ['socio', 'no_socio'],
+      season: { ...COLONIA_SEASON_2026_2027, promotionPeriodicity: 'monthly' },
+    }).errors.some((e) => e.code === 'mixed_member_kinds')).toBe(true);
     expect(wizard({ step: 9, todayIso: '2026-12-15' }).errors.some((e) => e.code === 'window')).toBe(true);
     expect(wizard({ existingKeys: ['dni:50111222'] }).errors.some((e) => e.code === 'duplicate')).toBe(true);
     expect(wizard().ok).toBe(true);

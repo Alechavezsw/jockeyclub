@@ -7,8 +7,10 @@ import { COLONIA_PLAN_KEYS, COLONIA_SEASON_2026_2027 } from './coloniaConstants'
 /** Tarifas oficiales publicadas 2026/2027 (seed). */
 const COLONIA_INSCRIPTION_2026_2027 = 50000;
 const COLONIA_PROMO_3_SOCIO = 410000;
-/** No socio: la temporada completa es $ 490.000 por cada uno de los tres primeros. */
+/** No socio: temporada completa $ 490.000. Las promos salen del folleto y no se igualan a la temporada. */
 const COLONIA_TEMPORADA_NO_SOCIO = 490000;
+const COLONIA_PROMO_2_NO_SOCIO = 340000;
+const COLONIA_PROMO_3_NO_SOCIO = 500000;
 
 export const COLONIA_OFFICIAL_TARIFFS_2026_2027 = Object.freeze({
   inscription: COLONIA_INSCRIPTION_2026_2027,
@@ -22,8 +24,8 @@ export const COLONIA_OFFICIAL_TARIFFS_2026_2027 = Object.freeze({
   no_socio: Object.freeze({
     [COLONIA_PLAN_KEYS.cuota]: 180000,
     [COLONIA_PLAN_KEYS.temporada]: COLONIA_TEMPORADA_NO_SOCIO,
-    [COLONIA_PLAN_KEYS.promo_2]: COLONIA_TEMPORADA_NO_SOCIO,
-    [COLONIA_PLAN_KEYS.promo_3]: COLONIA_TEMPORADA_NO_SOCIO,
+    [COLONIA_PLAN_KEYS.promo_2]: COLONIA_PROMO_2_NO_SOCIO,
+    [COLONIA_PLAN_KEYS.promo_3]: COLONIA_PROMO_3_NO_SOCIO,
     [COLONIA_PLAN_KEYS.hermano_4]: 0,
   }),
 });
@@ -65,7 +67,7 @@ export function coloniaPlanChargedPerPupil(memberKind, planKey) {
 
 /**
  * Evalúa si se puede confirmar un cargo promocional.
- * Las promos de hermanos ya tienen importe de temporada publicado.
+ * El importe sale del folleto. La periodicidad no se asume hasta que Administración la confirme.
  */
 export function evaluatePromotionCharge({
   planKey,

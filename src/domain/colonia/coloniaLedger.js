@@ -368,8 +368,8 @@ export function buildColoniaMonthRows({
       const kind = enrollment.student?.member_kind || enrollment.student?.memberKind || 'socio';
       const monthly = plan === 'cuota'
         || (periodicity === 'monthly' && (plan === 'promo_2' || plan === 'promo_3'));
-      const tariff = Number(planAmountFor(tariffs, kind, plan)) || 0;
-      const inscription = plan === 'hermano_4' ? 0 : inscriptionAmount(tariffs);
+      const tariff = plan === 'hermano_4' ? 0 : (Number(planAmountFor(tariffs, kind, plan)) || 0);
+      const inscription = inscriptionAmount(tariffs);
       const ownCharges = chargeMap.get(enrollment.id) || [];
       const ownPayments = paymentMap.get(enrollment.id);
       const pool = confirmedPool(ownPayments);

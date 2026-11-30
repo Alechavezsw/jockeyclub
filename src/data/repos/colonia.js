@@ -166,6 +166,19 @@ export async function listColoniaPayments(enrollmentId) {
   return data || [];
 }
 
+export async function coloniaEnrollFamily({ seasonId, planKey, guardian, students, memberId = null }) {
+  requireCloud();
+  const { data, error } = await sb().rpc('colonia_enroll_family', {
+    p_season_id: seasonId,
+    p_plan_key: planKey,
+    p_guardian: guardian,
+    p_students: students,
+    p_member_id: memberId,
+  });
+  if (error) mapRpcMissing(error, 'No se pudo inscribir el grupo de Colonia');
+  return data;
+}
+
 export async function coloniaPostCharge({ enrollmentId, concept, planKey, amount, note }) {
   requireCloud();
   const { data, error } = await sb().rpc('colonia_post_charge', {

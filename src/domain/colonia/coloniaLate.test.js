@@ -70,7 +70,7 @@ describe('interés de la cuota de Colonia', () => {
     expect(fourth.choices.map((row) => [row.label, row.amount])).toEqual([
       ['Solo inscripción', 50000],
     ]);
-    expect(one.choices.map((row) => row.amount)).toEqual([540000, 50000, 490000]);
+    expect(one.choices.map((row) => row.amount)).toEqual([550000, 50000, 500000]);
     expect(three).toMatchObject({
       planEach: 490000,
       planCapital: 1470000,

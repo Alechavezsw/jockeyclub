@@ -151,6 +151,8 @@ export function validatePortalEnrollmentWizard({
   todayIso,
   authorized = true,
   existingKeys = [],
+  siblingCount = 1,
+  memberKinds = [],
 } = {}) {
   const errors = [];
   const kind = normalizeMemberKind(student?.memberKind || student?.member_kind || 'socio');
@@ -194,8 +196,8 @@ export function validatePortalEnrollmentWizard({
           ...COLONIA_SEASON_2026_2027,
           promotionPeriodicity: season?.promotionPeriodicity ?? season?.promotion_periodicity ?? null,
         },
-        siblingCount: 1,
-        memberKinds: [kind],
+        siblingCount,
+        memberKinds: memberKinds.length ? memberKinds : [kind],
       });
       errors.push(...promo.errors);
     }

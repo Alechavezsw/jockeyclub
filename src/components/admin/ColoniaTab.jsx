@@ -1338,73 +1338,34 @@ export default function ColoniaTab({
     if (!promo.ok) {
       throw new Error(promo.errors[0]?.message || 'Plan no confirmable.');
     }
-    const g = await repos.upsertColoniaGuardian({
-      full_name: guardian.fullName.trim(),
-      document_number: guardian.documentNumber || null,
-      relationship: guardian.relationship || null,
-      phone: guardian.phone || null,
-      email: guardian.email || null,
-      emergency_contact: guardian.emergencyContact || null,
-      authorized_pickup: guardian.authorizedPickup || null,
-    });
-    const planEach = Number(enrollQuote.planEach) || 0;
-    const planConcept = planKey === 'temporada'
-      ? 'colonia_temporada'
-      : (String(planKey).startsWith('promo') || planKey === 'hermano_4' ? 'colonia_promocion' : 'colonia_cuota');
-    const inscription = Number(enrollQuote.inscriptionEach) || 0;
-    const perPupil = enrollQuote.perPupil === true;
-    const slices = [];
-    for (let index = 0; index < rosterPreview.length; index += 1) {
-      const pupil = rosterPreview[index];
-      const savedStudent = await repos.upsertColoniaStudent({
+    const enrolled = await repos.coloniaEnrollFamily({
+      seasonId,
+      planKey,
+      guardian: {
+        full_name: guardian.fullName.trim(),
+        document_number: guardian.documentNumber || null,
+        relationship: guardian.relationship || null,
+        phone: guardian.phone || null,
+        email: guardian.email || null,
+        emergency_contact: guardian.emergencyContact || null,
+        authorized_pickup: guardian.authorizedPickup || null,
+      },
+      students: rosterPreview.filter((pupil) => pupil.fullName?.trim()).map((pupil, index) => ({
         full_name: pupil.fullName.trim(),
         document_number: pupil.documentNumber || null,
         birth_date: pupil.birthDate,
-        member_kind: student.memberKind,
         member_number: pupil.memberNumber || null,
         shirt_size: pupil.shirtSize || null,
         notes: index === 0 ? (student.notes || null) : null,
-        identity_key: enrollmentIdentityKey(pupil),
-      });
-      const savedEnrollment = await repos.createColoniaEnrollment({
-        season_id: seasonId,
-        student_id: savedStudent.id,
-        guardian_id: g.id,
-        plan_key: planKey,
-        status: 'pendiente_pago',
-        source: 'admin',
-        observations: index === 0 ? (student.notes || null) : null,
-      });
-      let amount = 0;
-      if (inscription > 0) {
-        await repos.coloniaPostCharge({
-          enrollmentId: savedEnrollment.id,
-          concept: 'colonia_inscripcion',
-          planKey: 'inscripcion',
-          amount: inscription,
-          note: 'Inscripción (incluye remera)',
-        });
-        amount += inscription;
-      }
-      if (planEach > 0 && (perPupil || index === 0)) {
-        await repos.coloniaPostCharge({
-          enrollmentId: savedEnrollment.id,
-          concept: planConcept,
-          planKey,
-          amount: planEach,
-          note: `Plan ${planKey}`,
-        });
-        amount += planEach;
-      }
-      const interest = index === 0 ? (enrollQuote.interest || 0) : 0;
-      slices.push({
-        id: savedEnrollment.id,
-        amount: amount + interest,
-        interest,
-        enrollment: savedEnrollment,
-      });
-    }
-    return slices;
+      })),
+    });
+    const rows = Array.isArray(enrolled?.enrollments) ? enrolled.enrollments : [];
+    return rows.map((row) => ({
+      id: row.id,
+      amount: Number(row.amount) || 0,
+      interest: Number(row.interest) || 0,
+      enrollment: row,
+    }));
   }
 
   function posFor(ref, amount) {
@@ -2265,8 +2226,12 @@ export default function ColoniaTab({
                   {[
                     ['cuota', 'Mes a mes'],
                     ['temporada', 'Temporada'],
-                    ['promo_2', '2 hermanos · temporada'],
-                    ['promo_3', '3 hermanos · temporada'],
+                    ...(season?.promotion_periodicity
+                      ? [
+                        ['promo_2', '2 hermanos'],
+                        ['promo_3', '3 hermanos'],
+                      ]
+                      : []),
                     ['hermano_4', '4º hermano · solo inscripción'],
                   ].map(([key, label]) => {
                     const offer = coloniaEnrollPayChoices({

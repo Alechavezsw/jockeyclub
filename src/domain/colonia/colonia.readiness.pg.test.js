@@ -35,6 +35,7 @@ const mig1 = stripSeeds(readFileSync(join(root, 'supabase/migrations/20261124140
 const mig2 = readFileSync(join(root, 'supabase/migrations/20261124150000_colonia_ops_hardening.sql'), 'utf8');
 const mig3 = stripSeeds(readFileSync(join(root, 'supabase/migrations/20261124160000_colonia_prod_readiness.sql'), 'utf8'));
 const mig4 = readFileSync(join(root, 'supabase/migrations/20261124250000_colonia_cuarto_hermano.sql'), 'utf8');
+const tariffSql = readFileSync(join(root, 'supabase/migrations/20261130190000_colonia_tariff_integrity.sql'), 'utf8');
 
 let cluster;
 let databaseDir;
@@ -128,6 +129,7 @@ describe('colonia production readiness', () => {
     await query(mig4);
     await query(mig2);
     await query(mig3);
+    await query(tariffSql);
 
     // Caps reales (mismo mapa que migración 140000 + 160000)
     await query(`
@@ -194,14 +196,20 @@ describe('colonia production readiness', () => {
     expect(planAmountFor(COLONIA_OFFICIAL_TARIFFS_2026_2027, 'socio', 'temporada')).toBe(390000);
     expect(planAmountFor(COLONIA_OFFICIAL_TARIFFS_2026_2027, 'no_socio', 'temporada')).toBe(490000);
     expect(planAmountFor(COLONIA_OFFICIAL_TARIFFS_2026_2027, 'socio', 'promo_2')).toBe(280000);
-    expect(planAmountFor(COLONIA_OFFICIAL_TARIFFS_2026_2027, 'no_socio', 'promo_2')).toBe(490000);
+    expect(planAmountFor(COLONIA_OFFICIAL_TARIFFS_2026_2027, 'no_socio', 'promo_2')).toBe(340000);
     expect(planAmountFor(COLONIA_OFFICIAL_TARIFFS_2026_2027, 'socio', 'promo_3')).toBe(410000);
-    expect(planAmountFor(COLONIA_OFFICIAL_TARIFFS_2026_2027, 'no_socio', 'promo_3')).toBe(490000);
+    expect(planAmountFor(COLONIA_OFFICIAL_TARIFFS_2026_2027, 'no_socio', 'promo_3')).toBe(500000);
     expect(planAmountFor(COLONIA_OFFICIAL_TARIFFS_2026_2027, 'socio', 'hermano_4')).toBe(0);
     expect(planAmountFor(COLONIA_OFFICIAL_TARIFFS_2026_2027, 'no_socio', 'hermano_4')).toBe(0);
 
     const rows = await query(
-      `select member_kind, plan_key, amount::int as amount from public.colonia_tariffs where season_id = $1`,
+      `select distinct on (member_kind, plan_key)
+              member_kind, plan_key, amount::int as amount
+       from public.colonia_tariffs
+       where season_id = $1
+         and effective_from <= current_date
+         and (effective_to is null or effective_to >= current_date)
+       order by member_kind, plan_key, version desc`,
       [seasonId],
     );
     const byKey = Object.fromEntries(rows.rows.map((r) => [`${r.member_kind}:${r.plan_key}`, Number(r.amount)]));
@@ -211,9 +219,9 @@ describe('colonia production readiness', () => {
     expect(byKey['socio:temporada']).toBe(390000);
     expect(byKey['no_socio:temporada']).toBe(490000);
     expect(byKey['socio:promo_2']).toBe(280000);
-    expect(byKey['no_socio:promo_2']).toBe(490000);
+    expect(byKey['no_socio:promo_2']).toBe(340000);
     expect(byKey['socio:promo_3']).toBe(410000);
-    expect(byKey['no_socio:promo_3']).toBe(490000);
+    expect(byKey['no_socio:promo_3']).toBe(500000);
     expect(byKey['socio:hermano_4']).toBe(0);
     expect(byKey['no_socio:hermano_4']).toBe(0);
     expect(buildSeasonTariffRows().length).toBeGreaterThanOrEqual(11);
