@@ -1241,12 +1241,12 @@ export const APP_MANUAL = [
   {
     id: 'libro-portero',
     group: 'ops',
-    title: 'Lo que lleva cada portero',
+    title: 'Cuenta',
     tab: 'gate_porter_books',
     keywords: 'portero turno libro rendicion quien cobro',
     who: 'Portería y administración.',
     steps: [
-      'Operación → Ingresos portería → Lo que lleva cada portero.',
+      'Operación → Ingresos portería → Cuenta.',
       'Separa el turno. No es el libro de Ingresos de la sede (las lecturas del QR).',
     ],
     dont: 'No cierres la caja del club desde este libro.',

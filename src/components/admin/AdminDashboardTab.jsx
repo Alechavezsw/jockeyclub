@@ -4,11 +4,11 @@ import {
   Users, Calendar, DollarSign, Activity, MessageSquare, ClipboardList,
   Radio, BookOpen, ShieldAlert, BellRing, CheckCircle2,
   PartyPopper, FileSpreadsheet, Wind, Newspaper,
-  DoorOpen, ChevronRight, AlertTriangle, Waves,
+  ChevronRight, AlertTriangle, Waves,
 } from 'lucide-react';
 import { useSedeWeather } from '../../hooks/useSedeWeather';
 import { formatObservedClock } from '../../domain/weather/sedeWeather';
-import { canAccessConcessions, canAccessQrGate } from '../../domain/auth/roles';
+import { canAccessConcessions } from '../../domain/auth/roles';
 import { reviewItemsForAccess } from '../../domain/review/buildClubReview';
 import { isAlertVisible, ALERT_SEVERITY } from '../../domain/alerts/alerts';
 import { poolCanonByDay } from '../../domain/pool/poolAccess';
@@ -23,19 +23,16 @@ import { liquidatedTotalForMonth } from '../../domain/accounting/feePeriodLiquid
 import { resolveFeePeriods } from '../../domain/accounting/feeBilling';
 import { buildPadronHouseholdStats } from '../../domain/members/households';
 import { getOverdueMembers } from '../../domain/members/dues';
-import { membershipMovesSeed, uniqueBajas } from '../../domain/members/membershipMoves';
 import { accessRequestIsOpen } from '../../domain/members/selfService';
 import { useSnapshotSeed } from '../../hooks/useSnapshots';
 import { snapshotStatus } from '../../data/snapshots';
 import { countMembers } from '../../data/repos';
 import { formatISODateLongAR, todayISODateAR } from '../../lib/arDate';
-import { dedupeAccessLogs } from '../../domain/credentials/accessLog';
 import { OpsProgressRing } from './OpsGauge';
 import DuesDueBanner from './DuesDueBanner';
 import CurrentAccountCutNote from '../erp/CurrentAccountCutNote';
 import { summarizeCurrentAccountCut } from '../../domain/accounting/currentAccountBalances';
 
-const MOVES_SNAPSHOTS = ['societasMembershipMoves'];
 const LILA_MONEY_LIGHT = [
   'accessinMonthlyBalance',
   'accessinMonthlyBalanceSummary',
@@ -52,18 +49,6 @@ const NO_SNAPSHOTS = [];
 
 function reservationDay(res) {
   return String(res?.date || res?.reservation_date || '').slice(0, 10);
-}
-
-function parseLogInstant(log) {
-  if (log?.at) {
-    const d = new Date(log.at);
-    if (!Number.isNaN(d.getTime())) return d;
-  }
-  const day = String(log?.date || '').slice(0, 10);
-  const time = String(log?.time || '00:00').slice(0, 5);
-  if (!day) return null;
-  const d = new Date(`${day}T${time}:00`);
-  return Number.isNaN(d.getTime()) ? null : d;
 }
 
 function addDaysISO(iso, days) {
@@ -119,16 +104,6 @@ function buildBookingsSnapshot(reservations = [], today = new Date()) {
       return db.localeCompare(da);
     })
     .slice(0, 3);
-  const facilityCounts = new Map();
-  for (const r of list) {
-    if (r.status === 'cancelled') continue;
-    const name = r.facilityName || r.facilityId || 'Cancha';
-    facilityCounts.set(name, (facilityCounts.get(name) || 0) + 1);
-  }
-  const topFacilities = [...facilityCounts.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 4)
-    .map(([name, count]) => ({ name, count }));
   const byDay = new Map();
   const week = Array.from({ length: 7 }, (_, i) => {
     const key = addDaysISO(todayKey, i);
@@ -150,8 +125,6 @@ function buildBookingsSnapshot(reservations = [], today = new Date()) {
     todayList: todayList.slice(0, 5),
     next,
     pastList,
-    topFacilities,
-    maxFacility: topFacilities[0]?.count || 1,
     week,
     byDay,
     pastConfirmed: list.filter((r) => r.status === 'confirmed' && reservationDay(r) < todayKey).length,
@@ -181,7 +154,6 @@ export default function AdminDashboardTab({
   membersLoading = false,
   reservations = [],
   messages = [],
-  entryLogs = [],
   surveys = [],
   staffHrRecords = [],
   clubEvents = [],
@@ -210,8 +182,6 @@ export default function AdminDashboardTab({
   const alertHold = useRef(false);
   const [agendaDay, setAgendaDay] = useState(null);
   const [showAllTodayIncomes, setShowAllTodayIncomes] = useState(false);
-  const [showAllGateEntries, setShowAllGateEntries] = useState(false);
-  const showGate = canAccessQrGate(userRole);
   const pendingMembershipApps = useMemo(
     () => (membershipApplications || []).filter((a) => a.status === 'pending').length
       + (portalAccessRequests || []).filter((a) => accessRequestIsOpen(a)).length,
@@ -292,30 +262,6 @@ export default function AdminDashboardTab({
       .slice(0, 3);
     return { total, unread, unanswered, inProgress, attention, recent };
   }, [messages]);
-
-  const todayEntries = useMemo(() => {
-    const todays = dedupeAccessLogs(entryLogs)
-      .map((log) => ({ log, at: parseLogInstant(log) }))
-      .filter(({ log, at }) => {
-        const day = String(log.date || '').slice(0, 10);
-        if (day === todayKey) return true;
-        return at ? todayISODateAR(at) === todayKey : false;
-      })
-      .sort((a, b) => (b.at?.getTime() || 0) - (a.at?.getTime() || 0));
-    const list = todays.map(({ log, at }) => ({
-      ...log,
-      timeLabel: at
-        ? at.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })
-        : (log.time || '—'),
-    }));
-    return {
-      list,
-      preview: list.slice(0, 5),
-      granted: list.filter((l) => l.status === 'granted' || l.status === 'ok').length,
-      denied: list.filter((l) => l.status === 'denied' || l.status === 'blocked').length,
-      todayTotal: list.length,
-    };
-  }, [entryLogs, todayKey]);
 
   const activeAlerts = useMemo(
     () => (alerts || []).filter((a) => isAlertVisible(a)),
@@ -541,40 +487,6 @@ export default function AdminDashboardTab({
     };
   }, [deferredMembers, offRoster]);
 
-  // Altas y bajas de Societas (nombre y DNI): solo se piden si se ve el padrón.
-  const movesSeed = useSnapshotSeed(hasMembers ? MOVES_SNAPSHOTS : NO_SNAPSHOTS, membershipMovesSeed);
-  const movePulse = useMemo(() => {
-    const {
-      SOCIETAS_MEMBERSHIP_ALTAS,
-      SOCIETAS_MEMBERSHIP_BAJAS,
-      SOCIETAS_MEMBERSHIP_MOVES_SNAPSHOT: snap,
-    } = movesSeed;
-    const altas = [...SOCIETAS_MEMBERSHIP_ALTAS]
-      .sort((a, b) => String(b.date).localeCompare(String(a.date)))
-      .slice(0, 3);
-    const bajas = uniqueBajas(SOCIETAS_MEMBERSHIP_BAJAS).slice(0, 3);
-    // Socios dados de alta en la app después del último sync de Societas
-    // (todavía no llegaron al importador, pero ya son socios reales).
-    const knownIds = new Set(SOCIETAS_MEMBERSHIP_ALTAS.map((row) => String(row.memberId)));
-    const liveAltas = (members || [])
-      .filter((m) => m.joinDate && (!snap.periodTo || m.joinDate > snap.periodTo) && !knownIds.has(String(m.memberId)))
-      .map((m) => ({ memberId: m.memberId, name: m.name, date: m.joinDate, move: 'alta' }))
-      .sort((a, b) => String(b.date).localeCompare(String(a.date)));
-    return {
-      altas: (Number(snap.altas) || 0) + liveAltas.length,
-      bajas: Number(snap.bajas) || 0,
-      from: snap.periodFrom,
-      to: snap.periodTo,
-      recent: [
-        ...liveAltas.map((row) => ({ ...row, move: 'alta' })),
-        ...altas.map((row) => ({ ...row, move: 'alta' })),
-        ...bajas.map((row) => ({ ...row, move: 'baja' })),
-      ]
-        .sort((a, b) => String(b.date).localeCompare(String(a.date)))
-        .slice(0, 4),
-    };
-  }, [movesSeed, members]);
-
   const activeSurveys = (surveys || []).filter((s) => s.active !== false && (s.status === 'open' || s.status === 'published' || s.active)).length;
 
   const quickActions = [
@@ -779,23 +691,6 @@ export default function AdminDashboardTab({
     </button>
   );
 
-  const jevTeaser = permittedTabs.includes('jev') && jevReview ? (
-    <button type="button" className="jev-teaser" onClick={() => goToTab('jev')}>
-      <span className="jev-teaser-kicker">Jev</span>
-      <strong className="tabular-nums">
-        {jevReview.counts?.ready === false
-          ? '…'
-          : Number(jevReview.counts?.bien || 0).toLocaleString('es-AR')}
-      </strong>
-      <span>socios con la ficha bien</span>
-      <em>
-        {jevVisible.length === 0
-          ? 'Nada pendiente'
-          : `${jevVisible.length} para revisar`}
-      </em>
-    </button>
-  ) : null;
-
   return (
     <div className="fade-in ops-dash">
       <section className="ops-dash-hero ops-dash-hero--solo">
@@ -816,6 +711,7 @@ export default function AdminDashboardTab({
               feePeriods={feePeriods}
               tierCatalog={tierCatalog}
               cashMovements={cashMoves}
+              unpaidTo="/panel/dues?resumen=unpaid"
             />
           ) : null}
           <div className="ops-dash-actions" aria-label="Accesos rápidos">
@@ -919,24 +815,6 @@ export default function AdminDashboardTab({
                 ))}
               </ul>
             )}
-            {bookings.topFacilities.length > 0 ? (
-              <div className="ops-today-fill">
-                <p className="ops-today-next-label">Canchas más pedidas</p>
-                <ul className="ops-mini-bars" aria-label="Canchas con más reservas">
-                  {bookings.topFacilities.map((f) => (
-                    <li key={f.name}>
-                      <div className="ops-mini-bars-meta">
-                        <span>{f.name}</span>
-                        <b className="tabular-nums">{f.count}</b>
-                      </div>
-                      <div className="ops-mini-bars-track" aria-hidden="true">
-                        <span style={{ width: `${Math.max(10, Math.round((f.count / bookings.maxFacility) * 100))}%` }} />
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
             {agendaList.length === 0 && bookings.pastList.length > 0 ? (
               <div className="ops-today-fill ops-today-fill--scroll">
                 <p className="ops-today-next-label">Últimos turnos</p>
@@ -1102,7 +980,6 @@ export default function AdminDashboardTab({
                 })}
               </ul>
             )}
-            {jevTeaser}
           </article>
         </div>
       </section>
@@ -1298,7 +1175,7 @@ export default function AdminDashboardTab({
           )}
         </div>
 
-        {(hasMembers || showGate || (permittedTabs.includes('surveys') && surveys.length > 0)) ? (
+        {(hasMembers || (permittedTabs.includes('surveys') && surveys.length > 0)) ? (
         <div className="ops-dash-col ops-dash-col--right">
           {!hasMembers ? (
             <article className="glass-card ops-card ops-tile ops-tile--padron">
@@ -1324,49 +1201,6 @@ export default function AdminDashboardTab({
                   <strong>{pendingClaimsCount}</strong>
                 </div>
               )}
-            </article>
-          ) : null}
-
-          {showGate ? (
-            <article className="glass-card ops-card ops-card--gate ops-tile ops-tile--gate">
-              <header className="ops-card-head ops-card-head--split">
-                <div>
-                  <DoorOpen size={16} color="var(--primary-gold)" />
-                  <h3>Portería</h3>
-                </div>
-                <span className="ops-muted" style={{ fontSize: '0.75rem' }}>
-                  {todayEntries.todayTotal} hoy
-                </span>
-              </header>
-              <div className="ops-gate-stats">
-                <div>
-                  <strong style={{ color: 'var(--emerald-accent)' }}>{todayEntries.granted}</strong>
-                  <span>Ingresos OK</span>
-                </div>
-                <div>
-                  <strong style={{ color: '#ef4444' }}>{todayEntries.denied}</strong>
-                  <span>Denegados</span>
-                </div>
-              </div>
-              {(showAllGateEntries ? todayEntries.list : todayEntries.preview).map((log) => (
-                <div key={log.id || `${log.memberName}-${log.time || log.timeLabel}`} className="ops-row">
-                  <span className="ops-ellipsis">{log.memberName || 'Visitante'}</span>
-                  <span className={`ops-gate-tag ${(log.status === 'denied' || log.status === 'blocked') ? 'denied' : 'ok'}`}>
-                    {log.timeLabel || log.time || '—'}
-                  </span>
-                </div>
-              ))}
-              {todayEntries.list.length === 0 ? (
-                <p className="ops-muted">Sin ingresos hoy.</p>
-              ) : todayEntries.list.length > 5 && !showAllGateEntries ? (
-                <button
-                  type="button"
-                  className="ops-dash-link"
-                  onClick={() => setShowAllGateEntries(true)}
-                >
-                  Leer más · {todayEntries.list.length - 5} más
-                </button>
-              ) : null}
             </article>
           ) : null}
 
@@ -1449,28 +1283,6 @@ export default function AdminDashboardTab({
                         <span>Suspendidos</span>
                       </div>
                     )}
-                  </div>
-                  <div className="ops-padron-moves">
-                    <p className="ops-today-next-label">Altas y bajas</p>
-                    <p className="ops-muted ops-padron-moves-sum">
-                      {movePulse.altas.toLocaleString('es-AR')} altas · {movePulse.bajas.toLocaleString('es-AR')} bajas
-                      {' · '}
-                      {formatMoveDay(movePulse.from)}–{formatMoveDay(movePulse.to)}
-                    </p>
-                    <ul>
-                      {movePulse.recent.map((row) => (
-                        <li key={`${row.move}-${row.memberId}-${row.date}-${row.motivo || row.movimiento}`}>
-                          <Link
-                            to={`/panel/members/${encodeURIComponent(row.memberId)}`}
-                            className={`ops-padron-move ops-padron-move--${row.move}`}
-                          >
-                            <em>{row.move === 'alta' ? 'Alta' : 'Baja'}</em>
-                            <strong>{row.name || `Nº ${row.memberId}`}</strong>
-                            <small>{formatMoveDay(row.date)}</small>
-                          </Link>
-                        </li>
-                      ))}
-                    </ul>
                   </div>
                   <button
                     type="button"

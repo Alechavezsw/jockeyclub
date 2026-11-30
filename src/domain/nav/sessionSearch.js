@@ -19,7 +19,7 @@ const ADMIN_SECTIONS = [
   { key: 'pool_stats', title: 'Estadística de pileta', keywords: 'estadistica pileta edades dias pagaron impagos flujos montos' },
   { key: 'access', title: 'Ingresos', keywords: 'ingresos porteria acceso' },
   { key: 'gate_income', title: 'Ingresos portería', keywords: 'ingresos porteria rendicion estacionamiento rindio' },
-  { key: 'gate_porter_books', title: 'Lo que lleva cada portero', keywords: 'portero acumulado rendicion dia lleva cada portero libros' },
+  { key: 'gate_porter_books', title: 'Cuenta', keywords: 'cuenta portero acumulado rendicion dia lleva cada portero libros ingresos porteria' },
   { key: 'accounting', title: 'Contabilidad', keywords: 'contabilidad padron catalogo' },
   { key: 'books', title: 'Libros', keywords: 'libros diario mayor asientos contabilidad partida doble' },
   { key: 'informes', title: 'Informes', keywords: 'informes balance resultados graficos reportes contables' },

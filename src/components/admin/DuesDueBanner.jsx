@@ -77,6 +77,23 @@ function membersByNumber(members = []) {
 
 const UNPAID_PAGE = 40;
 
+function DueUnpaidAmountLink({
+  rows = [],
+  to = '/panel/dues?resumen=unpaid',
+  formatMoney = formatCurrency,
+}) {
+  const total = rows.reduce((sum, row) => sum + (Number(row.owed) || 0), 0);
+  if (!rows.length) return null;
+  return (
+    <div className="due-unpaid due-unpaid-link">
+      <b className="tabular-nums">{formatMoney(total)}</b>
+      <Link className="btn btn-secondary btn-sm" to={to}>
+        Cuotas
+      </Link>
+    </div>
+  );
+}
+
 function DueUnpaidMonthList({
   rows = [],
   monthLabel = '',
@@ -233,6 +250,7 @@ export default function DuesDueBanner({
   tierCatalog = [],
   cashMovements = null,
   afterCollect = null,
+  unpaidTo = '',
 }) {
   const moment = duesDueMoment(today);
   const deferredMembers = useDeferredValue(members);
@@ -442,7 +460,9 @@ export default function DuesDueBanner({
             />
           ) : null,
         })
-        : (
+        : unpaidTo ? (
+          <DueUnpaidAmountLink rows={unpaidRows} to={unpaidTo} />
+        ) : (
           <>
             {afterCollect}
             <DueUnpaidMonthList
