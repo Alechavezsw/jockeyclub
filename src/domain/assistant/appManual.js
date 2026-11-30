@@ -1261,7 +1261,7 @@ export const APP_MANUAL = [
     steps: [
       'Operación → Colonia. Secciones: Hoy, Inscripciones, Alumnos, Cuenta, Hermanos, Asistencia, Grupos, Actividades, Reportes y Resumen.',
       'Tomás Pérez, hijo de Ana (900201), es alumno de práctica. Su cuota de socio es $ 150.000 por mes. La temporada de socio es $ 390.000. La inscripción es $ 50.000.',
-      'Quien no es socio paga cuota $ 180.000 y temporada $ 490.000.',
+      'Quien no es socio paga cuota $ 180.000, temporada $ 490.000, 2 hermanos $ 340.000 y 3 hermanos $ 500.000.',
       'Esa cuenta no es la cuota social de Ana y no lleva el 10 %.',
     ],
     dont: 'No cobres la colonia desde Cobrar cuota de la ficha.',
@@ -1288,11 +1288,11 @@ export const APP_MANUAL = [
     keywords: 'hermanos promocion colonia cuarto hermano',
     who: 'Colonia.',
     steps: [
-      'Colonia → Hermanos y promociones. La promo es de toda la temporada, no de un mes.',
-      'Socio: 2 hermanos $ 280.000, 3 hermanos $ 410.000. El 4.º no paga cuota ni temporada: solo la inscripción de $ 50.000.',
-      'No socio: la temporada de cada uno de los tres primeros es $ 490.000.',
+      'Colonia → Hermanos y promociones. El folleto publica el importe. Administración todavía no confirmó si esa promo es mensual o de temporada.',
+      'Socio: 2 hermanos $ 280.000, 3 hermanos $ 410.000. El 4.º no paga cuota ni temporada: solo la inscripción de $ 50.000, que incluye remera.',
+      'No socio: 2 hermanos $ 340.000 y 3 hermanos $ 500.000. La temporada completa sigue en $ 490.000 por cada uno.',
     ],
-    dont: 'No armes la promo como si fuera una cuota mensual.',
+    dont: 'No cobres la promoción hasta que Administración confirme si es mensual o de temporada.',
   },
   {
     id: 'editar-ficha',
@@ -1646,7 +1646,7 @@ export const APP_MANUAL = [
     who: 'Superadmin.',
     steps: [
       'Sistema → Configuración → Colonia. Tarifas 2026/2027.',
-      'Socio: cuota $ 150.000, temporada $ 390.000, 2 hermanos $ 280.000, 3 hermanos $ 410.000. No socio: cuota $ 180.000 y temporada $ 490.000. Inscripción $ 50.000.',
+      'Socio: cuota $ 150.000, temporada $ 390.000, 2 hermanos $ 280.000, 3 hermanos $ 410.000. No socio: cuota $ 180.000, temporada $ 490.000, 2 hermanos $ 340.000, 3 hermanos $ 500.000. Inscripción $ 50.000, con remera. Edades de 3 a 15. Lunes a viernes de 9 a 13. Inscripciones desde el 24/11/2026. Inicio el 30/11/2026.',
       'El 15 % de la cuota mensual empieza en diciembre.',
     ],
     dont: 'No cambies la tarifa de un mes ya cobrado.',

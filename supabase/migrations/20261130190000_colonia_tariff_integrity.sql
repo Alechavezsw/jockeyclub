@@ -1,11 +1,7 @@
--- Reconcilia el catálogo 2026/2027 con la tarifa vigente.
--- No reescribe migraciones ya aplicadas ni toca cargos, pagos, recibos o asientos.
--- No mueve la deuda social.
-
-update public.colonia_seasons
-set promotion_periodicity = 'season'
-where code = '2026-2027'
-  and promotion_periodicity is distinct from 'season';
+-- Publica el tarifario del folleto 2026/2027.
+-- Si la versión abierta tiene otro importe, se cierra. El importe histórico no se reescribe.
+-- No define si la promoción es mensual o de temporada.
+-- No toca cargos, pagos, recibos, asientos ni la cuota social.
 
 -- Cierra la vigencia de la versión abierta que no coincide. El importe histórico queda.
 update public.colonia_tariffs as tariff
@@ -21,8 +17,8 @@ join (
     ('socio', 'hermano_4', 0::numeric),
     ('no_socio', 'cuota', 180000::numeric),
     ('no_socio', 'temporada', 490000::numeric),
-    ('no_socio', 'promo_2', 490000::numeric),
-    ('no_socio', 'promo_3', 490000::numeric),
+    ('no_socio', 'promo_2', 340000::numeric),
+    ('no_socio', 'promo_3', 500000::numeric),
     ('no_socio', 'hermano_4', 0::numeric)
 ) as official(member_kind, plan_key, amount)
   on true
@@ -62,8 +58,8 @@ join (
     ('socio', 'hermano_4', 'colonia_promocion', 0::numeric),
     ('no_socio', 'cuota', 'colonia_cuota', 180000::numeric),
     ('no_socio', 'temporada', 'colonia_temporada', 490000::numeric),
-    ('no_socio', 'promo_2', 'colonia_promocion', 490000::numeric),
-    ('no_socio', 'promo_3', 'colonia_promocion', 490000::numeric),
+    ('no_socio', 'promo_2', 'colonia_promocion', 340000::numeric),
+    ('no_socio', 'promo_3', 'colonia_promocion', 500000::numeric),
     ('no_socio', 'hermano_4', 'colonia_promocion', 0::numeric)
 ) as official(member_kind, plan_key, concept, amount)
   on true
@@ -210,6 +206,12 @@ begin
   if not found then raise exception 'Inscripción no encontrada.'; end if;
   select member_kind into v_kind from public.colonia_students where id = v_enroll.student_id;
   v_plan := lower(coalesce(v_enroll.plan_key, ''));
+  if v_plan in ('promo_2', 'promo_3') and exists (
+    select 1 from public.colonia_seasons
+    where id = v_enroll.season_id and coalesce(promotion_periodicity, '') = ''
+  ) then
+    raise exception 'La promoción queda cerrada hasta que Administración confirme si es mensual o de temporada.';
+  end if;
 
   if v_plan in ('promo_2', 'promo_3', 'hermano_4') then
     perform public.colonia_assert_sibling_plan(

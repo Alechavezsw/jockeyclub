@@ -2226,8 +2226,12 @@ export default function ColoniaTab({
                   {[
                     ['cuota', 'Mes a mes'],
                     ['temporada', 'Temporada'],
-                    ['promo_2', '2 hermanos · temporada'],
-                    ['promo_3', '3 hermanos · temporada'],
+                    ...(season?.promotion_periodicity
+                      ? [
+                        ['promo_2', '2 hermanos'],
+                        ['promo_3', '3 hermanos'],
+                      ]
+                      : []),
                     ['hermano_4', '4º hermano · solo inscripción'],
                   ].map(([key, label]) => {
                     const offer = coloniaEnrollPayChoices({

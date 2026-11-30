@@ -216,6 +216,12 @@ begin
   select document_number into v_doc
   from public.colonia_guardians where id = v_enroll.guardian_id;
   v_plan := lower(coalesce(v_enroll.plan_key, ''));
+  if v_plan in ('promo_2', 'promo_3') and exists (
+    select 1 from public.colonia_seasons
+    where id = v_enroll.season_id and coalesce(promotion_periodicity, '') = ''
+  ) then
+    raise exception 'La promoción queda cerrada hasta que Administración confirme si es mensual o de temporada.';
+  end if;
   v_family := public.colonia_canonical_family_key(v_anchor, v_doc, v_enroll.family_key, v_enroll.guardian_id);
   perform public.colonia_align_legacy_family_key(v_family, v_anchor, v_doc);
   perform public.colonia_lock_family(v_enroll.season_id, v_family);
@@ -634,6 +640,12 @@ begin
   end if;
   if v_plan is null or v_plan not in ('cuota', 'temporada', 'promo_2', 'promo_3', 'hermano_4') then
     raise exception 'Plan no habilitado.';
+  end if;
+  if v_plan in ('promo_2', 'promo_3') and exists (
+    select 1 from public.colonia_seasons
+    where id = p_season_id and coalesce(promotion_periodicity, '') = ''
+  ) then
+    raise exception 'La promoción queda cerrada hasta que Administración confirme si es mensual o de temporada.';
   end if;
   if jsonb_typeof(p_students) <> 'array' or jsonb_array_length(p_students) < 1 then
     raise exception 'Falta el grupo de alumnos.';

@@ -179,13 +179,14 @@ describe('integridad tarifaria de Colonia', () => {
     expect(tariffs['socio:temporada']).toBe(390000);
     expect(tariffs['no_socio:temporada']).toBe(490000);
     expect(tariffs['socio:promo_2']).toBe(280000);
-    expect(tariffs['no_socio:promo_2']).toBe(490000);
+    expect(tariffs['no_socio:promo_2']).toBe(340000);
     expect(tariffs['socio:promo_3']).toBe(410000);
-    expect(tariffs['no_socio:promo_3']).toBe(490000);
+    expect(tariffs['no_socio:promo_3']).toBe(500000);
     expect(tariffs['socio:hermano_4']).toBe(0);
     expect(tariffs['no_socio:hermano_4']).toBe(0);
     const season = await query(`select promotion_periodicity from public.colonia_seasons where id = $1`, [seasonId]);
-    expect(season.rows[0].promotion_periodicity).toBe('season');
+    expect(season.rows[0].promotion_periodicity).toBeNull();
+    expect(tariffSql).not.toMatch(/set promotion_periodicity/i);
   });
 
   it('conserva el cargo y el pago anteriores y no toca la cuota social', async () => {
@@ -210,13 +211,40 @@ describe('integridad tarifaria de Colonia', () => {
       [seasonId],
     );
     expect(archived.rows[0].amount).toBe(340000);
-    expect(versions.rows[0].total).toBe(2);
+    expect(versions.rows[0].total).toBe(1);
     expect(charge.rows[0]).toMatchObject({ amount: 340000, status: 'posted' });
     expect(payment.rows[0]).toMatchObject({ amount: 340000, status: 'confirmed' });
     expect(member.rows[0]).toMatchObject({ balance: 140000, dues: 140000 });
   });
 
+  it('cierra el importe incorrecto y publica el del folleto sin tocar el cargo', async () => {
+    await query(
+      `update public.colonia_tariffs
+       set amount = 490000
+       where season_id = $1 and member_kind = 'no_socio' and plan_key in ('promo_2', 'promo_3') and effective_to is null`,
+      [seasonId],
+    );
+    await query(tariffSql);
+    const current = await tariffMap();
+    const archived = await query(
+      `select plan_key, amount::int as amount, effective_to
+       from public.colonia_tariffs
+       where season_id = $1 and member_kind = 'no_socio' and plan_key in ('promo_2', 'promo_3') and version = 1`,
+      [seasonId],
+    );
+    const charge = await query(`select amount::int as amount from public.colonia_charges where id = $1`, [historicalChargeId]);
+    expect(current['no_socio:promo_2']).toBe(340000);
+    expect(current['no_socio:promo_3']).toBe(500000);
+    expect(archived.rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ plan_key: 'promo_2', amount: 490000 }),
+      expect.objectContaining({ plan_key: 'promo_3', amount: 490000 }),
+    ]));
+    expect(archived.rows.every((row) => row.effective_to)).toBe(true);
+    expect(charge.rows[0].amount).toBe(340000);
+  });
+
   it('rechaza un importe manipulado y acepta la tarifa de no socio por alumno', async () => {
+    await query(`update public.colonia_seasons set promotion_periodicity = 'season' where id = $1`, [seasonId]);
     const guardianId = randomUUID();
     await query(`insert into public.colonia_guardians (id, full_name) values ($1, 'Tutor no socio')`, [guardianId]);
     const [first, second] = await makeGroup({
@@ -229,11 +257,11 @@ describe('integridad tarifaria de Colonia', () => {
       [first],
     ))).rejects.toThrow(/tarifario/);
     await asAdmin((client) => client.query(
-      `select public.colonia_post_charge($1, 'colonia_promocion', 'promo_2', 490000, 'Promo')`,
+      `select public.colonia_post_charge($1, 'colonia_promocion', 'promo_2', 340000, 'Promo')`,
       [first],
     ));
     await asAdmin((client) => client.query(
-      `select public.colonia_post_charge($1, 'colonia_promocion', 'promo_2', 490000, 'Promo')`,
+      `select public.colonia_post_charge($1, 'colonia_promocion', 'promo_2', 340000, 'Promo')`,
       [second],
     ));
     await expect(asAdmin((client) => client.query(
@@ -241,7 +269,7 @@ describe('integridad tarifaria de Colonia', () => {
       [first],
     ))).rejects.toThrow(/cargos de Colonia/);
     await asAdmin((client) => client.query(
-      `select public.colonia_record_payment($1, 'efectivo', 490000, 'confirmed', null, 'real-pay', 'Caja')`,
+      `select public.colonia_record_payment($1, 'efectivo', 340000, 'confirmed', null, 'real-pay', 'Caja')`,
       [first],
     ));
     const member = await query(`select outstanding_balance::int as balance from public.members where id = $1`, [memberId]);
@@ -250,7 +278,7 @@ describe('integridad tarifaria de Colonia', () => {
       `select amount::int as amount from public.colonia_charges where enrollment_id = $1 and concept = 'colonia_promocion'`,
       [first],
     );
-    expect(posted.rows[0].amount).toBe(490000);
+    expect(posted.rows[0].amount).toBe(340000);
   });
 
   it('cobra la promo de socio una sola vez por grupo', async () => {

@@ -23,6 +23,7 @@ import {
   validatePortalEnrollmentWizard,
 } from '../domain/colonia/coloniaPortal';
 import { quoteColoniaEnrollmentDue, quoteColoniaOpenDue } from '../domain/colonia/coloniaLate';
+import { coloniaPlanLabel } from '../domain/colonia/coloniaReceipt';
 import { todayISODateAR } from '../lib/arDate';
 
 function PortalDonut({ parts, total }) {
@@ -627,10 +628,18 @@ export default function ColoniaPortalView({
               <label>Modalidad comercial</label>
               <select value={planKey} onChange={(e) => setPlanKey(e.target.value)}>
                 {plans.map((p) => (
-                  <option key={p} value={p}>{p}</option>
+                  <option key={p} value={p}>{coloniaPlanLabel(p)}</option>
                 ))}
               </select>
-              <p className="muted">Las promociones de hermanos son de temporada completa.</p>
+              {planKey === 'promo_2' || planKey === 'promo_3' ? (
+                <p className="muted">
+                  {seasonView?.promotion_periodicity === 'monthly'
+                    ? 'La promoción se cobra mes a mes.'
+                    : seasonView?.promotion_periodicity === 'season'
+                      ? 'La promoción es de temporada completa.'
+                      : 'La periodicidad de la promoción la confirma Administración.'}
+                </p>
+              ) : null}
             </div>
           ) : null}
 
