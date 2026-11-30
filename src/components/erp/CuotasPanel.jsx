@@ -158,7 +158,13 @@ export default function CuotasPanel({
   const reopenPeriods = canReopenFeePeriod(roleSource);
   const [notePeriod, setNotePeriod] = useState(null);
   const fmt = formatCurrencyProp || formatCurrency;
-  const [view, setView] = useState(() => (balancesOnly ? 'balances' : initialView)); // hub | import_collections | import_debts | impute_events | mora | period_detail | accounts | balances | monthly_debts | detailed_cc | credit_purchases | payment_receipts
+  const [view, setView] = useState(() => {
+    if (balancesOnly) return 'balances';
+    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('vista') === 'comprobantes') {
+      return 'payment_receipts';
+    }
+    return initialView;
+  });
   const [year, setYear] = useState(2026);
   const ccEnabled = duesSettings?.showCurrentAccountsToMembers !== false;
   const [flash, setFlash] = useState('');
@@ -239,10 +245,16 @@ export default function CuotasPanel({
   }, [feePeriods, year]);
   // Lista completa solo en Mora o al abrir el strip; el hub cerrado solo necesita el conteo.
   const [overdueOpen, setOverdueOpen] = useState(false);
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [hubPanel, setHubPanel] = useState(
     () => (searchParams.get('resumen') === 'unpaid' ? 'unpaid' : null),
   );
+  useEffect(() => {
+    if (searchParams.get('cobrar') !== '1') return;
+    setCollectSeed(null);
+    setAppRequestId('');
+    setCollectOpen(true);
+  }, [searchParams]);
   const needOverdueList = padronReady && (view === 'mora' || overdueOpen || hubPanel === 'mora');
   const overdueMembers = useMemo(
     () => (needOverdueList ? getOverdueMembers(deferredMembers) : []),
@@ -316,6 +328,11 @@ export default function CuotasPanel({
     setSelectedPeriod(null);
     setEditingPeriod(false);
     setView(balancesOnly ? 'balances' : 'hub');
+    if (searchParams.get('vista') === 'comprobantes') {
+      const next = new URLSearchParams(searchParams);
+      next.delete('vista');
+      setSearchParams(next, { replace: true });
+    }
   };
   const goDesk = (next) => {
     if (balancesOnly && ['import_collections', 'impute_events', 'mora', 'collect_dues', 'app_payments'].includes(next)) return;
@@ -2146,6 +2163,11 @@ export default function CuotasPanel({
         onClose={() => {
           setCollectOpen(false);
           setCollectSeed(null);
+          if (searchParams.get('cobrar') === '1') {
+            const next = new URLSearchParams(searchParams);
+            next.delete('cobrar');
+            setSearchParams(next, { replace: true });
+          }
         }}
         members={members}
         setMembers={setMembers}
