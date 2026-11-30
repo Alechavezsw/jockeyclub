@@ -171,13 +171,9 @@ describe('allowedAdminTabs', () => {
     expect(tabs.length).toBeGreaterThanOrEqual(14);
   });
 
-  it('operador de portería ve caja e ingresos', () => {
-    const tabs = allowedAdminTabs('gate_operator');
-    expect(tabs).toContain('caja');
-    expect(tabs).not.toContain('operation');
-    expect(tabs).toContain('access');
-    expect(tabs).toContain('gate_income');
-    expect(tabs).not.toContain('migration');
+  it('operador de portería solo ve el molinete', () => {
+    expect(allowedAdminTabs('gate_operator')).toEqual(['access']);
+    expect(allowedAccountingSubtabs('gate_operator')).toEqual([]);
   });
 
   it('el operario de pileta ve el mostrador, sin los débitos de administración', () => {
@@ -329,9 +325,9 @@ describe('canAccessConcessions', () => {
 });
 
 describe('allowedAccountingSubtabs', () => {
-  it('el cajero ve Colonia + caja; portería solo caja/otros ingresos', () => {
+  it('el cajero ve Colonia + caja; portería no entra a caja', () => {
     expect(allowedAccountingSubtabs('cashier')).toEqual(['colonia', 'cash', 'other_incomes']);
-    expect(allowedAccountingSubtabs('gate_operator')).toEqual(['cash', 'other_incomes']);
+    expect(allowedAccountingSubtabs('gate_operator')).toEqual([]);
   });
 
   it('admin ve libros y caja; el empleado de administración ve Colonia y débitos', () => {

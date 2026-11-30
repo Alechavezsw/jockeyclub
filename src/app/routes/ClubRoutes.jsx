@@ -363,19 +363,24 @@ export default function ClubRoutes({
     : userRole === 'teacher'
       ? attendanceView
       : memberDashboard;
+  const porterOnly = userRole === 'gate_operator';
+  const gateOnly = <Navigate to="/acceso" replace />;
+  const panelElement = porterOnly
+    ? gateOnly
+    : (isOperativeRole ? operativePanel : <Navigate to={pathForView('dashboard')} replace />);
   return (
     <Suspense fallback={<RouteFallback />}>
         <Routes>
           <Route path="/" element={homeElement} />
-          <Route path="/asistencia" element={attendanceView} />
-          <Route path="/reservas" element={userRole === 'member' && !poolGuest ? reservationsView : <Navigate to={pathForView('dashboard')} replace />} />
-          <Route path="/revista" element={newsView} />
-          <Route path="/cuenta" element={userRole === 'member' ? paymentHistoryView : <Navigate to={pathForView('dashboard')} replace />} />
-          <Route path="/cuenta/colonia" element={userRole === 'member' ? coloniaPortalView : <Navigate to={pathForView('dashboard')} replace />} />
-          <Route path="/perfil" element={userRole === 'member' ? memberProfileView : <Navigate to={pathForView('dashboard')} replace />} />
+          <Route path="/asistencia" element={porterOnly ? gateOnly : attendanceView} />
+          <Route path="/reservas" element={porterOnly ? gateOnly : (userRole === 'member' && !poolGuest ? reservationsView : <Navigate to={pathForView('dashboard')} replace />)} />
+          <Route path="/revista" element={porterOnly ? gateOnly : newsView} />
+          <Route path="/cuenta" element={porterOnly ? gateOnly : (userRole === 'member' ? paymentHistoryView : <Navigate to={pathForView('dashboard')} replace />)} />
+          <Route path="/cuenta/colonia" element={porterOnly ? gateOnly : (userRole === 'member' ? coloniaPortalView : <Navigate to={pathForView('dashboard')} replace />)} />
+          <Route path="/perfil" element={porterOnly ? gateOnly : (userRole === 'member' ? memberProfileView : <Navigate to={pathForView('dashboard')} replace />)} />
           <Route
             path="/mensajes"
-            element={
+            element={porterOnly ? gateOnly : (
               <MessagesView
                 messages={messages}
                 setMessages={setMessagesDb}
@@ -386,11 +391,11 @@ export default function ClubRoutes({
                 duesNotice={duesNotice}
                 membersCanViewCurrentAccounts={memberSeesCurrentAccount}
               />
-            }
+            )}
           />
           <Route path="/acceso" element={accessGateView} />
-          <Route path="/pileta" element={poolGateView} />
-          <Route path="/entrada-pileta" element={poolEntranceView} />
+          <Route path="/pileta" element={porterOnly ? gateOnly : poolGateView} />
+          <Route path="/entrada-pileta" element={porterOnly ? gateOnly : poolEntranceView} />
           <Route path="/panel/pool" element={<Navigate to="/pileta" replace />} />
           <Route path="/concesiones" element={<Navigate to="/panel/concessions" replace />} />
           <Route path="/registro" element={<MemberAccessView />} />
@@ -404,8 +409,8 @@ export default function ClubRoutes({
             }
           />
           <Route path="/panel/qr_control" element={<Navigate to="/acceso" replace />} />
-          <Route path="/panel" element={isOperativeRole ? operativePanel : <Navigate to={pathForView('dashboard')} replace />} />
-          <Route path="/panel/:tab/:memberId?" element={isOperativeRole ? operativePanel : <Navigate to={pathForView('dashboard')} replace />} />
+          <Route path="/panel" element={panelElement} />
+          <Route path="/panel/:tab/:memberId?" element={panelElement} />
           <Route path="*" element={<Navigate to={pathForView('dashboard')} replace />} />
         </Routes>
     </Suspense>

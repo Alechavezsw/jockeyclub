@@ -468,13 +468,13 @@ export default function AdminView({
   const [railMenuOpen, setRailMenuOpen] = useState(false);
 
   useEffect(() => {
+    if (userRole === 'gate_operator') {
+      navigate('/acceso', { replace: true });
+      return;
+    }
     if (routeTab) return;
     if (userRole === 'pool_operator') {
       navigate('/entrada-pileta', { replace: true });
-      return;
-    }
-    if (userRole === 'gate_operator') {
-      navigate('/acceso', { replace: true });
     }
   }, [userRole, routeTab, navigate]);
 
