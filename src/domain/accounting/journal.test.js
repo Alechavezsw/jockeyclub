@@ -4,13 +4,14 @@ import {
   sumCredits,
   isBalanced,
   filterJournalEntries,
+  getAccountBalance,
   journalEntryOrdinal,
   journalOrdinalMap,
   summarizeJournalBook,
   buildMayorLedger,
   journalDateKey,
 } from './journal';
-import { DEFAULT_CHART_OF_ACCOUNTS } from './chartOfAccounts';
+import { DEFAULT_CHART_OF_ACCOUNTS, resolveAccountId } from './chartOfAccounts';
 
 const balancedLines = [
   { account: 'Caja General', type: 'debit', amount: 1000 },
@@ -130,5 +131,31 @@ describe('partida doble', () => {
 
     const income = buildMayorLedger('coa-4.1.01', entries, chart);
     expect(income.finalBalance).toBe(13000);
+  });
+
+  it('suma cada cuenta del diario una sola vez y deja afuera el borrador', () => {
+    const caja = resolveAccountId(DEFAULT_CHART_OF_ACCOUNTS, 'Caja General');
+    const cuotas = resolveAccountId(DEFAULT_CHART_OF_ACCOUNTS, 'Cuotas Sociales');
+    const entries = [
+      {
+        id: 'posted',
+        status: 'posted',
+        lines: [
+          { accountId: caja, debit: 1000, credit: 0 },
+          { accountId: cuotas, debit: 0, credit: 1000 },
+        ],
+      },
+      {
+        id: 'draft',
+        status: 'draft',
+        lines: [
+          { accountId: caja, debit: 500, credit: 0 },
+          { accountId: cuotas, debit: 0, credit: 500 },
+        ],
+      },
+    ];
+    expect(getAccountBalance(caja, entries, DEFAULT_CHART_OF_ACCOUNTS)).toBe(1000);
+    expect(getAccountBalance(cuotas, entries, DEFAULT_CHART_OF_ACCOUNTS)).toBe(1000);
+    expect(getAccountBalance(caja, entries, DEFAULT_CHART_OF_ACCOUNTS)).toBe(1000);
   });
 });

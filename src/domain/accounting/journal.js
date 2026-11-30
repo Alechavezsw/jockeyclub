@@ -80,28 +80,40 @@ export function validateJournalEntry({ date, description, lines }, chart) {
   return { ok: errors.length === 0, errors, lines: normalized };
 }
 
+const balanceIndexCache = new WeakMap();
+
+/** Un pase del diario para todas las cuentas. El mismo arreglo no se vuelve a recorrer. */
+function balanceIndex(journalEntries, chart) {
+  const entries = journalEntries || [];
+  const hit = balanceIndexCache.get(entries);
+  if (hit && hit.chart === chart) return hit.byId;
+
+  const byId = new Map();
+  const natureById = new Map();
+  for (const account of chart || []) {
+    if (!account?.id) continue;
+    natureById.set(account.id, ACCOUNT_TYPES[account.accountType]?.nature ?? 'debit');
+    byId.set(account.id, 0);
+  }
+
+  for (const entry of entries) {
+    if (!entry || entry.status === 'draft' || entry.status === 'void') continue;
+    for (const line of normalizeLines(entry.lines || [], chart)) {
+      const nature = natureById.get(line.accountId);
+      if (!nature) continue;
+      const delta = nature === 'debit' ? line.debit - line.credit : line.credit - line.debit;
+      byId.set(line.accountId, (byId.get(line.accountId) || 0) + delta);
+    }
+  }
+
+  balanceIndexCache.set(entries, { chart, byId });
+  return byId;
+}
+
 export function getAccountBalance(accountId, journalEntries, chart) {
   const account = getAccountById(chart, accountId);
   if (!account) return 0;
-
-  const nature = ACCOUNT_TYPES[account.accountType]?.nature ?? 'debit';
-  let balance = 0;
-
-  journalEntries.forEach((entry) => {
-    // Sin status (legacy) o posted cuentan; draft/void no
-    if (entry.status === 'draft' || entry.status === 'void') return;
-    const lines = normalizeLines(entry.lines || [], chart);
-    lines.forEach((line) => {
-      if (line.accountId !== accountId) return;
-      if (nature === 'debit') {
-        balance += line.debit - line.credit;
-      } else {
-        balance += line.credit - line.debit;
-      }
-    });
-  });
-
-  return balance;
+  return balanceIndex(journalEntries, chart).get(accountId) ?? 0;
 }
 
 export function getBalancesByType(journalEntries, chart) {

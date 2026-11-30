@@ -559,15 +559,42 @@ export default function AccountingTab({
     }
   };
 
+  const showAcctExport = subTab !== 'create'
+    && subTab !== 'plan'
+    && subTab !== 'impuestos'
+    && !TREASURY_TABS.has(subTab)
+    && subTab !== 'balance'
+    && subTab !== 'balance_monthly'
+    && subTab !== 'balance_summary'
+    && subTab !== 'balance_liquidation';
+  const needsDiary = subTab === 'diary';
+  const needsMayor = subTab === 'mayor';
+  const needsBalanceMath = subTab === 'balance'
+    || subTab === 'balance_patrimonial'
+    || subTab === 'results'
+    || subTab === 'charts';
+  const needsOfficialJournal = needsDiary
+    || needsMayor
+    || needsBalanceMath
+    || showAcctExport
+    || subTab === 'plan'
+    || subTab === 'acct_reports'
+    || subTab === 'colonia'
+    || subTab === 'impuestos'
+    || subTab === 'balances'
+    || subTab === 'balance_monthly'
+    || subTab === 'balance_summary';
   const officialJournal = useMemo(
-    () => buildOfficialJournalEntries({
-      journalEntries,
-      feePeriods,
-      accessinCashMovements,
-      cashMovements,
-      reservations,
-    }),
-    [journalEntries, feePeriods, accessinCashMovements, cashMovements, reservations],
+    () => (needsOfficialJournal
+      ? buildOfficialJournalEntries({
+        journalEntries,
+        feePeriods,
+        accessinCashMovements,
+        cashMovements,
+        reservations,
+      })
+      : []),
+    [needsOfficialJournal, journalEntries, feePeriods, accessinCashMovements, cashMovements, reservations],
   );
 
   const getAccountBalance = (accountName) => {
@@ -576,39 +603,91 @@ export default function AccountingTab({
     return domainAccountBalance(accountId, officialJournal, chartOfAccounts);
   };
 
-  const getCategoryTotal = (accountsArray) => accountsArray.reduce((sum, acc) => sum + getAccountBalance(acc), 0);
-
-  const totalActivos = getCategoryTotal(ACCOUNT_PLAN.activos);
-  const totalPasivos = getCategoryTotal(ACCOUNT_PLAN.pasivos);
-  const totalPatrimonioNetoBase = getCategoryTotal(ACCOUNT_PLAN.patrimonioNeto);
-  const totalIngresos = getCategoryTotal(ACCOUNT_PLAN.ingresos);
-  const totalGastos = getCategoryTotal(ACCOUNT_PLAN.gastos);
-  const utilidadNeta = totalIngresos - totalGastos;
-  const totalPatrimonioNetoTotal = totalPatrimonioNetoBase + utilidadNeta;
-  const pasivoMasPatrimonio = totalPasivos + totalPatrimonioNetoTotal;
-  const balanceDiff = Math.abs(totalActivos - pasivoMasPatrimonio);
-  const isBalanceSquared = balanceDiff < 0.5;
-  const equationDenom = Math.max(totalActivos, pasivoMasPatrimonio, 1);
-  const activoBarPct = Math.min(100, (totalActivos / equationDenom) * 100);
-  const pasivoBarPct = Math.min(100, (pasivoMasPatrimonio / equationDenom) * 100);
+  const balanceMath = useMemo(() => {
+    const sumNames = (accounts) => (accounts || []).reduce((total, name) => {
+      const accountId = resolveAccountId(chartOfAccounts, name);
+      if (!accountId) return total;
+      return total + domainAccountBalance(accountId, officialJournal, chartOfAccounts);
+    }, 0);
+    if (!needsBalanceMath) {
+      return {
+        totalActivos: 0,
+        totalPasivos: 0,
+        totalPatrimonioNetoBase: 0,
+        totalIngresos: 0,
+        totalGastos: 0,
+        utilidadNeta: 0,
+        totalPatrimonioNetoTotal: 0,
+        pasivoMasPatrimonio: 0,
+        balanceDiff: 0,
+        isBalanceSquared: true,
+        activoBarPct: 0,
+        pasivoBarPct: 0,
+      };
+    }
+    const totalActivos = sumNames(ACCOUNT_PLAN.activos);
+    const totalPasivos = sumNames(ACCOUNT_PLAN.pasivos);
+    const totalPatrimonioNetoBase = sumNames(ACCOUNT_PLAN.patrimonioNeto);
+    const totalIngresos = sumNames(ACCOUNT_PLAN.ingresos);
+    const totalGastos = sumNames(ACCOUNT_PLAN.gastos);
+    const utilidadNeta = totalIngresos - totalGastos;
+    const totalPatrimonioNetoTotal = totalPatrimonioNetoBase + utilidadNeta;
+    const pasivoMasPatrimonio = totalPasivos + totalPatrimonioNetoTotal;
+    const balanceDiff = Math.abs(totalActivos - pasivoMasPatrimonio);
+    const equationDenom = Math.max(totalActivos, pasivoMasPatrimonio, 1);
+    return {
+      totalActivos,
+      totalPasivos,
+      totalPatrimonioNetoBase,
+      totalIngresos,
+      totalGastos,
+      utilidadNeta,
+      totalPatrimonioNetoTotal,
+      pasivoMasPatrimonio,
+      balanceDiff,
+      isBalanceSquared: balanceDiff < 0.5,
+      activoBarPct: Math.min(100, (totalActivos / equationDenom) * 100),
+      pasivoBarPct: Math.min(100, (pasivoMasPatrimonio / equationDenom) * 100),
+    };
+  }, [needsBalanceMath, ACCOUNT_PLAN, officialJournal, chartOfAccounts]);
+  const {
+    totalActivos,
+    totalPasivos,
+    totalIngresos,
+    totalGastos,
+    utilidadNeta,
+    totalPatrimonioNetoTotal,
+    pasivoMasPatrimonio,
+    balanceDiff,
+    isBalanceSquared,
+    activoBarPct,
+    pasivoBarPct,
+  } = balanceMath;
 
   const filteredJournalEntries = useMemo(
-    () => filterJournalEntries(officialJournal, {
-      search: searchTerm,
-      from: filterStartDate,
-      to: filterEndDate,
-      chart: chartOfAccounts,
-    }),
-    [officialJournal, searchTerm, filterStartDate, filterEndDate, chartOfAccounts]
+    () => (needsDiary
+      ? filterJournalEntries(officialJournal, {
+        search: searchTerm,
+        from: filterStartDate,
+        to: filterEndDate,
+        chart: chartOfAccounts,
+      })
+      : []),
+    [needsDiary, officialJournal, searchTerm, filterStartDate, filterEndDate, chartOfAccounts]
   );
-  const journalOrdinals = useMemo(() => journalOrdinalMap(officialJournal), [officialJournal]);
+  const journalOrdinals = useMemo(
+    () => (needsDiary ? journalOrdinalMap(officialJournal) : new Map()),
+    [needsDiary, officialJournal],
+  );
   const diarySummary = useMemo(
-    () => summarizeJournalBook(filteredJournalEntries, chartOfAccounts),
-    [filteredJournalEntries, chartOfAccounts]
+    () => (needsDiary
+      ? summarizeJournalBook(filteredJournalEntries, chartOfAccounts)
+      : { count: 0, debit: 0, credit: 0, unbalanced: 0, squared: false }),
+    [needsDiary, filteredJournalEntries, chartOfAccounts]
   );
   const diaryMonths = useMemo(
-    () => groupJournalByMonth(filteredJournalEntries),
-    [filteredJournalEntries],
+    () => (needsDiary ? groupJournalByMonth(filteredJournalEntries) : []),
+    [needsDiary, filteredJournalEntries],
   );
   const diaryMonthKeys = diaryMonths.map((month) => month.key).join('|');
 
@@ -640,8 +719,10 @@ export default function AccountingTab({
 
   const mayorAccountId = resolveAccountId(chartOfAccounts, selectedMayorAccount);
   const mayorReport = useMemo(
-    () => buildMayorLedger(mayorAccountId, officialJournal, chartOfAccounts),
-    [mayorAccountId, officialJournal, chartOfAccounts]
+    () => (needsMayor
+      ? buildMayorLedger(mayorAccountId, officialJournal, chartOfAccounts)
+      : { lines: [], finalBalance: 0, account: null }),
+    [needsMayor, mayorAccountId, officialJournal, chartOfAccounts]
   );
   const mayorGroups = useMemo(() => {
     const groups = [];
@@ -698,15 +779,6 @@ export default function AccountingTab({
   const activeNavGroup = acctNavGroups.find((group) =>
     group.tabs.some((tab) => isNavTabActive(tab, subTab)),
   ) || acctNavGroups[0];
-  const showAcctExport = subTab !== 'create'
-    && subTab !== 'plan'
-    && subTab !== 'impuestos'
-    && !TREASURY_TABS.has(subTab)
-    && subTab !== 'balance'
-    && subTab !== 'balance_monthly'
-    && subTab !== 'balance_summary'
-    && subTab !== 'balance_liquidation';
-
   const journalExportPayload = subTab === 'diary' ? filteredJournalEntries : officialJournal;
 
   const handlePrint = () => {

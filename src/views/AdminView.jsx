@@ -1,4 +1,4 @@
-import { lazy, Suspense, useDeferredValue, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useDeferredValue, useEffect, useLayoutEffect, useMemo, useState, useTransition } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Users, Calendar, DollarSign, Activity, ShieldAlert,
@@ -552,8 +552,12 @@ export default function AdminView({
     if (load) void load();
   };
 
+  const [, startNav] = useTransition();
   const goToTab = (tabKey, focus = null) => {
     prefetchTab(tabKey);
+    startNav(() => goToTabNow(tabKey, focus));
+  };
+  const goToTabNow = (tabKey, focus = null) => {
     if (tabKey === 'qr_gate') {
       navigate('/acceso');
       return;
@@ -949,16 +953,36 @@ export default function AdminView({
     return domainAccountBalance(accountId, journalEntries || [], chartOfAccounts);
   };
 
-  const getCategoryTotal = (accountsArray) => {
-    return accountsArray.reduce((sum, acc) => sum + getAccountBalance(acc), 0);
-  };
-
-  const journalCash = getCategoryTotal(['Caja General', 'Caja Cantina', 'Banco Macro', 'Mercado Pago', 'AMET']);
-  const totalPasivos = getCategoryTotal(['Proveedores Hípicos', 'Sueldos a Pagar', 'Impuestos Pendientes']);
-  const totalPatrimonioNetoBase = getCategoryTotal(['Capital Social', 'Resultados Acumulados']);
-
-  const totalIngresos = getCategoryTotal(['Cuotas Sociales', 'Reservas e Instalaciones', 'Concesión Gastronómica', 'Eventos y Fiestas']);
-  const totalGastos = getCategoryTotal(['Sueldos y Jornales', 'Mantenimiento de Canchas', 'Alimento Equino', 'Servicios e Insumos']);
+  const needHeadlineMoney = activeTab === 'dashboard' || activeTab === 'reports';
+  const headlineMoney = useMemo(() => {
+    const empty = {
+      journalCash: 0,
+      totalPasivos: 0,
+      totalPatrimonioNetoBase: 0,
+      totalIngresos: 0,
+      totalGastos: 0,
+    };
+    if (!needHeadlineMoney) return empty;
+    const sumNames = (names) => names.reduce((total, name) => {
+      const accountId = resolveAccountId(chartOfAccounts, name);
+      if (!accountId) return total;
+      return total + domainAccountBalance(accountId, journalEntries || [], chartOfAccounts);
+    }, 0);
+    return {
+      journalCash: sumNames(['Caja General', 'Caja Cantina', 'Banco Macro', 'Mercado Pago', 'AMET']),
+      totalPasivos: sumNames(['Proveedores Hípicos', 'Sueldos a Pagar', 'Impuestos Pendientes']),
+      totalPatrimonioNetoBase: sumNames(['Capital Social', 'Resultados Acumulados']),
+      totalIngresos: sumNames(['Cuotas Sociales', 'Reservas e Instalaciones', 'Concesión Gastronómica', 'Eventos y Fiestas']),
+      totalGastos: sumNames(['Sueldos y Jornales', 'Mantenimiento de Canchas', 'Alimento Equino', 'Servicios e Insumos']),
+    };
+  }, [needHeadlineMoney, journalEntries, chartOfAccounts]);
+  const {
+    journalCash,
+    totalPasivos,
+    totalPatrimonioNetoBase,
+    totalIngresos,
+    totalGastos,
+  } = headlineMoney;
   const journalUtilidad = totalIngresos - totalGastos;
   const lilaCards = needClubReviewSeeds ? (lilaMetrics.cards || {}) : {};
   const clubFinance = useMemo(() => {
