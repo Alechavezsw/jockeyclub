@@ -1832,6 +1832,46 @@ export async function postMemberDuesDelta({ memberId, amount, kind = 'ajuste', s
   return value;
 }
 
+/**
+ * Baja deuda de ficha y pending del libro en una sola operación.
+ * No crea un cobro. La base exige superadmin o contador, el saldo anterior y una clave única.
+ */
+export async function regularizarDeudaAdministrativa({
+  memberId,
+  amount,
+  expectedBalance,
+  expectedAuxiliary,
+  reason,
+  idempotencyKey,
+}) {
+  const valueAmount = Number(amount);
+  const why = String(reason || '').trim();
+  const key = String(idempotencyKey || '').trim();
+  if (!memberId) throw new Error('Falta el socio.');
+  if (!(valueAmount < 0)) {
+    throw new Error('La regularización tiene que bajar deuda.');
+  }
+  if (why.length < 8) {
+    throw new Error('Falta el motivo de la regularización (mínimo 8 caracteres).');
+  }
+  if (!/^[A-Za-z0-9._:-]{8,80}$/.test(key)) {
+    throw new Error('La clave de la operación no es válida.');
+  }
+  const data = await unwrap(
+    sb().rpc('regularizar_deuda_administrativa', {
+      p_member_id: memberId,
+      p_amount: valueAmount,
+      p_expected_balance: Number(expectedBalance),
+      p_expected_auxiliary: Number(expectedAuxiliary),
+      p_reason: why,
+      p_idempotency_key: key,
+    }),
+    'No se pudo regularizar la deuda',
+  );
+  if (!data || typeof data !== 'object') throw new Error('La base no devolvió el resultado.');
+  return data;
+}
+
 /** Devuelve al saldo el capital que había bajado ese cobro. Exige un motivo. */
 export async function revertDuesPayment(paymentId, reason, { voidedByName = null } = {}) {
   const why = String(reason || '').trim();
