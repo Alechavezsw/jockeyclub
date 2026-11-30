@@ -2673,7 +2673,10 @@ export default function MemberProfilePanel({
                 value={familyEdit.form.relationship}
                 onChange={(ev) => setFamilyEdit((curr) => curr ? { ...curr, form: { ...curr.form, relationship: ev.target.value } } : curr)}
               >
-                {FAMILY_RELATIONSHIPS.map((opt) => (
+                {(FAMILY_RELATIONSHIPS.includes(familyEdit.form.relationship)
+                  ? FAMILY_RELATIONSHIPS
+                  : [familyEdit.form.relationship, ...FAMILY_RELATIONSHIPS].filter(Boolean)
+                ).map((opt) => (
                   <option key={opt} value={opt}>{opt}</option>
                 ))}
               </select>

@@ -25,6 +25,7 @@ export const PROFILE_TRACE_FIELDS = [
   'documentNumber',
   'birthDate',
   'tier',
+  'relationship',
 ];
 
 export const PROFILE_FIELD_LABELS = Object.freeze({
@@ -47,6 +48,7 @@ export const PROFILE_FIELD_LABELS = Object.freeze({
   documentNumber: 'Documento',
   birthDate: 'Nacimiento',
   tier: 'Categoría',
+  relationship: 'Parentesco',
 });
 
 function normalizeTraceValue(key, value) {

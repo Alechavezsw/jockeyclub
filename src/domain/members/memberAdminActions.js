@@ -226,5 +226,7 @@ export function collectMemberMeta(member = {}) {
   for (const k of keys) {
     if (member[k] != null && member[k] !== '' && base[k] == null) base[k] = member[k];
   }
+  const relationship = String(member.relationship || '').trim();
+  if (relationship) base.relationship = relationship;
   return base;
 }

@@ -346,6 +346,10 @@ export default function CollectDuesModal({
   tennisMonthlyAmount = null,
   /** Fuerza el permiso de ajuste (tests). Por defecto: rol admin / superadmin de la sesión. */
   canAdjustDues = null,
+  /** Alta todavía no está en el padrón: no se pisa el borrador con la base. */
+  previewAlta = false,
+  /** Mercado Pago necesita la ficha creada antes del QR. */
+  onPrepareAccount = null,
 }) {
   const auth = useOptionalAuth();
   const isDuesAdmin = canAdjustDues == null
@@ -365,7 +369,7 @@ export default function CollectDuesModal({
 
   useEffect(() => {
     setLiveMember(member);
-    if (!member || !isSupabaseConfigured) {
+    if (!member || !isSupabaseConfigured || previewAlta) {
       setHydrating(false);
       return undefined;
     }
@@ -418,7 +422,7 @@ export default function CollectDuesModal({
       }
     })();
     return () => { cancelled = true; };
-  }, [member?.id, member?.memberId]);
+  }, [member?.id, member?.memberId, previewAlta]);
 
   const accountRaw = billingAccountMember(liveMember, members) || liveMember;
   // Ajustes administrativos por período de la cuenta que paga (auditados en la base).
@@ -1434,7 +1438,7 @@ export default function CollectDuesModal({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem', marginBottom: '1.15rem' }}>
           <div>
             <h4 id="collect-dues-title" className="serif-font" style={{ margin: 0, fontSize: '1.55rem', color: 'var(--text-gold)' }}>
-              {tennisOnly ? 'Cobrar abono tenis' : 'Cobrar cuota'}
+              {previewAlta ? 'Cobrar la cuota del alta' : (tennisOnly ? 'Cobrar abono tenis' : 'Cobrar cuota')}
             </h4>
             <p style={{ margin: '0.3rem 0 0', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
               {account?.name || liveMember?.name || member?.name}
@@ -1446,6 +1450,11 @@ export default function CollectDuesModal({
                     ? (tennisOnly ? ' · Abono al día' : ' · Al día')
                     : ` · ${formatCurrency(isOnAccount && !(onAccountAmount > 0.009) ? quotedAmount : cash)}`))}
             </p>
+            {previewAlta ? (
+              <p style={{ margin: '0.35rem 0 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                El socio o el grupo se registra cuando este cobro queda acreditado. Los medios son los del cobro de cuotas.
+              </p>
+            ) : null}
             {tennisOnly ? (
               <p style={{ margin: '0.35rem 0 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
                 Independiente de la cuota social · sin recargo del 10 %.
@@ -2411,6 +2420,7 @@ export default function CollectDuesModal({
               discount={discountOver ? 0 : discountValue}
               discountDetail={discountDetail}
               memberNumber={account.memberId}
+              beforeStart={onPrepareAccount}
               concept={`${tennisOnly ? 'Abono tenis' : 'Cuota social'} · ${duesMonthsPhrase(selectedDueOns.length ? selectedDueOns : periodChoices.filter((row) => row.kind !== 'advance').map((row) => String(row.dueOn).slice(0, 10))) || account.name || 'socio'}`}
               member={account}
               disabled={collectionBlocked || duesExempt || cash <= 0 || (!selectedDueOns.length && !periodChoices.length) || discountOver || (discountValue > 0.009 && discountDetail.trim().length < 3)}

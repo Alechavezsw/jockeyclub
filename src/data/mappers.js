@@ -186,6 +186,9 @@ export function memberToRow(member) {
       ...(Array.isArray(member.duesOpenPeriods) ? { duesOpenPeriods: member.duesOpenPeriods } : {}),
       ...(member.unpaidSurcharges != null ? { unpaidSurcharges: member.unpaidSurcharges } : {}),
       ...(member.unpaidInterest != null ? { unpaidInterest: member.unpaidInterest } : {}),
+      ...(String(member.relationship || '').trim()
+        ? { relationship: String(member.relationship).trim() }
+        : {}),
     },
   };
 }

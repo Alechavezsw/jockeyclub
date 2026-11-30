@@ -120,6 +120,8 @@ export function metaFromListRow(row = {}) {
   if (bajaFecha) meta.bajaFecha = bajaFecha;
   if (reactivateActorName) meta.reactivateActorName = reactivateActorName;
   if (reactivateRegistradaAt) meta.reactivateRegistradaAt = reactivateRegistradaAt;
+  const relationship = String(row.relationship ?? row.meta?.relationship ?? '').trim();
+  if (relationship) meta.relationship = relationship;
   return meta;
 }
 
@@ -218,6 +220,8 @@ function listRowToMember(row) {
     Object.assign(member, medical);
     member.meta = { ...(member.meta && typeof member.meta === 'object' ? member.meta : {}), ...medical };
   }
+  const relationship = String(row.relationship || row.meta?.relationship || '').trim();
+  if (relationship) member.relationship = relationship;
   return member;
 }
 
@@ -1030,17 +1034,49 @@ const MEMBERS_HOUSEHOLD_SELECT = [
   'birth_date',
   'photo_url',
   'disciplines',
+  'relationship:meta->>relationship',
 ].join(', ');
 
 function mapHouseholdRow(row) {
   const mapped = listRowToMember(row);
   if (!mapped) return null;
+  const relationship = String(row.relationship || mapped.relationship || '').trim();
   return {
     ...mapped,
     birthDate: row.birth_date || mapped.birthDate || '',
     photo: row.photo_url || mapped.photo || null,
     disciplines: row.disciplines || mapped.disciplines || [],
+    ...(relationship ? { relationship } : {}),
   };
+}
+
+/** El RPC del hogar no trae parentesco: se completa desde meta. */
+export function applyHouseholdRelationships(rows = [], extras = []) {
+  const byId = new Map();
+  for (const row of extras || []) {
+    const relationship = String(row?.relationship || '').trim();
+    if (row?.id && relationship) byId.set(row.id, relationship);
+  }
+  if (!byId.size) return rows;
+  return (rows || []).map((row) => {
+    if (!row?.id || String(row.relationship || '').trim()) return row;
+    const relationship = byId.get(row.id);
+    return relationship ? { ...row, relationship } : row;
+  });
+}
+
+async function attachMissingRelationships(rows) {
+  const pending = (rows || []).filter((row) => row?.id && !String(row.relationship || '').trim());
+  if (!pending.length || !supabase) return rows;
+  try {
+    const extra = await unwrap(
+      sb().from('members').select('id, relationship:meta->>relationship').in('id', pending.map((row) => row.id)),
+      'No se pudo leer el parentesco',
+    );
+    return applyHouseholdRelationships(rows, extra);
+  } catch {
+    return rows;
+  }
 }
 
 /**
@@ -1055,7 +1091,7 @@ export async function listHouseholdByPrincipal(principalNumber) {
       const { data, error } = await sb().rpc('list_household_members', { p_principal: key });
       // Solo confiar en el RPC si trae filas; vacío/error → SELECT (RLS ya incluye el hogar).
       if (!error && Array.isArray(data) && data.length) {
-        return data.map(mapHouseholdRow).filter(Boolean);
+        return attachMissingRelationships(data.map(mapHouseholdRow).filter(Boolean));
       }
       if (error && typeof console !== 'undefined') {
         console.warn('[household] list_household_members', error.message || error);
@@ -1070,7 +1106,7 @@ export async function listHouseholdByPrincipal(principalNumber) {
         .limit(80),
       'No se pudo cargar el grupo familiar'
     );
-    return (rows || []).map(mapHouseholdRow).filter(Boolean);
+    return attachMissingRelationships((rows || []).map(mapHouseholdRow).filter(Boolean));
   } catch {
     return [];
   }
@@ -1753,6 +1789,15 @@ export async function quitarRecargoCuota({ paymentId, reason }) {
  * Primera cuota social del mes de alta. El importe lo resuelve la base.
  * Idempotente: un reintento no abre otra obligación.
  */
+/** Anula un alta que se creó para cobrar y el pago no se acreditó. */
+export async function discardMember(memberId) {
+  if (!isUuid(memberId)) return;
+  await unwrap(
+    sb().from('members').delete().eq('id', memberId),
+    'No se pudo anular el alta sin pago',
+  );
+}
+
 export async function registerFirstSocialQuota(memberId, { joinDate = null } = {}) {
   const data = await unwrap(
     sb().rpc('registrar_primera_cuota_alta', {
