@@ -1,4 +1,5 @@
 import { isApprovedCreditStatus } from "./mpSettlement.js";
+import { displayPeriodLabel } from "./paymentPeriodLabel.ts";
 
 const AR_TZ = "America/Argentina/Buenos_Aires";
 const PORTAL_ACCOUNT = "https://www.jockeyclubsj.com.ar/cuenta";
@@ -292,7 +293,7 @@ export async function deliverMpReceipt(
   const discount = Number(payMeta.discount || meta.discount || 0);
   const discountDetail = String(payMeta.discountDetail || meta.discountDetail || "");
   const paidAt = String(payment?.paid_at || intent.applied_at || todayAR()).slice(0, 10);
-  const period = String(payment?.period_label || "");
+  const period = displayPeriodLabel(String(payment?.period_label || ""));
   const concept = String(payment?.concept || intent.concept || "Cuota social · Mercado Pago");
   const channel = mpReceiptChannelOf(meta);
   const memberNumber = String(member?.member_number || intent.member_number || "");

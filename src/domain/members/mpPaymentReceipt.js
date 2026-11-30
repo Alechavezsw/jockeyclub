@@ -1,6 +1,7 @@
 /** Comprobante automático cuando Mercado Pago acredita la cuota. */
 
 import { portalAccountUrl } from './selfService';
+import { displayPeriodLabel } from '../payments/paymentPeriodFacts';
 
 export const PORTAL_ACCOUNT = portalAccountUrl();
 
@@ -68,7 +69,7 @@ export function mpReceiptCopy({
     `Comprobante: ${receipt}`,
     `Importe: ${money}`,
     date ? `Fecha: ${date}` : '',
-    period ? `Período: ${period}` : '',
+    displayPeriodLabel(period) ? `Período: ${displayPeriodLabel(period)}` : '',
     number ? `Socio Nº ${number}` : '',
     '',
     'Quedó asentado en tu cuenta. Conservá este comprobante.',

@@ -8,6 +8,7 @@ import { formatAccessinCashDate } from '../accounting/cashLedger';
 import { todayAR } from '../../lib/arDate';
 import { toWhatsAppPhone } from './dues';
 import { duesMethodLabel } from './memberPayments';
+import { displayPeriodLabel } from '../payments/paymentPeriodFacts';
 
 
 export function buildOnlineDuesBoleto({ member, amount, dueLabel } = {}) {
@@ -124,7 +125,7 @@ export function paymentReceiptShareTargets(member, payment) {
   const receiptNo = payment.receiptNumber || payment.receipt || '';
   const method = payment.methodLabel || duesMethodLabel(payment.method, payment.bankName);
   const dateLabel = payment.date ? formatAccessinCashDate(payment.date) : '';
-  const period = payment.period || payment.periodLabel || '';
+  const period = displayPeriodLabel(payment.period || payment.periodLabel || '');
   const message = [
     `Hola ${who}, te saludamos del Jockey Club San Juan.`,
     '',

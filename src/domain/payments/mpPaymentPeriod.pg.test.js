@@ -1,23 +1,17 @@
 /**
- * La etiqueta del cobro de Mercado Pago sale de las imputaciones.
+ * Período de Mercado Pago contra el imputador y los triggers de producción.
  * paid_at queda en el día del dinero. No se reescriben cobros históricos.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startEmbeddedPostgres, stopEmbeddedPostgres } from '../../test/embeddedPostgresHarness.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../../..');
-const paymentFn = readFileSync(join(root, 'supabase/tests/fixtures/apply_mp_approved_payment.production.sql'), 'utf8');
+const imputerSql = readFileSync(join(root, 'supabase/migrations/20261123230000_subscription_pending_and_debit_capital.sql'), 'utf8');
 const migrationSql = readFileSync(join(root, 'supabase/migrations/20261130160000_mp_payment_period_integrity.sql'), 'utf8');
-
-const MONTHS = [
-  'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
-  'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
-];
-
-const MEMBER = '11111111-1111-4111-8111-111111111111';
 
 let cluster;
 let databaseDir;
@@ -27,37 +21,54 @@ function query(text, params) {
   return pool.query(text, params);
 }
 
-function phrase(items, paidAt) {
-  const paidMonth = String(paidAt).slice(0, 7);
-  const labels = items.map((item) => {
-    const due = String(item.dueOn).slice(0, 10);
-    const name = `${MONTHS[Number(due.slice(5, 7)) - 1]} de ${due.slice(0, 4)}`;
-    const partial = Number(item.capitalOpen || 0) > 0.009;
-    const advance = !partial && due.slice(0, 7) > paidMonth && Number(item.surcharge || 0) <= 0.009;
-    if (partial) return `${name} (parcial)`;
-    if (advance) return `${name} (adelanto)`;
-    return name;
-  });
-  if (labels.length <= 1) return labels[0] || '';
-  if (labels.length === 2) return `${labels[0]} y ${labels[1]}`;
-  return `${labels.slice(0, -1).join(', ')} y ${labels[labels.length - 1]}`;
+function num(value) {
+  return Number(value || 0);
 }
 
-async function counts() {
-  const [payments, journals, lines, cash, entries] = await Promise.all([
-    query('select count(*)::int as n from public.member_payments'),
-    query('select count(*)::int as n from public.journal_entries'),
-    query('select count(*)::int as n from public.journal_lines'),
-    query('select count(*)::int as n from public.cash_movements'),
-    query('select count(*)::int as n from public.member_dues_entries'),
-  ]);
-  return {
-    payments: payments.rows[0].n,
-    journals: journals.rows[0].n,
-    lines: lines.rows[0].n,
-    cash: cash.rows[0].n,
-    entries: entries.rows[0].n,
-  };
+async function asRole(role, fn) {
+  const client = await pool.connect();
+  try {
+    await client.query(`set role ${role}`);
+    return await fn(client);
+  } finally {
+    await client.query('reset role');
+    client.release();
+  }
+}
+
+async function seedMember(balance, periods) {
+  const memberId = randomUUID();
+  await query(
+    `insert into public.members (id, member_number, full_name, outstanding_balance)
+     values ($1, $2, 'Socio de prueba', $3)`,
+    [memberId, memberId.slice(0, 8), balance],
+  );
+  if (balance > 0) {
+    await query(
+      `insert into public.member_dues_entries (member_id, amount, kind, source)
+       values ($1, $2, 'charge', $3)`,
+      [memberId, balance, `opening:${memberId}`],
+    );
+  }
+  for (const period of periods) {
+    await query(
+      `insert into public.member_dues_periods (member_id, due_on, capital, capital_open, late_base)
+       values ($1, $2, $3, $3, $4)`,
+      [memberId, period.dueOn, period.capital, period.lateBase ?? period.capital],
+    );
+  }
+  return memberId;
+}
+
+async function makeIntent({ memberId, amount, kind = 'dues', concept = 'Cuota social', meta = {}, currency = 'ARS' }) {
+  const intentId = randomUUID();
+  await query(
+    `insert into public.mp_intents (
+       id, kind, status, member_id, member_number, amount, currency, external_reference, concept, meta
+     ) values ($1, $2, 'pending', $3, '1001', $4, $5, $6, $7, $8::jsonb)`,
+    [intentId, kind, memberId, amount, currency, `mp-${intentId.slice(0, 8)}`, concept, JSON.stringify(meta)],
+  );
+  return intentId;
 }
 
 async function apply(intentId, providerId, status, amount) {
@@ -68,9 +79,61 @@ async function apply(intentId, providerId, status, amount) {
   return result.rows[0].result;
 }
 
-describe('períodos del cobro de Mercado Pago', () => {
+async function paymentOf(intentId) {
+  const result = await query(
+    `select id, amount::text as amount, paid_at::text as paid_at, period_label, journal_entry_id, meta
+     from public.member_payments where meta->>'mp_intent_id' = $1`,
+    [intentId],
+  );
+  return result.rows[0] || null;
+}
+
+async function financialSnapshot(memberId) {
+  const [member, entries, periods, imputations, payments, journals] = await Promise.all([
+    query('select outstanding_balance::text as balance from public.members where id = $1', [memberId]),
+    query(
+      `select source, kind, amount::text as amount, coalesce(charge_scope, '') as charge_scope
+       from public.member_dues_entries where member_id = $1 order by source`,
+      [memberId],
+    ),
+    query(
+      `select due_on::text as due_on, capital::text as capital, capital_open::text as capital_open, late_base::text as late_base
+       from public.member_dues_periods where member_id = $1 order by due_on`,
+      [memberId],
+    ),
+    query(
+      `select due_on::text as due_on, capital::text as capital, surcharge::text as surcharge,
+              capital_open::text as capital_open, surcharge_open::text as surcharge_open, kind
+       from public.dues_imputations where member_id = $1 and voided_at is null order by due_on, capital`,
+      [memberId],
+    ),
+    query(
+      `select amount::text as amount, paid_at::text as paid_at, period_label, journal_entry_id::text as journal_entry_id
+       from public.member_payments where member_id = $1 order by receipt_number`,
+      [memberId],
+    ),
+    query(
+      `select jl.line_order, jl.debit::text as debit, jl.credit::text as credit, je.status
+       from public.journal_lines jl
+       join public.journal_entries je on je.id = jl.journal_entry_id
+       where je.source_id in (select id from public.mp_intents where member_id = $1)
+       order by je.source_id, jl.line_order`,
+      [memberId],
+    ),
+  ]);
+  return {
+    balance: member.rows[0]?.balance ?? null,
+    entries: entries.rows,
+    periods: periods.rows,
+    imputations: imputations.rows,
+    payments: payments.rows,
+    journals: journals.rows,
+  };
+}
+
+describe('períodos de Mercado Pago con el imputador real', () => {
   beforeAll(async () => {
-    const ctx = await startEmbeddedPostgres({ label: 'jockey-mp-periods', poolMax: 4 });
+    const ctx = await startEmbeddedPostgres({ label: 'jockey-mp-periods', poolMax: 6 });
     cluster = ctx.cluster;
     databaseDir = ctx.databaseDir;
     pool = ctx.pool;
@@ -80,491 +143,644 @@ describe('períodos del cobro de Mercado Pago', () => {
       create role authenticated nologin;
       create role service_role nologin;
       grant service_role to postgres;
-
+      create schema if not exists auth;
+      create function auth.uid() returns uuid language sql stable as $$
+        select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
+      $$;
+      create function public.user_has_role(p_role text) returns boolean language sql stable as $$
+        select lower(coalesce(current_setting('test.actor_role', true), '')) = lower(p_role)
+      $$;
+      create table public.profiles (id uuid primary key, role text);
+      create table public.audit_logs (
+        id uuid primary key default gen_random_uuid(),
+        actor_id uuid references public.profiles (id),
+        action text not null,
+        entity_type text not null,
+        entity_id uuid,
+        payload jsonb not null default '{}'::jsonb,
+        created_at timestamptz not null default now()
+      );
       create table public.members (
         id uuid primary key,
-        member_number text,
-        full_name text,
-        outstanding_balance numeric(14, 2) default 0,
+        member_number text not null,
+        full_name text not null default 'Socio',
+        email text,
+        tier text not null default 'socio_individual',
+        status text not null default 'active',
+        outstanding_balance numeric(14,2) not null default 0,
         next_due_date date,
         overdue_since date,
         payment_method text,
-        meta jsonb default '{}'::jsonb
+        meta jsonb not null default '{}'::jsonb,
+        updated_at timestamptz not null default now()
       );
       create table public.mp_intents (
         id uuid primary key,
-        kind text,
-        amount numeric(14, 2),
-        concept text,
-        status text,
-        applied_at timestamptz,
-        provider_payment_id text,
+        kind text not null,
+        status text not null default 'pending',
         member_id uuid,
         member_number text,
-        currency text,
+        amount numeric(14,2) not null,
+        currency text not null default 'ARS',
+        preference_id text,
         preapproval_id text,
-        meta jsonb default '{}'::jsonb,
-        updated_at timestamptz
+        provider_payment_id text,
+        external_reference text not null,
+        concept text,
+        meta jsonb not null default '{}'::jsonb,
+        applied_at timestamptz,
+        created_at timestamptz not null default now(),
+        updated_at timestamptz not null default now()
       );
       create table public.chart_of_accounts (
         id uuid primary key default gen_random_uuid(),
         code text,
         name text,
-        is_active boolean default true
+        is_active boolean not null default true
       );
       create table public.fiscal_periods (
         id uuid primary key default gen_random_uuid(),
-        starts_on date,
-        ends_on date
+        starts_on date not null,
+        ends_on date not null
       );
       create table public.journal_entries (
         id uuid primary key default gen_random_uuid(),
-        fiscal_period_id uuid,
-        entry_date date,
-        concept text,
-        status text,
+        entry_number bigint generated always as identity,
+        fiscal_period_id uuid not null,
+        entry_date date not null,
+        concept text not null,
+        status text not null default 'draft',
         source_module text,
         source_id uuid,
         posted_at timestamptz,
-        entry_number integer
+        created_at timestamptz not null default now(),
+        updated_at timestamptz not null default now()
       );
       create table public.journal_lines (
         id uuid primary key default gen_random_uuid(),
-        journal_entry_id uuid,
-        account_id uuid,
-        line_order integer,
-        debit numeric(14, 2),
-        credit numeric(14, 2),
+        journal_entry_id uuid not null,
+        account_id uuid not null,
+        line_order smallint not null default 1,
+        debit numeric(14,2) not null default 0,
+        credit numeric(14,2) not null default 0,
         memo text
       );
       create table public.member_payments (
         id uuid primary key default gen_random_uuid(),
-        member_id uuid,
-        amount numeric(14, 2),
-        paid_at date,
+        member_id uuid not null,
+        amount numeric(14,2) not null,
+        paid_at date not null default current_date,
         method text,
         concept text,
         period_label text,
         receipt_number text,
         journal_entry_id uuid,
-        meta jsonb default '{}'::jsonb
-      );
-      create table public.dues_imputations (
-        id uuid primary key default gen_random_uuid(),
-        payment_id uuid,
-        member_id uuid,
-        due_on date,
-        capital numeric(14, 2),
-        surcharge numeric(14, 2),
-        capital_open numeric(14, 2),
-        surcharge_open numeric(14, 2),
-        late_base_taken numeric(14, 2),
-        kind text,
-        voided_at timestamptz
+        idempotency_key text,
+        meta jsonb not null default '{}'::jsonb
       );
       create table public.member_dues_entries (
         id uuid primary key default gen_random_uuid(),
-        member_id uuid,
-        amount numeric(14, 2),
-        kind text,
-        source text,
-        charge_scope text
+        member_id uuid not null,
+        amount numeric(14,2) not null,
+        kind text not null,
+        source text not null default '',
+        charge_scope text,
+        created_at timestamptz not null default now()
       );
+      create unique index member_dues_entries_source_idx
+        on public.member_dues_entries (source) where source <> '';
+      create table public.member_dues_periods (
+        member_id uuid not null,
+        due_on date not null,
+        capital numeric(14,2) not null,
+        capital_open numeric(14,2) not null,
+        late_base numeric(14,2) not null default 0,
+        primary key (member_id, due_on)
+      );
+      create table public.dues_imputations (
+        id uuid primary key default gen_random_uuid(),
+        payment_id uuid not null,
+        member_id uuid not null,
+        due_on date not null,
+        capital numeric(14,2) not null default 0,
+        surcharge numeric(14,2) not null default 0,
+        capital_open numeric(14,2) not null default 0,
+        surcharge_open numeric(14,2) not null default 0,
+        late_base_taken numeric(14,2) not null default 0,
+        voided_at timestamptz,
+        created_at timestamptz not null default now(),
+        kind text not null default 'payment'
+      );
+      create table public.pool_accesses (
+        id uuid primary key default gen_random_uuid(),
+        access_date date not null default current_date,
+        kind text not null,
+        member_id uuid,
+        member_number text,
+        member_name text,
+        guest_name text,
+        host_member_number text,
+        payment_amount numeric(14,2) not null default 0,
+        payment_method text,
+        payment_concept text,
+        status text not null default 'active',
+        source text,
+        journal_entry_id uuid,
+        meta jsonb not null default '{}'::jsonb
+      );
+      create table public.reservations (
+        id uuid primary key default gen_random_uuid(),
+        facility_id text not null,
+        member_id uuid,
+        member_number text,
+        member_name text not null,
+        reservation_date date not null,
+        time_slot text not null,
+        status text not null default 'confirmed',
+        guests integer not null default 0,
+        notes text,
+        meta jsonb not null default '{}'::jsonb,
+        created_at timestamptz not null default now(),
+        updated_at timestamptz not null default now(),
+        unique (facility_id, reservation_date, time_slot)
+      );
+      create table public.cash_movements (id uuid primary key default gen_random_uuid(), amount numeric(14,2));
       create table public.fee_ledger_lines (
         id text primary key,
         member_number text,
         line_date date,
+        type_label text,
         description text,
-        amount numeric(14, 2),
-        collected numeric(14, 2),
-        pending numeric(14, 2),
-        source text
+        amount numeric(14,2) not null default 0,
+        collected numeric(14,2) not null default 0,
+        pending numeric(14,2) not null default 0,
+        source text not null
       );
-      create table public.cash_movements (
-        id uuid primary key default gen_random_uuid(),
-        member_id uuid,
-        amount numeric(14, 2)
-      );
-      create table public.reservations (
-        id uuid primary key default gen_random_uuid(),
-        meta jsonb
-      );
-
-      insert into public.members (id, member_number, full_name, outstanding_balance)
-      values ('${MEMBER}', '100527', 'Natalia Correa', 154000);
+      create function public.club_today() returns date language sql stable as $$ select current_date $$;
+      create function public.member_dues_balance(p_member_id uuid) returns numeric
+      language sql stable security definer set search_path = public as $$
+        select round(coalesce(sum(amount), 0), 2) from public.member_dues_entries where member_id = p_member_id
+      $$;
+      create function public.member_is_dues_exempt(m public.members) returns boolean
+      language sql stable as $$
+        select coalesce(m.tier, '') ~* '(vitalicio|fundador|^comision$)'
+      $$;
+      create function public.member_id_is_dues_exempt(mid uuid) returns boolean
+      language sql stable security definer set search_path = public as $$
+        select coalesce(public.member_is_dues_exempt(m), false) from public.members m where m.id = mid
+      $$;
+      create function public.mp_next_dues_date(p_from date) returns date
+      language sql stable as $$
+        select (date_trunc('month', coalesce(p_from, current_date) + interval '1 month') + interval '9 days')::date
+      $$;
+      create function public.colonia_apply_mp_intent(p_intent uuid) returns jsonb
+      language sql as $$ select jsonb_build_object('ok', true, 'applied', true, 'kind', 'colonia') $$;
+    `);
+    await query(imputerSql.replace(/\r\n/g, '\n'));
+    await query(migrationSql);
+    await query(`
       insert into public.chart_of_accounts (code, name) values
         ('1.1.08', 'Mercado Pago'),
         ('4.1.01', 'Cuotas Sociales'),
         ('4.1.02', 'Reservas e Instalaciones'),
         ('5.1.07', 'Descuentos sobre cuotas');
-      insert into public.fiscal_periods (starts_on, ends_on)
-      values (date '2020-01-01', date '2035-12-31');
-
-      create function public.member_is_dues_exempt(m public.members)
-      returns boolean language sql stable as $fn$ select false $fn$;
-      create function public.member_dues_balance(mid uuid)
-      returns numeric language sql stable as $fn$ select 0::numeric $fn$;
-      create function public.mp_next_dues_date(p date)
-      returns date language sql stable as $fn$
-        select (date_trunc('month', p) + interval '1 month' + interval '9 days')::date
-      $fn$;
-
-      create function public.test_mp_impute_schedule()
-      returns trigger language plpgsql as $fn$
-      declare
-        item jsonb;
-      begin
-        if jsonb_typeof(new.meta->'schedule') <> 'array' then
-          return new;
-        end if;
-        for item in select value from jsonb_array_elements(new.meta->'schedule') loop
-          insert into public.dues_imputations (
-            payment_id, member_id, due_on, capital, surcharge, capital_open,
-            surcharge_open, late_base_taken, kind
-          ) values (
-            new.id,
-            new.member_id,
-            left(item->>'dueOn', 10)::date,
-            round(coalesce(item->>'capital', '0')::numeric, 2),
-            round(coalesce(item->>'surcharge', '0')::numeric, 2),
-            round(coalesce(item->>'capitalOpen', '0')::numeric, 2),
-            0, 0,
-            coalesce(nullif(item->>'kind', ''), 'payment')
-          );
-        end loop;
-        return new;
-      end
-      $fn$;
-      create trigger test_mp_impute_schedule
-        after insert on public.member_payments
-        for each row execute function public.test_mp_impute_schedule();
+      insert into public.fiscal_periods (starts_on, ends_on) values ('2020-01-01', '2035-12-31');
     `);
-
-    await query(paymentFn);
-    await query(migrationSql);
   }, 120000);
 
   afterAll(async () => {
-    await stopEmbeddedPostgres({ cluster, databaseDir, pool });
+    await pool?.end();
+    await stopEmbeddedPostgres({ cluster, databaseDir });
   });
 
-  it('deja de armar el período con el mes del cobro', async () => {
-    const def = await query(
-      `select pg_get_functiondef('public.apply_mp_approved_payment(uuid,text,text,numeric)'::regprocedure) as def`,
-    );
+  it('la migración trae la función versionada y no corrige historia', () => {
+    expect(migrationSql).not.toContain('pg_get_functiondef');
+    expect(migrationSql).not.toMatch(/perform public\.registrar_correccion/);
+    expect(migrationSql.match(/update public\.member_payments/gi)).toHaveLength(2);
+    expect(migrationSql).toContain('Moneda de Mercado Pago inválida');
+    expect(migrationSql).toContain('Importe acreditado no coincide');
+    expect(migrationSql).toContain('provider_payment_taken');
+    expect(migrationSql).toContain('El débito no corresponde al socio de la suscripción.');
+    expect(migrationSql).not.toContain("to_char(current_date, 'MM/YYYY')");
+  });
+
+  it('no deja el mes de pago como período en la función instalada', async () => {
+    const def = await query(`select pg_get_functiondef('public.apply_mp_approved_payment(uuid,text,text,numeric)'::regprocedure) as def`);
     expect(def.rows[0].def).not.toContain("to_char(current_date, 'MM/YYYY')");
     expect(def.rows[0].def).toContain('sync_member_payment_period_label(v_payment)');
-    expect(migrationSql).not.toMatch(/update\s+public\.member_payments[\s\S]{0,80}member_number/i);
+    expect(def.rows[0].def).toContain('SECURITY DEFINER');
+    const guard = await query(`
+      select p.prosecdef, r.rolname as owner, p.proconfig
+      from pg_proc p
+      join pg_roles r on r.oid = p.proowner
+      where p.proname = 'apply_mp_approved_payment'
+    `);
+    expect(guard.rows[0].prosecdef).toBe(true);
+    expect(guard.rows[0].owner).toBe('postgres');
+    expect(String(guard.rows[0].proconfig)).toContain('search_path=public');
   });
 
-  it('nombra el mes anterior y no el día en que entró el dinero', async () => {
-    const today = (await query('select current_date::text as today')).rows[0].today;
-    const previous = (await query(
-      `select (date_trunc('month', current_date) - interval '1 month' + interval '9 days')::date::text as due`,
-    )).rows[0].due;
-    const id = '22222222-2222-4222-8222-222222222222';
-    await query(
-      `insert into public.mp_intents (id, kind, amount, concept, status, member_id, member_number, currency, meta)
-       values ($1, 'dues', 77000, 'Cuota social', 'pending', $2, '100527', 'ARS', $3::jsonb)`,
-      [id, MEMBER, JSON.stringify({ schedule: [{ dueOn: previous, capital: 70000, surcharge: 7000, capitalOpen: 0 }] })],
-    );
-    const before = await counts();
-    const applied = await apply(id, 'pay-prev', 'approved', 77000);
-    const payment = (await query(
-      'select paid_at::text as paid_at, period_label, amount::text as amount, journal_entry_id from public.member_payments where meta->>\'mp_intent_id\' = $1',
-      [id],
-    )).rows[0];
-    const label = phrase([{ dueOn: previous, capitalOpen: 0, surcharge: 7000 }], payment.paid_at);
+  it('imputa capital y recargo reales, y la etiqueta no es el mes del pago', async () => {
+    const memberId = await seedMember(70000, [{ dueOn: '2026-10-10', capital: 70000 }]);
+    const today = (await query('select current_date::text as d')).rows[0].d;
+    const surcharge = today > '2026-10-10' ? 7000 : 0;
+    const intentId = await makeIntent({ memberId, amount: 70000 + surcharge });
+    const before = await financialSnapshot(memberId);
+    const applied = await apply(intentId, `pay-${intentId.slice(0, 6)}`, 'approved', 70000 + surcharge);
+    const after = await financialSnapshot(memberId);
+    const payment = await paymentOf(intentId);
     expect(applied.applied).toBe(true);
-    expect(payment.paid_at).toBe(today);
-    expect(payment.period_label).toBe(label);
-    expect(payment.period_label).not.toBe(`${today.slice(5, 7)}/${today.slice(0, 4)}`);
-    expect(payment.period_label.startsWith(MONTHS[Number(previous.slice(5, 7)) - 1])).toBe(true);
-    expect((await counts()).payments).toBe(before.payments + 1);
-    expect((await counts()).journals).toBe(before.journals + 1);
+    expect(before.payments).toHaveLength(0);
+    expect(num(after.balance)).toBe(0);
+    expect(num(after.payments[0].amount)).toBe(70000 + surcharge);
+    expect(after.payments[0].paid_at).toBe(today);
+    expect(after.payments[0].period_label).toBe('Octubre de 2026');
+    expect(after.payments[0].journal_entry_id).toBe(payment.journal_entry_id);
+    expect(num(after.imputations[0].capital)).toBe(70000);
+    expect(num(after.imputations[0].surcharge)).toBe(surcharge);
+    expect(num(after.imputations[0].capital_open)).toBe(0);
+    expect(num(after.periods[0].capital_open)).toBe(0);
+    expect(after.entries.map((row) => num(row.amount)).sort((a, b) => a - b)).toEqual([-70000, 70000]);
+    expect(after.journals.reduce((sum, row) => sum + num(row.debit), 0)).toBe(70000 + surcharge);
+    expect(await query('select count(*)::int as n from public.cash_movements')).toMatchObject({ rows: [{ n: 0 }] });
   });
 
-  it('junta varios meses en orden y sin repetir', async () => {
-    const dues = (await query(`
-      select (date_trunc('month', current_date) - interval '1 month' + interval '9 days')::date::text as older,
-             (date_trunc('month', current_date) + interval '9 days')::date::text as current
-    `)).rows[0];
-    const schedule = [
-      { dueOn: dues.current, capital: 40000, surcharge: 4000, capitalOpen: 0 },
-      { dueOn: dues.older, capital: 40000, surcharge: 4000, capitalOpen: 0 },
-      { dueOn: dues.older, capital: 40000, surcharge: 4000, capitalOpen: 0 },
-    ];
-    const id = '33333333-3333-4333-8333-333333333333';
-    await query(
-      `insert into public.mp_intents (id, kind, amount, concept, status, member_id, member_number, currency, meta)
-       values ($1, 'dues', 88000, 'Cuota social', 'pending', $2, '100714', 'ARS', $3::jsonb)`,
-      [id, MEMBER, JSON.stringify({ schedule })],
-    );
-    await apply(id, 'pay-many', 'approved', 88000);
-    const payment = (await query(
-      `select id, paid_at::text as paid_at, period_label from public.member_payments where meta->>'mp_intent_id' = $1`,
-      [id],
-    )).rows[0];
-    const fresh = await query('select public.payment_period_label($1) as label', [payment.id]);
-    expect(payment.period_label).toBe(phrase(
-      [{ dueOn: dues.older, surcharge: 4000, capitalOpen: 0 }, { dueOn: dues.current, surcharge: 4000, capitalOpen: 0 }],
-      payment.paid_at,
-    ));
-    expect(fresh.rows[0].label).toBe(payment.period_label);
-    expect(payment.period_label.split(MONTHS[Number(dues.older.slice(5, 7)) - 1]).length - 1).toBe(1);
+  it('marca el pago parcial con el capital que dejó abierto', async () => {
+    const memberId = await seedMember(70000, [{ dueOn: '2026-10-10', capital: 70000 }]);
+    const intentId = await makeIntent({ memberId, amount: 40000 });
+    await apply(intentId, `partial-${intentId.slice(0, 6)}`, 'approved', 40000);
+    const after = await financialSnapshot(memberId);
+    expect(after.payments[0].period_label).toBe('Octubre de 2026 (parcial)');
+    expect(num(after.imputations[0].capital)).toBe(40000);
+    expect(num(after.imputations[0].capital_open)).toBe(30000);
+    expect(num(after.balance)).toBe(30000);
+    expect(num(after.payments[0].amount)).toBe(40000);
   });
 
-  it('marca el mes que quedó abierto como parcial', async () => {
-    const due = (await query(
-      `select (date_trunc('month', current_date) + interval '9 days')::date::text as due`,
-    )).rows[0].due;
-    const id = '44444444-4444-4444-8444-444444444444';
-    await query(
-      `insert into public.mp_intents (id, kind, amount, concept, status, member_id, member_number, currency, meta)
-       values ($1, 'dues', 50000, 'Cuota social', 'pending', $2, '10160', 'ARS', $3::jsonb)`,
-      [id, MEMBER, JSON.stringify({ schedule: [{ dueOn: due, capital: 50000, surcharge: 0, capitalOpen: 15000 }] })],
-    );
-    await apply(id, 'pay-partial', 'approved', 50000);
-    const payment = (await query(
-      `select period_label from public.member_payments where meta->>'mp_intent_id' = $1`,
-      [id],
-    )).rows[0];
-    expect(payment.period_label).toBe(`${MONTHS[Number(due.slice(5, 7)) - 1]} de ${due.slice(0, 4)} (parcial)`);
-  });
-
-  it('marca el mes futuro sin recargo como adelanto', async () => {
+  it('marca el adelanto cuando el mes es posterior al pago y no tiene recargo', async () => {
     const due = (await query(
       `select (date_trunc('month', current_date) + interval '1 month' + interval '9 days')::date::text as due`,
     )).rows[0].due;
-    const id = '55555555-5555-4555-8555-555555555555';
-    await query(
-      `insert into public.mp_intents (id, kind, amount, concept, status, member_id, member_number, currency, meta)
-       values ($1, 'dues', 70000, 'Cuota social', 'pending', $2, '9779', 'ARS', $3::jsonb)`,
-      [id, MEMBER, JSON.stringify({ schedule: [{ dueOn: due, capital: 70000, surcharge: 0, capitalOpen: 0, kind: 'adelanto' }] })],
-    );
-    await apply(id, 'pay-advance', 'approved', 70000);
-    const payment = (await query(
-      `select paid_at::text as paid_at, period_label from public.member_payments where meta->>'mp_intent_id' = $1`,
-      [id],
-    )).rows[0];
-    expect(payment.period_label).toBe(`${MONTHS[Number(due.slice(5, 7)) - 1]} de ${due.slice(0, 4)} (adelanto)`);
-    expect(payment.paid_at.slice(0, 7) < due.slice(0, 7)).toBe(true);
+    const memberId = await seedMember(40000, [{ dueOn: due, capital: 40000, lateBase: 0 }]);
+    const intentId = await makeIntent({ memberId, amount: 40000 });
+    await apply(intentId, `adv-${intentId.slice(0, 6)}`, 'approved', 40000);
+    const payment = await paymentOf(intentId);
+    const facts = await query('select public.payment_period_facts($1) as facts', [payment.id]);
+    expect(payment.period_label).toMatch(/\(adelanto\)$/);
+    expect(payment.paid_at < due).toBe(true);
+    expect(facts.rows[0].facts.periods[0].status).toBe('adelanto');
+    expect(num(facts.rows[0].facts.periods[0].surcharge)).toBe(0);
   });
 
-  it('cruza el año en orden cronológico', async () => {
-    const schedule = [
-      { dueOn: '2027-01-10', capital: 70000, surcharge: 0, capitalOpen: 0 },
-      { dueOn: '2026-12-10', capital: 70000, surcharge: 0, capitalOpen: 0 },
-    ];
-    const id = '66666666-6666-4666-8666-666666666666';
-    await query(
-      `insert into public.mp_intents (id, kind, amount, concept, status, member_id, member_number, currency, meta)
-       values ($1, 'dues', 140000, 'Cuota social', 'pending', $2, '10160', 'ARS', $3::jsonb)`,
-      [id, MEMBER, JSON.stringify({ schedule })],
-    );
-    await apply(id, 'pay-year', 'approved', 140000);
-    const payment = (await query(
-      `select paid_at::text as paid_at, period_label from public.member_payments where meta->>'mp_intent_id' = $1`,
-      [id],
-    )).rows[0];
-    expect(payment.period_label).toBe(phrase(schedule.slice().reverse(), payment.paid_at));
-    expect(payment.period_label.indexOf('Diciembre de 2026')).toBeLessThan(payment.period_label.indexOf('Enero de 2027'));
-    expect(payment.period_label).not.toMatch(/12\/2026|01\/2027/);
+  it('agrupa dos imputaciones del mismo mes en un solo período', async () => {
+    const memberId = await seedMember(40000, [
+      { dueOn: '2026-09-10', capital: 20000 },
+      { dueOn: '2026-09-18', capital: 20000 },
+    ]);
+    const today = (await query('select current_date::text as d')).rows[0].d;
+    const surcharge = today > '2026-09-18' ? 4000 : 0;
+    const intentId = await makeIntent({ memberId, amount: 40000 + surcharge });
+    await apply(intentId, `rep-${intentId.slice(0, 6)}`, 'approved', 40000 + surcharge);
+    const payment = await paymentOf(intentId);
+    const facts = await query('select public.payment_period_facts($1) as facts', [payment.id]);
+    expect(facts.rows[0].facts.periods).toHaveLength(1);
+    expect(facts.rows[0].facts.periods[0].imputations).toBe(2);
+    expect(payment.period_label).toBe('Septiembre de 2026');
   });
 
-  it('un webhook repetido no crea otro pago ni otro asiento', async () => {
-    const id = '22222222-2222-4222-8222-222222222222';
-    const before = await counts();
-    const again = await apply(id, 'pay-prev', 'approved', 77000);
-    const after = await counts();
+  it('no inventa un mes cuando el cobro no tiene imputaciones', async () => {
+    const memberId = await seedMember(0, []);
+    const intentId = await makeIntent({ memberId, amount: 1500 });
+    await apply(intentId, `empty-${intentId.slice(0, 6)}`, 'approved', 1500);
+    const payment = await paymentOf(intentId);
+    const today = (await query('select current_date::text as d')).rows[0].d;
+    expect(payment.period_label).toBeNull();
+    expect(payment.paid_at).toBe(today);
+    expect(num(payment.amount)).toBe(1500);
+    expect(payment.meta.coveredPeriods).toBeUndefined();
+  });
+
+  it('separa tenis, colonia, pileta y reserva de la cuota social', async () => {
+    const memberId = await seedMember(0, []);
+    const tennis = await query(
+      `insert into public.member_payments (member_id, amount, concept, meta)
+       values ($1, 12000, 'Abono tenis', '{"chargeScope":"abono_tenis"}'::jsonb)
+       returning id`,
+      [memberId],
+    );
+    await query('select public.sync_member_payment_period_label($1)', [tennis.rows[0].id]);
+    const tennisLabel = await query('select period_label from public.member_payments where id = $1', [tennis.rows[0].id]);
+    expect(tennisLabel.rows[0].period_label).toBe('Abono tenis');
+
+    await expect(apply(
+      await makeIntent({ memberId, amount: 12000, concept: 'Abono tenis' }),
+      'tenis-social',
+      'approved',
+      12000,
+    )).rejects.toThrow(/tenis no se imputa como cuota social/);
+
+    const colonia = await makeIntent({ memberId, amount: 50000, kind: 'colonia', concept: 'Colonia' });
+    const coloniaResult = await apply(colonia, 'colonia-1', 'approved', 50000);
+    expect(coloniaResult.kind).toBe('colonia');
+    expect(await query(`select count(*)::int as n from public.member_payments where meta->>'mp_intent_id' = $1`, [colonia])).toMatchObject({ rows: [{ n: 0 }] });
+
+    const poolIntent = await makeIntent({ memberId, amount: 8000, kind: 'pool', concept: 'Canon pileta' });
+    await apply(poolIntent, 'pileta-1', 'approved', 8000);
+    const poolJournal = await query(
+      `select source_module from public.journal_entries where source_id = $1`,
+      [poolIntent],
+    );
+    expect(poolJournal.rows[0].source_module).toBe('pileta');
+    expect(await query('select count(*)::int as n from public.pool_accesses')).toMatchObject({ rows: [{ n: 1 }] });
+  });
+
+  it('conserva mora pendiente cuando el capital ya se canceló', async () => {
+    const memberId = await seedMember(0, []);
+    const payment = await query(
+      `insert into public.member_payments (member_id, amount, paid_at, concept)
+       values ($1, 70000, '2026-11-16', 'Cuota social') returning id`,
+      [memberId],
+    );
+    await query(
+      `insert into public.dues_imputations (
+         payment_id, member_id, due_on, capital, surcharge, capital_open, surcharge_open, kind
+       ) values ($1, $2, '2026-10-10', 70000, 0, 0, 7000, 'payment')`,
+      [payment.rows[0].id, memberId],
+    );
+    const facts = await query('select public.payment_period_facts($1) as facts', [payment.rows[0].id]);
+    expect(facts.rows[0].facts.label).toBe('Octubre de 2026 (mora pendiente)');
+    expect(facts.rows[0].facts.periods[0].status).toBe('mora_pendiente');
+  });
+
+  it('conserva primera cuota, saldo histórico y una etiqueta vieja', async () => {
+    const memberId = await seedMember(0, []);
+    const payment = await query(
+      `insert into public.member_payments (member_id, amount, period_label, concept)
+       values ($1, 1000, '09/2026', 'Cuota social') returning id`,
+      [memberId],
+    );
+    const kept = await query('select public.sync_member_payment_period_label($1) as row', [payment.rows[0].id]);
+    expect(kept.rows[0].row.skipped).toBe('etiqueta_presente');
+    expect((await query('select period_label from public.member_payments where id = $1', [payment.rows[0].id])).rows[0].period_label).toBe('09/2026');
+
+    const opening = await query(
+      `insert into public.member_payments (member_id, amount, concept) values ($1, 500, 'Cuota social') returning id`,
+      [memberId],
+    );
+    await query(
+      `insert into public.dues_imputations (payment_id, member_id, due_on, capital, capital_open)
+       values ($1, $2, '1899-12-10', 500, 0), ($1, $2, '1900-01-10', 100, 0)`,
+      [opening.rows[0].id, memberId],
+    );
+    const label = await query('select public.payment_period_label($1) as label', [opening.rows[0].id]);
+    expect(label.rows[0].label).toBe('Primera cuota social y Saldo anterior');
+  });
+
+  it('un reintento no mueve importe, fecha ni asiento', async () => {
+    const memberId = await seedMember(40000, [{ dueOn: '2026-10-10', capital: 40000 }]);
+    const today = (await query('select current_date::text as d')).rows[0].d;
+    const surcharge = today > '2026-10-10' ? 4000 : 0;
+    const intentId = await makeIntent({ memberId, amount: 40000 + surcharge });
+    await apply(intentId, 'retry-1', 'approved', 40000 + surcharge);
+    const before = await financialSnapshot(memberId);
+    const again = await apply(intentId, 'retry-1', 'approved', 40000 + surcharge);
+    const after = await financialSnapshot(memberId);
     expect(again.already).toBe(true);
     expect(after).toEqual(before);
   });
 
-  it('un estado que no está aprobado no imputa ni etiqueta un mes', async () => {
-    const id = '77777777-7777-4777-8777-777777777777';
-    await query(
-      `insert into public.mp_intents (id, kind, amount, concept, status, member_id, member_number, currency, meta)
-       values ($1, 'dues', 77000, 'Cuota social', 'pending', $2, '9779', 'ARS', '{"schedule":[{"dueOn":"2026-10-10","capital":70000}]}'::jsonb)`,
-      [id, MEMBER],
-    );
-    const before = await counts();
-    const result = await apply(id, 'pay-cancel', 'cancelled', 77000);
-    expect(result.applied).toBe(false);
-    expect(await counts()).toEqual(before);
+  it('el mismo cobro de Mercado Pago en otra intención no genera otro pago', async () => {
+    const memberId = await seedMember(40000, [{ dueOn: '2026-10-10', capital: 40000 }]);
+    const today = (await query('select current_date::text as d')).rows[0].d;
+    const surcharge = today > '2026-10-10' ? 4000 : 0;
+    const first = await makeIntent({ memberId, amount: 40000 + surcharge });
+    await apply(first, 'provider-77', 'approved', 40000 + surcharge);
+    const before = await financialSnapshot(memberId);
+    const second = await makeIntent({ memberId, amount: 40000 + surcharge });
+    const taken = await apply(second, 'provider-77', 'approved', 40000 + surcharge);
+    const after = await financialSnapshot(memberId);
+    expect(taken.reason).toBe('provider_payment_taken');
+    expect(after).toEqual(before);
   });
 
-  it('el descuento no inventa un mes ni un segundo cobro', async () => {
-    const due = (await query(
-      `select (date_trunc('month', current_date) - interval '1 month' + interval '9 days')::date::text as due`,
-    )).rows[0].due;
-    const id = '88888888-8888-4888-8888-888888888888';
-    await query(
-      `insert into public.mp_intents (id, kind, amount, concept, status, member_id, member_number, currency, meta)
-       values ($1, 'dues', 76000, 'Cuota social', 'pending', $2, '9779', 'ARS', $3::jsonb)`,
-      [id, MEMBER, JSON.stringify({
-        discount: 1000,
-        discountDetail: 'mostrador',
-        schedule: [{ dueOn: due, capital: 70000, surcharge: 7000, capitalOpen: 0 }],
-      })],
-    );
-    const before = await counts();
-    await apply(id, 'pay-discount', 'approved', 76000);
-    const payment = (await query(
-      `select id, amount::text as amount, period_label, journal_entry_id from public.member_payments where meta->>'mp_intent_id' = $1`,
-      [id],
-    )).rows[0];
-    const lineCount = (await query(
-      'select count(*)::int as n from public.journal_lines where journal_entry_id = $1',
-      [payment.journal_entry_id],
-    )).rows[0].n;
-    const after = await counts();
-    expect(payment.amount).toBe('76000.00');
-    expect(payment.period_label).toBe(`${MONTHS[Number(due.slice(5, 7)) - 1]} de ${due.slice(0, 4)}`);
-    expect(payment.period_label).not.toMatch(/descuento/i);
-    expect(lineCount).toBe(3);
-    expect(after.payments).toBe(before.payments + 1);
-    expect(after.journals).toBe(before.journals + 1);
-    expect(after.entries).toBe(before.entries);
+  it('dos webhooks simultáneos dejan un solo cobro', async () => {
+    const memberId = await seedMember(40000, [{ dueOn: '2026-10-10', capital: 40000 }]);
+    const today = (await query('select current_date::text as d')).rows[0].d;
+    const surcharge = today > '2026-10-10' ? 4000 : 0;
+    const intentId = await makeIntent({ memberId, amount: 40000 + surcharge });
+    const clients = await Promise.all([pool.connect(), pool.connect()]);
+    try {
+      const results = await Promise.all(clients.map((client) => client.query(
+        'select public.apply_mp_approved_payment($1, $2, $3, $4)::jsonb as result',
+        [intentId, 'concurrent-1', 'approved', 40000 + surcharge],
+      )));
+      const flags = results.map((row) => row.rows[0].result);
+      expect(flags.filter((row) => row.applied).length).toBe(1);
+      expect(flags.filter((row) => row.already).length).toBe(1);
+    } finally {
+      clients.forEach((client) => client.release());
+    }
+    const after = await financialSnapshot(memberId);
+    expect(after.payments).toHaveLength(1);
+    expect(num(after.payments[0].amount)).toBe(40000 + surcharge);
   });
 
-  it('una reserva no recibe el mes de la cuota', async () => {
-    const id = '99999999-9999-4999-8999-999999999999';
+  it('rechaza moneda, importe, estado e identidad sin escribir un cobro', async () => {
+    const memberId = await seedMember(40000, [{ dueOn: '2026-10-10', capital: 40000 }]);
+    const before = await financialSnapshot(memberId);
+    const cancelled = await makeIntent({ memberId, amount: 40000 });
+    const skipped = await apply(cancelled, 'cancel-1', 'cancelled', 40000);
+    expect(skipped.applied).toBe(false);
+    await expect(apply(await makeIntent({ memberId, amount: 40000, currency: 'USD' }), 'usd-1', 'approved', 40000))
+      .rejects.toThrow(/Moneda/);
+    await expect(apply(await makeIntent({ memberId, amount: 40000 }), 'cents-1', 'approved', 40000.5))
+      .rejects.toThrow(/centavos/);
+    const foreign = randomUUID();
     await query(
-      `insert into public.mp_intents (id, kind, amount, concept, status, member_id, member_number, currency, meta)
-       values ($1, 'booking', 25000, 'Seña reserva · Mercado Pago', 'pending', $2, '100527', 'ARS', '{}'::jsonb)`,
-      [id, MEMBER],
+      `insert into public.mp_intents (id, kind, status, member_id, amount, currency, external_reference, preapproval_id)
+       values ($1, 'subscription', 'authorized', $2, 1, 'ARS', 'sub', 'pre-1')`,
+      [foreign, randomUUID()],
     );
-    const before = await counts();
-    const applied = await apply(id, 'pay-booking', 'approved', 25000);
-    const after = await counts();
+    const debit = await makeIntent({
+      memberId,
+      amount: 40000,
+      meta: { from_subscription: foreign },
+    });
+    await query(`update public.mp_intents set preapproval_id = 'pre-1' where id = $1`, [debit]);
+    await expect(apply(debit, 'identity-1', 'approved', 40000)).rejects.toThrow(/no corresponde/);
+    expect(await financialSnapshot(memberId)).toEqual(before);
+  });
+
+  it('anon y authenticated no leen ni corrigen etiquetas', async () => {
+    const memberId = await seedMember(0, []);
+    const payment = await query(
+      `insert into public.member_payments (member_id, amount, period_label) values ($1, 10, '11/2026') returning id`,
+      [memberId],
+    );
+    const paymentId = payment.rows[0].id;
+    await expect(asRole('anon', (client) => client.query('select public.payment_period_label($1)', [paymentId])))
+      .rejects.toThrow(/permission denied/i);
+    await expect(asRole('authenticated', (client) => client.query(
+      'select public.registrar_correccion_etiqueta_periodo($1, $2)',
+      [paymentId, 'No debe poder corregir esta etiqueta.'],
+    ))).rejects.toThrow(/permission denied/i);
+    await expect(asRole('authenticated', (client) => client.query('select public.payment_period_label($1)', [paymentId])))
+      .rejects.toThrow(/permission denied/i);
+    await expect(asRole('authenticated', (client) => client.query('select public.audit_fee_ledger_against_ficha($1)', ['10592'])))
+      .rejects.toThrow(/permission denied/i);
+    const allowed = await asRole('service_role', (client) => client.query(
+      'select public.payment_period_label($1) as label',
+      [paymentId],
+    ));
+    expect(allowed.rows[0].label).toBeNull();
+    expect((await query('select period_label from public.member_payments where id = $1', [paymentId])).rows[0].period_label).toBe('11/2026');
+  });
+
+  it('la corrección histórica exige actor, motivo y deja auditoría sin mover el dinero', async () => {
+    const memberId = await seedMember(0, []);
     const journal = (await query(
-      `select source_module from public.journal_entries where source_id = $1`,
-      [id],
-    )).rows[0];
-    expect(applied.applied).toBe(true);
-    expect(journal.source_module).toBe('reservas');
-    expect(after.payments).toBe(before.payments);
-    expect(after.journals).toBe(before.journals + 1);
-    expect(after.cash).toBe(before.cash);
-  });
-
-  it('un servicio que no es cuota no hereda el mes corriente', async () => {
+      `insert into public.journal_entries (fiscal_period_id, entry_date, concept, status, source_module)
+       select id, current_date, 'Cobro', 'posted', 'cuotas' from public.fiscal_periods limit 1
+       returning id`,
+    )).rows[0].id;
     const payment = await query(
-      `insert into public.member_payments (member_id, amount, paid_at, method, concept, period_label, meta)
-       values ($1, 12000, current_date, 'mercadopago', 'Abono tenis', '11/2026', '{"chargeScope":"abono_tenis"}'::jsonb)
-       returning id`,
-      [MEMBER],
-    );
-    const label = await query('select public.payment_period_label($1) as label', [payment.rows[0].id]);
-    expect(label.rows[0].label).toBe('Abono tenis');
-  });
-
-  it('no reetiqueta un cobro anulado ni toca su asiento', async () => {
-    const journal = await query(
-      `insert into public.journal_entries (fiscal_period_id, entry_date, concept, status, source_module, entry_number)
-       select id, date '2026-11-16', 'Cobro anulado', 'posted', 'cuotas', 900
-       from public.fiscal_periods limit 1
-       returning id`,
-    );
-    const payment = await query(
-      `insert into public.member_payments (member_id, amount, paid_at, method, concept, period_label, journal_entry_id, meta)
-       values ($1, 77000, date '2026-11-16', 'mercadopago', 'Cuota social', '11/2026', $2, '{"status":"void"}'::jsonb)
-       returning id`,
-      [MEMBER, journal.rows[0].id],
+      `insert into public.member_payments (member_id, amount, paid_at, period_label, journal_entry_id)
+       values ($1, 77000, '2026-11-16', '11/2026', $2) returning id`,
+      [memberId, journal],
     );
     await query(
-      `insert into public.dues_imputations (payment_id, member_id, due_on, capital, surcharge, capital_open, kind, voided_at)
-       values ($1, $2, date '2026-10-10', 70000, 7000, 0, 'payment', now())`,
-      [payment.rows[0].id, MEMBER],
+      `insert into public.dues_imputations (payment_id, member_id, due_on, capital, surcharge, capital_open, surcharge_open)
+       values ($1, $2, '2026-10-10', 70000, 7000, 0, 0)`,
+      [payment.rows[0].id, memberId],
     );
-    await query(
-      `insert into public.cash_movements (member_id, amount) values ($1, 77000)`,
-      [MEMBER],
-    );
-    const before = await counts();
-    const synced = await query(
-      'select public.sync_member_payment_period_label($1)::jsonb as result',
+    const actor = randomUUID();
+    await query(`insert into public.profiles (id, role) values ($1, 'superadmin')`, [actor]);
+    const client = await pool.connect();
+    try {
+      await client.query(`select set_config('request.jwt.claim.sub', $1, false)`, [actor]);
+      await client.query(`select set_config('test.actor_role', 'member', false)`);
+      await expect(client.query(
+        'select public.registrar_correccion_etiqueta_periodo($1, $2)',
+        [payment.rows[0].id, 'Corrección autorizada del período imputado.'],
+      )).rejects.toThrow(/superadmin o contador/);
+      await client.query(`select set_config('test.actor_role', 'superadmin', false)`);
+      const corrected = await client.query(
+        'select public.registrar_correccion_etiqueta_periodo($1, $2) as row',
+        [payment.rows[0].id, 'Corrección autorizada del período imputado.'],
+      );
+      expect(corrected.rows[0].row.old_period_label).toBe('11/2026');
+      expect(corrected.rows[0].row.new_period_label).toBe('Octubre de 2026');
+    } finally {
+      client.release();
+    }
+    const stored = await query(
+      'select amount::text as amount, paid_at::text as paid_at, journal_entry_id, period_label from public.member_payments where id = $1',
       [payment.rows[0].id],
     );
-    const row = (await query(
-      'select period_label, paid_at::text as paid_at, amount::text as amount, journal_entry_id from public.member_payments where id = $1',
+    expect(stored.rows[0]).toMatchObject({
+      amount: '77000.00',
+      paid_at: '2026-11-16',
+      journal_entry_id: journal,
+      period_label: 'Octubre de 2026',
+    });
+    const audit = await query(
+      `select actor_id, payload from public.audit_logs where entity_id = $1`,
       [payment.rows[0].id],
-    )).rows[0];
-    expect(synced.rows[0].result.skipped).toBe('void');
-    expect(row.period_label).toBe('11/2026');
-    expect(row.paid_at).toBe('2026-11-16');
-    expect(row.amount).toBe('77000.00');
-    expect(row.journal_entry_id).toBe(journal.rows[0].id);
-    expect(await counts()).toEqual(before);
+    );
+    expect(audit.rows[0].actor_id).toBe(actor);
+    expect(audit.rows[0].payload.old_period_label).toBe('11/2026');
+    expect(audit.rows[0].payload.new_period_label).toBe('Octubre de 2026');
+    expect(num(audit.rows[0].payload.amount)).toBe(77000);
+    expect(audit.rows[0].payload.journal_entry_id).toBe(journal);
+    expect(audit.rows[0].payload.reason).toMatch(/autorizada/);
   });
 
-  it('corregir la etiqueta no crea pago, asiento, caja ni crédito', async () => {
-    const journal = await query(
-      `insert into public.journal_entries (entry_date, concept, status, source_module, entry_number)
-       values (date '2026-11-22', 'Cuota octubre', 'posted', 'cuotas', 338)
-       returning id`,
-    );
+  it('no corrige un cobro anulado', async () => {
+    const memberId = await seedMember(0, []);
     const payment = await query(
-      `insert into public.member_payments (member_id, amount, paid_at, method, concept, period_label, journal_entry_id, receipt_number, meta)
-       values ($1, 77000, date '2026-11-22', 'mercadopago', 'Cuota social · Octubre de 2026', '11/2026', $2, 'MP-95d7faf4', '{}'::jsonb)
-       returning id`,
-      [MEMBER, journal.rows[0].id],
+      `insert into public.member_payments (member_id, amount, period_label, meta)
+       values ($1, 77000, '11/2026', '{"status":"void"}'::jsonb) returning id`,
+      [memberId],
     );
+    const sync = await query('select public.sync_member_payment_period_label($1) as row', [payment.rows[0].id]);
+    expect(sync.rows[0].row.skipped).toBe('void');
+    const actor = randomUUID();
+    await query(`insert into public.profiles (id, role) values ($1, 'accountant')`, [actor]);
+    const client = await pool.connect();
+    try {
+      await client.query(`select set_config('request.jwt.claim.sub', $1, false)`, [actor]);
+      await client.query(`select set_config('test.actor_role', 'accountant', false)`);
+      await expect(client.query(
+        'select public.registrar_correccion_etiqueta_periodo($1, $2)',
+        [payment.rows[0].id, 'No se toca un cobro anulado.'],
+      )).rejects.toThrow(/anulado/);
+    } finally {
+      client.release();
+    }
+    expect((await query('select period_label from public.member_payments where id = $1', [payment.rows[0].id])).rows[0].period_label).toBe('11/2026');
+  });
+
+  it('el auditor separa los libros y no trata el saldo a favor como error', async () => {
+    const social = await seedMember(0, []);
+    await query(`update public.members set member_number = '10592' where id = $1`, [social]);
     await query(
-      `update public.dues_imputations set voided_at = now() where payment_id = $1`,
-      [payment.rows[0].id],
+      `insert into public.fee_ledger_lines (id, member_number, line_date, type_label, description, amount, pending, source)
+       values ('soc-1', '10592', '2026-11-01', 'Cuota social', 'Noviembre del 2026', 70000, 70000, 'liquidation')`,
+    );
+    const credit = await seedMember(-1500, []);
+    await query(`update public.members set member_number = '90001', outstanding_balance = -1500 where id = $1`, [credit]);
+    const tennis = await seedMember(0, []);
+    await query(`update public.members set member_number = '90002' where id = $1`, [tennis]);
+    await query(
+      `insert into public.fee_ledger_lines (id, member_number, line_date, description, amount, pending, source)
+       values ('ten-1', '90002', '2026-11-01', 'Abono tenis', 12000, 12000, 'abono_tenis')`,
+    );
+    const colonia = await seedMember(0, []);
+    await query(`update public.members set member_number = '90003' where id = $1`, [colonia]);
+    await query(
+      `insert into public.fee_ledger_lines (id, member_number, line_date, description, amount, pending, source)
+       values ('col-1', '90003', '2026-12-01', 'Colonia de verano', 340000, 340000, 'colonia')`,
+    );
+    const amet = await seedMember(0, []);
+    await query(`update public.members set member_number = '90004' where id = $1`, [amet]);
+    await query(
+      `insert into public.fee_ledger_lines (id, member_number, line_date, description, amount, pending, source)
+       values ('amet-1', '90004', '2026-11-01', 'Convenio AMET', 15000, 15000, 'convenio_amet')`,
+    );
+    const regular = await seedMember(0, []);
+    await query(`update public.members set member_number = '90005' where id = $1`, [regular]);
+    await query(
+      `insert into public.member_dues_entries (member_id, amount, kind, source)
+       values ($1, -1000, 'regularizacion_administrativa', 'regularizacion:test')`,
+      [regular],
+    );
+    const ahead = await seedMember(0, []);
+    await query(`update public.members set member_number = '90006' where id = $1`, [ahead]);
+    const advancePayment = await query(
+      `insert into public.member_payments (member_id, amount, paid_at) values ($1, 40000, current_date) returning id`,
+      [ahead],
     );
     await query(
       `insert into public.dues_imputations (payment_id, member_id, due_on, capital, surcharge, capital_open, kind)
-       values ($1, $2, date '2026-10-10', 70000, 7000, 0, 'payment')`,
-      [payment.rows[0].id, MEMBER],
+       values ($1, $2, (date_trunc('month', current_date) + interval '1 month' + interval '9 days')::date, 40000, 0, 0, 'adelanto')`,
+      [advancePayment.rows[0].id, ahead],
     );
-    const before = await counts();
-    const synced = await query(
-      'select public.sync_member_payment_period_label($1)::jsonb as result',
-      [payment.rows[0].id],
-    );
-    const row = (await query(
-      'select period_label, paid_at::text as paid_at, amount::text as amount, journal_entry_id, receipt_number from public.member_payments where id = $1',
-      [payment.rows[0].id],
-    )).rows[0];
-    expect(synced.rows[0].result.payments_created).toBe(0);
-    expect(synced.rows[0].result.journal_entries_created).toBe(0);
-    expect(synced.rows[0].result.cash_movements_created).toBe(0);
-    expect(row.period_label).toBe('Octubre de 2026');
-    expect(row.paid_at).toBe('2026-11-22');
-    expect(row.amount).toBe('77000.00');
-    expect(row.journal_entry_id).toBe(journal.rows[0].id);
-    expect(row.receipt_number).toBe('MP-95d7faf4');
-    expect(await counts()).toEqual(before);
-  });
 
-  it('el libro de noviembre con ficha en cero se informa y no se toca', async () => {
-    await query(
-      `insert into public.members (id, member_number, full_name, outstanding_balance)
-       values ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '10592', 'Lucas Robero Kricak', 0)`,
-    );
-    await query(
-      `insert into public.fee_ledger_lines (id, member_number, line_date, description, amount, collected, pending, source)
-       values ('fll-nov-10592', '10592', date '2026-11-01', 'Noviembre del 2026', 70000, 0, 70000, 'liquidation')`,
-    );
-    const before = await counts();
-    const drift = await query(
-      `select member_number, outstanding_balance::text as balance, pending::text as pending, description
-       from public.audit_fee_ledger_against_ficha('10592')`,
-    );
-    const line = (await query(
-      `select amount::text as amount, collected::text as collected, pending::text as pending
-       from public.fee_ledger_lines where id = 'fll-nov-10592'`,
-    )).rows[0];
-    expect(drift.rows).toEqual([{
-      member_number: '10592',
-      balance: '0.00',
-      pending: '70000.00',
-      description: 'Noviembre del 2026',
-    }]);
-    expect(line).toEqual({ amount: '70000.00', collected: '0.00', pending: '70000.00' });
-    expect(await counts()).toEqual(before);
+    const before = await query(`select outstanding_balance::text as balance from public.members where member_number = '10592'`);
+    const socialFindings = await query(`select * from public.audit_fee_ledger_against_ficha('10592')`);
+    const after = await query(`select outstanding_balance::text as balance from public.members where member_number = '10592'`);
+    expect(socialFindings.rows.map((row) => row.category)).toEqual(['diferencia_financiera']);
+    expect(socialFindings.rows[0].is_error).toBe(true);
+    expect(num(socialFindings.rows[0].amount)).toBe(70000);
+    expect(after.rows[0].balance).toBe(before.rows[0].balance);
+
+    const creditFindings = await query(`select * from public.audit_fee_ledger_against_ficha('90001')`);
+    expect(creditFindings.rows[0].category).toBe('saldo_a_favor');
+    expect(creditFindings.rows[0].is_error).toBe(false);
+    expect((await query(`select category, is_error from public.audit_fee_ledger_against_ficha('90002')`)).rows[0]).toMatchObject({ category: 'tenis', is_error: false });
+    expect((await query(`select category, is_error from public.audit_fee_ledger_against_ficha('90003')`)).rows[0]).toMatchObject({ category: 'colonia', is_error: false });
+    expect((await query(`select category, is_error from public.audit_fee_ledger_against_ficha('90004')`)).rows[0]).toMatchObject({ category: 'convenio_amet', is_error: false });
+    expect((await query(`select category, is_error from public.audit_fee_ledger_against_ficha('90005')`)).rows[0]).toMatchObject({ category: 'regularizacion_administrativa', is_error: false });
+    expect((await query(`select category, is_error from public.audit_fee_ledger_against_ficha('90006')`)).rows[0]).toMatchObject({ category: 'adelanto', is_error: false });
   });
 });

@@ -28,6 +28,7 @@ import {
   EDITABLE_DUES_METHODS,
 } from '../../domain/members/duesPaymentMethodChange';
 import { CLUB_BANK_ACCOUNTS } from '../../domain/members/clubBanks';
+import { displayPeriodLabel } from '../../domain/payments/paymentPeriodFacts';
 import {
   DUES_METHOD_LABELS,
   persistDuesVoid,
@@ -696,7 +697,7 @@ export default function PaymentReceiptsPanel({
                       <tr key={payment.id} className={voided ? 'payment-receipts-row-void' : undefined}>
                         <td>{payment.date ? formatAccessinCashDate(payment.date) : '—'}</td>
                         <td>{payment.concept || 'Cuota social'}</td>
-                        <td>{payment.period || '—'}</td>
+                        <td>{displayPeriodLabel(payment.period) || '—'}</td>
                         <td>
                           <div className="payment-receipts-method-cell">
                             <strong>{receiptMethodLabel(payment)}</strong>

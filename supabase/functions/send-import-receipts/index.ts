@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { displayPeriodLabel } from "../_shared/paymentPeriodLabel.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -47,15 +48,8 @@ function dateLabel(iso: string) {
   return d.toLocaleDateString("es-AR", { day: "numeric", month: "long", year: "numeric" });
 }
 
-function periodLabel(period: string | null, paidAt: string) {
-  const key = String(period || "").slice(0, 7);
-  const m = key.match(/^(\d{4})-(\d{2})$/);
-  if (m) {
-    const d = new Date(Number(m[1]), Number(m[2]) - 1, 1);
-    const label = d.toLocaleDateString("es-AR", { month: "long", year: "numeric" });
-    return label.charAt(0).toUpperCase() + label.slice(1);
-  }
-  return dateLabel(paidAt);
+function periodLabel(period: string | null, _paidAt: string) {
+  return displayPeriodLabel(period);
 }
 
 function row(label: string, value: string) {

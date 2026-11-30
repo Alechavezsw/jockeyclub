@@ -16,6 +16,7 @@ import { useMemberDuesStanding } from '../hooks/useMemberDuesStanding';
 import { CLUB_BANK_ACCOUNTS } from '../domain/members/clubBanks';
 import { advanceSocialPeriodChoices, collectionPeriodChoices, duesAmountForMember, duesDueDayForMember, isDuesExemptMember, quotaHeadline } from '../domain/members/dues';
 import { duesChargeConcept, duesMonthLabel, duesMonthsPhrase } from '../domain/members/duesImputations';
+import { displayPeriodLabel } from '../domain/payments/paymentPeriodFacts';
 import { accountPaymentPlan, duesPaymentSchedule } from '../domain/members/memberPayments';
 import { money } from '../domain/money';
 import { todayISODateAR } from '../lib/arDate';
@@ -601,7 +602,10 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
           </div>
         ) : (
           <ul className="pay-hist-list">
-            {history.map((pay) => (
+            {history.map((pay) => {
+              const periodText = displayPeriodLabel(pay.period);
+              const showPeriod = periodText && !String(pay.concept || '').includes(periodText);
+              return (
               <li key={pay.id} className="pay-hist-row">
                 <div className="pay-hist-ico">
                   <CheckCircle2 size={16} />
@@ -611,6 +615,7 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
                   <span>
                     <Calendar size={12} /> {formatPaymentWhen(pay)}
                     {pay.receipt ? ` · Comp. ${pay.receipt}` : ''}
+                    {showPeriod ? ` · ${periodText}` : ''}
                   </span>
                 </div>
                 <div className="pay-hist-side">
@@ -626,7 +631,8 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
                   </button>
                 </div>
               </li>
-            ))}
+              );
+            })}
           </ul>
         )}
       </section>
