@@ -189,6 +189,60 @@ export function selectHouseholdCanonIds(snaps = [], cap = 4) {
   return ids;
 }
 
+/**
+ * El ranking automático sugiere los primeros N. No inhabilita al resto:
+ * el operador puede elegir a cualquier adulto que todavía no abonó.
+ * Menor, mora o temporada ya paga siguen fuera.
+ */
+export function householdCanonSelectable(personQuote, {
+  payBlocked = false,
+  duesBlocked = false,
+  freeUnderAgeYears = BILLING_DEFAULTS.freeUnderAgeYears,
+} = {}) {
+  if (payBlocked || duesBlocked) return false;
+  if (!personQuote) return false;
+  if (personQuote.alreadyPaid) return false;
+  if (/^Menor de/i.test(String(personQuote.reason || ''))) return false;
+  const age = personQuote.age;
+  const freeUnder = Math.max(0, Number(freeUnderAgeYears) || 0);
+  if (age != null && age < freeUnder) return false;
+  return true;
+}
+
+/** Importe del canon si el operador marcó a esa persona. El tope automático no lo deja en cero. */
+export function chosenCanonAmount(personQuote, {
+  selected = false,
+  fee = BILLING_DEFAULTS.memberSeasonFee,
+  payBlocked = false,
+  duesBlocked = false,
+  freeUnderAgeYears = BILLING_DEFAULTS.freeUnderAgeYears,
+} = {}) {
+  if (!selected) return 0;
+  if (!householdCanonSelectable(personQuote, { payBlocked, duesBlocked, freeUnderAgeYears })) return 0;
+  const amount = Number(fee);
+  return Number.isFinite(amount) && amount > 0 ? amount : 0;
+}
+
+/**
+ * Suma o saca un socio de la selección.
+ * `cap == null` no limita. Con tope lleno, el clic reemplaza al primero
+ * marcado para que la lista no quede sorda. `cap === 0` no agrega.
+ */
+export function toggleHouseholdCanonSelection(current, id, cap = null) {
+  const ids = (Array.isArray(current) ? current : []).map(String).filter(Boolean);
+  const key = String(id || '');
+  if (!key) return ids;
+  if (ids.includes(key)) return ids.filter((item) => item !== key);
+  if (cap == null) return [...ids, key];
+  const limit = Number(cap);
+  if (!Number.isFinite(limit) || limit < 0) return [...ids, key];
+  if (ids.length >= limit) {
+    if (limit <= 0 || ids.length === 0) return ids;
+    return [...ids.slice(1), key];
+  }
+  return [...ids, key];
+}
+
 /** Importe a cobrar hoy por una persona (0 si exenta, tope o ya pagó la temporada). */
 export function quotePersonPoolSeason(member, opts = {}) {
   const quote = quoteHouseholdPoolSeason(member, opts);

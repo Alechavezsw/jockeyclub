@@ -36,7 +36,14 @@ import { downloadPaymentReceiptPdf } from '../../domain/members/exportPaymentRec
 import { familyPrincipalOf, memberNumberOf } from '../../domain/members/households';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { listHouseholdByPrincipal, listPoolAccesses } from '../../data/repos';
-import { quoteHouseholdPoolSeason, selectHouseholdCanonIds } from '../../domain/pool/poolSeasonBilling';
+import {
+  quoteHouseholdPoolSeason,
+  quotePersonPoolSeason,
+  selectHouseholdCanonIds,
+  householdCanonSelectable,
+  chosenCanonAmount,
+  toggleHouseholdCanonSelection,
+} from '../../domain/pool/poolSeasonBilling';
 import { poolIngressToAccessLog } from '../../domain/credentials/accessLog';
 import { CLUB_BANK_ACCOUNTS } from '../../domain/members/clubBanks';
 import { todayISODateAR } from '../../lib/arDate';
@@ -219,11 +226,34 @@ export default function PoolTab({
     [orderedSnaps, settings.maxPayingPerHousehold],
   );
   const owingKey = owingIds.join('|');
+  const quoteById = useMemo(
+    () => new Map((seasonQuote?.people || []).map((person) => [String(person.memberId), person])),
+    [seasonQuote],
+  );
+  const canonFee = Number(settings.memberSeasonFee) || 0;
+  const canonCap = Number(settings.maxPayingPerHousehold) || 0;
+  const freeUnder = Number(settings.freeUnderAgeYears) || 0;
+  const canonChoice = (person, snap) => householdCanonSelectable(
+    quoteById.get(String(person.memberId)),
+    { payBlocked: snap.payBlocked, duesBlocked: snap.duesBlocked, freeUnderAgeYears: freeUnder },
+  );
+  const seasonPaidCount = orderedSnaps.filter((row) => row.snap.seasonPaid).length;
+  const slotsLeft = canonCap > 0 ? Math.max(0, canonCap - seasonPaidCount) : null;
 
   const chargeTargets = orderedSnaps.filter((row) => (
-    chargeIds.includes(String(row.person.memberId)) && row.snap.canPayCanon
+    chargeIds.includes(String(row.person.memberId)) && canonChoice(row.person, row.snap)
   ));
   const paying = chargeTargets;
+  const payingTotal = paying.reduce((sum, row) => sum + chosenCanonAmount(
+    quoteById.get(String(row.person.memberId)),
+    {
+      selected: true,
+      fee: canonFee,
+      payBlocked: row.snap.payBlocked,
+      duesBlocked: row.snap.duesBlocked,
+      freeUnderAgeYears: freeUnder,
+    },
+  ), 0);
   const householdCanonSettled = owingIds.length === 0 && orderedSnaps.some((row) => (
     row.snap.seasonPaid || row.snap.paidToday
   ));
@@ -443,13 +473,14 @@ export default function PoolTab({
     }
   };
 
-  const settleCanon = async (person, accesses, { deliver = true } = {}) => {
+  const settleCanon = async (person, accesses, { deliver = true, amount } = {}) => {
     const draft = canonDraftRef.current || {};
     const method = draft.method || payMethod;
     const { entry, accesses: next } = enableMemberPoolAccess({
       member: person,
       accesses,
       method,
+      amount,
       today,
       settings,
       actorName,
@@ -518,8 +549,21 @@ export default function PoolTab({
           settings,
           members: roster,
         });
-        if (!snap.canPayCanon) continue;
-        const settled = await settleCanon(person, accesses, { deliver: false });
+        const personQuote = quotePersonPoolSeason(person, {
+          accesses,
+          today,
+          settings,
+          members: roster,
+        });
+        if (!householdCanonSelectable(personQuote, {
+          payBlocked: snap.payBlocked,
+          duesBlocked: snap.duesBlocked,
+          freeUnderAgeYears: freeUnder,
+        })) continue;
+        const settled = await settleCanon(person, accesses, {
+          deliver: false,
+          amount: canonFee,
+        });
         accesses = settled.accesses;
         setPoolAccesses(accesses);
         if ((Number(settled.payment?.amount) || 0) > 0) {
@@ -846,22 +890,30 @@ export default function PoolTab({
                     {orderedSnaps.map(({ person, snap }) => {
                       const id = String(person.memberId);
                       const checked = chargeIds.includes(id);
-                      const owes = snap.canPayCanon;
-                      const marked = checked || snap.seasonPaid || snap.paidToday;
+                      const selectable = canonChoice(person, snap);
+                      const paid = snap.seasonPaid || snap.paidToday;
+                      const marked = checked || paid;
+                      const householdFull = canonCap > 0 && seasonPaidCount >= canonCap;
+                      const priceLabel = paid
+                        ? 'Abonado'
+                        : selectable
+                          ? formatCurrency(canonFee)
+                          : (snap.payBlocked || snap.duesBlocked
+                            ? (snap.duesGate?.reason || 'En mora')
+                            : (snap.seasonReason || 'Sin cargo'));
                       return (
                         <li key={id} className={[id === String(selected.memberId) ? 'is-on' : '', marked ? 'is-marked' : ''].filter(Boolean).join(' ')}>
                           <label>
                             <input
                               type="checkbox"
                               checked={checked}
-                              disabled={busy || !owes || showCanonDone}
+                              disabled={busy || !selectable || (householdFull && !checked)}
                               onChange={() => {
-                                setChargeIds((curr) => {
-                                  if (curr.includes(id)) return curr.filter((item) => item !== id);
-                                  const cap = Number(settings.maxPayingPerHousehold) || 0;
-                                  if (cap && curr.length >= cap) return curr;
-                                  return [...curr, id];
-                                });
+                                setChargeIds((curr) => toggleHouseholdCanonSelection(
+                                  curr,
+                                  id,
+                                  canonCap > 0 ? slotsLeft : null,
+                                ));
                               }}
                               aria-label={`Cobrar canon de ${person.name}`}
                             />
@@ -878,9 +930,7 @@ export default function PoolTab({
                           </button>
                           <em>
                             {marked ? <CheckCircle2 size={16} aria-hidden /> : null}
-                            {owes
-                              ? formatCurrency(snap.seasonAmountDue)
-                              : (snap.seasonPaid || snap.paidToday ? 'Abonado' : (snap.seasonReason || 'Sin cargo'))}
+                            {priceLabel}
                           </em>
                         </li>
                       );
@@ -1017,7 +1067,7 @@ export default function PoolTab({
                   {paying.length > 0 ? (
                     <>
                       <CollectMethodForm
-                        amount={paying.reduce((sum, row) => sum + (Number(row.snap.seasonAmountDue) || 0), 0)}
+                        amount={payingTotal}
                         formatCurrency={formatCurrency}
                         disabled={busy}
                         paymentPlans={paymentPlans}
@@ -1066,7 +1116,7 @@ export default function PoolTab({
                           Cobrar
                           {paying.length > 1 ? ` ${paying.length}` : ''}
                           {' · '}
-                          {formatCurrency(paying.reduce((sum, row) => sum + (Number(row.snap.seasonAmountDue) || 0), 0))}
+                          {formatCurrency(payingTotal)}
                         </button>
                       )}
                     </>

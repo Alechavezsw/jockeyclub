@@ -5,6 +5,9 @@ import {
   quoteHouseholdPoolSeason,
   quotePersonPoolSeason,
   selectHouseholdCanonIds,
+  householdCanonSelectable,
+  chosenCanonAmount,
+  toggleHouseholdCanonSelection,
 } from './poolSeasonBilling';
 import { mergePoolSettings } from './poolAccess';
 
@@ -136,5 +139,38 @@ describe('selectHouseholdCanonIds', () => {
     ];
     expect(selectHouseholdCanonIds(snaps, 2)).toEqual(['1', '2']);
     expect(selectHouseholdCanonIds(snaps, 4)).toEqual(['1', '2', '4']);
+  });
+});
+
+describe('elección manual del canon', () => {
+  const capped = {
+    age: 30,
+    alreadyPaid: false,
+    pays: false,
+    reason: 'Tope 4 personas por grupo · sin cargo',
+  };
+
+  it('cualquier adulto del grupo se puede marcar; el menor y el ya pago no', () => {
+    expect(householdCanonSelectable(capped, { freeUnderAgeYears: 4 })).toBe(true);
+    expect(householdCanonSelectable(
+      { age: 3, alreadyPaid: false, reason: 'Menor de 4 años · sin cargo' },
+      { freeUnderAgeYears: 4 },
+    )).toBe(false);
+    expect(householdCanonSelectable(
+      { age: 40, alreadyPaid: true, reason: 'Temporada ya abonada' },
+      { freeUnderAgeYears: 4 },
+    )).toBe(false);
+    expect(householdCanonSelectable(capped, { payBlocked: true, freeUnderAgeYears: 4 })).toBe(false);
+  });
+
+  it('el socio pasado el tope automático se cobra a tarifa si el operador lo marca', () => {
+    expect(chosenCanonAmount(capped, { selected: true, fee: 90000, freeUnderAgeYears: 4 })).toBe(90000);
+    expect(chosenCanonAmount(capped, { selected: false, fee: 90000, freeUnderAgeYears: 4 })).toBe(0);
+  });
+
+  it('con el tope lleno el clic cambia la selección y no se queda quieto', () => {
+    expect(toggleHouseholdCanonSelection(['1', '2', '3', '4'], '5', 4)).toEqual(['2', '3', '4', '5']);
+    expect(toggleHouseholdCanonSelection(['2', '3', '4', '5'], '2', 4)).toEqual(['3', '4', '5']);
+    expect(toggleHouseholdCanonSelection([], '5', 0)).toEqual([]);
   });
 });
