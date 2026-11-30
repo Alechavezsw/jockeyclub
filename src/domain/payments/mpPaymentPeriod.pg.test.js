@@ -11,6 +11,8 @@ import { startEmbeddedPostgres, stopEmbeddedPostgres } from '../../test/embedded
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../../..');
 const imputerSql = readFileSync(join(root, 'supabase/migrations/20261123230000_subscription_pending_and_debit_capital.sql'), 'utf8');
+const idempotencySql = readFileSync(join(root, 'supabase/migrations/20261103220000_member_payment_idempotency.sql'), 'utf8');
+const tenisScopeSql = readFileSync(join(root, 'supabase/migrations/20261117100000_member_payments_stamp_tenis_scope.sql'), 'utf8');
 const migrationSql = readFileSync(join(root, 'supabase/migrations/20261130160000_mp_payment_period_integrity.sql'), 'utf8');
 
 let cluster;
@@ -34,6 +36,31 @@ async function asRole(role, fn) {
     await client.query('reset role');
     client.release();
   }
+}
+
+async function withSession(dbRole, actorId, fn) {
+  const client = await pool.connect();
+  try {
+    await client.query(`select set_config('request.jwt.claim.sub', $1, false)`, [actorId || '']);
+    await client.query(`set role ${dbRole}`);
+    return await fn(client);
+  } finally {
+    await client.query('reset role');
+    await client.query(`select set_config('request.jwt.claim.sub', '', false)`);
+    client.release();
+  }
+}
+
+async function createActor(profileRole, roleKey = profileRole) {
+  const actorId = randomUUID();
+  await query('insert into public.profiles (id, role) values ($1, $2)', [actorId, profileRole]);
+  if (roleKey) {
+    await query(
+      'insert into public.profile_roles (profile_id, role_key) values ($1, $2)',
+      [actorId, roleKey],
+    );
+  }
+  return actorId;
 }
 
 async function seedMember(balance, periods) {
@@ -147,10 +174,26 @@ describe('períodos de Mercado Pago con el imputador real', () => {
       create function auth.uid() returns uuid language sql stable as $$
         select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
       $$;
-      create function public.user_has_role(p_role text) returns boolean language sql stable as $$
-        select lower(coalesce(current_setting('test.actor_role', true), '')) = lower(p_role)
-      $$;
       create table public.profiles (id uuid primary key, role text);
+      create table public.profile_roles (
+        id uuid primary key default gen_random_uuid(),
+        profile_id uuid not null references public.profiles (id),
+        role_key text not null,
+        revoked_at timestamptz
+      );
+      create function public.user_has_role(p_role text) returns boolean
+      language sql stable security definer set search_path = public as $$
+        select exists (
+          select 1 from public.profile_roles pr
+          where pr.profile_id = auth.uid()
+            and pr.revoked_at is null
+            and lower(pr.role_key) = lower(p_role)
+        )
+        or exists (
+          select 1 from public.profiles p
+          where p.id = auth.uid() and p.role::text = lower(p_role)
+        );
+      $$;
       create table public.audit_logs (
         id uuid primary key default gen_random_uuid(),
         actor_id uuid references public.profiles (id),
@@ -336,6 +379,39 @@ describe('períodos de Mercado Pago con el imputador real', () => {
       create function public.colonia_apply_mp_intent(p_intent uuid) returns jsonb
       language sql as $$ select jsonb_build_object('ok', true, 'applied', true, 'kind', 'colonia') $$;
     `);
+    await query(idempotencySql.replace(/\r\n/g, '\n'));
+    await query(tenisScopeSql.replace(/\r\n/g, '\n'));
+    await query(`
+      create or replace function public.reject_waived_surcharge()
+      returns trigger language plpgsql security definer set search_path = public as $$
+      begin
+        if coalesce(new.meta->>'waiveSurcharge', '') in ('true', 't', '1')
+           or coalesce(nullif(new.meta->>'waivedSurcharge', '')::numeric, 0) > 0 then
+          raise exception 'El recargo no se perdona al cobrar.';
+        end if;
+        return new;
+      end;
+      $$;
+      drop trigger if exists trg_reject_waived_surcharge on public.member_payments;
+      create trigger trg_reject_waived_surcharge
+        before insert or update on public.member_payments
+        for each row execute function public.reject_waived_surcharge();
+      create unique index mp_intents_external_reference_key
+        on public.mp_intents (external_reference);
+      create unique index mp_intents_provider_payment_id_uidx
+        on public.mp_intents (provider_payment_id)
+        where provider_payment_id is not null and btrim(provider_payment_id) <> '';
+      create unique index mp_intents_provider_payment_uidx
+        on public.mp_intents (provider_payment_id)
+        where provider_payment_id is not null;
+      create unique index journal_entries_source_uidx
+        on public.journal_entries (source_module, source_id)
+        where source_id is not null;
+      create unique index journal_entries_mp_intent_source_uidx
+        on public.journal_entries (source_module, source_id)
+        where source_id is not null
+          and source_module = any (array['cuotas', 'pileta', 'reservas']);
+    `);
     await query(imputerSql.replace(/\r\n/g, '\n'));
     await query(migrationSql);
     await query(`
@@ -360,6 +436,8 @@ describe('períodos de Mercado Pago con el imputador real', () => {
     expect(migrationSql).toContain('Moneda de Mercado Pago inválida');
     expect(migrationSql).toContain('Importe acreditado no coincide');
     expect(migrationSql).toContain('provider_payment_taken');
+    expect(migrationSql).toContain('grant execute on function public.registrar_correccion_etiqueta_periodo(uuid, text) to authenticated');
+    expect(migrationSql).not.toContain('registrar_correccion_etiqueta_periodo(uuid, text) from authenticated');
     expect(migrationSql).toContain('El débito no corresponde al socio de la suscripción.');
     expect(migrationSql).not.toContain("to_char(current_date, 'MM/YYYY')");
   });
@@ -494,6 +572,60 @@ describe('períodos de Mercado Pago con el imputador real', () => {
     expect(await query('select count(*)::int as n from public.pool_accesses')).toMatchObject({ rows: [{ n: 1 }] });
   });
 
+  it('un update de etiqueta no vuelve a imputar y respeta los triggers de producción', async () => {
+    const memberId = await seedMember(40000, [{ dueOn: '2026-10-10', capital: 40000 }]);
+    const today = (await query('select current_date::text as d')).rows[0].d;
+    const surcharge = today > '2026-10-10' ? 4000 : 0;
+    const intentId = await makeIntent({ memberId, amount: 40000 + surcharge });
+    await apply(intentId, `upd-${intentId.slice(0, 6)}`, 'approved', 40000 + surcharge);
+    const before = await financialSnapshot(memberId);
+    const payment = await paymentOf(intentId);
+    await query('update public.member_payments set period_label = period_label where id = $1', [payment.id]);
+    expect(await financialSnapshot(memberId)).toEqual(before);
+
+    const posts = await query(
+      `select pg_get_triggerdef(oid) as def
+       from pg_trigger
+       where tgrelid = 'public.member_payments'::regclass
+         and tgname = 'trg_member_payment_posts_dues'
+         and not tgisinternal`,
+    );
+    expect(posts.rows[0].def).toMatch(/AFTER INSERT/i);
+    expect(posts.rows[0].def).not.toMatch(/UPDATE/i);
+
+    const tennisMember = await seedMember(0, []);
+    const tennis = await query(
+      `insert into public.member_payments (member_id, amount, concept, idempotency_key, meta)
+       values ($1, 12000, 'Abono tenis', 'tenis-key', '{}'::jsonb)
+       returning id, idempotency_key, meta`,
+      [tennisMember],
+    );
+    expect(tennis.rows[0].meta.chargeScope).toBe('abono_tenis');
+    expect(tennis.rows[0].meta.idempotencyKey).toBe('tenis-key');
+    await query('select public.sync_member_payment_period_label($1)', [tennis.rows[0].id]);
+    const stamped = await query(
+      'select amount::text as amount, period_label, idempotency_key, meta from public.member_payments where id = $1',
+      [tennis.rows[0].id],
+    );
+    expect(stamped.rows[0].period_label).toBe('Abono tenis');
+    expect(stamped.rows[0].idempotency_key).toBe('tenis-key');
+    expect(stamped.rows[0].meta.idempotencyKey).toBe('tenis-key');
+    expect(stamped.rows[0].meta.chargeScope).toBe('abono_tenis');
+    expect(stamped.rows[0].amount).toBe('12000.00');
+
+    await query(
+      `update public.member_payments set meta = meta || '{"chargeScope":"tenis"}'::jsonb where id = $1`,
+      [tennis.rows[0].id],
+    );
+    expect((await query('select meta from public.member_payments where id = $1', [tennis.rows[0].id])).rows[0].meta.chargeScope).toBe('abono_tenis');
+
+    await expect(query(
+      `update public.member_payments set meta = meta || '{"waiveSurcharge":"true"}'::jsonb where id = $1`,
+      [payment.id],
+    )).rejects.toThrow(/no se perdona/);
+    expect(await financialSnapshot(memberId)).toEqual(before);
+  });
+
   it('conserva mora pendiente cuando el capital ya se canceló', async () => {
     const memberId = await seedMember(0, []);
     const payment = await query(
@@ -559,8 +691,61 @@ describe('períodos de Mercado Pago con el imputador real', () => {
     const second = await makeIntent({ memberId, amount: 40000 + surcharge });
     const taken = await apply(second, 'provider-77', 'approved', 40000 + surcharge);
     const after = await financialSnapshot(memberId);
-    expect(taken.reason).toBe('provider_payment_taken');
+    const payments = await query(
+      `select count(*)::int as n from public.member_payments where member_id = $1`,
+      [memberId],
+    );
+    const journals = await query(
+      `select count(distinct je.id)::int as n, coalesce(sum(jl.debit), 0)::text as debit
+       from public.journal_entries je
+       left join public.journal_lines jl on jl.journal_entry_id = je.id
+       where je.source_id in ($1, $2)`,
+      [first, second],
+    );
+    expect(payments.rows[0].n).toBe(1);
+    expect(journals.rows[0].n).toBe(1);
+    expect(num(journals.rows[0].debit)).toBe(40000 + surcharge);
     expect(after).toEqual(before);
+  });
+
+  it('dos intenciones concurrentes con el mismo cobro no duplican ingreso ni asiento', async () => {
+    const memberId = await seedMember(40000, [{ dueOn: '2026-10-10', capital: 40000 }]);
+    const today = (await query('select current_date::text as d')).rows[0].d;
+    const surcharge = today > '2026-10-10' ? 4000 : 0;
+    const amount = 40000 + surcharge;
+    const first = await makeIntent({ memberId, amount });
+    const second = await makeIntent({ memberId, amount });
+    const providerId = `race-${first.slice(0, 8)}`;
+    const clients = await Promise.all([pool.connect(), pool.connect()]);
+    try {
+      const settled = await Promise.allSettled(clients.map((client, index) => client.query(
+        'select public.apply_mp_approved_payment($1, $2, $3, $4)::jsonb as result',
+        [index === 0 ? first : second, providerId, 'approved', amount],
+      )));
+      const applied = settled.filter((item) => item.status === 'fulfilled' && item.value.rows[0].result.applied).length;
+      const blocked = settled.filter((item) => (
+        item.status === 'rejected'
+        || (item.status === 'fulfilled' && item.value.rows[0].result.reason === 'provider_payment_taken')
+      )).length;
+      expect(applied).toBe(1);
+      expect(blocked).toBe(1);
+    } finally {
+      clients.forEach((client) => client.release());
+    }
+    const stored = await query(
+      `select
+         (select count(*)::int from public.member_payments where member_id = $1) as payments,
+         (select count(*)::int from public.journal_entries where source_id in ($2, $3)) as journals,
+         (select count(*)::int from public.mp_intents where provider_payment_id = $4) as providers,
+         (select coalesce(sum(debit), 0) from public.journal_lines jl
+            join public.journal_entries je on je.id = jl.journal_entry_id
+           where je.source_id in ($2, $3))::text as debit`,
+      [memberId, first, second, providerId],
+    );
+    expect(stored.rows[0].payments).toBe(1);
+    expect(stored.rows[0].journals).toBe(1);
+    expect(stored.rows[0].providers).toBe(1);
+    expect(num(stored.rows[0].debit)).toBe(amount);
   });
 
   it('dos webhooks simultáneos dejan un solo cobro', async () => {
@@ -611,21 +796,40 @@ describe('períodos de Mercado Pago con el imputador real', () => {
     expect(await financialSnapshot(memberId)).toEqual(before);
   });
 
-  it('anon y authenticated no leen ni corrigen etiquetas', async () => {
+  it('anon no ejecuta la corrección y authenticated no usa las funciones internas', async () => {
     const memberId = await seedMember(0, []);
     const payment = await query(
       `insert into public.member_payments (member_id, amount, period_label) values ($1, 10, '11/2026') returning id`,
       [memberId],
     );
     const paymentId = payment.rows[0].id;
-    await expect(asRole('anon', (client) => client.query('select public.payment_period_label($1)', [paymentId])))
-      .rejects.toThrow(/permission denied/i);
-    await expect(asRole('authenticated', (client) => client.query(
+    const privileges = await query(`
+      select
+        has_function_privilege('authenticated', 'public.registrar_correccion_etiqueta_periodo(uuid,text)', 'execute') as admin_rpc,
+        has_function_privilege('anon', 'public.registrar_correccion_etiqueta_periodo(uuid,text)', 'execute') as anon_rpc,
+        has_function_privilege('public', 'public.registrar_correccion_etiqueta_periodo(uuid,text)', 'execute') as public_rpc,
+        has_function_privilege('authenticated', 'public.apply_mp_approved_payment(uuid,text,text,numeric)', 'execute') as admin_apply,
+        has_function_privilege('authenticated', 'public.payment_period_label(uuid)', 'execute') as admin_label,
+        has_function_privilege('service_role', 'public.apply_mp_approved_payment(uuid,text,text,numeric)', 'execute') as service_apply
+    `);
+    expect(privileges.rows[0]).toMatchObject({
+      admin_rpc: true,
+      anon_rpc: false,
+      public_rpc: false,
+      admin_apply: false,
+      admin_label: false,
+      service_apply: true,
+    });
+    await expect(asRole('anon', (client) => client.query(
       'select public.registrar_correccion_etiqueta_periodo($1, $2)',
-      [paymentId, 'No debe poder corregir esta etiqueta.'],
+      [paymentId, 'Un anónimo no corrige esta etiqueta.'],
     ))).rejects.toThrow(/permission denied/i);
     await expect(asRole('authenticated', (client) => client.query('select public.payment_period_label($1)', [paymentId])))
       .rejects.toThrow(/permission denied/i);
+    await expect(asRole('authenticated', (client) => client.query(
+      'select public.apply_mp_approved_payment($1, $2, $3, $4)',
+      [randomUUID(), 'x', 'approved', 1],
+    ))).rejects.toThrow(/permission denied/i);
     await expect(asRole('authenticated', (client) => client.query('select public.audit_fee_ledger_against_ficha($1)', ['10592'])))
       .rejects.toThrow(/permission denied/i);
     const allowed = await asRole('service_role', (client) => client.query(
@@ -634,6 +838,72 @@ describe('períodos de Mercado Pago con el imputador real', () => {
     ));
     expect(allowed.rows[0].label).toBeNull();
     expect((await query('select period_label from public.member_payments where id = $1', [paymentId])).rows[0].period_label).toBe('11/2026');
+  });
+
+  it('solo superadmin y contador corrigen la etiqueta con una sesión autenticada', async () => {
+    async function paymentReady() {
+      const memberId = await seedMember(0, []);
+      const journal = (await query(
+        `insert into public.journal_entries (fiscal_period_id, entry_date, concept, status, source_module)
+         select id, current_date, 'Cobro', 'posted', 'cuotas' from public.fiscal_periods limit 1
+         returning id`,
+      )).rows[0].id;
+      const payment = await query(
+        `insert into public.member_payments (member_id, amount, paid_at, period_label, journal_entry_id)
+         values ($1, 77000, '2026-11-16', '11/2026', $2) returning id`,
+        [memberId, journal],
+      );
+      await query(
+        `insert into public.dues_imputations (payment_id, member_id, due_on, capital, surcharge, capital_open, surcharge_open)
+         values ($1, $2, '2026-10-10', 70000, 7000, 0, 0)`,
+        [payment.rows[0].id, memberId],
+      );
+      return { paymentId: payment.rows[0].id, journal };
+    }
+
+    const denied = [
+      ['operator', 'operator'],
+      ['member', 'member'],
+    ];
+    for (const [profileRole, roleKey] of denied) {
+      const ready = await paymentReady();
+      const actorId = await createActor(profileRole, roleKey);
+      await expect(withSession('authenticated', actorId, (client) => client.query(
+        'select public.registrar_correccion_etiqueta_periodo($1, $2)',
+        [ready.paymentId, 'Intento de un rol que no administra etiquetas.'],
+      ))).rejects.toThrow(/superadmin o contador/);
+      expect((await query('select period_label from public.member_payments where id = $1', [ready.paymentId])).rows[0].period_label).toBe('11/2026');
+    }
+
+    const allowed = [
+      ['superadmin', 'superadmin'],
+      ['member', 'accountant'],
+    ];
+    for (const [profileRole, roleKey] of allowed) {
+      const ready = await paymentReady();
+      const actorId = await createActor(profileRole, roleKey);
+      const corrected = await withSession('authenticated', actorId, (client) => client.query(
+        'select public.registrar_correccion_etiqueta_periodo($1, $2) as row',
+        [ready.paymentId, 'Corrección de etiqueta con sesión real.'],
+      ));
+      expect(corrected.rows[0].row.old_period_label).toBe('11/2026');
+      expect(corrected.rows[0].row.new_period_label).toBe('Octubre de 2026');
+      const stored = await query(
+        'select amount::text as amount, paid_at::text as paid_at, journal_entry_id from public.member_payments where id = $1',
+        [ready.paymentId],
+      );
+      expect(stored.rows[0]).toMatchObject({
+        amount: '77000.00',
+        paid_at: '2026-11-16',
+        journal_entry_id: ready.journal,
+      });
+    }
+
+    const anonPayment = await paymentReady();
+    await expect(withSession('anon', null, (client) => client.query(
+      'select public.registrar_correccion_etiqueta_periodo($1, $2)',
+      [anonPayment.paymentId, 'Un anónimo no corrige esta etiqueta.'],
+    ))).rejects.toThrow(/permission denied/i);
   });
 
   it('la corrección histórica exige actor, motivo y deja auditoría sin mover el dinero', async () => {
@@ -653,17 +923,20 @@ describe('períodos de Mercado Pago con el imputador real', () => {
        values ($1, $2, '2026-10-10', 70000, 7000, 0, 0)`,
       [payment.rows[0].id, memberId],
     );
-    const actor = randomUUID();
-    await query(`insert into public.profiles (id, role) values ($1, 'superadmin')`, [actor]);
+    const memberActor = randomUUID();
+    const adminActor = randomUUID();
+    await query(`insert into public.profiles (id, role) values ($1, 'member'), ($2, 'superadmin')`, [memberActor, adminActor]);
     const client = await pool.connect();
     try {
-      await client.query(`select set_config('request.jwt.claim.sub', $1, false)`, [actor]);
-      await client.query(`select set_config('test.actor_role', 'member', false)`);
+      await client.query(`select set_config('request.jwt.claim.sub', $1, false)`, [memberActor]);
+      await client.query('set role authenticated');
       await expect(client.query(
         'select public.registrar_correccion_etiqueta_periodo($1, $2)',
         [payment.rows[0].id, 'Corrección autorizada del período imputado.'],
       )).rejects.toThrow(/superadmin o contador/);
-      await client.query(`select set_config('test.actor_role', 'superadmin', false)`);
+      await client.query('reset role');
+      await client.query(`select set_config('request.jwt.claim.sub', $1, false)`, [adminActor]);
+      await client.query('set role authenticated');
       const corrected = await client.query(
         'select public.registrar_correccion_etiqueta_periodo($1, $2) as row',
         [payment.rows[0].id, 'Corrección autorizada del período imputado.'],
@@ -671,6 +944,8 @@ describe('períodos de Mercado Pago con el imputador real', () => {
       expect(corrected.rows[0].row.old_period_label).toBe('11/2026');
       expect(corrected.rows[0].row.new_period_label).toBe('Octubre de 2026');
     } finally {
+      await client.query('reset role');
+      await client.query(`select set_config('request.jwt.claim.sub', '', false)`);
       client.release();
     }
     const stored = await query(
@@ -687,7 +962,7 @@ describe('períodos de Mercado Pago con el imputador real', () => {
       `select actor_id, payload from public.audit_logs where entity_id = $1`,
       [payment.rows[0].id],
     );
-    expect(audit.rows[0].actor_id).toBe(actor);
+    expect(audit.rows[0].actor_id).toBe(adminActor);
     expect(audit.rows[0].payload.old_period_label).toBe('11/2026');
     expect(audit.rows[0].payload.new_period_label).toBe('Octubre de 2026');
     expect(num(audit.rows[0].payload.amount)).toBe(77000);
@@ -709,12 +984,14 @@ describe('períodos de Mercado Pago con el imputador real', () => {
     const client = await pool.connect();
     try {
       await client.query(`select set_config('request.jwt.claim.sub', $1, false)`, [actor]);
-      await client.query(`select set_config('test.actor_role', 'accountant', false)`);
+      await client.query('set role authenticated');
       await expect(client.query(
         'select public.registrar_correccion_etiqueta_periodo($1, $2)',
         [payment.rows[0].id, 'No se toca un cobro anulado.'],
       )).rejects.toThrow(/anulado/);
     } finally {
+      await client.query('reset role');
+      await client.query(`select set_config('request.jwt.claim.sub', '', false)`);
       client.release();
     }
     expect((await query('select period_label from public.member_payments where id = $1', [payment.rows[0].id])).rows[0].period_label).toBe('11/2026');
@@ -782,5 +1059,60 @@ describe('períodos de Mercado Pago con el imputador real', () => {
     expect((await query(`select category, is_error from public.audit_fee_ledger_against_ficha('90004')`)).rows[0]).toMatchObject({ category: 'convenio_amet', is_error: false });
     expect((await query(`select category, is_error from public.audit_fee_ledger_against_ficha('90005')`)).rows[0]).toMatchObject({ category: 'regularizacion_administrativa', is_error: false });
     expect((await query(`select category, is_error from public.audit_fee_ledger_against_ficha('90006')`)).rows[0]).toMatchObject({ category: 'adelanto', is_error: false });
+
+    const mismatched = await seedMember(70000, []);
+    await query(`update public.members set member_number = '90007' where id = $1`, [mismatched]);
+    await query(
+      `insert into public.fee_ledger_lines (id, member_number, line_date, description, amount, pending, source)
+       values
+         ('soc-90007', '90007', '2026-11-01', 'Cuota social', 40000, 40000, 'liquidation'),
+         ('ten-90007', '90007', '2026-11-01', 'Abono tenis', 12000, 12000, 'abono_tenis')`,
+    );
+    const mismatchFindings = await query(
+      `select category, amount::text as amount, is_error, detail
+       from public.audit_fee_ledger_against_ficha('90007') order by category`,
+    );
+    expect(mismatchFindings.rows).toEqual([
+      expect.objectContaining({
+        category: 'diferencia_financiera',
+        amount: '40000.00',
+        is_error: true,
+        detail: expect.stringContaining('ficha 70000.00'),
+      }),
+      expect.objectContaining({ category: 'tenis', amount: '12000.00', is_error: false }),
+    ]);
+    expect(mismatchFindings.rows[0].detail).toContain('libro 40000.00');
+
+    const aligned = await seedMember(70000, []);
+    await query(`update public.members set member_number = '90008' where id = $1`, [aligned]);
+    await query(
+      `insert into public.fee_ledger_lines (id, member_number, line_date, description, amount, pending, source)
+       values
+         ('soc-90008', '90008', '2026-11-01', 'Cuota social', 70000, 70000, 'liquidation'),
+         ('ten-90008', '90008', '2026-11-01', 'Abono tenis', 12000, 12000, 'abono_tenis')`,
+    );
+    const alignedFindings = await query(
+      `select category, is_error from public.audit_fee_ledger_against_ficha('90008') order by category`,
+    );
+    expect(alignedFindings.rows).toEqual([
+      { category: 'deuda_social', is_error: false },
+      { category: 'tenis', is_error: false },
+    ]);
+
+    const onlyTennis = await seedMember(70000, []);
+    await query(`update public.members set member_number = '90009' where id = $1`, [onlyTennis]);
+    await query(
+      `insert into public.fee_ledger_lines (id, member_number, line_date, description, amount, pending, source)
+       values ('ten-90009', '90009', '2026-11-01', 'Abono tenis', 12000, 12000, 'abono_tenis')`,
+    );
+    const separated = await query(
+      `select category, amount::text as amount, is_error
+       from public.audit_fee_ledger_against_ficha('90009') order by category`,
+    );
+    expect(separated.rows).toEqual([
+      { category: 'diferencia_financiera', amount: '70000.00', is_error: true },
+      { category: 'tenis', amount: '12000.00', is_error: false },
+    ]);
+    expect((await query(`select outstanding_balance::text as balance from public.members where member_number = '90007'`)).rows[0].balance).toBe('70000.00');
   });
 });

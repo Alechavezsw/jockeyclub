@@ -386,6 +386,27 @@ as $$
     from target t
     join public.fee_ledger_lines l on l.member_number = t.member_number
     where coalesce(l.pending, 0) > 0.009
+  ),
+  classified as (
+    select l.member_number,
+           l.id,
+           l.line_date,
+           l.pending,
+           case
+             when l.blob like '%tenis%' then 'tenis'
+             when l.blob like '%colonia%' then 'colonia'
+             when l.blob like '%pileta%' then 'pileta'
+             when l.blob like '%reserva%' then 'reserva'
+             when l.blob like '%amet%' then 'convenio_amet'
+             else 'social'
+           end as bucket
+    from lines l
+  ),
+  social_book as (
+    select member_number, round(coalesce(sum(pending), 0), 2) as pending
+    from classified
+    where bucket = 'social'
+    group by member_number
   )
   select t.member_number,
          'saldo_a_favor'::text,
@@ -424,23 +445,48 @@ as $$
       )
     )
   union all
-  select l.member_number,
+  select c.member_number,
          case
-           when l.blob like '%tenis%' then 'tenis'
-           when l.blob like '%colonia%' then 'colonia'
-           when l.blob like '%amet%' then 'convenio_amet'
-           when t.outstanding_balance > 0.009 then 'deuda_social'
+           when c.bucket <> 'social' then c.bucket
+           when t.outstanding_balance > 0.009
+                and abs(t.outstanding_balance - coalesce(s.pending, 0)) <= 0.009
+             then 'deuda_social'
            else 'diferencia_financiera'
          end,
-         l.pending,
-         coalesce(to_char(l.line_date, 'YYYY-MM'), l.id),
+         c.pending,
          case
-           when l.blob like '%tenis%' or l.blob like '%colonia%' or l.blob like '%amet%' then false
-           when t.outstanding_balance > 0.009 then false
+           when c.bucket = 'social' then format(
+             '%s · ficha %s · libro %s',
+             coalesce(to_char(c.line_date, 'YYYY-MM'), c.id),
+             to_char(t.outstanding_balance, 'FM999999990.00'),
+             to_char(coalesce(s.pending, 0), 'FM999999990.00')
+           )
+           else coalesce(to_char(c.line_date, 'YYYY-MM'), c.id)
+         end,
+         case
+           when c.bucket <> 'social' then false
+           when t.outstanding_balance > 0.009
+                and abs(t.outstanding_balance - coalesce(s.pending, 0)) <= 0.009
+             then false
            else true
          end
-  from lines l
-  join target t on t.member_number = l.member_number
+  from classified c
+  join target t on t.member_number = c.member_number
+  left join social_book s on s.member_number = c.member_number
+  union all
+  select t.member_number,
+         'diferencia_financiera',
+         t.outstanding_balance,
+         format(
+           'ficha %s · libro social %s',
+           to_char(t.outstanding_balance, 'FM999999990.00'),
+           to_char(coalesce(s.pending, 0), 'FM999999990.00')
+         ),
+         true
+  from target t
+  left join social_book s on s.member_number = t.member_number
+  where t.outstanding_balance > 0.009
+    and coalesce(s.pending, 0) <= 0.009
   order by 1, 2
 $$;
 
@@ -916,9 +962,9 @@ begin
     revoke all on function public.payment_period_facts(uuid) from authenticated;
     revoke all on function public.payment_period_label(uuid) from authenticated;
     revoke all on function public.sync_member_payment_period_label(uuid) from authenticated;
-    revoke all on function public.registrar_correccion_etiqueta_periodo(uuid, text) from authenticated;
     revoke all on function public.audit_fee_ledger_against_ficha(text) from authenticated;
     revoke all on function public.apply_mp_approved_payment(uuid, text, text, numeric) from authenticated;
+    grant execute on function public.registrar_correccion_etiqueta_periodo(uuid, text) to authenticated;
   end if;
   if exists (select 1 from pg_roles where rolname = 'service_role') then
     grant execute on function public.payment_period_facts(uuid) to service_role;
