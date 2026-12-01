@@ -1249,41 +1249,41 @@ export default function MemberProfilePanel({
       <header className="mp-hero">
         <div className="mp-hero-main">
           <div className="mp-hero-toolbar">
-            <button type="button" className="btn btn-secondary btn-sm mp-back" onClick={onBack}>
-              <ArrowLeft size={14} /> {backLabel}
+            <button type="button" className="btn btn-secondary mp-tool mp-tool--back" onClick={onBack}>
+              <ArrowLeft size={12} /> {backLabel}
             </button>
             <button
               type="button"
-              className="btn btn-secondary btn-sm"
+              className="btn btn-secondary mp-tool mp-tool--pdf"
               disabled={fichaPdfBusy || !member}
               onClick={downloadFichaPdf}
               title="Descargar ficha del socio en PDF"
             >
-              <FileDown size={14} aria-hidden="true" />
+              <FileDown size={12} aria-hidden="true" />
               {fichaPdfBusy ? 'PDF…' : 'Descargar ficha PDF'}
             </button>
             {!selfService && hasSystemAdminRole({ roles, role }) ? (
               <>
                 <button
                   type="button"
-                  className="btn btn-primary btn-sm"
+                  className="btn btn-primary mp-tool mp-tool--dues"
                   onClick={() => navigate(`/panel/dues?cobrar=1&socio=${encodeURIComponent(profileMemberId)}`)}
                 >
-                  <Banknote size={14} aria-hidden="true" /> Cobrar cuota social
+                  <Banknote size={13} aria-hidden="true" /> Cobrar cuota social
                 </button>
                 <button
                   type="button"
-                  className="btn btn-secondary btn-sm"
+                  className="btn btn-secondary mp-tool mp-tool--colonia"
                   onClick={() => navigate(`/panel/colonia?seccion=inscripciones&socio=${encodeURIComponent(profileMemberId)}`)}
                 >
-                  <Baby size={14} aria-hidden="true" /> Inscripción colonia
+                  <Baby size={11} aria-hidden="true" /> Inscripción colonia
                 </button>
                 <button
                   type="button"
-                  className="btn btn-secondary btn-sm"
+                  className="btn btn-secondary mp-tool mp-tool--pool"
                   onClick={() => navigate(`/pileta?socio=${encodeURIComponent(profileMemberId)}`)}
                 >
-                  <Waves size={14} aria-hidden="true" /> Pagar pileta
+                  <Waves size={12} aria-hidden="true" /> Pagar pileta
                 </button>
               </>
             ) : null}

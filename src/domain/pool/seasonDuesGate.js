@@ -3,6 +3,7 @@
 import {
   duesAmountForMember,
   duesDueDayForMember,
+  duesOpenPeriodsOf,
   isDuesExemptMember,
   pinDuesDueDate,
   socialDuesStoredBalance,
@@ -33,14 +34,47 @@ export function accountHolderOf(member, members = []) {
 }
 
 /**
+ * Vencimientos con capital abierto. Null si la ficha todavía no trajo los períodos.
+ */
+function openDueOns(member) {
+  const rows = duesOpenPeriodsOf(member);
+  if (!rows) return null;
+  const dues = [];
+  for (const row of rows) {
+    if (!row || row.voidedAt) continue;
+    const capital = Number(row.capitalOpen ?? row.capital_open ?? row.capital) || 0;
+    if (capital <= 0.009) continue;
+    const due = String(row.dueOn || row.due_on || '').slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(due) && due > '1900-01-10') dues.push(due);
+  }
+  return dues;
+}
+
+/**
+ * True si hay un período abierto de un mes anterior.
+ * Null si no hay períodos hidratados: ahí manda nextDueDate.
+ */
+function priorOpenMonth(member, today) {
+  const dues = openDueOns(member);
+  if (!dues?.length) return null;
+  const thisDue = pinDuesDueDate(asDay(today), member);
+  if (!thisDue) return true;
+  return dues.some((due) => due < thisDue);
+}
+
+/**
  * True si el saldo de cuota incluye meses anteriores al corriente.
  * Solo el mes en curso (vencido o no) → false: la puerta deja pasar.
+ * Si hay períodos abiertos, esos mandan sobre un nextDueDate viejo.
  */
 export function hasPriorMonthDuesDebt(member, today = new Date()) {
   if (!member || isDuesExemptMember(member)) return false;
   const when = asDay(today);
   const stored = socialDuesStoredBalance(member);
   if (stored <= 0.01) return false;
+
+  const livePrior = priorOpenMonth(member, when);
+  if (livePrior != null) return livePrior;
 
   // pinDuesDueDate → ISO YYYY-MM-DD (string comparable).
   const thisDue = pinDuesDueDate(when, member);
@@ -236,6 +270,9 @@ export function isPiletaMora(member, { today = new Date(), settings = {}, member
   const when = asDay(today);
   const stored = socialDuesStoredBalance(holder);
   if (stored <= 0) return isCurrentMonthDuesUnpaid(holder, today);
+  const livePrior = priorOpenMonth(holder, when);
+  if (livePrior === true) return true;
+  if (livePrior === false) return isCurrentMonthDuesUnpaid(holder, today);
   const nextDue = pinDuesDueDate(holder?.nextDueDate, holder);
   if (!nextDue) return true;
   const thisDue = pinDuesDueDate(when, holder);
