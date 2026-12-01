@@ -191,6 +191,15 @@ export default function InactiveMembersSection({
           Deuda histórica simulada, no exigible:
           {' '}
           {planSummary.map((row) => `${PLAN_CLASS[row.klass] || row.klass} ${Number(row.socios).toLocaleString('es-AR')}`).join(' · ')}
+          {planSummary.some((row) => row.simulado != null) ? (
+            <>
+              {' '}
+              Capital histórico {Number(planSummary.reduce((sum, row) => sum + Number(row.historico || 0), 0)).toLocaleString('es-AR', { style: 'currency', currency: 'ARS' })}
+              . Capital actualizado de meses comprobados {Number(planSummary.reduce((sum, row) => sum + Number(row.simulado || 0), 0)).toLocaleString('es-AR', { style: 'currency', currency: 'ARS' })}
+              . Saldos y restos bloqueados {Number(planSummary.reduce((sum, row) => sum + Number(row.bloqueado || 0), 0)).toLocaleString('es-AR', { style: 'currency', currency: 'ARS' })}
+              . Esos importes no se suman entre sí.
+            </>
+          ) : null}
         </p>
       ) : null}
 

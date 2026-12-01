@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { planReinstatementMonths, REINSTATEMENT_SOCIAL_CAPITAL } from './inactiveDebtPlan';
+import {
+  agreementAuthorizes,
+  assertReinstatementChoice,
+  planReinstatementMonths,
+  REINSTATEMENT_SOCIAL_CAPITAL,
+  reinstatementOptions,
+  separateDebtAmounts,
+} from './inactiveDebtPlan';
 
 const monthly = (period, capital, extra = {}) => ({
   period,
@@ -162,5 +169,112 @@ describe('planReinstatementMonths', () => {
   it('un crédito sin meses es clase H y el saldo sin meses es clase C', () => {
     expect(planReinstatementMonths({ credit: 35000, balance: -35000, bajaMonth: '2026-01' }).klass).toBe('H');
     expect(planReinstatementMonths({ balance: 40000, bajaMonth: '2026-01' }).klass).toBe('C');
+  });
+
+  it('si el saldo es el capital más el recargo histórico, el recargo no se cobra', () => {
+    const plan = planReinstatementMonths({
+      months: [monthly('2026-02', 35000, { surcharge: 3500 })],
+      balance: 38500,
+      bajaMonth: '2026-09',
+    });
+    expect(plan.klass).toBe('A');
+    expect(plan.simulatedTotal).toBe(70000);
+    expect(plan.flags).toContain('surcharge_explained');
+    const amounts = separateDebtAmounts(plan, 38500);
+    expect(amounts.updatedCapital).toBe(70000);
+    expect(amounts.historicalCapital).toBe(35000);
+    expect(amounts.historicalSurcharge).toBe(3500);
+    expect(amounts.unexplained).toBe(0);
+    expect(amounts.updatedCapital + amounts.historicalCapital).not.toBe(amounts.historicalBalance);
+  });
+
+  it('un saldo acumulado deja la ordinaria solo sobre los meses comprobados', () => {
+    const plan = planReinstatementMonths({
+      months: [
+        monthly('2026-06', 40000),
+        { period: '2026-07', capital: 1114000, social: true, lineKind: 'accumulated' },
+      ],
+      balance: 1154000,
+      bajaMonth: '2026-08',
+    });
+    const options = reinstatementOptions({ plan, balance: 1154000 });
+    expect(plan.klass).toBe('B');
+    expect(options.ordinary.available).toBe(true);
+    expect(options.ordinary.amount).toBe(70000);
+    expect(options.ordinary.posts).toBe(false);
+    expect(options.amounts.accumulated).toBe(1114000);
+    expect(options.debtRemains).toBe(true);
+    expect(options.review.confirmationBlocked).toBe(true);
+  });
+
+  it('una simulación en cero con saldo histórico no significa que no deba', () => {
+    const plan = planReinstatementMonths({
+      months: [{ period: '2026-08', capital: 1114000, social: true, lineKind: 'accumulated' }],
+      balance: 1114000,
+      bajaMonth: '2026-08',
+    });
+    const options = reinstatementOptions({ plan, balance: 1114000 });
+    expect(options.ordinary.available).toBe(false);
+    expect(options.ordinary.amount).toBeNull();
+    expect(options.debtRemains).toBe(true);
+    expect(options.amounts.historicalBalance).toBe(1114000);
+  });
+
+  it('el acuerdo global exige documento distinto del acta', () => {
+    const bare = { status: 'vigente', reference: 'ACTA 12', documentRef: 'ACTA 12', approvedOn: '2026-11-01', authorizedAmount: 150000, conditions: 'Importe global' };
+    expect(agreementAuthorizes(bare)).toBe(false);
+    const documented = { ...bare, documentRef: 'expediente-comision-12' };
+    expect(agreementAuthorizes(documented)).toBe(true);
+    expect(agreementAuthorizes({ ...documented, status: 'pendiente' })).toBe(false);
+    expect(agreementAuthorizes({ ...documented, status: 'revocado' })).toBe(false);
+    expect(agreementAuthorizes({ ...documented, status: 'incumplido' })).toBe(false);
+    expect(agreementAuthorizes({ status: 'active', reference: 'x', documentRef: 'y', approvedOn: '2026-01-01', authorizedAmount: 1, conditions: 'congelada' })).toBe(false);
+    const choice = assertReinstatementChoice('acuerdo', {
+      plan: planReinstatementMonths({ balance: 1114000, bajaMonth: '2026-08' }),
+      balance: 1114000,
+      agreement: documented,
+    });
+    expect(choice.posts).toBe(false);
+    expect(choice.amount).toBe(150000);
+    expect(() => assertReinstatementChoice('acuerdo', {
+      plan: planReinstatementMonths({ balance: 1114000, bajaMonth: '2026-08' }),
+      agreement: bare,
+    })).toThrow(/respaldo/);
+  });
+
+  it('la condonación documentada puede ser cero y la ordinaria no se habilita sin meses', () => {
+    const condonation = {
+      status: 'aprobado',
+      reference: 'ACTA 4',
+      documentRef: 'resolucion-4',
+      approvedOn: '2026-10-02',
+      authorizedAmount: 0,
+      conditions: 'Condonación total de la deuda social histórica',
+    };
+    expect(agreementAuthorizes(condonation)).toBe(true);
+    const plan = planReinstatementMonths({ balance: 40000, bajaMonth: '2026-01' });
+    expect(plan.klass).toBe('C');
+    expect(() => assertReinstatementChoice('ordinaria', { plan, balance: 40000 })).toThrow(/meses/);
+    expect(assertReinstatementChoice('revision', { plan, balance: 40000 }).posts).toBe(false);
+  });
+
+  it('la categoría contradictoria y el no socio no habilitan la tarifa ordinaria', () => {
+    const contradictory = planReinstatementMonths({
+      months: [monthly('2026-02', 35000)],
+      balance: 35000,
+      contradictory: true,
+      bajaMonth: '2026-09',
+    });
+    expect(reinstatementOptions({ plan: contradictory, balance: 35000 }).ordinary.available).toBe(false);
+    const outsider = planReinstatementMonths({ role: 'non_member', balance: 45000, bajaMonth: '2026-01' });
+    expect(reinstatementOptions({ plan: outsider, balance: 45000 }).ordinary.available).toBe(false);
+    const missingTitular = planReinstatementMonths({
+      months: [monthly('2026-08', 70000)],
+      role: 'member',
+      titularKnown: false,
+      balance: 70000,
+      bajaMonth: '2026-09',
+    });
+    expect(reinstatementOptions({ plan: missingTitular, balance: 70000 }).ordinary.available).toBe(false);
   });
 });

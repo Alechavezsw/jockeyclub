@@ -1147,6 +1147,42 @@ export async function inactiveDebtPlanSummary() {
   return data || [];
 }
 
+export async function chooseInactiveReinstatement(memberId, modality) {
+  if (!supabase || !memberId) throw new Error('No hay ficha para registrar la modalidad.');
+  const { data, error } = await sb().rpc('choose_inactive_reinstatement', {
+    p_member_id: memberId,
+    p_modality: modality,
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function registerInactiveReinstatementAgreement({
+  memberId,
+  reference,
+  documentRef = null,
+  approvedOn = null,
+  conditions = '',
+  authorizedAmount = null,
+  principalNumber = null,
+  status = 'pendiente',
+} = {}) {
+  if (!supabase || !memberId) throw new Error('No hay ficha para registrar el acuerdo.');
+  const { data, error } = await sb().rpc('register_inactive_reinstatement_agreement', {
+    p_member_id: memberId,
+    p_reference: reference,
+    p_status: status,
+    p_authorized_amount: authorizedAmount,
+    p_document_ref: documentRef,
+    p_approved_on: approvedOn || null,
+    p_conditions: conditions,
+    p_covered_periods: null,
+    p_principal_number: principalNumber ? String(principalNumber) : null,
+  });
+  if (error) throw error;
+  return data;
+}
+
 export async function listHouseholdHistory(principalNumber) {
   const key = String(principalNumber || '').replace(/\D/g, '').replace(/^0+/, '');
   if (!key || !supabase) return [];

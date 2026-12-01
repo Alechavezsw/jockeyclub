@@ -36,6 +36,7 @@ import {
   shouldOfferVitalicio,
 } from '../../domain/members/membership';
 import { canAdjustMemberBalance, canOperateInactiveReinstatement, canRemoveDuesSurcharge, canVoidDuesPayment, hasSystemAdminRole } from '../../domain/auth/roles';
+import InactiveReinstatementPanel from './InactiveReinstatementPanel';
 import { profileEmailDisplay } from '../../domain/messaging/clubMailSearch';
 import { useAuth } from '../../context/AuthContext';
 import { formatDateTimeAR, formatInstantAR, todayISODateAR } from '../../lib/arDate';
@@ -1641,6 +1642,7 @@ export default function MemberProfilePanel({
       <div className="mp-panel glass-panel">
         {section === 'ficha' && (
           <div className="mp-dossier">
+            {historicalHousehold ? <InactiveReinstatementPanel member={member} /> : null}
             <section className="mp-sheet mp-sheet--id">
               <SheetHead index="01" title="Identidad" kicker="Documento y datos personales del padrón" />
               {!selfService && householdHealth.gaps.length ? (

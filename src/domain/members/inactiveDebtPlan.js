@@ -108,11 +108,13 @@ export function planReinstatementMonths({
   if (agreementPending) flags.push('agreement_pending');
   if (agreementLive || special) flags.push('agreement');
 
-  const uniqueFlags = [...new Set(flags)];
   const creditAvailable = money(Math.max(0, credit));
   const creditsApplied = money(Math.min(creditAvailable, simulated));
   const owed = money(Math.max(0, balance));
   const monthlyCount = kept.filter((row) => row.lineKind === 'monthly' && !row.blocked).length;
+  const gap = money(owed - originalCapital);
+  const surchargeExplainsGap = originalSurcharge > 0.01 && Math.abs(gap - originalSurcharge) <= 1;
+  const uniqueFlags = [...new Set(flags)];
 
   let klass = 'G';
   let blockReason = '';
@@ -149,7 +151,7 @@ export function planReinstatementMonths({
   } else if (!bajaMonth) {
     klass = 'B';
     blockReason = 'Falta la fecha de baja. La simulación no se autoriza.';
-  } else if (owed > 0.01 && Math.abs(originalCapital - owed) > 1) {
+  } else if (owed > 0.01 && Math.abs(originalCapital - owed) > 1 && !surchargeExplainsGap) {
     klass = 'B';
     blockReason = 'Los meses comprobados no explican todo el saldo.';
   } else if (monthlyCount > 0) {
@@ -158,10 +160,13 @@ export function planReinstatementMonths({
   const simulatedTotal = noCurrentDebt && klass === 'G'
     ? 0
     : money(Math.max(0, simulated - creditsApplied));
+  const resultFlags = klass === 'A' && surchargeExplainsGap
+    ? [...uniqueFlags, 'surcharge_explained']
+    : uniqueFlags;
 
   return {
     klass,
-    flags: uniqueFlags,
+    flags: resultFlags,
     months: kept,
     monthCount: monthlyCount,
     identifiedCount: kept.length,
@@ -175,5 +180,112 @@ export function planReinstatementMonths({
     simulatedTotal,
     blockReason,
     autoApply: klass === 'A' && blockedAmount <= 0.01,
+  };
+}
+
+function sumKind(months, kind, blocked = null) {
+  return money((months || []).reduce((total, row) => {
+    if (row?.lineKind !== kind) return total;
+    if (blocked != null && Boolean(row.blocked) !== blocked) return total;
+    return total + (Number(row.capital) || 0);
+  }, 0));
+}
+
+/** Separa los importes. El capital actualizado no se suma con el histórico. */
+export function separateDebtAmounts(plan = {}, balance = 0) {
+  const months = plan.months || [];
+  const historicalBalance = money(Math.max(0, balance));
+  const historicalCapital = money(plan.originalCapital);
+  const historicalSurcharge = money(plan.originalSurcharge);
+  const updatedCapital = money(plan.simulatedCapital);
+  const explained = money(historicalCapital + historicalSurcharge);
+  return {
+    historicalBalance,
+    historicalCapital,
+    verifiedMonthlyCapital: sumKind(months, 'monthly', false),
+    updatedCapital,
+    accumulated: sumKind(months, 'accumulated'),
+    partial: sumKind(months, 'partial'),
+    historicalSurcharge,
+    other: sumKind(months, 'other'),
+    credits: money(plan.creditsApplied),
+    blocked: money(plan.blockedAmount),
+    unexplained: money(Math.max(0, historicalBalance - explained)),
+  };
+}
+
+/** Un acta sin otro documento no autoriza el acuerdo. */
+export function agreementAuthorizes(agreement) {
+  if (!agreement) return false;
+  const status = String(agreement.status || '').toLowerCase();
+  if (status !== 'aprobado' && status !== 'vigente') return false;
+  const reference = String(agreement.reference || agreement.reference_code || '').trim();
+  const documentRef = String(agreement.documentRef || agreement.document_ref || '').trim();
+  const approvedOn = String(agreement.approvedOn || agreement.approved_on || '').trim();
+  const conditions = String(agreement.conditions || '').trim();
+  if (!reference || !documentRef || !approvedOn) return false;
+  if (documentRef.toLowerCase() === reference.toLowerCase()) return false;
+  const periods = agreement.coveredPeriods || agreement.covered_periods || [];
+  const hasPeriods = Array.isArray(periods) && periods.length > 0;
+  const amount = Number(agreement.authorizedAmount ?? agreement.authorized_amount);
+  const hasAmount = Number.isFinite(amount) && amount >= 0;
+  if (!hasPeriods && !hasAmount) return false;
+  if (hasAmount && !hasPeriods && !conditions) return false;
+  return true;
+}
+
+/**
+ * Tres lecturas para la ficha. Ninguna escribe saldo, cuota ni pago.
+ * Una simulación en cero no afirma que el socio no deba.
+ */
+export function reinstatementOptions({ plan = {}, balance = 0, agreement = null } = {}) {
+  const amounts = separateDebtAmounts(plan, balance);
+  const blockedFamily = plan.klass === 'D' || plan.klass === 'E';
+  const contradictory = (plan.flags || []).includes('contradictory_category');
+  const ordinaryAvailable = !blockedFamily
+    && !contradictory
+    && Number(plan.monthCount) > 0
+    && Number(plan.simulatedTotal) > 0.01;
+  const authorized = agreementAuthorizes(agreement);
+  return {
+    amounts,
+    debtRemains: amounts.historicalBalance > 0.01 || amounts.blocked > 0.01,
+    ordinary: {
+      available: ordinaryAvailable,
+      amount: ordinaryAvailable ? money(plan.simulatedTotal) : null,
+      months: Number(plan.monthCount) || 0,
+      posts: false,
+    },
+    agreement: {
+      authorized,
+      amount: authorized ? money(agreement.authorizedAmount ?? agreement.authorized_amount) : null,
+      posts: false,
+    },
+    review: {
+      confirmationBlocked: true,
+      posts: false,
+    },
+  };
+}
+
+/** Elige la modalidad guardada. No devuelve un importe para imputar en la cuenta. */
+export function assertReinstatementChoice(modality, { plan = {}, balance = 0, agreement = null } = {}) {
+  const key = String(modality || '').toLowerCase();
+  if (key !== 'ordinaria' && key !== 'acuerdo' && key !== 'revision') {
+    throw new Error('Modalidad desconocida.');
+  }
+  const options = reinstatementOptions({ plan, balance, agreement });
+  if (key === 'ordinaria' && !options.ordinary.available) {
+    throw new Error('No hay meses comprobados para la modalidad ordinaria.');
+  }
+  if (key === 'acuerdo' && !options.agreement.authorized) {
+    throw new Error('El acuerdo no tiene respaldo documental.');
+  }
+  return {
+    modality: key,
+    posts: false,
+    amount: key === 'ordinaria'
+      ? options.ordinary.amount
+      : (key === 'acuerdo' ? options.agreement.amount : null),
   };
 }
