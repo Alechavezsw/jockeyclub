@@ -104,7 +104,9 @@ describe('colonia domain', () => {
     expect(pair.plans.map((row) => row.key)).toEqual(['cuota', 'temporada']);
     expect(pair.notes[0]).toMatch(/sin promoción/i);
     expect(coloniaSinPromoEach('no_socio', 'cuota')).toBe(true);
-    expect(coloniaSinPromoEach('socio', 'temporada')).toBe(false);
+    expect(coloniaSinPromoEach('socio', 'cuota')).toBe(true);
+    expect(coloniaSinPromoEach('socio', 'temporada')).toBe(true);
+    expect(coloniaSinPromoEach('socio', 'promo_2')).toBe(false);
     const ready = validateEnrollmentDraft({
       student: {
         fullName: 'Iola Quintero',
