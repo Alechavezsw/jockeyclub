@@ -17,7 +17,7 @@ export const INACTIVE_AUDIT_FLAGS = {
   category: {
     label: 'Categoría contradictoria',
     review: 'evidence',
-    origin: 'La categoría histórica (cuotaCategories) no corresponde al tier actual. La evidencia es el rótulo histórico, no un apellido.',
+    origin: 'Se leen todos los rótulos de cuotaCategories. La cuota social tiene que coincidir con el tier. Un deporte o un abono al lado de esa cuota no cambia la categoría.',
   },
   active_titular: {
     label: 'Titular activo',
@@ -42,7 +42,7 @@ export const INACTIVE_AUDIT_FLAGS = {
   non_member: {
     label: 'No socio',
     review: 'evidence',
-    origin: 'La categoría histórica o el tier corresponden a deporte, colonia, liga o personal, no a un socio social.',
+    origin: 'Ningún rótulo histórico es de socio social. Colonia, liga o deporte «no socio» no se mezclan con una cuota social: un abono o una escuela de socio sigue siendo socio.',
   },
   debt: {
     label: 'Con deuda',
@@ -67,38 +67,67 @@ export const INACTIVE_AUDIT_FLAGS = {
   lila: {
     label: 'Distinto de LILA',
     review: 'admin',
-    origin: 'El saldo de Connect difiere en más de $ 1 del total adeudado del corte LILA del 3 de noviembre de 2026.',
+    origin: 'El saldo de Connect difiere en más de $ 1 del total del corte LILA del 3 de noviembre de 2026. No hubo cobros posteriores a ese corte en estas fichas.',
   },
 };
+
+function foldCategoryLabel(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .trim();
+}
+
+/**
+ * Lee todos los rótulos históricos.
+ * social: individual, familiar (titular), family (integrante), exempt.
+ * Un complemento (abono, escuela de socio, turf) no convierte a la persona en no socio.
+ */
+export function classifyCategoryLabels(labels, tier) {
+  const list = (Array.isArray(labels) ? labels : [labels]).map(foldCategoryLabel).filter(Boolean);
+  const social = [];
+  let hasNonMember = false;
+  for (const hist of list) {
+    let kind = '';
+    if (/NO SOCIO|PORTERIA|LIGA NO SOCIO/.test(hist)) hasNonMember = true;
+    else if (hist.startsWith('GRUPO FAMILIAR') && !hist.includes('VITALICIO')) kind = 'family';
+    else if (hist.startsWith('SOCIO FAMILIAR')) kind = 'familiar';
+    else if (hist.startsWith('SOCIO INDIVIDUAL')) kind = 'individual';
+    else if (hist.includes('VITALICIO') || hist === 'FUNDADOR') kind = 'exempt';
+    if (kind && !social.includes(kind)) social.push(kind);
+  }
+  const current = String(tier || '').toLowerCase();
+  const matches = (kind) => {
+    if (kind === 'family') return current.startsWith('grupo_familiar');
+    if (kind === 'familiar') return current === 'socio_familiar';
+    if (kind === 'individual') return current === 'socio_individual';
+    if (kind === 'exempt') return current === 'socio_vitalicio' || current === 'socio_fundador';
+    return false;
+  };
+  let contradicts = false;
+  if (!list.length) contradicts = true;
+  else if (social.length > 1) contradicts = true;
+  else if (social.length === 1) contradicts = !matches(social[0]);
+  else if (hasNonMember) contradicts = !current.includes('no_socio');
+  return {
+    contradicts,
+    nonMember: hasNonMember && social.length === 0,
+    social,
+  };
+}
 
 export function inactiveAuditOrigin(code) {
   return INACTIVE_AUDIT_FLAGS[code]?.origin || 'Sin origen registrado.';
 }
 
-/** Categoría histórica que no coincide con el tier guardado. */
+/** Categoría histórica que no coincide con el tier guardado. Acepta uno o varios rótulos. */
 export function historicalCategoryContradictsTier(historical, tier) {
-  const hist = String(historical || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toUpperCase()
-    .trim();
-  const current = String(tier || '').toLowerCase();
-  if (!hist) return true;
-  if (/NO SOCIO|PORTERIA|LIGA NO SOCIO/.test(hist)) return !current.includes('no_socio');
-  if (hist.startsWith('GRUPO FAMILIAR') && !hist.includes('VITALICIO')) return !current.startsWith('grupo_familiar');
-  if (hist.startsWith('SOCIO FAMILIAR')) return current !== 'socio_familiar';
-  if (hist.startsWith('SOCIO INDIVIDUAL')) return current !== 'socio_individual';
-  if (hist.includes('VITALICIO') || hist === 'FUNDADOR') {
-    return current !== 'socio_vitalicio' && current !== 'socio_fundador';
-  }
-  return false;
+  const labels = Array.isArray(historical) ? historical : [historical];
+  return classifyCategoryLabels(labels, tier).contradicts;
 }
 
 export function isNonMemberCategory(historical, tier) {
-  const hist = String(historical || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toUpperCase();
-  const current = String(tier || '').toLowerCase();
-  return /NO SOCIO|PORTERIA|LIGA NO SOCIO/.test(hist) || current.includes('no_socio');
+  const labels = Array.isArray(historical) ? historical : [historical];
+  return classifyCategoryLabels(labels, tier).nonMember;
 }

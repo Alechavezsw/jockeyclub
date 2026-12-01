@@ -89,6 +89,8 @@ export default function InactiveMembersSection({
     for (const row of auditRows) map.set(String(row.member_number || ''), row);
     return map;
   }, [auditRows]);
+  const registeredInactive = auditRows.filter((row) => row.status === 'inactive').length;
+  const notOperational = auditRows.filter((row) => row.operational === false).length;
   const flagCounts = useMemo(() => {
     const counts = {};
     for (const row of auditRows) {
@@ -131,9 +133,11 @@ export default function InactiveMembersSection({
       title="Socios inactivos"
       subtitle={loading
         ? 'Cargando fichas dadas de baja…'
-        : 'Fichas dadas de baja. No entran en el padrón vigente.'}
+        : (auditRows.length
+          ? `${registeredInactive.toLocaleString('es-AR')} inactivos registrados · ${notOperational.toLocaleString('es-AR')} no operativos. El estado efectivo mira la fecha de baja.`
+          : 'Fichas dadas de baja. No entran en el padrón vigente.')}
       onOpen={onRequestLoad}
-      count={inactive.length.toLocaleString('es-AR')}
+      count={(registeredInactive || inactive.length).toLocaleString('es-AR')}
       defaultOpen={false}
       storageKey="sociosInactivos"
       openToken={openToken}
