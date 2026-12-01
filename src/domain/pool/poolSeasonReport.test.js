@@ -53,6 +53,21 @@ describe('buildPoolSeasonReport', () => {
     expect(report.due).toBe(90000);
     expect(report.flows[0]).toMatchObject({ method: 'Efectivo', amount: 90000, count: 1 });
     expect(report.weekdays.reduce((sum, day) => sum + day.people, 0)).toBe(1);
+    const canonOnly = buildPoolSeasonReport({
+      today: '2026-12-01',
+      settings,
+      members: [titular],
+      accesses: [{
+        id: 'canon-1',
+        kind: 'member',
+        memberId: '100',
+        date: '2026-12-01',
+        status: 'active',
+        payment: { amount: 90000, method: 'tarjeta', scope: 'season', concept: 'Canon pileta temporada' },
+      }],
+    });
+    expect(canonOnly.days[0]).toMatchObject({ date: '2026-12-01', people: 1, amount: 90000 });
+    expect(canonOnly.weekdays[1]).toMatchObject({ label: 'Martes', people: 1, amount: 90000 });
     expect(report.ages.find((band) => band.id === '0-3').free).toBe(1);
     expect(report.ages.find((band) => band.id === '40-59').paid).toBe(1);
     expect(report.ages.find((band) => band.id === '18-39').unpaid).toBe(1);

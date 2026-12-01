@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Baby,
@@ -401,6 +402,8 @@ export default function ColoniaTab({
   const [receiptPreview, setReceiptPreview] = useState(null);
   const [healthNotes, setHealthNotes] = useState('');
   const [healthAllergies, setHealthAllergies] = useState('');
+  const [searchParams] = useSearchParams();
+  const seededSocio = useRef('');
   const [memberQuery, setMemberQuery] = useState('');
   const [memberHits, setMemberHits] = useState([]);
   const [memberSearchBusy, setMemberSearchBusy] = useState(false);
@@ -1091,6 +1094,23 @@ export default function ColoniaTab({
     setStudent((prev) => ({ ...EMPTY_STUDENT, memberKind: prev.memberKind || 'socio', shirtSize: prev.shirtSize }));
     setExtraStudents((prev) => prev.map((row) => ({ ...EMPTY_PUPIL, shirtSize: row.shirtSize || '' })));
   }
+
+  useEffect(() => {
+    const seccion = searchParams.get('seccion');
+    const socio = String(searchParams.get('socio') || '').replace(/\D/g, '');
+    if (seccion === 'inscripciones') setSection('inscripciones');
+    if (!socio || seededSocio.current === socio) return;
+    const found = (members || []).find((row) => {
+      const id = String(row.memberId || memberNumberOf(row) || '').replace(/\D/g, '');
+      return id === socio;
+    });
+    if (!found) {
+      setMemberQuery((current) => current || socio);
+      return;
+    }
+    seededSocio.current = socio;
+    pickMember(found);
+  }, [searchParams, members]);
 
   function pickMember(row) {
     guardianLockedRef.current = false;

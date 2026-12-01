@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   Users, Calendar,   DollarSign, Activity, MessageSquare, ClipboardList,
   Radio, BookOpen, ShieldAlert, BellRing, CheckCircle2,
@@ -30,6 +30,7 @@ import { countMembers } from '../../data/repos';
 import { formatISODateLongAR, todayISODateAR } from '../../lib/arDate';
 import { OpsProgressRing } from './OpsGauge';
 import DuesDueBanner from './DuesDueBanner';
+import MemberLookupPanel from './MemberLookupPanel';
 import CurrentAccountCutNote from '../erp/CurrentAccountCutNote';
 import { summarizeCurrentAccountCut } from '../../domain/accounting/currentAccountBalances';
 
@@ -178,6 +179,7 @@ export default function AdminDashboardTab({
   portalAccessRequests = [],
   jevReview = null,
 }) {
+  const navigate = useNavigate();
   const [alertIndex, setAlertIndex] = useState(0);
   const alertHold = useRef(false);
   const [agendaDay, setAgendaDay] = useState(null);
@@ -743,6 +745,15 @@ export default function AdminDashboardTab({
             <p className="ops-dash-kicker" style={{ marginTop: '-0.55rem', marginBottom: '0.85rem' }}>
               {userName} · {formatLongDate()}
             </p>
+          ) : null}
+          {permittedTabs.includes('members') ? (
+            <MemberLookupPanel
+              members={members}
+              autoFocus={false}
+              inputId="dash-member-lookup"
+              className="member-lookup--dash"
+              onOpenProfile={(id) => navigate(`/panel/members/${id}`)}
+            />
           ) : null}
           {showOpsBooks && (permittedTabs.includes('dues') || permittedTabs.includes('accounting') || permittedTabs.includes('operation')) ? (
             <DuesDueBanner

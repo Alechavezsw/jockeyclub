@@ -7,7 +7,13 @@ import { combineMemberLookup, directoryQueryReady, MEMBER_LOOKUP_CAP } from './m
 
 const REMOTE_LIMIT = 40;
 
-export default function MemberLookupPanel({ members = [], onOpenProfile }) {
+export default function MemberLookupPanel({
+  members = [],
+  onOpenProfile,
+  autoFocus = true,
+  inputId = 'member-lookup-input',
+  className = '',
+}) {
   const [query, setQuery] = useState('');
   const [remote, setRemote] = useState({ query: '', rows: [] });
   const [busy, setBusy] = useState(false);
@@ -60,15 +66,15 @@ export default function MemberLookupPanel({ members = [], onOpenProfile }) {
   }
 
   return (
-    <article className="member-lookup">
+    <article className={`member-lookup${className ? ` ${className}` : ''}`}>
       <div className="members-search-hero">
-        <label className="members-search-label" htmlFor="member-lookup-input">
+        <label className="members-search-label" htmlFor={inputId}>
           Buscar socio
         </label>
         <div className="members-search-field">
           <Search size={20} aria-hidden="true" className="members-search-icon" />
           <input
-            id="member-lookup-input"
+            id={inputId}
             type="search"
             className="members-search-input"
             placeholder="Nombre, Nº de socio, DNI, email o teléfono…"
@@ -80,7 +86,7 @@ export default function MemberLookupPanel({ members = [], onOpenProfile }) {
                 openHit(hits[0]);
               }
             }}
-            autoFocus
+            autoFocus={autoFocus}
             autoComplete="off"
             enterKeyHint="search"
           />

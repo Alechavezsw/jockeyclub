@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft, User, CreditCard, Users, Wallet, DoorOpen, CalendarDays,
   MessageSquare, ClipboardList, Activity, Phone, Mail, MapPin,
   Pencil, FileText, Ticket, Bell, IdCard, Cake, Heart, Flag, Clock,
   ShieldCheck, CalendarClock, Banknote, Building2, AlertTriangle,
-  Camera, X, Plus, Loader2, UserMinus, Trash2, Baby, FileDown,
+  Camera, X, Plus, Loader2, UserMinus, Trash2, Baby, FileDown, Waves,
 } from 'lucide-react';
 import MemberColoniaPanel from './MemberColoniaPanel';
 import { coloniaBadgeForHouseholdMember } from '../../domain/colonia/coloniaPortal';
@@ -35,7 +35,7 @@ import {
   membershipTenureLabel,
   shouldOfferVitalicio,
 } from '../../domain/members/membership';
-import { canAdjustMemberBalance, canRemoveDuesSurcharge, canVoidDuesPayment } from '../../domain/auth/roles';
+import { canAdjustMemberBalance, canRemoveDuesSurcharge, canVoidDuesPayment, hasSystemAdminRole } from '../../domain/auth/roles';
 import { profileEmailDisplay } from '../../domain/messaging/clubMailSearch';
 import { useAuth } from '../../context/AuthContext';
 import { formatDateTimeAR, formatInstantAR, todayISODateAR } from '../../lib/arDate';
@@ -394,6 +394,7 @@ export default function MemberProfilePanel({
   paymentPlans = [],
   paymentTolerance = 1000,
 }) {
+  const navigate = useNavigate();
   const { roles, role, user } = useAuth();
   const actorId = user?.id || null;
   const actorName = user?.fullName || user?.email || 'Usuario';
@@ -431,8 +432,9 @@ export default function MemberProfilePanel({
   const setMembersRef = useRef(setMembers);
   setMembersRef.current = setMembers;
   const [searchParams, setSearchParams] = useSearchParams();
+  const needLedger = !selfService && (section === 'movimientos' || section === 'trazabilidad');
   const { version: cobrosSnapshotVersion } = useSnapshots(
-    selfService ? [] : ['accessinCobranzas', 'accessinDetailedCurrentAccounts']
+    needLedger ? ['accessinCobranzas', 'accessinDetailedCurrentAccounts'] : []
   );
   const hideCurrentAccount = selfService && !showCurrentAccounts;
   const allowEdit = canEditMember && Boolean(updateMember || setMembers);
@@ -873,7 +875,9 @@ export default function MemberProfilePanel({
       setHouseholdPayments([]);
       return undefined;
     }
+    if (section !== 'movimientos' && section !== 'trazabilidad') return undefined;
     let cancelled = false;
+    setHouseholdPayments([]);
     Promise.all(
       numbers.map((n) => repos.getMemberByNumber(n, { withPayments: true }).catch(() => null))
     ).then((rows) => {
@@ -881,10 +885,10 @@ export default function MemberProfilePanel({
       setHouseholdPayments(rows.flatMap((m) => m?.paymentHistory || []));
     });
     return () => { cancelled = true; };
-  }, [selfService, householdKey]);
+  }, [selfService, householdKey, section]);
 
   const timeline = useMemo(() => {
-    if (!member) return [];
+    if (section !== 'trazabilidad' || !member) return [];
     const items = [];
     const tierName = getTierDisplayName(member.tier, tierCatalog);
 
@@ -1069,7 +1073,7 @@ export default function MemberProfilePanel({
     }
 
     return items.sort((a, b) => String(b.sort).localeCompare(String(a.sort)));
-  }, [member, movements, entries, bookings, memberClaims, formatCurrency, tierCatalog, accessinCobranzas, householdNumbers, householdPayments, cobrosSnapshotVersion]);
+  }, [section, member, movements, entries, bookings, memberClaims, formatCurrency, tierCatalog, accessinCobranzas, householdNumbers, householdPayments, cobrosSnapshotVersion]);
 
   if (!member) {
     return (
@@ -1258,6 +1262,31 @@ export default function MemberProfilePanel({
               <FileDown size={14} aria-hidden="true" />
               {fichaPdfBusy ? 'PDF…' : 'Descargar ficha PDF'}
             </button>
+            {!selfService && hasSystemAdminRole({ roles, role }) ? (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => navigate(`/panel/dues?cobrar=1&socio=${encodeURIComponent(profileMemberId)}`)}
+                >
+                  <Banknote size={14} aria-hidden="true" /> Cobrar cuota social
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => navigate(`/panel/colonia?seccion=inscripciones&socio=${encodeURIComponent(profileMemberId)}`)}
+                >
+                  <Baby size={14} aria-hidden="true" /> Inscripción colonia
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => navigate(`/pileta?socio=${encodeURIComponent(profileMemberId)}`)}
+                >
+                  <Waves size={14} aria-hidden="true" /> Pagar pileta
+                </button>
+              </>
+            ) : null}
           </div>
 
           <div className="mp-identity">
@@ -1352,15 +1381,6 @@ export default function MemberProfilePanel({
             {poolPay.label}
             <span>{poolPay.detail}</span>
           </p>
-          {canCollect && (hasDebt || quota.billing) ? (
-            <button
-              type="button"
-              className="btn btn-primary btn-sm mp-collect-btn"
-              onClick={() => setCollectOpen(true)}
-            >
-              <Banknote size={14} aria-hidden /> Cobrar
-            </button>
-          ) : null}
           {canRegularize && hasDebt ? (
             <button
               type="button"

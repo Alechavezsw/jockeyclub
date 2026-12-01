@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, Waves } from 'lucide-react';
+import { Waves } from 'lucide-react';
 import { buildPoolSeasonReport } from '../../domain/pool/poolSeasonReport';
 import { todayISODateAR } from '../../lib/arDate';
 
@@ -28,8 +28,6 @@ export default function PoolSeasonStatsPage({
   const navigate = useNavigate();
   const today = todayISODateAR();
   const money = typeof formatCurrency === 'function' ? formatCurrency : (value) => String(value ?? 0);
-  const [query, setQuery] = useState('');
-
   const report = useMemo(
     () => buildPoolSeasonReport({
       members,
@@ -42,12 +40,6 @@ export default function PoolSeasonStatsPage({
 
   const peakPeople = Math.max(1, ...report.weekdays.map((day) => day.people));
   const peakAge = Math.max(1, ...report.ages.map(bandTotal));
-  const needle = query.trim().toLowerCase();
-  const missing = needle
-    ? report.unpaid.filter((person) => (
-      `${person.name} ${person.memberId}`.toLowerCase().includes(needle)
-    ))
-    : report.unpaid;
   const empty = report.paid.length + report.unpaid.length + report.freeCount === 0 && report.collected === 0;
 
   return (
@@ -111,7 +103,6 @@ export default function PoolSeasonStatsPage({
                     </div>
                     <strong>{day.people}</strong>
                     <span>{day.label.slice(0, 3)}</span>
-                    <em>{day.amount > 0 ? money(day.amount) : '—'}</em>
                   </li>
                 ))}
               </ul>
@@ -174,54 +165,8 @@ export default function PoolSeasonStatsPage({
             )}
           </section>
 
-          <section className="glass-card pool-panel pool-day-book">
-            <div className="pool-day-book-bar">
-              <h3>No pagaron · {report.unpaid.length}</h3>
-              <label className="pool-day-search">
-                <Search size={16} aria-hidden="true" />
-                <input
-                  type="search"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder="Buscar nombre o número"
-                  aria-label="Buscar entre quienes no pagaron"
-                />
-              </label>
-            </div>
-            {missing.length === 0 ? (
-              <p className="pool-stats-quiet">
-                {report.unpaid.length === 0
-                  ? 'No queda canon pendiente en el padrón activo.'
-                  : 'Nadie con ese nombre o número.'}
-              </p>
-            ) : (
-              <div className="table-container">
-                <table className="admin-table pool-account-table">
-                  <thead>
-                    <tr>
-                      <th>Socio</th>
-                      <th>Edad</th>
-                      <th>Canon</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {missing.slice(0, 40).map((person) => (
-                      <tr key={person.memberId}>
-                        <td>
-                          <strong>{person.name}</strong>
-                          <span className="pool-stats-num"> Nº {person.memberId}</span>
-                        </td>
-                        <td>{person.age == null ? '—' : person.age}</td>
-                        <td>{money(person.amount)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            {missing.length > 40 ? (
-              <p className="pool-stats-quiet">Se muestran 40. Afiná la búsqueda para el resto.</p>
-            ) : null}
+          <section className="pool-unpaid-mark" aria-label="Socios sin canon">
+            <p className="pool-unpaid-mark-num">{report.unpaid.length}</p>
           </section>
         </>
       )}

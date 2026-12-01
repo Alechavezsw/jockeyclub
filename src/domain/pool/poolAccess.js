@@ -7,7 +7,7 @@ import {
   memberHasPoolSeasonPass,
   quotePersonPoolSeason,
 } from './poolSeasonBilling';
-import { poolSeasonWindow } from './poolSeason';
+import { poolSeasonCanonDateCounts, poolSeasonWindow } from './poolSeason';
 
 
 /** Temporada 2026-12-01 → 2027-03-31: $90.000 / persona, máx. 4, menores de 4 libres. */
@@ -790,10 +790,15 @@ export function poolSeasonBounds(today = todayISO()) {
 }
 
 export function listSeasonAccesses(accesses = [], today = todayISO()) {
-  const { open, close } = poolSeasonBounds(today);
+  const { open, close, live } = poolSeasonBounds(today);
   return (accesses || []).filter((row) => {
     const date = String(row?.date || '').slice(0, 10);
-    return date >= open && date <= close;
+    if (date >= open && date <= close) return true;
+    if (!live) return false;
+    const concept = String(row?.payment?.concept || '');
+    const scope = String(row?.payment?.scope || '');
+    if (scope !== 'season' && !/temporada/i.test(concept)) return false;
+    return poolSeasonCanonDateCounts(date, today);
   });
 }
 

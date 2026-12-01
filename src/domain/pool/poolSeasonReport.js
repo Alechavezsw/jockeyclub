@@ -102,10 +102,25 @@ export function buildPoolSeasonReport({
 
   const weekdays = WEEKDAYS.map((label) => ({ label, people: 0, amount: 0 }));
   const byDate = new Map();
+  const peopleByDate = new Map();
   const methods = new Map();
   let collected = 0;
   let guestVisits = 0;
   let memberVisits = 0;
+
+  const countPerson = (date, row) => {
+    const key = String(row?.memberId || row?.guestName || row?.id || '');
+    if (!key) return;
+    const seen = peopleByDate.get(date) || new Set();
+    if (seen.has(key)) return;
+    seen.add(key);
+    peopleByDate.set(date, seen);
+    const index = weekdayIndex(date);
+    if (index >= 0) weekdays[index].people += 1;
+    const day = byDate.get(date) || { date, people: 0, amount: 0 };
+    day.people += 1;
+    byDate.set(date, day);
+  };
 
   for (const row of accesses || []) {
     if (row?.status === 'revoked' || isGuestBooklet(row)) continue;
@@ -116,12 +131,8 @@ export function buildPoolSeasonReport({
     if (visit) {
       if (row.kind === 'guest') guestVisits += 1;
       else memberVisits += 1;
-      const index = weekdayIndex(date);
-      if (index >= 0) weekdays[index].people += 1;
-      const day = byDate.get(date) || { date, people: 0, amount: 0 };
-      day.people += 1;
-      byDate.set(date, day);
     }
+    if (visit || amount > 0) countPerson(date, row);
     if (amount > 0) {
       collected += amount;
       const index = weekdayIndex(date);

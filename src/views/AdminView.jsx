@@ -855,10 +855,11 @@ export default function AdminView({
       setProfileLookupDone(true);
       return undefined;
     }
-    setProfileLookupDone(false);
     const local = findMemberForProfile(members, routeEntityId);
     // No conservar la ficha del socio anterior: si no, merge pisa el nuevo Nº con el viejo.
     setFetchedProfile(local?.recordScope === 'full' ? local : null);
+    // Si el padrón ya lo tiene, la ficha pinta ya. El saldo y los pagos llegan después.
+    setProfileLookupDone(Boolean(local));
     let cancelled = false;
     const applyFresh = (row) => {
       if (cancelled || !row) return;
@@ -922,14 +923,19 @@ export default function AdminView({
       });
     };
     const load = () => {
-      repos.getMemberByNumber(routeEntityId, { withPayments: true })
+      repos.getMemberByNumber(routeEntityId)
         .then((row) => {
           applyFresh(row);
-          const principal = row?.familyPrincipalNumber || row?.memberId || routeEntityId;
-          if (typeof repos.listHouseholdByPrincipal === 'function') {
-            return repos.listHouseholdByPrincipal(principal).then(mergeHousehold);
-          }
-          return null;
+          if (!cancelled) setProfileLookupDone(true);
+          if (cancelled || !row) return null;
+          const principal = row.familyPrincipalNumber || row.memberId || routeEntityId;
+          const household = typeof repos.listHouseholdByPrincipal === 'function'
+            ? repos.listHouseholdByPrincipal(principal).then(mergeHousehold).catch(() => null)
+            : Promise.resolve(null);
+          const payments = repos.getMemberByNumber(routeEntityId, { withPayments: true })
+            .then((full) => { if (!cancelled) applyFresh(full); })
+            .catch(() => null);
+          return Promise.all([household, payments]);
         })
         .catch(() => {})
         .finally(() => {
