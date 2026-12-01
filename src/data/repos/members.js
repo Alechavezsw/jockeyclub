@@ -1087,6 +1087,16 @@ async function attachMissingRelationships(rows) {
  * Grupo histórico del circuito de inactivos: incluye bajas.
  * No reemplaza listHouseholdByPrincipal del hogar vigente.
  */
+export async function listInactiveMemberAudit(memberNumber = null) {
+  if (!supabase) return [];
+  const number = memberNumber == null
+    ? null
+    : String(memberNumber).replace(/\D/g, '').replace(/^0+/, '');
+  const { data, error } = await sb().rpc('list_inactive_member_audit', { p_number: number || null });
+  if (error) throw error;
+  return data || [];
+}
+
 export async function listHouseholdHistory(principalNumber) {
   const key = String(principalNumber || '').replace(/\D/g, '').replace(/^0+/, '');
   if (!key || !supabase) return [];

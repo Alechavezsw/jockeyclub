@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { memberMatchesDirectoryQuery, mergeMembersById } from '../../domain/members/households';
 import { filterOperationalSearchHits } from '../../domain/members/memberDuplicates';
+import { INACTIVE_AUDIT_FLAGS, inactiveAuditOrigin } from '../../domain/members/inactiveAudit';
 import { repos } from '../../data/bootstrap';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import FoldableSection from './FoldableSection';
@@ -30,6 +31,25 @@ export default function InactiveMembersSection({
   const [page, setPage] = useState(1);
   const [remoteHits, setRemoteHits] = useState([]);
   const [searchError, setSearchError] = useState('');
+  const [auditRows, setAuditRows] = useState([]);
+  const [auditError, setAuditError] = useState('');
+  const [flag, setFlag] = useState('');
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || typeof repos.listInactiveMemberAudit !== 'function') return undefined;
+    let cancelled = false;
+    repos.listInactiveMemberAudit()
+      .then((rows) => {
+        if (!cancelled) {
+          setAuditRows(rows || []);
+          setAuditError('');
+        }
+      })
+      .catch((error) => {
+        if (!cancelled) setAuditError(error?.message || 'No se pudo leer la auditoría.');
+      });
+    return () => { cancelled = true; };
+  }, [openToken]);
 
   useEffect(() => {
     const raw = query.trim();
@@ -64,18 +84,42 @@ export default function InactiveMembersSection({
     const local = (members || []).filter((member) => (member.status || '') === 'inactive');
     return mergeMembersById(local, remoteHits);
   }, [members, remoteHits]);
+  const auditByNumber = useMemo(() => {
+    const map = new Map();
+    for (const row of auditRows) map.set(String(row.member_number || ''), row);
+    return map;
+  }, [auditRows]);
+  const flagCounts = useMemo(() => {
+    const counts = {};
+    for (const row of auditRows) {
+      for (const code of row.flags || []) counts[code] = (counts[code] || 0) + 1;
+    }
+    return counts;
+  }, [auditRows]);
   const filtered = useMemo(() => {
     const raw = query.trim();
     const remoteIds = new Set(remoteHits.map((hit) => String(hit?.memberId || '')));
-    const rows = !raw
-      ? inactive
-      : inactive.filter((member) => (
-        remoteIds.has(String(member.memberId || ''))
-        || memberMatchesDirectoryQuery(member, raw)
-      ));
+    const fromAudit = auditRows.map((row) => ({
+      id: row.member_id,
+      memberId: row.member_number,
+      name: row.full_name,
+      status: row.status,
+      tier: row.tier,
+      cuotaCategories: row.historical_category ? [row.historical_category] : [],
+      bajaMotivo: row.baja_motivo,
+      flags: row.flags || [],
+    }));
+    const base = fromAudit.length ? mergeMembersById(fromAudit, inactive) : inactive;
+    const rows = base.filter((member) => {
+      const audit = auditByNumber.get(String(member.memberId || ''));
+      const flags = audit?.flags || member.flags || [];
+      if (flag && !flags.includes(flag)) return false;
+      if (!raw) return true;
+      return remoteIds.has(String(member.memberId || '')) || memberMatchesDirectoryQuery(member, raw);
+    });
     return filterOperationalSearchHits(rows, raw)
       .toSorted((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'es'));
-  }, [inactive, query, remoteHits]);
+  }, [inactive, query, remoteHits, auditRows, auditByNumber, flag]);
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE));
   const safePage = Math.min(page, pages);
   const slice = filtered.slice((safePage - 1) * PAGE, safePage * PAGE);
@@ -95,6 +139,26 @@ export default function InactiveMembersSection({
       openToken={openToken}
       embedded={embedded}
     >
+      {auditRows.length ? (
+        <div className="inactive-members-tools" role="group" aria-label="Excepciones del padrón">
+          {Object.entries(INACTIVE_AUDIT_FLAGS).map(([code, item]) => (
+            <button
+              key={code}
+              type="button"
+              className={`btn btn-secondary btn-sm${flag === code ? ' is-on' : ''}`}
+              onClick={() => {
+                setFlag((current) => (current === code ? '' : code));
+                setPage(1);
+              }}
+            >
+              {item.label} · {(flagCounts[code] || 0).toLocaleString('es-AR')}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {flag ? <p className="inactive-members-empty">{inactiveAuditOrigin(flag)}</p> : null}
+      {auditError ? <p className="inactive-members-empty" role="alert">{auditError}</p> : null}
+
       <div className="inactive-members-tools">
         <label className="inactive-members-search">
           <Search size={16} aria-hidden="true" />
@@ -120,6 +184,8 @@ export default function InactiveMembersSection({
       ) : (
         <ul className="membership-moves-list">
           {slice.map((member) => {
+            const audit = auditByNumber.get(String(member.memberId || ''));
+            const flags = audit?.flags || member.flags || [];
             const profileTo = member.memberId
               ? `/panel/members/${encodeURIComponent(member.memberId)}`
               : null;
@@ -140,6 +206,7 @@ export default function InactiveMembersSection({
                     {category ? ` · ${category}` : ''}
                     {member.familyTitular ? ' · Titular' : ''}
                     {Array.isArray(member.disciplines) && member.disciplines[0] ? ` · ${member.disciplines[0]}` : ''}
+                    {flags.length ? ` · ${flags.map((code) => INACTIVE_AUDIT_FLAGS[code]?.label || code).join(', ')}` : ''}
                     {member.bajaMotivo ? ` · ${member.bajaMotivo}` : ' · Sin motivo'}
                     {member.bajaActorName ? ` · ${member.bajaActorName}` : ''}
                     {member.bajaRegistradaAt && formatInstantAR(member.bajaRegistradaAt) !== '—'

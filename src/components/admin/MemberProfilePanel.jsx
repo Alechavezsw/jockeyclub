@@ -83,6 +83,7 @@ import {
   uniqueFamilyMembers,
 } from '../../domain/members/households';
 import { assessHouseholdIntegrity } from '../../domain/members/householdIntegrity';
+import { inactiveAuditOrigin } from '../../domain/members/inactiveAudit';
 import {
   applyMemberProfileUpdate,
   upsertMemberDocument,
@@ -404,6 +405,7 @@ export default function MemberProfilePanel({
   const historicalHousehold = Boolean(
     member && !selfService && canReinstatement && !isLiveMember(member),
   );
+  const [inactiveAuditFlags, setInactiveAuditFlags] = useState([]);
   const canRemoveSurcharge = canRemoveDuesSurcharge({ roles, role });
   const [section, setSection] = useState('ficha');
   const [editForm, setEditForm] = useState(null);
@@ -541,6 +543,26 @@ export default function MemberProfilePanel({
 
     return () => { cancelled = true; };
   }, [member?.memberId, householdEpoch, historicalHousehold]);
+
+  useEffect(() => {
+    if (!canReinstatement || !member?.memberId || selfService || !isSupabaseConfigured) {
+      setInactiveAuditFlags([]);
+      return undefined;
+    }
+    if (isLiveMember(member) && String(member.status || '') !== 'inactive') {
+      setInactiveAuditFlags([]);
+      return undefined;
+    }
+    let cancelled = false;
+    repos.listInactiveMemberAudit?.(member.memberId)
+      .then((rows) => {
+        if (!cancelled) setInactiveAuditFlags(rows?.[0]?.flags || []);
+      })
+      .catch(() => {
+        if (!cancelled) setInactiveAuditFlags([]);
+      });
+    return () => { cancelled = true; };
+  }, [canReinstatement, member, selfService]);
 
   /** Colonia del hogar (cuenta independiente; no toca outstanding_balance). */
   useEffect(() => {
@@ -1405,8 +1427,14 @@ export default function MemberProfilePanel({
       </header>
 
       {(pendingBaja || vitalicioOffer || debitFailed || (childStanding.kind === 'leave')
+        || inactiveAuditFlags.length
         || (!selfService && (householdHealth.warnings.length || householdHealth.gaps.some((g) => g.severity === 'warn')))) ? (
         <div className="mp-ops-notes">
+          {inactiveAuditFlags.map((code) => (
+            <p key={code} className="mp-ops-note is-warn">
+              {inactiveAuditOrigin(code)}
+            </p>
+          ))}
           {pendingBaja ? (
             <p className="mp-ops-note">
               Baja programada el {member.bajaFecha || member.meta?.bajaFecha}. La nota es con un mes de anticipación: el mes en curso se cobra.
