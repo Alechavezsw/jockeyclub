@@ -253,6 +253,35 @@ export function coloniaShirtTally(enrollments = []) {
     });
 }
 
+/**
+ * Pagos de Colonia que todavía no están acreditados.
+ * Mercado Pago no se completa a mano: lo acredita el proveedor.
+ */
+export function coloniaPaymentsToComplete(payments = [], enrollments = []) {
+  const byId = new Map((enrollments || []).filter((row) => row?.id).map((row) => [row.id, row]));
+  const only = (enrollments || []).length === 1 ? enrollments[0] : null;
+  return (payments || [])
+    .filter((payment) => payment?.id && String(payment.status || '').toLowerCase() === 'pending')
+    .map((payment) => {
+      const enrollment = byId.get(payment.enrollment_id || payment.enrollmentId) || only;
+      const student = enrollment?.student || {};
+      const method = String(payment.method || '').toLowerCase();
+      return {
+        id: payment.id,
+        amount: Number(payment.amount) || 0,
+        method,
+        reference: String(payment.external_reference || payment.externalReference || '').trim(),
+        createdAt: String(payment.created_at || payment.createdAt || ''),
+        enrollment: enrollment || null,
+        studentName: student.full_name || 'Alumno',
+        memberNumber: student.member_number || '',
+        document: student.document_number || '',
+        canComplete: method !== 'mercadopago',
+      };
+    })
+    .toSorted((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+}
+
 export function coloniaReminderCopy({ name, amountLabel, nextLabel, status }) {
   const who = name || 'familia';
   if (status === 'proximo') {

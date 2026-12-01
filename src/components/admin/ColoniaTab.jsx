@@ -90,6 +90,7 @@ import {
   coloniaAccountCells,
   coloniaAccountStatus,
   coloniaDayHeading,
+  coloniaPaymentsToComplete,
   coloniaHasAllergy,
   coloniaPickup,
   coloniaReportCells,
@@ -116,6 +117,47 @@ const EMPTY_PUPIL = {
 
 function money(n) {
   return new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 0 }).format(Number(n) || 0);
+}
+
+function coloniaPayWhen(value) {
+  const iso = String(value || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '';
+  const [year, month, day] = iso.split('-');
+  return `${day}/${month}/${year}`;
+}
+
+function ColoniaPaymentReview({ rows, busy, canCollect, onComplete }) {
+  if (!rows.length) return null;
+  return (
+    <div className="colonia-review">
+      <h4>Pagos por comprobar</h4>
+      <p>Avisos y cobros que todavía no entraron. Al completarlos quedan acreditados en Colonia, aparte de la cuota social.</p>
+      <ul>
+        {rows.map((row) => (
+          <li key={row.id}>
+            <div>
+              <strong>{row.studentName}</strong>
+              <span>
+                {coloniaMethodLabel(row.method)}
+                {' · '}
+                {money(row.amount)}
+                {row.reference ? ` · ref. ${row.reference}` : ''}
+                {row.memberNumber ? ` · Nº ${row.memberNumber}` : ''}
+                {coloniaPayWhen(row.createdAt) ? ` · ${coloniaPayWhen(row.createdAt)}` : ''}
+              </span>
+            </div>
+            {row.canComplete && canCollect ? (
+              <button type="button" className="btn primary" disabled={busy} onClick={() => onComplete(row.id, row.enrollment)}>
+                Completar pago
+              </button>
+            ) : (
+              <span>Mercado Pago se acredita solo</span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 function todayIso() {
@@ -497,6 +539,10 @@ export default function ColoniaTab({
   const fichaPlanDue = Math.max(0, Number(fichaScopes.planOpen) || 0);
   const fichaLateInterest = openDue.late ? openDue.interest : 0;
   const fichaPayable = fichaDue + fichaLateInterest;
+  const fichaReview = useMemo(
+    () => coloniaPaymentsToComplete(payments, selectedEnrollment ? [selectedEnrollment] : []),
+    [payments, selectedEnrollment],
+  );
   const memberParsed = clubMailMemberQuery(memberQuery);
   const memberSearchReady = student.memberKind === 'socio' && (
     memberParsed.kind === 'number'
@@ -563,6 +609,11 @@ export default function ColoniaTab({
     () => new Map(accountRows.map((row) => [row.enrollment?.id, row])),
     [accountRows],
   );
+  const paymentsToComplete = useMemo(
+    () => coloniaPaymentsToComplete(seasonPayments, enrollments),
+    [seasonPayments, enrollments],
+  );
+  const paymentsReadyCount = paymentsToComplete.filter((row) => row.canComplete).length;
   const monthBooks = useMemo(() => coloniaAccountMonths(seasonView).map((month) => ({
     ...month,
     lines: buildColoniaMonthRows({
@@ -1758,11 +1809,12 @@ export default function ColoniaTab({
     }
   }
 
-  async function confirmPendingPayment(paymentId) {
+  async function confirmPendingPayment(paymentId, enrollment = null) {
     if (!canCollect) {
       setMsg('Sin permiso de cobranza Colonia.');
       return;
     }
+    const who = enrollment || selectedEnrollment;
     setBusy(true);
     setMsg('');
     try {
@@ -1770,17 +1822,18 @@ export default function ColoniaTab({
       const payment = result?.payment || result;
       setReceiptPreview(buildColoniaReceipt({
         payment,
-        student: selectedEnrollment?.student,
-        guardian: selectedEnrollment?.guardian,
+        student: who?.student,
+        guardian: who?.guardian,
         season,
       }));
+      const name = who?.student?.full_name || 'el alumno';
       setMsg(result?.cash_movement_id
-        ? 'Pago confirmado. Entró a la caja del día y al asiento de Colonia.'
-        : 'Pago confirmado. Quedó el asiento de Colonia.');
+        ? `Pago de ${name} completado. Entró a la caja del día y al asiento de Colonia.`
+        : `Pago de ${name} completado. Quedó acreditado en Colonia.`);
       if (selectedEnrollment?.id) await refreshAccount(selectedEnrollment.id);
       await reloadSeasonLists();
     } catch (err) {
-      setMsg(err?.message || 'No se pudo confirmar el pago.');
+      setMsg(err?.message || 'No se pudo completar el pago.');
     } finally {
       setBusy(false);
     }
@@ -2051,7 +2104,9 @@ export default function ColoniaTab({
             className={activeSection === item.key ? 'is-active' : ''}
             onClick={() => setSection(item.key)}
           >
-            {item.label}
+            {item.key === 'cuenta' && paymentsToComplete.length
+              ? `${item.label} · ${paymentsToComplete.length}`
+              : item.label}
           </button>
         ))}
       </nav> : null}
@@ -2074,6 +2129,11 @@ export default function ColoniaTab({
               ) : null}
               {canFinance ? (
                 <button type="button" className="btn" onClick={() => setSection('cuenta')}>Ver cuenta</button>
+              ) : null}
+              {canFinance && paymentsReadyCount > 0 ? (
+                <button type="button" className="btn primary" onClick={() => setSection('cuenta')}>
+                  {`Comprobar ${paymentsReadyCount} pago${paymentsReadyCount === 1 ? '' : 's'}`}
+                </button>
               ) : null}
             </div>
           </header>
@@ -2145,7 +2205,11 @@ export default function ColoniaTab({
                       </td>
                       <td><PickupLines guardian={item.row.guardian} /></td>
                       {canFinance ? (
-                        <td>{item.owed > 0.009 ? money(item.owed) : 'Al día'}</td>
+                        <td>
+                          {item.owed > 0.009
+                            ? money(item.owed)
+                            : (accountById.get(item.row.id)?.summary?.pendingConfirmation > 0 ? 'Por comprobar' : 'Al día')}
+                        </td>
                       ) : null}
                     </tr>
                   );
@@ -2582,6 +2646,12 @@ export default function ColoniaTab({
           <ColoniaPager page={rosterPageSafe} total={rosterRows.length} onPage={setRosterPage} />
           {selectedEnrollment ? (
             <div className="colonia-ficha">
+              <ColoniaPaymentReview
+                rows={fichaReview}
+                busy={busy}
+                canCollect={canCollect}
+                onComplete={confirmPendingPayment}
+              />
               {fichaSocio ? (
                 <div className="colonia-ficha-charge">
                   <p>
@@ -2663,7 +2733,7 @@ export default function ColoniaTab({
                         </button>
                       )}
                     </>
-                  ) : canCollect && selectedEnrollment.status !== 'cancelada' ? (
+                  ) : canCollect && selectedEnrollment.status !== 'cancelada' && !fichaReview.length ? (
                     <p className="muted">Al día. No hay saldo de Colonia para cobrar.</p>
                   ) : null}
                 </div>
@@ -2723,7 +2793,7 @@ export default function ColoniaTab({
                         />
                       )}
                     </>
-                  ) : canCollect && selectedEnrollment.status !== 'cancelada' ? (
+                  ) : canCollect && selectedEnrollment.status !== 'cancelada' && !fichaReview.length ? (
                     <p className="muted">Al día. No hay saldo de Colonia para cobrar.</p>
                   ) : null}
                 </div>
@@ -2776,6 +2846,12 @@ export default function ColoniaTab({
           <p className="muted">
             Cada mes de la temporada por separado: lo cobrado y lo que falta de ese mes. No es la cuota social.
           </p>
+          <ColoniaPaymentReview
+            rows={paymentsToComplete}
+            busy={busy}
+            canCollect={canCollect}
+            onComplete={confirmPendingPayment}
+          />
           <div className="colonia-sheet-bar">
             <div className="colonia-sheets" role="tablist" aria-label="Hojas de la cuenta">
               {[...monthBooks, { key: 'todos', label: 'Todos', lines: accountRows }].map((sheet) => (
@@ -3060,8 +3136,8 @@ export default function ColoniaTab({
                       ) : null}
                     </span>
                     {p.status === 'pending' && canCollect && p.method !== 'mercadopago' ? (
-                      <button type="button" className="btn" disabled={busy} onClick={() => confirmPendingPayment(p.id)}>
-                        Confirmar
+                      <button type="button" className="btn primary" disabled={busy} onClick={() => confirmPendingPayment(p.id)}>
+                        Completar pago
                       </button>
                     ) : null}
                     {receipt ? (

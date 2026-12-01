@@ -314,10 +314,11 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
           <ul>
             {payments.map((p) => (
               <li key={p.id}>
-                {coloniaMethodLabel(p.method)} · {money(p.amount)} · {p.status}
+                {coloniaMethodLabel(p.method)} · {money(p.amount)} · {p.status === 'pending' ? 'Por comprobar' : p.status === 'confirmed' ? 'Acreditado' : p.status}
+                {p.external_reference ? ` · ref. ${p.external_reference}` : ''}
                 {p.status === 'pending' && canCollect && p.method !== 'mercadopago' ? (
-                  <button type="button" className="btn btn-sm btn-secondary" onClick={() => confirmPending(p.id)}>
-                    Validar
+                  <button type="button" className="btn btn-sm btn-primary" onClick={() => confirmPending(p.id)}>
+                    Completar pago
                   </button>
                 ) : null}
               </li>

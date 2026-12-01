@@ -34555,6 +34555,31 @@ button.debit-moves-row:disabled {
 }
 .colonia-account span { display: block; color: #5d6b62; font-size: 0.78rem; }
 .colonia-account-actions { display: flex; gap: 0.35rem; flex-wrap: wrap; }
+.colonia-review {
+  display: grid;
+  gap: 0.55rem;
+  margin: 0 0 0.9rem;
+  padding: 0.8rem;
+  border: 1px solid #9a3412;
+  border-radius: 12px;
+  background: #fff7ed;
+}
+.colonia-review h4, .colonia-review p { margin: 0; }
+.colonia-review p { color: #7c2d12; font-size: 0.85rem; }
+.colonia-review ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.45rem; }
+.colonia-review li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.65rem 0.75rem;
+  border-radius: 10px;
+  background: #fff;
+  border: 1px solid #fdba74;
+}
+.colonia-review li div { display: grid; gap: 0.15rem; }
+.colonia-review li span { color: #7c2d12; font-size: 0.78rem; }
+.colonia-review .btn { flex: 0 0 auto; }
 .colonia-picked { margin: 0; font-size: 0.85rem; color: #1c4a3a; font-weight: 700; }
 .colonia-price {
   margin: 0;

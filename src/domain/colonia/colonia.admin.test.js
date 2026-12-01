@@ -9,6 +9,7 @@ import {
   coloniaAccountCells,
   coloniaAccountOnSheet,
   coloniaAccountStatus,
+  coloniaPaymentsToComplete,
   coloniaDayHeading,
   coloniaHasAllergy,
   coloniaPickup,
@@ -174,6 +175,44 @@ describe('administración Colonia — cuenta y hojas', () => {
     ],
     tariffs: COLONIA_OFFICIAL_TARIFFS_2026_2027,
     today: new Date(2026, 10, 24),
+  });
+
+  it('arma la cola de pagos por comprobar y deja Mercado Pago aparte', () => {
+    const queue = coloniaPaymentsToComplete([
+      {
+        id: 'p-nuevo',
+        enrollment_id: 'e1',
+        amount: 10000,
+        status: 'pending',
+        method: 'transferencia',
+        external_reference: 'TR-9',
+        created_at: '2026-12-01T12:00:00',
+      },
+      {
+        id: 'p-viejo',
+        enrollment_id: 'e2',
+        amount: 50000,
+        status: 'pending',
+        method: 'debito',
+        created_at: '2026-11-30T10:00:00',
+      },
+      { id: 'p-ok', enrollment_id: 'e1', amount: 150000, status: 'confirmed', method: 'efectivo' },
+      { id: 'p-mp', enrollment_id: 'e2', amount: 8000, status: 'pending', method: 'mercadopago', created_at: '2026-12-02' },
+      { enrollment_id: 'e1', amount: 1, status: 'pending', method: 'efectivo' },
+    ], roster);
+    expect(queue.map((row) => row.id)).toEqual(['p-viejo', 'p-nuevo', 'p-mp']);
+    expect(queue[0]).toMatchObject({
+      studentName: 'Bruno Díaz',
+      canComplete: true,
+      amount: 50000,
+      method: 'debito',
+    });
+    expect(queue[1]).toMatchObject({
+      studentName: 'Ana López',
+      reference: 'TR-9',
+      canComplete: true,
+    });
+    expect(queue[2].canComplete).toBe(false);
   });
 
   it('separa falta, pago por confirmar, próximo mes y pagó', () => {
