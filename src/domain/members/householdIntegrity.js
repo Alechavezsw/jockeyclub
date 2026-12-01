@@ -80,7 +80,7 @@ function findByNumber(rows, number) {
  * Salud del hogar en la ficha abierta.
  * `householdRows` debe venir del RPC / listHouseholdByPrincipal (fuente de verdad).
  */
-export function assessHouseholdIntegrity({ member, householdRows = [] } = {}) {
+export function assessHouseholdIntegrity({ member, householdRows = [], includeInactive = false } = {}) {
   const warnings = [];
   const gaps = memberFichaGaps(member);
   if (!member) {
@@ -93,7 +93,8 @@ export function assessHouseholdIntegrity({ member, householdRows = [] } = {}) {
   const titularInHousehold = findByNumber(rows, principal);
   const dependents = rows.filter((row) => {
     const id = memberNumberOf(row);
-    return id && id !== principal && isFamilyGroupVisibleMember(row);
+    if (!id || id === principal) return false;
+    return includeInactive || isFamilyGroupVisibleMember(row);
   });
 
   if (isFamilyDependent(member)) {

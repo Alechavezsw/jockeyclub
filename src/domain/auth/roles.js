@@ -501,6 +501,16 @@ export function canRemoveDuesSurcharge(roleOrRolesOrProfile) {
   return keys.includes('superadmin');
 }
 
+/**
+ * Inactivos y reincorporaciones.
+ * Administrador y superadministrador tienen el mismo alcance, y solo acá.
+ * No abre contabilidad, liquidación, perfiles ni el padrón activo.
+ */
+export function canOperateInactiveReinstatement(roleOrRoles) {
+  const keys = collectRoleKeys(roleOrRoles).map((key) => String(key || '').toLowerCase());
+  return keys.includes('admin') || keys.includes('superadmin');
+}
+
 /** Editar ficha / padrón: administrador, superadministrador y empleado de administración. */
 export function canManageMembers(roleOrRoles) {
   const keys = collectRoleKeys(roleOrRoles).map((key) => String(key || '').toLowerCase());

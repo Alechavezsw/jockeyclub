@@ -19,6 +19,7 @@ import {
   canManageProfiles,
   canManageTeachers,
   canManageMembers,
+  canOperateInactiveReinstatement,
   canDeliverMemberAccess,
   canCollectDues,
   canWriteMemberLedger,
@@ -271,6 +272,18 @@ describe('canEditFeePackAmounts', () => {
 });
 
 describe('canManageMembers', () => {
+  it('inactivos y reincorporaciones: administración y superadmin, nadie más', () => {
+    expect(canOperateInactiveReinstatement('superadmin')).toBe(true);
+    expect(canOperateInactiveReinstatement('admin')).toBe(true);
+    expect(canOperateInactiveReinstatement([{ roleKey: 'admin' }, { roleKey: 'member' }])).toBe(true);
+    for (const role of ['member', 'cashier', 'accountant', 'admin_employee', 'staff', 'gate_operator', 'pool_operator', 'hr']) {
+      expect(canOperateInactiveReinstatement(role)).toBe(false);
+    }
+    expect(canManageProfiles('admin')).toBe(false);
+    expect(canReopenFeePeriod('admin')).toBe(false);
+    expect(canExemptMemberDues('admin')).toBe(false);
+  });
+
   it('administración y superadministrador editan el padrón', () => {
     expect(canManageMembers('superadmin')).toBe(true);
     expect(canManageMembers('admin')).toBe(true);

@@ -1083,6 +1083,18 @@ async function attachMissingRelationships(rows) {
  * Hogar completo (titular + integrantes) desde la BD.
  * Usa RPC security definer: el socio puede ver su grupo; el staff, cualquiera.
  */
+/**
+ * Grupo histórico del circuito de inactivos: incluye bajas.
+ * No reemplaza listHouseholdByPrincipal del hogar vigente.
+ */
+export async function listHouseholdHistory(principalNumber) {
+  const key = String(principalNumber || '').replace(/\D/g, '').replace(/^0+/, '');
+  if (!key || !supabase) return [];
+  const { data, error } = await sb().rpc('list_household_history', { p_principal: key });
+  if (error) throw error;
+  return attachMissingRelationships((data || []).map(mapHouseholdRow).filter(Boolean));
+}
+
 export async function listHouseholdByPrincipal(principalNumber) {
   const key = String(principalNumber || '').replace(/\D/g, '');
   if (!key) return [];

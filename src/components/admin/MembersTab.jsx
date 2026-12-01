@@ -60,6 +60,7 @@ import { effectiveJoinDate } from '../../domain/members/membership';
 import { scanPadronHouseholdIssues } from '../../domain/members/householdIntegrity';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { repos } from '../../data/bootstrap';
+import { canOperateInactiveReinstatement } from '../../domain/auth/roles';
 import { useAuth } from '../../context/AuthContext';
 
 function emptyMemberForm() {
@@ -997,7 +998,8 @@ export default function MembersTab({
   /** Cabecera del panel: Alta / Baja / Reactivar con la misma lógica visual del contador. */
   onPadronOpsChange = null,
 }) {
-  const { user } = useAuth();
+  const { user, roles, role } = useAuth();
+  const canReinstatement = canOperateInactiveReinstatement({ roles, role });
   const [searchParams, setSearchParams] = useSearchParams();
   const actorName = user?.fullName || user?.name || user?.email || '';
   const actorId = user?.id || '';
@@ -1133,7 +1135,7 @@ export default function MembersTab({
   );
 
   useEffect(() => {
-    if (!isSupabaseConfigured) return undefined;
+    if (!canReinstatement || !isSupabaseConfigured) return undefined;
     let cancelled = false;
     repos.countMembers('inactive')
       .then((count) => {
@@ -1143,7 +1145,7 @@ export default function MembersTab({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [canReinstatement]);
 
   useEffect(() => {
     if (!isSupabaseConfigured) return undefined;
@@ -1182,7 +1184,7 @@ export default function MembersTab({
   }, []);
 
   const loadInactiveMembers = useCallback(() => {
-    if (inactiveReady || inactiveLoading || !isSupabaseConfigured || typeof setMembers !== 'function') return;
+    if (!canReinstatement || inactiveReady || inactiveLoading || !isSupabaseConfigured || typeof setMembers !== 'function') return;
     setInactiveLoading(true);
     repos.listMembers({ scope: 'inactive' })
       .then((rows) => {
@@ -1191,7 +1193,7 @@ export default function MembersTab({
       })
       .catch(() => {})
       .finally(() => setInactiveLoading(false));
-  }, [inactiveReady, inactiveLoading, setMembers]);
+  }, [canReinstatement, inactiveReady, inactiveLoading, setMembers]);
 
   useEffect(() => {
     if (quickFilter === 'bajas') loadInactiveMembers();
@@ -2717,7 +2719,7 @@ export default function MembersTab({
             count: householdIntegrityCount,
             accent: '#c45c26',
           },
-        ].map((tab) => (
+        ].filter((tab) => tab.id !== 'inactive' || canReinstatement).map((tab) => (
           <button
             key={tab.id}
             type="button"
@@ -2761,7 +2763,7 @@ export default function MembersTab({
           openToken={inactiveOpenToken || 1}
           loading={inactiveLoading}
           onRequestLoad={loadInactiveMembers}
-          onReactivate={allowPadronWrite ? openReactivate : null}
+          onReactivate={canReinstatement && allowPadronWrite ? openReactivate : null}
         />
       ) : null}
 

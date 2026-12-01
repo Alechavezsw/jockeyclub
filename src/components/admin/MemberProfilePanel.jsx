@@ -35,7 +35,7 @@ import {
   membershipTenureLabel,
   shouldOfferVitalicio,
 } from '../../domain/members/membership';
-import { canAdjustMemberBalance, canRemoveDuesSurcharge, canVoidDuesPayment, hasSystemAdminRole } from '../../domain/auth/roles';
+import { canAdjustMemberBalance, canOperateInactiveReinstatement, canRemoveDuesSurcharge, canVoidDuesPayment, hasSystemAdminRole } from '../../domain/auth/roles';
 import { profileEmailDisplay } from '../../domain/messaging/clubMailSearch';
 import { useAuth } from '../../context/AuthContext';
 import { formatDateTimeAR, formatInstantAR, todayISODateAR } from '../../lib/arDate';
@@ -76,6 +76,7 @@ import {
   householdRoleLabel,
   isFamilyDependent,
   isFamilyGroupVisibleMember,
+  isLiveMember,
   memberNumberOf,
   prepareFamilyMemberForBaja,
   suggestedTierAfterFamilyDetach,
@@ -399,6 +400,10 @@ export default function MemberProfilePanel({
   const actorId = user?.id || null;
   const actorName = user?.fullName || user?.email || 'Usuario';
   const canVoid = canVoidDuesPayment({ roles, role });
+  const canReinstatement = canOperateInactiveReinstatement({ roles, role });
+  const historicalHousehold = Boolean(
+    member && !selfService && canReinstatement && !isLiveMember(member),
+  );
   const canRemoveSurcharge = canRemoveDuesSurcharge({ roles, role });
   const [section, setSection] = useState('ficha');
   const [editForm, setEditForm] = useState(null);
@@ -507,14 +512,17 @@ export default function MemberProfilePanel({
 
     (async () => {
       try {
-        if (typeof repos.listHouseholdByPrincipal !== 'function') {
+        const loadHistory = historicalHousehold && typeof repos.listHouseholdHistory === 'function';
+        if (!loadHistory && typeof repos.listHouseholdByPrincipal !== 'function') {
           if (!cancelled) {
             setHouseholdExtras([]);
             setHouseholdReady(true);
           }
           return;
         }
-        const rows = await repos.listHouseholdByPrincipal(principal);
+        const rows = loadHistory
+          ? await repos.listHouseholdHistory(principal)
+          : await repos.listHouseholdByPrincipal(principal);
         if (cancelled) return;
         const list = Array.isArray(rows) ? rows : [];
         setHouseholdExtras(list);
@@ -532,7 +540,7 @@ export default function MemberProfilePanel({
     })();
 
     return () => { cancelled = true; };
-  }, [member?.memberId, householdEpoch]);
+  }, [member?.memberId, householdEpoch, historicalHousehold]);
 
   /** Colonia del hogar (cuenta independiente; no toca outstanding_balance). */
   useEffect(() => {
@@ -565,13 +573,14 @@ export default function MemberProfilePanel({
     const titularId = memberNumberOf(titular) || householdPrincipal;
     // El RPC ya acota al hogar; ocultamos bajas del desglose vivo.
     const dependents = householdExtras.filter((row) => (
-      memberNumberOf(row) !== titularId && isFamilyGroupVisibleMember(row)
+      memberNumberOf(row) !== titularId
+      && (historicalHousehold || isFamilyGroupVisibleMember(row))
     ));
     return {
       titular,
       members: dependents.map((row) => householdMemberAsAdherent(row)),
     };
-  }, [householdExtras, householdPrincipal]);
+  }, [householdExtras, householdPrincipal, historicalHousehold]);
 
   const familyRows = useMemo(() => {
     if (!householdReady) return [];
@@ -592,8 +601,9 @@ export default function MemberProfilePanel({
     () => assessHouseholdIntegrity({
       member,
       householdRows: householdReady ? householdExtras : [],
+      includeInactive: historicalHousehold,
     }),
-    [member, householdReady, householdExtras],
+    [member, householdReady, householdExtras, historicalHousehold],
   );
   const tiers = useMemo(() => getActiveTiers(tierCatalog), [tierCatalog]);
   const detachTiers = useMemo(
@@ -1471,6 +1481,7 @@ export default function MemberProfilePanel({
             {!householdReady
               ? 'cargando…'
               : `${familyRows.length} integrante${familyRows.length === 1 ? '' : 's'}`}
+            {historicalHousehold ? ' · incluye bajas' : ''}
             {!selfService && householdReady && householdHealth.warnings.length
               ? ` · ${householdHealth.warnings.length} aviso${householdHealth.warnings.length === 1 ? '' : 's'}`
               : ''}
