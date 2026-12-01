@@ -9,6 +9,14 @@ import {
   normalizeMemberKind,
 } from './coloniaTariffs';
 
+export function coloniaEnrollFailureMessage(err, fallback = 'No se pudo inscribir.') {
+  const text = err?.details?.[0]?.message || err?.message || '';
+  if (/documento del responsable/i.test(text)) {
+    return 'Falta el DNI del responsable. Hace falta para guardar la ficha de Colonia. No lo convierte en socio.';
+  }
+  return text || fallback;
+}
+
 export function normalizeDni(value) {
   const digits = String(value || '').replace(/\D/g, '');
   return digits || null;
@@ -73,6 +81,12 @@ export function validateEnrollmentDraft({
   }
   if (!guardian?.phone?.trim() && !guardian?.email?.trim()) {
     errors.push({ code: 'guardian_contact', message: 'El responsable necesita teléfono o correo.' });
+  }
+  if (kind === 'no_socio' && (normalizeDni(guardian?.documentNumber)?.length || 0) < 7) {
+    errors.push({
+      code: 'guardian_document',
+      message: 'Falta el DNI del responsable. Hace falta para guardar la ficha de Colonia. No lo convierte en socio.',
+    });
   }
 
   if (!planKey) {

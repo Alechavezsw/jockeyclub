@@ -32,6 +32,7 @@ import {
   buildColoniaMonthRows,
   buildColoniaReceipt,
   coloniaAccountMonths,
+  coloniaMissingCuotaMonths,
   coloniaAmountForPayScope,
   coloniaCollectableScopes,
   coloniaConceptsForScope,
@@ -331,6 +332,39 @@ describe('administración Colonia — cuenta por mes', () => {
     expect(january.map((row) => row.enrollment.id)).not.toContain('temp');
     expect(november.find((row) => row.enrollment.id === 'herm')).toMatchObject({ status: 'falta', owed: 410000 });
     expect(december.map((row) => row.enrollment.id)).not.toContain('herm');
+  });
+
+  it('la cuota de cada mes entra en la cuenta y no se suma dos veces en el mismo mes', () => {
+    const charges = [
+      { concept: 'colonia_inscripcion', amount: 50000, status: 'posted', created_at: '2026-11-30' },
+      { concept: 'colonia_cuota', amount: 180000, status: 'posted', created_at: '2026-11-30', note: 'Plan cuota' },
+      { concept: 'colonia_cuota', amount: 180000, status: 'posted', created_at: '2026-12-01', note: 'Cuota 2026-12' },
+    ];
+    expect(coloniaMissingCuotaMonths({
+      charges,
+      season,
+      today: new Date(2026, 11, 1),
+    })).toEqual([]);
+    expect(coloniaMissingCuotaMonths({
+      charges: charges.slice(0, 2),
+      season,
+      today: new Date(2026, 11, 1),
+    })).toEqual(['2026-12']);
+    const december = buildColoniaMonthRows({
+      enrollments: [{
+        id: 'mes',
+        status: 'confirmada',
+        plan_key: 'cuota',
+        student: { full_name: 'Iola', member_kind: 'no_socio' },
+      }],
+      charges: charges.map((row) => ({ ...row, enrollment_id: 'mes' })),
+      payments: [{ enrollment_id: 'mes', amount: 230000, status: 'confirmed' }],
+      tariffs: COLONIA_OFFICIAL_TARIFFS_2026_2027,
+      season,
+      monthKey: '2026-12',
+      today: new Date(2026, 11, 1),
+    });
+    expect(december[0]).toMatchObject({ status: 'falta', owed: 180000 });
   });
 
   it('el segundo hermano no repite el plan y un pago pendiente no se da por cobrado', () => {

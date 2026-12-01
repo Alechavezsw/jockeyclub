@@ -2,6 +2,7 @@
  * Repositorio Colonia — solo tablas/RPC colonia_*. Nunca dues ni outstanding_balance.
  */
 import { coloniaSearchPattern } from '../../domain/colonia/coloniaDesk';
+import { coloniaMissingCuotaMonths } from '../../domain/colonia/coloniaLedger';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { sb } from './shared.js';
 
@@ -191,6 +192,31 @@ export async function coloniaPostCharge({ enrollmentId, concept, planKey, amount
   });
   if (error) mapRpcMissing(error, 'No se pudo registrar el cargo de Colonia');
   return data;
+}
+
+/** Carga la cuota de cada mes ya empezado que todavía no está en la cuenta. */
+export async function syncColoniaMonthlyCuotas({ enrollmentId, charges, season, amount }) {
+  const missing = coloniaMissingCuotaMonths({ charges, season });
+  if (!enrollmentId || !(Number(amount) > 0) || !missing.length) return charges || [];
+  let changed = false;
+  for (const month of missing) {
+    try {
+      await coloniaPostCharge({
+        enrollmentId,
+        concept: 'colonia_cuota',
+        planKey: 'cuota',
+        amount,
+        note: `Cuota ${month}`,
+      });
+      changed = true;
+    } catch (err) {
+      const text = String(err?.message || '');
+      if (/una vez por grupo|ya está en la cuenta|ya está registrado/i.test(text)) continue;
+      throw err;
+    }
+  }
+  if (!changed) return charges || [];
+  return listColoniaCharges(enrollmentId);
 }
 
 export async function coloniaRecordPayment({

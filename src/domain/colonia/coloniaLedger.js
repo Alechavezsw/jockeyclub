@@ -371,19 +371,42 @@ function liveCharges(charges = []) {
   return (charges || []).filter((charge) => String(charge.status || 'posted') !== 'void');
 }
 
-/** Si ya hay cargos, el mes sigue lo publicado. Si no, usa la tarifa. */
+function cuotaMonthOf(charge) {
+  const tagged = String(charge?.note || '').match(/\b(20\d{2}-\d{2})\b/);
+  if (tagged) return tagged[1];
+  return monthKeyFromDate(charge?.created_at || charge?.createdAt);
+}
+
+/**
+ * Meses de cuota ya empezados que todavía no tienen cargo.
+ * No inventa meses futuros ni meses anteriores al primero cargado.
+ */
+export function coloniaMissingCuotaMonths({ charges = [], season, today = new Date() } = {}) {
+  const cuotas = liveCharges(charges).filter((row) => String(row.concept || '') === 'colonia_cuota');
+  if (!cuotas.length) return [];
+  const covered = new Set(cuotas.map(cuotaMonthOf).filter(Boolean));
+  const first = [...covered].sort()[0];
+  const current = monthKeyFromDate(today);
+  return coloniaAccountMonths(season, today)
+    .map((month) => month.key)
+    .filter((key) => key >= first && (!current || key <= current) && !covered.has(key));
+}
+
+/** Si ya hay cargos, el mes sigue lo publicado. Varias cuotas son meses distintos, no se suman en uno. */
 function monthDueParts(charges, { tariff, inscription }) {
   if (!charges.length) return { firstExtra: inscription, monthTariff: tariff };
   const live = liveCharges(charges);
   const firstExtra = live
     .filter((charge) => String(charge.concept || '') === 'colonia_inscripcion')
     .reduce((sum, charge) => sum + moneyArs(charge.amount), 0);
-  const monthTariff = live
+  const cuotas = live.filter((charge) => String(charge.concept || '') === 'colonia_cuota');
+  const rest = live
     .filter((charge) => {
       const concept = String(charge.concept || '');
-      return concept !== 'colonia_inscripcion' && concept !== 'colonia_interes';
+      return concept !== 'colonia_inscripcion' && concept !== 'colonia_interes' && concept !== 'colonia_cuota';
     })
     .reduce((sum, charge) => sum + moneyArs(charge.amount), 0);
+  const monthTariff = moneyArs((cuotas.length ? moneyArs(cuotas[0].amount) : 0) + rest);
   return { firstExtra, monthTariff };
 }
 

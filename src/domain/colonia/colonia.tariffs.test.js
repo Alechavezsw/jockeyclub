@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { validateColoniaAge } from './coloniaAge';
 import { validateEnrollmentDraft } from './coloniaEnrollment';
 import {
+  coloniaSinPromoEach,
+  coloniaVisibleEnrollPlans,
   evaluatePromotionCharge,
   inscriptionAmount,
   planAmountFor,
@@ -92,6 +94,29 @@ describe('colonia domain', () => {
     });
     expect(draft.ok).toBe(false);
     expect(draft.errors.some((e) => e.code === 'duplicate_enrollment')).toBe(true);
+    expect(draft.errors.some((e) => e.code === 'guardian_document')).toBe(true);
+  });
+
+  it('sumar alumnos no cambia el alta a una promoción', () => {
+    const one = coloniaVisibleEnrollPlans({ pupilCount: 1 });
+    expect(one.plans.map((row) => row.key)).toEqual(['cuota', 'temporada']);
+    const pair = coloniaVisibleEnrollPlans({ pupilCount: 3 });
+    expect(pair.plans.map((row) => row.key)).toEqual(['cuota', 'temporada']);
+    expect(pair.notes[0]).toMatch(/sin promoción/i);
+    expect(coloniaSinPromoEach('no_socio', 'cuota')).toBe(true);
+    expect(coloniaSinPromoEach('socio', 'temporada')).toBe(false);
+    const ready = validateEnrollmentDraft({
+      student: {
+        fullName: 'Iola Quintero',
+        birthDate: '2017-03-01',
+        documentNumber: '56439613',
+        memberKind: 'no_socio',
+      },
+      guardian: { fullName: 'Tutor', phone: '2644000000', documentNumber: '29176243' },
+      planKey: 'cuota',
+      todayIso: '2026-12-01',
+    });
+    expect(ready.ok).toBe(true);
   });
 
   it('aísla finanzas de Colonia de cuota social', () => {

@@ -40,11 +40,14 @@ import {
   coloniaMethodLabel,
 } from '../../domain/colonia/coloniaConstants';
 import { ageYearsOn, validateColoniaAge } from '../../domain/colonia/coloniaAge';
-import { validateEnrollmentDraft, enrollmentIdentityKey } from '../../domain/colonia/coloniaEnrollment';
+import { validateEnrollmentDraft, enrollmentIdentityKey, coloniaEnrollFailureMessage } from '../../domain/colonia/coloniaEnrollment';
 import {
   COLONIA_OFFICIAL_TARIFFS_2026_2027,
+  coloniaSinPromoEach,
+  coloniaVisibleEnrollPlans,
   evaluatePromotionCharge,
   inscriptionAmount,
+  planAmountFor,
 } from '../../domain/colonia/coloniaTariffs';
 import {
   buildColoniaAccountRows,
@@ -553,10 +556,22 @@ export default function ColoniaTab({
   );
   const inscriptionPrice = inscriptionAmount(COLONIA_OFFICIAL_TARIFFS_2026_2027);
   const pupilCount = rosterPreview.length;
+  const namedPupils = Math.max(1, filledSiblings);
+  const enrollPlans = useMemo(() => coloniaVisibleEnrollPlans({
+    memberKind: student.memberKind,
+    pupilCount: namedPupils,
+    periodicity: season?.promotion_periodicity ?? null,
+  }), [student.memberKind, namedPupils, season?.promotion_periodicity]);
+  useEffect(() => {
+    if (!enrollPlans.plans.some((row) => row.key === planKey)) {
+      setPlanKey(COLONIA_PLAN_KEYS.cuota);
+    }
+  }, [enrollPlans, planKey]);
+  const billEach = coloniaSinPromoEach(student.memberKind, planKey);
   const enrollQuote = quoteColoniaEnrollmentDue({
     planKey,
     memberKind: student.memberKind,
-    pupilCount,
+    pupilCount: namedPupils,
     tariffs: COLONIA_OFFICIAL_TARIFFS_2026_2027,
     paidOn: todayIso(),
     season: season || COLONIA_SEASON_2026_2027,
@@ -638,12 +653,16 @@ export default function ColoniaTab({
     : (monthBooks.find((month) => month.key === accountMonthKey)?.lines || []);
   const accountVisible = monthRows;
   const inscriptionDue = Number(enrollQuote.inscriptionEach) || 0;
-  const enrollmentInscriptionTotal = Number(enrollQuote.inscription) || 0;
-  const enrollmentPlanTotal = Number(enrollQuote.planCapital) || 0;
+  const enrollmentInscriptionTotal = billEach
+    ? inscriptionDue * namedPupils
+    : (Number(enrollQuote.inscription) || 0);
+  const enrollmentPlanTotal = billEach && !enrollQuote.perPupil
+    ? (Number(enrollQuote.planEach) || 0) * namedPupils
+    : (Number(enrollQuote.planCapital) || 0);
   const enrollOffer = coloniaEnrollPayChoices({
     planKey,
     memberKind: student.memberKind,
-    pupilCount,
+    pupilCount: namedPupils,
     tariffs: COLONIA_OFFICIAL_TARIFFS_2026_2027,
     paidOn: todayIso(),
     season: season || COLONIA_SEASON_2026_2027,
@@ -651,7 +670,11 @@ export default function ColoniaTab({
   const enrollScope = enrollOffer.choices.some((row) => row.key === enrollPayScope)
     ? enrollPayScope
     : (enrollOffer.choices[0]?.key || 'todo');
-  const enrollmentInterest = enrollScope === 'inscripcion' ? 0 : (Number(enrollQuote.interest) || 0);
+  const enrollmentInterest = enrollScope === 'inscripcion'
+    ? 0
+    : (billEach && !enrollQuote.perPupil
+      ? (Number(enrollQuote.interest) || 0) * namedPupils
+      : (Number(enrollQuote.interest) || 0));
   const enrollmentTotal = enrollmentInscriptionTotal + enrollmentPlanTotal + (Number(enrollQuote.interest) || 0);
   const enrollmentCollectAmount = coloniaAmountForPayScope(enrollScope, {
     inscriptionAmount: enrollmentInscriptionTotal,
@@ -1017,7 +1040,7 @@ export default function ColoniaTab({
   function openEnrollment(row) {
     if (!row) return;
     setSelectedEnrollment(row);
-    refreshAccount(row.id);
+    refreshAccount(row.id, row);
     if (canHealth) {
       const health = healthByStudent.get(row.student?.id) || {};
       setHealthAllergies(health.allergies || '');
@@ -1360,7 +1383,7 @@ export default function ColoniaTab({
     }
   }
 
-  async function refreshAccount(enrollmentId) {
+  async function refreshAccount(enrollmentId, enrollmentRow = null) {
     if (!enrollmentId || !canFinance) {
       setCharges([]);
       setPayments([]);
@@ -1371,7 +1394,21 @@ export default function ColoniaTab({
         repos.listColoniaCharges(enrollmentId),
         repos.listColoniaPayments(enrollmentId),
       ]);
-      setCharges(c || []);
+      const enrollment = enrollmentRow
+        || enrollments.find((row) => row.id === enrollmentId)
+        || (selectedEnrollment?.id === enrollmentId ? selectedEnrollment : null);
+      const plan = String(enrollment?.plan_key || enrollment?.planKey || '');
+      const kind = enrollment?.student?.member_kind || enrollment?.student?.memberKind || 'socio';
+      const amount = plan === 'cuota' ? planAmountFor(COLONIA_OFFICIAL_TARIFFS_2026_2027, kind, 'cuota') : 0;
+      const nextCharges = plan === 'cuota'
+        ? await repos.syncColoniaMonthlyCuotas({
+          enrollmentId,
+          charges: c || [],
+          season: season || COLONIA_SEASON_2026_2027,
+          amount,
+        })
+        : (c || []);
+      setCharges(nextCharges || []);
       setPayments(p || []);
       setAccountError('');
     } catch (err) {
@@ -1435,28 +1472,43 @@ export default function ColoniaTab({
     if (!promo.ok) {
       throw new Error(promo.errors[0]?.message || 'Plan no confirmable.');
     }
-    const enrolled = await repos.coloniaEnrollFamily({
-      seasonId,
-      planKey,
-      guardian: {
-        full_name: guardian.fullName.trim(),
-        document_number: guardian.documentNumber || null,
-        relationship: guardian.relationship || null,
-        phone: guardian.phone || null,
-        email: guardian.email || null,
-        emergency_contact: guardian.emergencyContact || null,
-        authorized_pickup: guardian.authorizedPickup || null,
-      },
-      students: rosterPreview.filter((pupil) => pupil.fullName?.trim()).map((pupil, index) => ({
-        full_name: pupil.fullName.trim(),
-        document_number: pupil.documentNumber || null,
-        birth_date: pupil.birthDate,
-        member_number: pupil.memberNumber || null,
-        shirt_size: pupil.shirtSize || null,
-        notes: index === 0 ? (student.notes || null) : null,
-      })),
-    });
-    const rows = Array.isArray(enrolled?.enrollments) ? enrolled.enrollments : [];
+    const guardianPayload = {
+      full_name: guardian.fullName.trim(),
+      document_number: guardian.documentNumber || null,
+      relationship: guardian.relationship || null,
+      phone: guardian.phone || null,
+      email: guardian.email || null,
+      emergency_contact: guardian.emergencyContact || null,
+      authorized_pickup: guardian.authorizedPickup || null,
+    };
+    const pupils = rosterPreview.filter((pupil) => pupil.fullName?.trim());
+    const separate = coloniaSinPromoEach(student.memberKind, planKey) && pupils.length > 1;
+    const batches = separate ? pupils.map((pupil) => [pupil]) : [pupils];
+    const rows = [];
+    for (let batchIndex = 0; batchIndex < batches.length; batchIndex += 1) {
+      try {
+        const enrolled = await repos.coloniaEnrollFamily({
+          seasonId,
+          planKey,
+          guardian: guardianPayload,
+          students: batches[batchIndex].map((pupil) => ({
+            full_name: pupil.fullName.trim(),
+            document_number: pupil.documentNumber || null,
+            birth_date: pupil.birthDate,
+            member_number: pupil.memberNumber || null,
+            shirt_size: pupil.shirtSize || null,
+            notes: pupil === student ? (student.notes || null) : null,
+          })),
+        });
+        const enrolledRows = Array.isArray(enrolled?.enrollments) ? enrolled.enrollments : [];
+        rows.push(...enrolledRows);
+      } catch (err) {
+        if (!rows.length) throw err;
+        const error = new Error(`Quedaron ${rows.length} de ${pupils.length} alumnos en la cuenta, sin promoción. Reintentá el resto: lo ya guardado no se duplica. ${err?.message || ''}`.trim());
+        error.saved = rows;
+        throw error;
+      }
+    }
     return rows.map((row) => ({
       id: row.id,
       amount: Number(row.amount) || 0,
@@ -1523,8 +1575,8 @@ export default function ColoniaTab({
       const slices = await createPendingEnrollment();
       const paySlices = slices.map((slice, index) => {
         const inscriptionPart = inscriptionDue > 0 ? inscriptionDue : 0;
-        const planPart = (enrollQuote.perPupil || index === 0) ? (Number(enrollQuote.planEach) || 0) : 0;
-        const interest = index === 0 && enrollScope !== 'inscripcion' ? (enrollQuote.interest || 0) : 0;
+        const planPart = (billEach || enrollQuote.perPupil || index === 0) ? (Number(enrollQuote.planEach) || 0) : 0;
+        const interest = (billEach || index === 0) && enrollScope !== 'inscripcion' ? (enrollQuote.interest || 0) : 0;
         const amount = coloniaAmountForPayScope(enrollScope, {
           inscriptionAmount: inscriptionPart,
           planAmount: planPart,
@@ -1616,7 +1668,7 @@ export default function ColoniaTab({
         : `${scopeNote} (pendiente de confirmar). Ya se puede inscribir.`);
       await reloadSeasonLists();
     } catch (err) {
-      setMsg(err?.details?.[0]?.message || err?.message || 'No se pudo cobrar.');
+      setMsg(coloniaEnrollFailureMessage(err, 'No se pudo cobrar.'));
     } finally {
       setBusy(false);
     }
@@ -1683,7 +1735,7 @@ export default function ColoniaTab({
           ? 'Inscripción cargada. Se descargó el comprobante; se confirma cuando entre el pago.'
           : 'Inscripción cargada. Se confirma cuando entre el pago.'));
     } catch (err) {
-      setMsg(err?.message || 'No se pudo inscribir.');
+      setMsg(coloniaEnrollFailureMessage(err));
     } finally {
       setBusy(false);
     }
@@ -2376,27 +2428,18 @@ export default function ColoniaTab({
               <div className="colonia-step">
                 <p>2 · Plan</p>
                 <div className="colonia-plans" role="listbox" aria-label="Plan de Colonia">
-                  {[
-                    ['cuota', 'Sin promoción · mes'],
-                    ['temporada', 'Sin promoción · temporada'],
-                    ...(season?.promotion_periodicity
-                      ? [
-                        ['promo_2', '2 hermanos'],
-                        ['promo_3', '3 hermanos'],
-                      ]
-                      : []),
-                    ['hermano_4', '4º hermano · solo inscripción'],
-                  ].map(([key, label]) => {
+                  {enrollPlans.plans.map(({ key, label }) => {
                     const offer = coloniaEnrollPayChoices({
                       planKey: key,
                       memberKind: student.memberKind,
-                      pupilCount,
+                      pupilCount: 1,
                       tariffs: COLONIA_OFFICIAL_TARIFFS_2026_2027,
                       paidOn: todayIso(),
                       season: season || COLONIA_SEASON_2026_2027,
                     });
-                    const planNote = offer.perPupil && pupilCount > 1
-                      ? `${money(offer.planEach)} cada uno`
+                    const each = coloniaSinPromoEach(student.memberKind, key) || offer.perPupil;
+                    const planNote = each
+                      ? `${money(offer.planEach)} por cada chico`
                       : money(offer.planCapital);
                     const note = offer.planCapital > 0 && offer.inscription > 0
                       ? `${planNote} + inscripción ${money(offer.inscription)}`
@@ -2420,11 +2463,9 @@ export default function ColoniaTab({
                     );
                   })}
                 </div>
-                {!season?.promotion_periodicity ? (
-                  <p className="muted">
-                    Las promociones de 2 y 3 hermanos están deshabilitadas hasta que Administración confirme si son mensuales o de temporada. La inscripción y el cobro sin promoción siguen disponibles.
-                  </p>
-                ) : null}
+                {enrollPlans.notes.map((note) => (
+                  <p key={note} className="muted">{note}</p>
+                ))}
               </div>
               {student.memberKind === 'socio' && anchorMember && householdBusy ? (
                 <p className="muted">Buscando el grupo familiar…</p>
@@ -2489,13 +2530,20 @@ export default function ColoniaTab({
                 {student.memberKind === 'socio' && anchorMember && household.length > 1 && !showFamilyList ? (
                   <button type="button" className="btn" onClick={() => setShowFamilyPicker(true)}>Elegir otro del grupo</button>
                 ) : null}
-                <button type="button" className="btn" onClick={addPupil}>Agregar un chico a mano</button>
+                <button type="button" className="btn" onClick={addPupil}>+ Alumno</button>
               </div>
               <div className="colonia-step">
                 <p>Responsable</p>
                 <div className="colonia-guard">
                   <label><span>Nombre</span>
                     <input value={guardian.fullName} onChange={(e) => { guardianLockedRef.current = true; setGuardian({ ...guardian, fullName: e.target.value }); }} />
+                  </label>
+                  <label><span>DNI{student.memberKind === 'no_socio' ? ' · obligatorio' : ''}</span>
+                    <input
+                      value={guardian.documentNumber}
+                      inputMode="numeric"
+                      onChange={(e) => { guardianLockedRef.current = true; setGuardian({ ...guardian, documentNumber: e.target.value }); }}
+                    />
                   </label>
                   <label><span>Teléfono</span>
                     <input value={guardian.phone} onChange={(e) => { guardianLockedRef.current = true; setGuardian({ ...guardian, phone: e.target.value }); }} />

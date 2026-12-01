@@ -21,6 +21,7 @@ import {
   coloniaStatusLabel,
 } from '../../domain/colonia/coloniaPortal';
 import { coloniaCollectableScopes, coloniaConceptsForScope, summarizeColoniaAccount } from '../../domain/colonia/coloniaLedger';
+import { COLONIA_OFFICIAL_TARIFFS_2026_2027, planAmountFor } from '../../domain/colonia/coloniaTariffs';
 import { canCollectColonia } from '../../domain/auth/roles';
 
 function money(n) {
@@ -124,9 +125,19 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
         repos.listColoniaCharges(row.id),
         repos.listColoniaPayments(row.id),
       ]);
-      setCharges(c || []);
+      const plan = String(row.plan_key || row.planKey || '');
+      const kind = row.student?.member_kind || row.student?.memberKind || 'socio';
+      const nextCharges = plan === 'cuota'
+        ? await repos.syncColoniaMonthlyCuotas({
+          enrollmentId: row.id,
+          charges: c || [],
+          season: seasons.find((item) => item.id === row.season_id) || COLONIA_SEASON_2026_2027,
+          amount: planAmountFor(COLONIA_OFFICIAL_TARIFFS_2026_2027, kind, 'cuota'),
+        })
+        : (c || []);
+      setCharges(nextCharges || []);
       setPayments(p || []);
-      setAmount(String(summarizeColoniaAccount({ charges: c || [], payments: p || [] }).balanceDue || ''));
+      setAmount(String(summarizeColoniaAccount({ charges: nextCharges || [], payments: p || [] }).balanceDue || ''));
     } catch (err) {
       setAccountError(err?.message || 'No se pudo abrir la cuenta de Colonia.');
     }

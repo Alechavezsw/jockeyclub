@@ -55,6 +55,29 @@ export function inscriptionAmount(tariffs = COLONIA_OFFICIAL_TARIFFS_2026_2027) 
   return Number(tariffs?.inscription ?? COLONIA_OFFICIAL_TARIFFS_2026_2027.inscription) || 0;
 }
 
+/** No socio, sin promoción: cada chico lleva su inscripción y su plan a la cuenta. */
+export function coloniaSinPromoEach(memberKind, planKey) {
+  const kind = normalizeMemberKind(memberKind);
+  const plan = String(planKey || '');
+  return kind === 'no_socio' && (plan === 'cuota' || plan === 'temporada');
+}
+
+/** El alta suma alumnos sin promoción. El mes y la temporada no se cambian por la cantidad. */
+export function coloniaVisibleEnrollPlans({ pupilCount = 1 } = {}) {
+  const kids = Math.max(1, Number(pupilCount) || 1);
+  return {
+    plans: [
+      { key: 'cuota', label: 'Sin promoción · mes' },
+      { key: 'temporada', label: 'Sin promoción · temporada' },
+    ],
+    notes: [
+      kids < 2
+        ? 'Con un solo chico se anota sin promoción: mes o temporada.'
+        : 'Los alumnos que sumás entran sin promoción. Cada uno queda en su cuenta.',
+    ],
+  };
+}
+
 /** No socio: temporada y promos de 2 o 3 se cobran por chico. El cuarto no lleva plan. */
 export function coloniaPlanChargedPerPupil(memberKind, planKey) {
   const kind = normalizeMemberKind(memberKind);
