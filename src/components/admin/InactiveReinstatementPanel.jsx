@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { repos } from '../../data/bootstrap';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { quoteInactiveRegularization, reinstatementOptions } from '../../domain/members/inactiveDebtPlan';
+import ReinstatementWizard from './ReinstatementWizard';
 
 const MODES = [
   ['ordinaria', 'Ordinaria'],
@@ -190,7 +191,8 @@ export default function InactiveReinstatementPanel({ member }) {
 
   return (
     <section className="mp-sheet" aria-label="Reincorporación">
-      <h3>Reincorporación</h3>
+      <ReinstatementWizard member={member} plan={plan} balance={balance} />
+      <h3>Detalle de la simulación</h3>
       <p>La simulación no es deuda exigible. Elegir una modalidad no genera cuota, pago ni asiento.</p>
       {reading?.debtRemains && (!reading.ordinary.available || reading.ordinary.amount == null) ? (
         <p>La simulación en $ 0 no significa que el socio no deba. La deuda histórica sigue en la ficha.</p>

@@ -1217,6 +1217,46 @@ export async function regularizeInactiveMember({
   return data;
 }
 
+export async function collectReinstatement({
+  memberId,
+  amount,
+  method,
+  idempotencyKey,
+  verified = false,
+  externalId = null,
+  externalStatus = null,
+  parts = null,
+} = {}) {
+  if (!supabase || !memberId) throw new Error('No hay ficha para cobrar la reincorporación.');
+  const { data, error } = await sb().rpc('cobrar_reincorporacion', {
+    p_member_id: memberId,
+    p_amount: amount,
+    p_method: method,
+    p_idempotency_key: idempotencyKey,
+    p_verified: verified,
+    p_external_id: externalId,
+    p_external_status: externalStatus,
+    p_parts: parts,
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function confirmReinstatement({
+  memberId,
+  householdIds,
+  idempotencyKey,
+} = {}) {
+  if (!supabase || !memberId) throw new Error('No hay ficha para reincorporar.');
+  const { data, error } = await sb().rpc('reincorporar_socio', {
+    p_member_id: memberId,
+    p_household_ids: householdIds,
+    p_idempotency_key: idempotencyKey,
+  });
+  if (error) throw error;
+  return data;
+}
+
 export async function listHouseholdHistory(principalNumber) {
   const key = String(principalNumber || '').replace(/\D/g, '').replace(/^0+/, '');
   if (!key || !supabase) return [];
