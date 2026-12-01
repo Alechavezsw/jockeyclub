@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { repos } from '../../data/bootstrap';
 import { isSupabaseConfigured } from '../../lib/supabase';
-import { reinstatementOptions } from '../../domain/members/inactiveDebtPlan';
+import { quoteInactiveRegularization, reinstatementOptions } from '../../domain/members/inactiveDebtPlan';
 
 const MODES = [
   ['ordinaria', 'Ordinaria'],
@@ -23,6 +23,10 @@ export default function InactiveReinstatementPanel({ member }) {
   const [approvedOn, setApprovedOn] = useState('');
   const [amount, setAmount] = useState('');
   const [conditions, setConditions] = useState('');
+  const [selected, setSelected] = useState([]);
+  const [serverQuote, setServerQuote] = useState(null);
+  const [runs, setRuns] = useState([]);
+  const [operationKey, setOperationKey] = useState('');
 
   useEffect(() => {
     if (!isSupabaseConfigured || !member?.memberId) return undefined;
@@ -34,8 +38,21 @@ export default function InactiveReinstatementPanel({ member }) {
       .catch((cause) => {
         if (!cancelled) setError(cause?.message || 'No se pudo leer la deuda histórica.');
       });
+    repos.listInactiveReinstatementRuns(member.id)
+      .then((rows) => {
+        if (!cancelled) setRuns(rows || []);
+      })
+      .catch(() => {
+        if (!cancelled) setRuns([]);
+      });
     return () => { cancelled = true; };
-  }, [member?.memberId]);
+  }, [member?.id, member?.memberId]);
+
+  useEffect(() => {
+    const verified = (plan?.periods || []).filter((row) => row?.lineKind === 'monthly' && !row.blocked);
+    setSelected(verified.map((row) => row.period));
+    setServerQuote(null);
+  }, [plan?.member_id, plan?.built_at]);
 
   if (!member) return null;
   const balance = Number(member.outstandingBalance) || 0;
@@ -68,6 +85,77 @@ export default function InactiveReinstatementPanel({ member }) {
       setNotice('Quedó registrada la modalidad. No se generó deuda ni movimiento.');
     } catch (cause) {
       setError(cause?.message || 'No se pudo registrar la modalidad.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const verified = (plan?.periods || []).filter((row) => row?.lineKind === 'monthly' && !row.blocked);
+  const quotePlan = plan ? {
+    months: plan.periods || [],
+    flags: plan.flags || [],
+    klass: plan.klass,
+    originalSurcharge: plan.original_surcharge,
+    creditsApplied: plan.credits_applied,
+  } : null;
+  let localQuote = null;
+  let localQuoteError = '';
+  if (quotePlan && selected.length) {
+    try {
+      localQuote = quoteInactiveRegularization({
+        plan: quotePlan,
+        balance,
+        selectedPeriods: selected,
+      });
+    } catch (cause) {
+      localQuoteError = cause.message;
+    }
+  }
+
+  async function simulate(modality) {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const quote = await repos.regularizeInactiveMember({
+        memberId: member.id,
+        periods: selected,
+        modality,
+        expectedBalance: balance,
+        builtAt: plan?.built_at,
+        confirm: false,
+      });
+      setServerQuote(quote);
+      setOperationKey(`reinc${crypto.randomUUID().replace(/-/g, '')}`.slice(0, 40));
+      setNotice('Simulación del servidor. Todavía no cambia el saldo, no cobra y no reactiva.');
+    } catch (cause) {
+      setServerQuote(null);
+      setError(cause?.message || 'No se pudo simular.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmRegularization() {
+    if (!serverQuote || !operationKey) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = await repos.regularizeInactiveMember({
+        memberId: member.id,
+        periods: selected,
+        modality: serverQuote.modality || 'ordinaria',
+        expectedBalance: balance,
+        builtAt: plan?.built_at,
+        idempotencyKey: operationKey,
+        confirm: true,
+      });
+      setServerQuote(null);
+      setRuns(await repos.listInactiveReinstatementRuns(member.id));
+      setNotice(`El saldo pasa de ${pesos(result.balance_before)} a ${pesos(result.balance_after)}. El resto histórico es ${pesos(result.residual)}. No se cobró ni se reactivó al socio.`);
+    } catch (cause) {
+      setError(cause?.message || 'No se pudo confirmar la regularización.');
     } finally {
       setBusy(false);
     }
@@ -139,6 +227,71 @@ export default function InactiveReinstatementPanel({ member }) {
           </button>
         ))}
       </div>
+      {verified.length ? (
+        <div>
+          <p>Períodos comprobados. El resto histórico no se condona al regularizar estos meses.</p>
+          <ul>
+            {verified.map((row) => (
+              <li key={row.period}>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={selected.includes(row.period)}
+                    onChange={(event) => {
+                      setServerQuote(null);
+                      setSelected((current) => (
+                        event.target.checked
+                          ? [...current, row.period]
+                          : current.filter((period) => period !== row.period)
+                      ));
+                    }}
+                  />
+                  {row.period} · capital {pesos(row.capital)} · actualizado {pesos(70000)}
+                </label>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {localQuote ? (
+        <div className="mp-facts">
+          <p>Capital original seleccionado: {pesos(localQuote.originalCapital)}</p>
+          <p>Capital actualizado: {pesos(localQuote.updatedCapital)}</p>
+          <p>Recargos bonificados: {pesos(localQuote.waivedSurcharge)}</p>
+          <p>Créditos: {pesos(localQuote.creditsApplied)}</p>
+          <p>Importe final de esos períodos: {pesos(localQuote.updatedCapital - localQuote.creditsApplied)}</p>
+          <p>Resto histórico pendiente: {pesos(localQuote.residual)}</p>
+          <p>Saldo posterior: {pesos(localQuote.balanceAfter)}</p>
+        </div>
+      ) : null}
+      {localQuoteError ? <p>{localQuoteError}</p> : null}
+      {serverQuote ? (
+        <div className="mp-facts">
+          <p>Antes: {pesos(serverQuote.balance_before)}. Después: {pesos(serverQuote.balance_after)}.</p>
+          <p>Resto que sigue en la ficha: {pesos(serverQuote.residual)}. Recargo posterior: {pesos(serverQuote.surcharge_after)}.</p>
+          <p>Esto no es un cobro y no reincorpora al socio.</p>
+        </div>
+      ) : null}
+      <div className="inactive-members-tools">
+        <button type="button" className="btn btn-secondary btn-sm" disabled={busy || !selected.length} onClick={() => simulate('ordinaria')}>
+          Simular regularización
+        </button>
+        <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => simulate('acuerdo')}>
+          Simular acuerdo
+        </button>
+        <button type="button" className="btn btn-secondary btn-sm" disabled={busy || !serverQuote || !operationKey} onClick={confirmRegularization}>
+          Confirmar regularización
+        </button>
+      </div>
+      {runs.length ? (
+        <ul>
+          {runs.map((run) => (
+            <li key={run.id}>
+              {run.modality} · antes {pesos(run.balance_before)} · después {pesos(run.balance_after)} · resto {pesos(run.residual)}
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <form onSubmit={registerAgreement}>
         <p>Acuerdo de Comisión Directiva. Queda pendiente si no hay un documento distinto del acta.</p>
         <label>

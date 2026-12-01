@@ -289,3 +289,127 @@ export function assertReinstatementChoice(modality, { plan = {}, balance = 0, ag
       : (key === 'acuerdo' ? options.agreement.amount : null),
   };
 }
+
+function verifiedMonths(plan) {
+  return (plan?.months || []).filter((row) => (
+    row?.period
+    && row.lineKind === 'monthly'
+    && !row.blocked
+    && row.social !== false
+  ));
+}
+
+/**
+ * Calcula la regularización de un inactivo.
+ * No escribe saldo, no cobra y no reactiva.
+ * El importe sale de los períodos guardados o del acuerdo, nunca de un número suelto.
+ */
+export function quoteInactiveRegularization({
+  plan = {},
+  balance = 0,
+  selectedPeriods = [],
+  modality = 'ordinaria',
+  agreement = null,
+  regularizedPeriods = [],
+  consumedCredit = 0,
+  frozenPeriods = [],
+  operational = false,
+  expectedBalance = null,
+} = {}) {
+  if (operational) {
+    throw new Error('Un socio operativo no se regulariza por reincorporación.');
+  }
+  const mode = String(modality || '').toLowerCase();
+  if (mode !== 'ordinaria' && mode !== 'acuerdo') {
+    throw new Error('Esta modalidad no confirma una regularización.');
+  }
+  if (expectedBalance != null && Math.abs(money(expectedBalance) - money(balance)) > 0.01) {
+    throw new Error('El saldo cambió después de la simulación.');
+  }
+  const owed = money(Math.max(0, balance));
+  const verified = verifiedMonths(plan);
+  const verifiedKeys = new Set(verified.map((row) => row.period));
+  const wanted = [...new Set((selectedPeriods || []).map((period) => String(period || '').trim()).filter(Boolean))];
+  const done = new Set(regularizedPeriods || []);
+  const frozen = new Set(frozenPeriods || []);
+  const contradictory = (plan.flags || []).includes('contradictory_category');
+  const blockedClass = plan.klass === 'D' || plan.klass === 'E';
+
+  if (mode === 'acuerdo') {
+    if (!agreementAuthorizes(agreement)) {
+      throw new Error('El acuerdo no tiene respaldo documental.');
+    }
+    const covered = agreement.coveredPeriods || agreement.covered_periods || [];
+    const authorized = money(agreement.authorizedAmount ?? agreement.authorized_amount);
+    if (!covered.length) {
+      return {
+        modality: mode,
+        periods: [],
+        originalCapital: owed,
+        updatedCapital: authorized,
+        waivedSurcharge: money(Math.max(0, owed - authorized)),
+        creditsApplied: 0,
+        adjustment: money(authorized - owed),
+        balanceBefore: money(balance),
+        balanceAfter: authorized,
+        residual: 0,
+        surchargeAfter: 0,
+        posts: false,
+        reactivates: false,
+        paymentsCreated: 0,
+      };
+    }
+    if (wanted.length !== covered.length || covered.some((period) => !wanted.includes(period))) {
+      throw new Error('El acuerdo cubre un alcance distinto del que se está confirmando.');
+    }
+  }
+
+  if (mode === 'ordinaria' && (contradictory || blockedClass)) {
+    throw new Error('La categoría o el grupo familiar no permiten la tarifa ordinaria.');
+  }
+  if (!wanted.length) {
+    throw new Error('No hay períodos seleccionados.');
+  }
+  if (wanted.length !== (selectedPeriods || []).filter(Boolean).length) {
+    throw new Error('Hay un período repetido.');
+  }
+  const chosen = [];
+  for (const period of wanted) {
+    if (done.has(period)) throw new Error('Ese período ya fue regularizado.');
+    if (frozen.has(period)) throw new Error('Ese período está protegido por un convenio vigente.');
+    if (!verifiedKeys.has(period)) throw new Error('Hay un período que no está comprobado.');
+    chosen.push(verified.find((row) => row.period === period));
+  }
+  const originalCapital = money(chosen.reduce((total, row) => total + (Number(row.capital) || 0), 0));
+  const lineSurcharge = money(chosen.reduce((total, row) => total + (Number(row.surcharge) || 0), 0));
+  const allVerified = chosen.length === verified.length;
+  const waivedSurcharge = allVerified && (plan.flags || []).includes('surcharge_explained')
+    ? money(plan.originalSurcharge)
+    : lineSurcharge;
+  if (money(originalCapital + waivedSurcharge) > owed + 0.01) {
+    throw new Error('El capital seleccionado supera el saldo.');
+  }
+  const updatedCapital = mode === 'acuerdo'
+    ? money(agreement.authorizedAmount ?? agreement.authorized_amount)
+    : money(chosen.length * REINSTATEMENT_SOCIAL_CAPITAL);
+  const creditRoom = money(Math.max(0, (Number(plan.creditsApplied) || 0) - (Number(consumedCredit) || 0)));
+  const creditsApplied = mode === 'acuerdo' ? 0 : money(Math.min(creditRoom, updatedCapital));
+  const residual = money(owed - originalCapital - waivedSurcharge);
+  const balanceAfter = money(residual + updatedCapital - creditsApplied);
+  return {
+    modality: mode,
+    periods: wanted,
+    originalCapital,
+    updatedCapital,
+    waivedSurcharge,
+    creditsApplied,
+    adjustment: money(balanceAfter - money(balance)),
+    balanceBefore: money(balance),
+    balanceAfter,
+    residual,
+    surchargeAfter: 0,
+    posts: false,
+    reactivates: false,
+    paymentsCreated: 0,
+  };
+}

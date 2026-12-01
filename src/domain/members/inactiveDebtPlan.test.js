@@ -3,6 +3,7 @@ import {
   agreementAuthorizes,
   assertReinstatementChoice,
   planReinstatementMonths,
+  quoteInactiveRegularization,
   REINSTATEMENT_SOCIAL_CAPITAL,
   reinstatementOptions,
   separateDebtAmounts,
@@ -276,5 +277,185 @@ describe('planReinstatementMonths', () => {
       bajaMonth: '2026-09',
     });
     expect(reinstatementOptions({ plan: missingTitular, balance: 70000 }).ordinary.available).toBe(false);
+  });
+});
+
+describe('quoteInactiveRegularization', () => {
+  const four = planReinstatementMonths({
+    months: ['2026-06', '2026-07', '2026-08', '2026-09'].map((period) => monthly(period, 70000)),
+    balance: 280000,
+    bajaMonth: '2026-10',
+  });
+
+  it('cuatro cuotas de 70000 quedan en 280000 sin recargo ni cobro', () => {
+    const quote = quoteInactiveRegularization({
+      plan: four,
+      balance: 280000,
+      selectedPeriods: four.months.map((row) => row.period),
+    });
+    expect(quote.updatedCapital).toBe(280000);
+    expect(quote.balanceAfter).toBe(280000);
+    expect(quote.residual).toBe(0);
+    expect(quote.surchargeAfter).toBe(0);
+    expect(quote.paymentsCreated).toBe(0);
+    expect(quote.reactivates).toBe(false);
+  });
+
+  it('descuenta el crédito una sola vez', () => {
+    const plan = planReinstatementMonths({
+      months: [monthly('2026-10', 40000), monthly('2026-11', 40000)],
+      credit: 70000,
+      balance: 80000,
+      bajaMonth: '2026-12',
+    });
+    const quote = quoteInactiveRegularization({
+      plan,
+      balance: 80000,
+      selectedPeriods: ['2026-10', '2026-11'],
+    });
+    expect(quote.updatedCapital).toBe(140000);
+    expect(quote.creditsApplied).toBe(70000);
+    expect(quote.balanceAfter).toBe(70000);
+    const again = quoteInactiveRegularization({
+      plan: { ...plan, creditsApplied: plan.creditsApplied },
+      balance: 70000,
+      selectedPeriods: ['2026-10'],
+      consumedCredit: 70000,
+      regularizedPeriods: ['2026-11'],
+    });
+    expect(again.creditsApplied).toBe(0);
+  });
+
+  it('la regularización parcial reemplaza solo los meses elegidos y conserva el resto', () => {
+    const plan = planReinstatementMonths({
+      months: [
+        monthly('2026-01', 40000),
+        monthly('2026-02', 40000),
+        monthly('2026-03', 40000),
+        { period: '2026-04', capital: 380000, social: true, lineKind: 'accumulated' },
+      ],
+      balance: 500000,
+      bajaMonth: '2026-05',
+    });
+    const quote = quoteInactiveRegularization({
+      plan,
+      balance: 500000,
+      selectedPeriods: ['2026-01', '2026-02', '2026-03'],
+    });
+    expect(quote.updatedCapital).toBe(210000);
+    expect(quote.originalCapital).toBe(120000);
+    expect(quote.residual).toBe(380000);
+    expect(quote.balanceAfter).toBe(590000);
+    expect(quote.balanceAfter).not.toBe(500000 + 210000);
+  });
+
+  it('un saldo acumulado y un pago parcial no se pueden elegir', () => {
+    const plan = planReinstatementMonths({
+      months: [
+        { period: '2026-08', capital: 1114000, social: true, lineKind: 'accumulated' },
+        { period: '2025-04', capital: 24000, social: true, lineKind: 'partial' },
+      ],
+      balance: 1138000,
+      bajaMonth: '2026-08',
+    });
+    expect(() => quoteInactiveRegularization({
+      plan,
+      balance: 1138000,
+      selectedPeriods: ['2026-08'],
+    })).toThrow(/comprobado/);
+  });
+
+  it('un acuerdo global no exige los meses y una condonación puede dejar el saldo en cero', () => {
+    const documented = {
+      status: 'vigente',
+      reference: 'ACTA 12',
+      documentRef: 'expediente-12',
+      approvedOn: '2026-11-01',
+      authorizedAmount: 150000,
+      conditions: 'Importe global de reincorporación',
+    };
+    const quote = quoteInactiveRegularization({
+      plan: planReinstatementMonths({ balance: 500000, bajaMonth: '2026-08' }),
+      balance: 500000,
+      modality: 'acuerdo',
+      agreement: documented,
+    });
+    expect(quote.balanceAfter).toBe(150000);
+    expect(quote.residual).toBe(0);
+    expect(quote.periods).toEqual([]);
+    const condoned = quoteInactiveRegularization({
+      plan: planReinstatementMonths({ balance: 40000, bajaMonth: '2026-01' }),
+      balance: 40000,
+      modality: 'acuerdo',
+      agreement: { ...documented, authorizedAmount: 0, conditions: 'Condonación total' },
+    });
+    expect(condoned.balanceAfter).toBe(0);
+    expect(condoned.paymentsCreated).toBe(0);
+  });
+
+  it('rechaza acuerdo sin documento, revocado, período ya regularizado, saldo cambiado y socio operativo', () => {
+    const plan = four;
+    expect(() => quoteInactiveRegularization({
+      plan,
+      balance: 280000,
+      modality: 'acuerdo',
+      agreement: { status: 'vigente', reference: 'ACTA 1', documentRef: 'ACTA 1', approvedOn: '2026-01-01', authorizedAmount: 1, conditions: 'x' },
+    })).toThrow(/respaldo/);
+    expect(() => quoteInactiveRegularization({
+      plan,
+      balance: 280000,
+      modality: 'acuerdo',
+      agreement: { status: 'revocado', reference: 'ACTA 1', documentRef: 'exp', approvedOn: '2026-01-01', authorizedAmount: 1, conditions: 'x' },
+    })).toThrow(/respaldo/);
+    expect(() => quoteInactiveRegularization({
+      plan,
+      balance: 280000,
+      selectedPeriods: ['2026-06'],
+      regularizedPeriods: ['2026-06'],
+    })).toThrow(/ya fue regularizado/);
+    expect(() => quoteInactiveRegularization({
+      plan,
+      balance: 280000,
+      expectedBalance: 1000,
+      selectedPeriods: ['2026-06'],
+    })).toThrow(/saldo cambió/);
+    expect(() => quoteInactiveRegularization({
+      plan,
+      balance: 280000,
+      operational: true,
+      selectedPeriods: ['2026-06'],
+    })).toThrow(/operativo/);
+    expect(() => quoteInactiveRegularization({
+      plan,
+      balance: 280000,
+      selectedPeriods: ['2026-06'],
+      frozenPeriods: ['2026-06'],
+    })).toThrow(/convenio vigente/);
+  });
+
+  it('no habilita la ordinaria a un no socio, un integrante sin titular ni una categoría contradictoria', () => {
+    expect(() => quoteInactiveRegularization({
+      plan: planReinstatementMonths({ role: 'non_member', balance: 45000, bajaMonth: '2026-01' }),
+      balance: 45000,
+      selectedPeriods: ['2026-01'],
+    })).toThrow(/no permiten/);
+    expect(() => quoteInactiveRegularization({
+      plan: planReinstatementMonths({
+        months: [monthly('2026-02', 35000)],
+        balance: 35000,
+        contradictory: true,
+        bajaMonth: '2026-09',
+      }),
+      balance: 35000,
+      selectedPeriods: ['2026-02'],
+    })).toThrow(/no permiten/);
+  });
+
+  it('un socio sin meses comprobados no tiene regularización ordinaria', () => {
+    expect(() => quoteInactiveRegularization({
+      plan: planReinstatementMonths({ balance: 0, bajaMonth: '2026-01' }),
+      balance: 0,
+      selectedPeriods: [],
+    })).toThrow(/períodos/);
   });
 });

@@ -1183,6 +1183,40 @@ export async function registerInactiveReinstatementAgreement({
   return data;
 }
 
+export async function listInactiveReinstatementRuns(memberId) {
+  if (!supabase || !memberId) return [];
+  const { data, error } = await sb().rpc('list_inactive_reinstatement_runs', {
+    p_member_id: memberId,
+  });
+  if (error) throw error;
+  return data || [];
+}
+
+export async function regularizeInactiveMember({
+  memberId,
+  periods = [],
+  modality = 'ordinaria',
+  expectedBalance,
+  builtAt,
+  idempotencyKey = null,
+  confirm = false,
+  agreementId = null,
+} = {}) {
+  if (!supabase || !memberId) throw new Error('No hay ficha para regularizar.');
+  const { data, error } = await sb().rpc('regularizar_socio_inactivo', {
+    p_member_id: memberId,
+    p_periods: periods,
+    p_modality: modality,
+    p_expected_balance: expectedBalance,
+    p_built_at: builtAt || null,
+    p_idempotency_key: idempotencyKey,
+    p_confirm: confirm,
+    p_agreement_id: agreementId,
+  });
+  if (error) throw error;
+  return data;
+}
+
 export async function listHouseholdHistory(principalNumber) {
   const key = String(principalNumber || '').replace(/\D/g, '').replace(/^0+/, '');
   if (!key || !supabase) return [];
