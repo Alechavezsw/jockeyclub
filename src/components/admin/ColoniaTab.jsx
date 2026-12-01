@@ -64,6 +64,7 @@ import { coloniaEnrollPayChoices, quoteColoniaEnrollmentDue, quoteColoniaOpenDue
 import {
   buildColoniaEnrollmentReceipt,
   buildColoniaPaidReceiptFromEnrollment,
+  coloniaPlanLabel,
   downloadColoniaEnrollmentReceipt,
 } from '../../domain/colonia/coloniaReceipt';
 import {
@@ -2732,7 +2733,7 @@ export default function ColoniaTab({
                         <span className="muted">{row.student?.member_kind === 'no_socio' ? 'No socio' : 'Socio'}</span>
                       </td>
                       <td>{row.student?.member_number || '—'} · {row.student?.document_number || '—'}</td>
-                      <td>{row.plan_key || '—'}</td>
+                      <td>{coloniaPlanLabel(row.plan_key)}</td>
                       <td>{coloniaStatusLabel(coloniaOperationalStatus(row, summary))}</td>
                       <td>{coloniaSourceLabel(row.source)}</td>
                       <td>
@@ -2768,158 +2769,113 @@ export default function ColoniaTab({
           <ColoniaPager page={rosterPageSafe} total={rosterRows.length} onPage={setRosterPage} />
           {selectedEnrollment ? (
             <div className="colonia-ficha">
+              <header className="colonia-ficha-head">
+                <h4>{selectedEnrollment.student?.full_name || 'Alumno'}</h4>
+                <p className="muted">
+                  {selectedEnrollment.student?.member_kind === 'no_socio' ? 'No socio' : 'Socio'}
+                  {' · '}
+                  {coloniaPlanLabel(selectedEnrollment.plan_key)}
+                  {' · '}
+                  {coloniaStatusLabel(selectedEnrollment.status)}
+                  {selectedEnrollment.guardian?.full_name ? ` · Responsable ${selectedEnrollment.guardian.full_name}` : ''}
+                </p>
+              </header>
               <ColoniaPaymentReview
                 rows={fichaReview}
                 busy={busy}
                 canCollect={canCollect}
                 onComplete={confirmPendingPayment}
               />
-              {fichaSocio ? (
-                <div className="colonia-ficha-charge">
-                  <p>
-                    Socio: se puede cobrar Colonia a {fichaSocio.name}
-                    {fichaSocio.memberNumber ? ` · Nº ${fichaSocio.memberNumber}` : ''}.
-                    No es la cuota social.
-                  </p>
-                  {canCollect && selectedEnrollment.status !== 'cancelada' && fichaDue > 0 ? (
-                    <>
-                      <p className="muted">
-                        Abierto: inscripción {money(fichaInscriptionDue)} · mes/plan {money(fichaPlanDue)} · total {money(fichaDue)}.
-                        Se pueden cobrar por separado; el saldo y el estado siguen la misma cuenta Colonia.
-                      </p>
-                      <div className="colonia-pay-scopes" role="group" aria-label="Cobro separable">
-                        {fichaInscriptionDue > 0 ? (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            disabled={busy || payMethod === 'mercadopago'}
-                            onClick={() => submitPayment(fichaInscriptionDue, 'inscripcion')}
-                          >
-                            {`Cobrar inscripción · ${money(fichaInscriptionDue)}`}
-                          </button>
-                        ) : null}
-                        {fichaPlanDue > 0 ? (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            disabled={busy || payMethod === 'mercadopago'}
-                            onClick={() => submitPayment(fichaPlanDue, 'plan')}
-                          >
-                            {`Cobrar mes/plan · ${money(fichaPlanDue)}`}
-                          </button>
-                        ) : null}
+              <div className="colonia-ficha-charge">
+                <p>
+                  {fichaSocio
+                    ? `Se cobra a ${fichaSocio.name}${fichaSocio.memberNumber ? ` · Nº ${fichaSocio.memberNumber}` : ''}.`
+                    : 'El cobro queda en esta ficha de Colonia.'}
+                  {' '}
+                  No es la cuota social.
+                </p>
+                {canCollect && selectedEnrollment.status !== 'cancelada' && fichaDue > 0 ? (
+                  <>
+                    <p className="muted">
+                      Inscripción {money(fichaInscriptionDue)}
+                      {' · '}
+                      mes/plan {money(fichaPlanDue)}
+                      {fichaLateInterest > 0 ? ` · interés 15 % ${money(fichaLateInterest)}` : ''}
+                      {' · '}
+                      a cobrar {money(fichaPayable)}
+                    </p>
+                    <div className="colonia-pay-scopes" role="group" aria-label="Cobro separable">
+                      {fichaInscriptionDue > 0 ? (
                         <button
                           type="button"
-                          className="btn btn-sm primary"
+                          className="btn btn-sm"
                           disabled={busy || payMethod === 'mercadopago'}
-                          onClick={() => submitPayment(fichaDue)}
+                          onClick={() => submitPayment(fichaInscriptionDue, 'inscripcion')}
                         >
-                          {`Cobrar todo · ${money(fichaDue)}`}
+                          {`Cobrar inscripción · ${money(fichaInscriptionDue)}`}
                         </button>
-                      </div>
-                      <ColoniaPayDesk
-                        method={payMethod}
-                        onMethod={setPayMethod}
-                        bankId={payBankId}
-                        onBank={setPayBankId}
-                        reference={payRef}
-                        onReference={setPayRef}
-                        disabled={busy}
-                        notes={false}
-                        plans={paymentPlans}
-                        amount={fichaPayable}
-                        posRef={payPosRef}
-                      />
-                      {openDue.late ? (
-                        <p className="colonia-banner warn">
-                          Desde diciembre, la cuota paga después del 10 lleva 15 % de interés ({money(openDue.interest)}). Noviembre y la inscripción no.
-                        </p>
                       ) : null}
-                      {payMethod === 'mercadopago' ? (
-                        <MercadoPagoCheckout
-                          kind="colonia"
-                          mode="qr"
-                          amount={fichaPayable}
-                          enrollmentId={selectedEnrollment.id}
-                          memberNumber={fichaSocio.memberNumber}
-                          concept={`Colonia de Verano · ${selectedEnrollment.student?.full_name || ''}`}
-                          disabled={busy}
-                          onApproved={() => {
-                            void refreshAccount(selectedEnrollment.id);
-                            void reloadSeasonLists();
-                          }}
-                        />
-                      ) : (
-                        <button type="button" className="btn primary" disabled={busy} onClick={() => submitPayment(fichaPayable)}>
-                          {`Cobrar al socio · ${money(fichaPayable)}`}
+                      {fichaPlanDue > 0 ? (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={busy || payMethod === 'mercadopago'}
+                          onClick={() => submitPayment(fichaPlanDue + fichaLateInterest, 'plan')}
+                        >
+                          {`Cobrar mes/plan · ${money(fichaPlanDue + fichaLateInterest)}`}
                         </button>
-                      )}
-                    </>
-                  ) : canCollect && selectedEnrollment.status !== 'cancelada' && !fichaReview.length ? (
-                    <p className="muted">Al día. No hay saldo de Colonia para cobrar.</p>
-                  ) : null}
-                </div>
-              ) : (
-                <div className="colonia-ficha-charge">
-                  <p className="muted">No socio: el cobro queda solo en la ficha de Colonia (no es cuota social).</p>
-                  {canCollect && selectedEnrollment.status !== 'cancelada' && fichaDue > 0 ? (
-                    <>
-                      <p className="muted">
-                        Abierto: inscripción {money(fichaInscriptionDue)} · mes/plan {money(fichaPlanDue)} · total {money(fichaDue)}.
+                      ) : null}
+                      <button
+                        type="button"
+                        className="btn btn-sm primary"
+                        disabled={busy || payMethod === 'mercadopago'}
+                        onClick={() => submitPayment(fichaPayable)}
+                      >
+                        {`Cobrar todo · ${money(fichaPayable)}`}
+                      </button>
+                    </div>
+                    <ColoniaPayDesk
+                      method={payMethod}
+                      onMethod={setPayMethod}
+                      bankId={payBankId}
+                      onBank={setPayBankId}
+                      reference={payRef}
+                      onReference={setPayRef}
+                      disabled={busy}
+                      notes={false}
+                      plans={paymentPlans}
+                      amount={fichaPayable}
+                      posRef={payPosRef}
+                    />
+                    {openDue.late ? (
+                      <p className="colonia-banner warn">
+                        Desde diciembre, la cuota paga después del 10 lleva 15 % de interés ({money(openDue.interest)}). Noviembre y la inscripción no.
                       </p>
-                      <div className="colonia-pay-scopes" role="group" aria-label="Cobro separable">
-                        {fichaInscriptionDue > 0 ? (
-                          <button type="button" className="btn btn-sm" disabled={busy || payMethod === 'mercadopago'} onClick={() => submitPayment(fichaInscriptionDue, 'inscripcion')}>
-                            {`Cobrar inscripción · ${money(fichaInscriptionDue)}`}
-                          </button>
-                        ) : null}
-                        {fichaPlanDue > 0 ? (
-                          <button type="button" className="btn btn-sm" disabled={busy || payMethod === 'mercadopago'} onClick={() => submitPayment(fichaPlanDue, 'plan')}>
-                            {`Cobrar mes/plan · ${money(fichaPlanDue)}`}
-                          </button>
-                        ) : null}
-                        <button type="button" className="btn btn-sm primary" disabled={busy || payMethod === 'mercadopago'} onClick={() => submitPayment(fichaDue)}>
-                          {`Cobrar todo · ${money(fichaDue)}`}
-                        </button>
-                      </div>
-                      <ColoniaPayDesk
-                        method={payMethod}
-                        onMethod={setPayMethod}
-                        bankId={payBankId}
-                        onBank={setPayBankId}
-                        reference={payRef}
-                        onReference={setPayRef}
+                    ) : null}
+                    {payMethod === 'mercadopago' ? (
+                      <MercadoPagoCheckout
+                        kind="colonia"
+                        mode="qr"
+                        amount={fichaPayable}
+                        enrollmentId={selectedEnrollment.id}
+                        memberNumber={fichaSocio?.memberNumber || ''}
+                        concept={`Colonia de Verano · ${selectedEnrollment.student?.full_name || ''}`}
                         disabled={busy}
-                        notes={false}
-                        plans={paymentPlans}
-                        amount={fichaDue}
-                        posRef={payPosRef}
+                        onApproved={() => {
+                          void refreshAccount(selectedEnrollment.id);
+                          void reloadSeasonLists();
+                        }}
                       />
-                      {payMethod !== 'mercadopago' ? (
-                        <button type="button" className="btn primary" disabled={busy} onClick={() => submitPayment(fichaDue)}>
-                          {`Registrar cobro · ${money(fichaDue)}`}
-                        </button>
-                      ) : (
-                        <MercadoPagoCheckout
-                          kind="colonia"
-                          mode="qr"
-                          amount={fichaDue}
-                          enrollmentId={selectedEnrollment.id}
-                          memberNumber=""
-                          concept={`Colonia de Verano · ${selectedEnrollment.student?.full_name || ''}`}
-                          disabled={busy}
-                          onApproved={() => {
-                            void refreshAccount(selectedEnrollment.id);
-                            void reloadSeasonLists();
-                          }}
-                        />
-                      )}
-                    </>
-                  ) : canCollect && selectedEnrollment.status !== 'cancelada' && !fichaReview.length ? (
-                    <p className="muted">Al día. No hay saldo de Colonia para cobrar.</p>
-                  ) : null}
-                </div>
-              )}
+                    ) : (
+                      <button type="button" className="btn primary" disabled={busy} onClick={() => submitPayment(fichaPayable)}>
+                        {`Confirmar cobro · ${money(fichaPayable)}`}
+                      </button>
+                    )}
+                  </>
+                ) : canCollect && selectedEnrollment.status !== 'cancelada' && !fichaReview.length ? (
+                  <p className="muted">Al día. No hay saldo de Colonia para cobrar.</p>
+                ) : null}
+              </div>
               {paidReceiptForEnrollment(selectedEnrollment) ? (
                 <button
                   type="button"
