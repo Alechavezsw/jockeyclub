@@ -175,6 +175,23 @@ describe('adelanto de cuota social', () => {
     expect(preview.cash).toBe(210000);
   });
 
+  it('diciembre liquidado o ya pago no figura como adelanto', () => {
+    const open = familiar({
+      outstandingBalance: 70000,
+      duesOpenPeriods: [{ dueOn: '2026-12-10', capital: 70000, capitalOpen: 70000, lateBase: 70000 }],
+    });
+    expect(advanceSocialPeriodChoices(open, TODAY).map((row) => row.dueOn)).not.toContain('2026-12-10');
+    expect(collectionPeriodChoices(open, TODAY, { chargeScope: 'social' }).map((row) => row.dueOn)).toContain('2026-12-10');
+
+    const paid = familiar({
+      settledSocialDueOns: ['2026-12-10'],
+      duesCoveredThrough: '2026-12',
+    });
+    const advance = advanceSocialPeriodChoices(paid, TODAY).map((row) => row.dueOn);
+    expect(advance).not.toContain('2026-12-10');
+    expect(advance[0]).toBe('2027-01-10');
+  });
+
   it('no vuelve a cobrar un mes ya adelantado', () => {
     const paid = payMemberDues(familiar(), {
       method: 'efectivo',

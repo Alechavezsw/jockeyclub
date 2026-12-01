@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import CollectDuesModal from './CollectDuesModal';
 import { setRuntimeTierCatalog } from '../../domain/members/tiers';
 
@@ -32,8 +32,6 @@ vi.mock('../../data/repos', () => ({
   }),
   anularAjusteCuotaPeriodo: vi.fn(async () => null),
 }));
-
-import * as repos from '../../data/repos';
 
 const member = {
   id: 'db-1',
@@ -71,39 +69,11 @@ describe('Cobrar cuota · ajuste administrativo', () => {
     expect(screen.queryByRole('button', { name: /Corregir meses y montos/i })).toBeNull();
   });
 
-  it('el administrador corrige el monto del mes, se guarda y el cobro usa el monto nuevo', async () => {
-    const onConfirm = vi.fn(async () => {});
+  it('el cobro no ofrece corregir meses y montos', async () => {
     render(
-      <CollectDuesModal member={member} onClose={() => {}} onConfirm={onConfirm} formatCurrency={money} canAdjustDues />,
+      <CollectDuesModal member={member} onClose={() => {}} onConfirm={async () => {}} formatCurrency={money} />,
     );
-    fireEvent.click(await screen.findByRole('button', { name: /Corregir meses y montos/i }));
-    const panel = screen.getByRole('region', { name: /Ajuste administrativo de cuota/i });
-    const input = within(panel).getAllByRole('spinbutton', { name: /^Capital de / })[0];
-    fireEvent.change(input, { target: { value: '40000' } });
-    fireEvent.change(within(panel).getByPlaceholderText(/nivelación de migración/i), {
-      target: { value: 'Nivelación de migración LILA' },
-    });
-    fireEvent.click(within(panel).getByRole('button', { name: /Guardar ajuste \(1\)/ }));
-
-    await waitFor(() => expect(repos.ajustarCuotaPeriodo).toHaveBeenCalledTimes(1));
-    expect(repos.ajustarCuotaPeriodo).toHaveBeenCalledWith(expect.objectContaining({
-      memberDbId: 'db-1',
-      action: 'set',
-      capital: 40000,
-      reason: 'Nivelación de migración LILA',
-    }));
-    expect(await within(panel).findByText(/Ajuste guardado \(1 mes\)/)).toBeTruthy();
-    // Octubre corregido a $ 40.000 + 10 % = $ 44.000; noviembre queda como lo calcula la regla.
-    expect(await screen.findByText(/Ajuste adm\. \(Ana Admin\)/)).toBeTruthy();
-    expect(screen.getAllByText('$ 44.000').length).toBeGreaterThan(0);
-    const totalText = document.body.textContent || '';
-    expect(totalText).toMatch(/\$ 114\.000/);
-    expect(totalText).not.toMatch(/\$ 147\.000|\$ 154\.000/);
-
-    fireEvent.click(screen.getByRole('button', { name: /Acreditar efectivo/i }));
-    await waitFor(() => expect(onConfirm).toHaveBeenCalled());
-    const payload = onConfirm.mock.calls[0][0];
-    expect(payload.amount).toBe(114000);
-    expect(payload.duesPeriodAdjustments).toEqual([expect.objectContaining({ capital: 40000 })]);
+    await screen.findByText(/Meses del recibo/i);
+    expect(screen.queryByRole('button', { name: /Corregir meses y montos/i })).toBeNull();
   });
 });

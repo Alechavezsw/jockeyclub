@@ -2482,6 +2482,31 @@ function baseCollectionPeriodChoices(member, today = new Date(), { chargeScope =
 /** Meses de cuota social que se pueden adelantar. No son deuda ni llevan el 10 %. */
 export const ADVANCE_SOCIAL_MONTHS = 6;
 
+function memberYm(member, key) {
+  return String(member?.[key] || member?.meta?.[key] || '').slice(0, 7);
+}
+
+/** Mes ya liquidado, ya pago o ya cubierto: no se ofrece como adelanto. */
+function socialMonthIsNotAdvance(member, dueOn, paidSet) {
+  if (dueOnAlreadyCovered(dueOn, paidSet)) return true;
+  const periodKey = String(dueOn || '').slice(0, 7);
+  const covered = memberYm(member, 'duesCoveredThrough');
+  if (/^\d{4}-\d{2}$/.test(covered) && periodKey <= covered) return true;
+  const free = memberYm(member, 'duesFreeThrough');
+  if (/^\d{4}-\d{2}$/.test(free) && periodKey <= free) return true;
+  const prepaid = [
+    ...(Array.isArray(member?.prepaidSocialDueOns) ? member.prepaidSocialDueOns : []),
+    ...(Array.isArray(member?.meta?.prepaidSocialDueOns) ? member.meta.prepaidSocialDueOns : []),
+    ...(Array.isArray(member?.settledSocialDueOns) ? member.settledSocialDueOns : []),
+  ];
+  if (prepaid.some((value) => String(value || '').slice(0, 10) === dueOn)) return true;
+  for (const row of duesOpenPeriodsOf(member) || []) {
+    const rowDue = String(row?.dueOn || row?.due_on || '').slice(0, 10);
+    if (rowDue === dueOn) return true;
+  }
+  return false;
+}
+
 export function advanceSocialPeriodChoices(member, today = new Date(), {
   months = ADVANCE_SOCIAL_MONTHS,
 } = {}) {
@@ -2493,7 +2518,7 @@ export function advanceSocialPeriodChoices(member, today = new Date(), {
   for (let step = 1; step <= months; step += 1) {
     const cursor = new Date(paidOn.getFullYear(), paidOn.getMonth() + step, 1);
     const dueOn = toISODate(duesDateOnDueDay(cursor.getFullYear(), cursor.getMonth(), day));
-    if (dueOnAlreadyCovered(dueOn, paidSet)) continue;
+    if (socialMonthIsNotAdvance(member, dueOn, paidSet)) continue;
     if (duesPeriodMonthStarted(dueOn, paidOn)) continue;
     const choice = periodChoiceFromDue(member, dueOn, paidOn, 'advance', { chargeScope: 'social' });
     if (!choice || !(Number(choice.capital) > 0)) continue;

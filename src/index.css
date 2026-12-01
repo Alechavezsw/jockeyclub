@@ -7192,6 +7192,27 @@ button.membership-moves-name {
   border-radius: 8px 20px 10px 8px;
 }
 
+button.ops-today-pane--colonia {
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  width: 100%;
+}
+
+button.ops-today-pane--colonia h3 {
+  margin: 0;
+}
+
+button.ops-today-pane--colonia:hover {
+  border-color: color-mix(in srgb, var(--emerald-accent) 45%, var(--border-glass));
+}
+
+button.ops-today-pane--colonia:focus-visible {
+  outline: 2px solid var(--emerald-accent);
+  outline-offset: 2px;
+}
+
 .ops-today-pane--alerts {
   grid-column: 2;
   grid-row: 2;

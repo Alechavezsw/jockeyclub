@@ -53,9 +53,6 @@ import { money } from '../../domain/money';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import * as repos from '../../data/repos';
 import { FROZEN_DUES_NOTICE } from '../../domain/members/frozenDuesAgreement';
-import { useOptionalAuth } from '../../context/AuthContext';
-import { hasSystemAdminRole } from '../../domain/auth/roles';
-import DuesPeriodAdjustPanel from './DuesPeriodAdjustPanel';
 
 const METHODS = [
   { id: 'efectivo', label: 'Efectivo', icon: Banknote, hint: 'Caja general' },
@@ -344,17 +341,11 @@ export default function CollectDuesModal({
   chargeScope = null,
   /** Monto mensual de tenis (fila del padrón); si falta, se usa el de la cuenta. */
   tennisMonthlyAmount = null,
-  /** Fuerza el permiso de ajuste (tests). Por defecto: rol admin / superadmin de la sesión. */
-  canAdjustDues = null,
   /** Alta todavía no está en el padrón: no se pisa el borrador con la base. */
   previewAlta = false,
   /** Mercado Pago necesita la ficha creada antes del QR. */
   onPrepareAccount = null,
 }) {
-  const auth = useOptionalAuth();
-  const isDuesAdmin = canAdjustDues == null
-    ? hasSystemAdminRole({ roles: auth?.roles || [], role: auth?.role || null })
-    : Boolean(canAdjustDues);
   const forcedTennis = String(chargeScope || '').trim().toLowerCase() === 'abono_tenis';
   const forcedSocial = ['social', 'cuota', 'quota'].includes(String(chargeScope || '').trim().toLowerCase());
   const [liveMember, setLiveMember] = useState(member);
@@ -394,6 +385,15 @@ export default function CollectDuesModal({
             ledgerLines = [];
           }
         }
+        let settledSocialDueOns = [];
+        const periodMemberId = full?.id || dbId;
+        if (periodMemberId && typeof repos.listSettledSocialDueOns === 'function') {
+          try {
+            settledSocialDueOns = await repos.listSettledSocialDueOns(periodMemberId);
+          } catch {
+            settledSocialDueOns = [];
+          }
+        }
         let agreement = null;
         let agreementFailed = '';
         const agreementId = full?.id || dbId;
@@ -408,6 +408,7 @@ export default function CollectDuesModal({
         const withBooks = (base) => ({
           ...base,
           ...(ledgerLines.length ? { feeLedgerLines: ledgerLines } : {}),
+          ...(settledSocialDueOns.length ? { settledSocialDueOns } : {}),
           ...(agreement ? { frozenDuesAgreement: agreement } : {}),
         });
         if (!cancelled && full) {
@@ -562,6 +563,13 @@ export default function CollectDuesModal({
     account?.cuotaCategories,
     account?.paymentHistory,
     account?.duesOpenPeriods,
+    account?.settledSocialDueOns,
+    account?.duesCoveredThrough,
+    account?.meta?.duesCoveredThrough,
+    account?.prepaidSocialDueOns,
+    account?.meta?.prepaidSocialDueOns,
+    account?.duesFreeThrough,
+    account?.meta?.duesFreeThrough,
     account?.feeLedgerLines,
     account?.accessinHistory,
     account?.meta?.feeLedgerAdminReconcile,
@@ -1384,27 +1392,6 @@ export default function CollectDuesModal({
     }
   };
 
-  const reloadPeriodAdjustments = async () => {
-    if (!accountDbId) return;
-    const rows = await repos.listDuesPeriodAdjustments(accountDbId);
-    setPeriodAdjustments(rows || []);
-  };
-  const savePeriodAdjustment = async ({ dueOn, action, capital, reason }) => {
-    if (!accountDbId) throw new Error('El socio no está cargado en la base.');
-    await repos.ajustarCuotaPeriodo({ memberDbId: accountDbId, dueOn, action, capital, reason });
-    await reloadPeriodAdjustments();
-  };
-  const voidPeriodAdjustment = async ({ adjustmentId, reason }) => {
-    await repos.anularAjusteCuotaPeriodo({ adjustmentId, reason });
-    await reloadPeriodAdjustments();
-  };
-  const showAdjustPanel = isDuesAdmin
-    && !hydrating
-    && !tennisOnly
-    && !duesExempt
-    && Boolean(accountDbId)
-    && isSupabaseConfigured;
-
   const frozenChoices = periodChoices.filter((row) => row.frozenHistorical);
   const frozenAgreement = account?.frozenDuesAgreement || null;
   const showFrozenAgreement = frozenChoices.length > 0;
@@ -1683,16 +1670,6 @@ export default function CollectDuesModal({
               </div>
             ) : null}
           </div>
-        ) : null}
-
-        {showAdjustPanel ? (
-          <DuesPeriodAdjustPanel
-            choices={periodChoices}
-            adjustments={account?.duesPeriodAdjustments || []}
-            formatCurrency={formatCurrency}
-            onSave={savePeriodAdjustment}
-            onVoid={voidPeriodAdjustment}
-          />
         ) : null}
 
         {!isClear && isOnAccount && periodChoices.length ? (

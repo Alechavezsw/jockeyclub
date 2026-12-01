@@ -4,7 +4,7 @@ import {
   Users, Calendar,   DollarSign, Activity, MessageSquare, ClipboardList,
   Radio, BookOpen, ShieldAlert, BellRing, CheckCircle2,
   PartyPopper, FileSpreadsheet, Wind, Newspaper,
-  ChevronRight, AlertTriangle, Waves, Banknote, Receipt,
+  ChevronRight, AlertTriangle, Waves, Banknote, Receipt, Sun,
 } from 'lucide-react';
 import { useSedeWeather } from '../../hooks/useSedeWeather';
 import { formatObservedClock } from '../../domain/weather/sedeWeather';
@@ -915,49 +915,63 @@ export default function AdminDashboardTab({
             )}
           </article>
 
-          <article className={`ops-today-pane ops-today-pane--weather ${weatherClosed ? 'is-zonda' : weatherCaution ? 'is-caution' : ''}`}>
-            <header className="ops-today-pane-head">
-              <Wind size={15} aria-hidden="true" />
-              <h3>Clima operativo</h3>
-            </header>
-            {weatherStatus === 'error' && !weather ? (
-              <p className="ops-muted ops-today-empty">No se pudo leer el clima de Rivadavia.</p>
-            ) : !weather ? (
-              <p className="ops-muted ops-today-empty">Leyendo estación de Rivadavia…</p>
-            ) : (
-              <>
-                <div className="ops-weather-now">
-                  <strong className="ops-weather-temp">
-                    {Math.round(weather.temperature)}°
-                  </strong>
-                  <div className="ops-weather-now-copy">
-                    <span className="ops-weather-condition">{weather.condition}</span>
-                    <span className="ops-weather-meta">
-                      Rivadavia
-                      {formatObservedClock(weather.observedAt) ? ` · ${formatObservedClock(weather.observedAt)}` : ''}
-                    </span>
-                    <span className="ops-weather-meta">
-                      Humedad {Math.round(weather.humidity)}% · {weather.windLabel}
-                      {weather.gustsKmh ? ` · ráfagas ${Math.round(weather.gustsKmh)}` : ''}
-                    </span>
+          {userRole === 'admin' ? (
+            <button
+              type="button"
+              className="ops-today-pane ops-today-pane--weather ops-today-pane--colonia"
+              onClick={() => goToTab('colonia')}
+            >
+              <header className="ops-today-pane-head">
+                <Sun size={15} aria-hidden="true" />
+                <h3>Colonia</h3>
+              </header>
+              <p className="ops-muted ops-today-empty">Temporada, inscripciones y cuotas</p>
+            </button>
+          ) : (
+            <article className={`ops-today-pane ops-today-pane--weather ${weatherClosed ? 'is-zonda' : weatherCaution ? 'is-caution' : ''}`}>
+              <header className="ops-today-pane-head">
+                <Wind size={15} aria-hidden="true" />
+                <h3>Clima operativo</h3>
+              </header>
+              {weatherStatus === 'error' && !weather ? (
+                <p className="ops-muted ops-today-empty">No se pudo leer el clima de Rivadavia.</p>
+              ) : !weather ? (
+                <p className="ops-muted ops-today-empty">Leyendo estación de Rivadavia…</p>
+              ) : (
+                <>
+                  <div className="ops-weather-now">
+                    <strong className="ops-weather-temp">
+                      {Math.round(weather.temperature)}°
+                    </strong>
+                    <div className="ops-weather-now-copy">
+                      <span className="ops-weather-condition">{weather.condition}</span>
+                      <span className="ops-weather-meta">
+                        Rivadavia
+                        {formatObservedClock(weather.observedAt) ? ` · ${formatObservedClock(weather.observedAt)}` : ''}
+                      </span>
+                      <span className="ops-weather-meta">
+                        Humedad {Math.round(weather.humidity)}% · {weather.windLabel}
+                        {weather.gustsKmh ? ` · ráfagas ${Math.round(weather.gustsKmh)}` : ''}
+                      </span>
+                    </div>
                   </div>
-                </div>
-                <div className="ops-weather-status">
-                  <span className={`ops-weather-pill ${weather.pill.tone}`}>
-                    {weather.pill.label}
-                  </span>
-                  <p>{weather.summary}</p>
-                </div>
-                <p
-                  className={`ops-weather-outdoor ${weatherClosed ? 'closed' : weatherCaution ? 'caution' : ''}`}
-                  aria-label={`Canchas outdoor: ${weather.outdoorLabel}`}
-                >
-                  <span>Canchas outdoor</span>
-                  <em>{weather.outdoorLabel}</em>
-                </p>
-              </>
-            )}
-          </article>
+                  <div className="ops-weather-status">
+                    <span className={`ops-weather-pill ${weather.pill.tone}`}>
+                      {weather.pill.label}
+                    </span>
+                    <p>{weather.summary}</p>
+                  </div>
+                  <p
+                    className={`ops-weather-outdoor ${weatherClosed ? 'closed' : weatherCaution ? 'caution' : ''}`}
+                    aria-label={`Canchas outdoor: ${weather.outdoorLabel}`}
+                  >
+                    <span>Canchas outdoor</span>
+                    <em>{weather.outdoorLabel}</em>
+                  </p>
+                </>
+              )}
+            </article>
+          )}
 
           <article
             className="ops-today-pane ops-today-pane--alerts"
