@@ -1660,7 +1660,7 @@ export const APP_MANUAL = [
     who: 'Superadmin.',
     steps: [
       'Sistema → Configuración → Colonia. Tarifas 2026/2027.',
-      'Socio: cuota $ 150.000, temporada $ 390.000, 2 hermanos $ 280.000, 3 hermanos $ 410.000. No socio: cuota $ 180.000, temporada $ 490.000, 2 hermanos $ 340.000, 3 hermanos $ 500.000. Inscripción $ 50.000, con remera. Edades de 3 a 15. Lunes a viernes de 9 a 13. Inscripciones desde el 24/11/2026. Inicio el 30/11/2026.',
+      'Socio: cuota $ 150.000, temporada $ 390.000, 2 hermanos $ 280.000, 3 hermanos $ 410.000. No socio: cuota $ 180.000, temporada $ 490.000, 2 hermanos $ 340.000, 3 hermanos $ 500.000. Inscripción $ 50.000, con remera. Edades de 3 a 15. Lunes a viernes de 9 a 13. Inscripciones desde el 24/11/2026 hasta el 28/02/2027. Inicio el 30/11/2026.',
       'El 15 % de la cuota mensual empieza en diciembre.',
     ],
     dont: 'No cambies la tarifa de un mes ya cobrado.',

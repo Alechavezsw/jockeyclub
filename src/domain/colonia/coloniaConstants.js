@@ -92,7 +92,7 @@ export const COLONIA_SEASON_2026_2027 = Object.freeze({
   code: '2026-2027',
   name: 'Escuela de Natación y Colonia de Verano 2026/2027',
   enrollmentOpensOn: '2026-11-24',
-  enrollmentClosesOn: '2026-11-30',
+  enrollmentClosesOn: '2027-02-28',
   activitiesStartOn: '2026-11-30',
   activitiesEndOn: null,
   scheduleDays: 'lunes_a_viernes',

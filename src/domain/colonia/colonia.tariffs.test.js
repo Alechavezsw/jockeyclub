@@ -230,7 +230,7 @@ describe('colonia domain', () => {
     expect(t.no_socio.hermano_4).toBe(0);
   });
 
-  it('inscripción el 30/11/2026 incluida; fuera de ventana rechazada', () => {
+  it('la inscripción sigue abierta en diciembre y cierra el 28/02/2027', () => {
     const base = {
       student: {
         fullName: 'Luis',
@@ -244,7 +244,9 @@ describe('colonia domain', () => {
       season: COLONIA_SEASON_2026_2027,
     };
     expect(validateEnrollmentDraft({ ...base, todayIso: '2026-11-30' }).ok).toBe(true);
-    expect(validateEnrollmentDraft({ ...base, todayIso: '2026-12-01' }).ok).toBe(false);
+    expect(validateEnrollmentDraft({ ...base, todayIso: '2026-12-01' }).ok).toBe(true);
+    expect(validateEnrollmentDraft({ ...base, todayIso: '2027-02-28' }).ok).toBe(true);
+    expect(validateEnrollmentDraft({ ...base, todayIso: '2027-03-01' }).ok).toBe(false);
     expect(validateEnrollmentDraft({
       ...base,
       guardian: { fullName: '', phone: '' },

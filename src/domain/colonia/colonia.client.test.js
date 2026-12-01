@@ -198,7 +198,7 @@ describe('app del socio — Colonia', () => {
       memberKinds: ['socio', 'no_socio'],
       season: { ...COLONIA_SEASON_2026_2027, promotionPeriodicity: 'monthly' },
     }).errors.some((e) => e.code === 'mixed_member_kinds')).toBe(true);
-    expect(wizard({ step: 9, todayIso: '2026-12-15' }).errors.some((e) => e.code === 'window')).toBe(true);
+    expect(wizard({ step: 9, todayIso: '2027-03-01' }).errors.some((e) => e.code === 'window')).toBe(true);
     expect(wizard({ existingKeys: ['dni:50111222'] }).errors.some((e) => e.code === 'duplicate')).toBe(true);
     expect(wizard().ok).toBe(true);
   });
