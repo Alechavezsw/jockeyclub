@@ -1775,7 +1775,7 @@ export default function AccountingTab({
           deleteBankAccount={deleteBankAccount}
           addBankAccountEntry={addBankAccountEntry}
           chartOfAccounts={chartOfAccounts}
-          journalEntries={officialJournal}
+          journalEntries={journalEntries}
           otherIncomes={otherIncomes}
           members={members}
           paymentOrders={paymentOrders}
