@@ -4,6 +4,23 @@ import { duesPeriodAdjustmentFromRow } from '../../domain/members/duesPeriodAdju
 
 const COLUMNS = 'id, member_id, member_number, due_on, action, capital, previous_capital_open, reason, created_by, created_by_name, created_at, voided_at, voided_by_name, void_reason, applied_payment_ids';
 
+/** Vencimientos de cuota ya saldados (capital cobrado). No vuelven a ofrecerse como adelanto. */
+export async function listSettledSocialDueOns(memberDbId) {
+  if (!memberDbId) return [];
+  const rows = await unwrap(
+    sb()
+      .from('member_dues_periods')
+      .select('due_on, capital, capital_open')
+      .eq('member_id', memberDbId)
+      .gt('capital', 0)
+      .lte('capital_open', 0),
+    'No se pudieron leer los meses de cuota ya pagos',
+  );
+  return (rows || [])
+    .map((row) => String(row.due_on || '').slice(0, 10))
+    .filter((dueOn) => /^\d{4}-\d{2}-\d{2}$/.test(dueOn));
+}
+
 /** Ajustes administrativos por período del socio (vigentes y anulados, para la auditoría). */
 export async function listDuesPeriodAdjustments(memberDbId) {
   if (!memberDbId) return [];

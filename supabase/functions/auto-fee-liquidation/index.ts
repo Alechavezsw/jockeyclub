@@ -86,6 +86,8 @@ type MemberLite = {
   familyGroupName: string;
   bajaFecha: string;
   duesFreeThrough: string;
+  duesCoveredThrough: string;
+  prepaidDueOns: string[];
   joinedAt: string;
   adherents: Array<{
     memberId?: string;
@@ -271,6 +273,11 @@ function discountOnAmount(
   return Math.max(0, money(base * (1 - percent / 100) - fixed));
 }
 
+function isAmetInterestTierId(id: string) {
+  const key = String(id || "").trim().toLowerCase();
+  return key.includes("interes_por_transaccion") && key.includes("amet");
+}
+
 function tierAmount(id: string) {
   const key = String(id || "").trim().toLowerCase();
   return MONTHLY_DUES[key] ?? 0;
@@ -282,9 +289,12 @@ function tierDisplayName(id: string) {
 }
 
 function chargeSlicesForMember(member: MemberLite, onIso: string, rules: DiscountRule[]) {
-  if (isDuesExemptMember(member) || isFamilyDependent(member)) return [] as Array<{ tierId: string; category: string; amount: number }>;
+  if (isFamilyDependent(member)) return [] as Array<{ tierId: string; category: string; amount: number }>;
+  const exempt = isDuesExemptMember(member);
   const slices = new Map<string, { tierId: string; category: string; amount: number }>();
   const push = (person: MemberLite | MemberLite["adherents"][0], id: string) => {
+    if (isAmetInterestTierId(id)) return;
+    if (exempt && !DUES_ADD_ON_TIER_IDS.has(id)) return;
     const gross = tierAmount(id);
     if (!gross) return;
     const amount = discountOnAmount(gross, rules, {
@@ -321,20 +331,34 @@ function chargeSlicesForMember(member: MemberLite, onIso: string, rules: Discoun
   return [...slices.values()];
 }
 
-function buildCharges(members: MemberLite[], year: number, month: number, todayIso: string, rules: DiscountRule[]) {
+function socialMonthAlreadyCovered(member: MemberLite, dueOn: string, periodKey: string, settled: Set<string>) {
+  if (settled.has(member.memberId)) return true;
+  const covered = String(member.duesCoveredThrough || "").slice(0, 7);
+  if (/^\d{4}-\d{2}$/.test(covered) && periodKey <= covered) return true;
+  return (member.prepaidDueOns || []).some((value) => String(value || "").slice(0, 10) === dueOn);
+}
+
+function buildCharges(
+  members: MemberLite[],
+  year: number,
+  month: number,
+  todayIso: string,
+  rules: DiscountRule[],
+  settled: Set<string>,
+) {
   const onIso = `${year}-${pad2(month)}-10`;
   const charges: Charge[] = [];
   for (const member of members) {
     if (!member || !isMemberBillingActive(member, todayIso) || isFamilyDependent(member)) continue;
-    if (isDuesExemptMember(member)) continue;
     const freeThrough = String(member.duesFreeThrough || "").slice(0, 7);
     const periodKey = `${year}-${pad2(month)}`;
     if (/^\d{4}-\d{2}$/.test(freeThrough) && periodKey <= freeThrough) continue;
     const dueOn = `${year}-${pad2(month)}-${pad2(duesDueDayForMember(member))}`;
     const joinKey = String(member.joinedAt || "").slice(0, 7);
     const skipSocial = /^\d{4}-\d{2}$/.test(joinKey) && joinKey === periodKey;
+    const covered = socialMonthAlreadyCovered(member, dueOn, periodKey, settled);
     for (const slice of chargeSlicesForMember(member, onIso, rules)) {
-      if (skipSocial && !DUES_ADD_ON_TIER_IDS.has(slice.tierId)) continue;
+      if (!DUES_ADD_ON_TIER_IDS.has(slice.tierId) && (skipSocial || covered)) continue;
       charges.push({
         memberId: member.memberId,
         addAmount: slice.amount,
@@ -366,15 +390,20 @@ function aggregateDeltas(charges: Charge[]) {
     }
     byId.set(memberId, row);
   }
-  return [...byId.values()].map((row) => ({
-    memberId: row.memberId,
-    amount: money(row.amount),
-    periods: [...row.periods.values()].map((period) => ({
-      dueOn: period.dueOn,
-      capital: money(period.capital),
-      lateBase: money(period.lateBase),
-    })),
-  }));
+  return [...byId.values()].map((row) => {
+    const own = charges.filter((charge) => String(charge.memberId || "").trim() === row.memberId);
+    const addOnOnly = own.length > 0 && own.every((charge) => DUES_ADD_ON_TIER_IDS.has(String(charge.tierId || "").toLowerCase()));
+    return {
+      memberId: row.memberId,
+      amount: money(row.amount),
+      ...(addOnOnly ? { addOnOnly: true } : {}),
+      periods: [...row.periods.values()].map((period) => ({
+        dueOn: period.dueOn,
+        capital: money(period.capital),
+        lateBase: money(period.lateBase),
+      })),
+    };
+  });
 }
 
 function packLinesFromCharges(charges: Charge[]) {
@@ -473,6 +502,10 @@ async function loadMembers(admin: SupabaseClient): Promise<MemberLite[]> {
         familyGroupName: String(meta.familyGroupName || ""),
         bajaFecha: String(meta.bajaFecha || "").slice(0, 10),
         duesFreeThrough: String(meta.duesFreeThrough || "").slice(0, 7),
+        duesCoveredThrough: String(meta.duesCoveredThrough || "").slice(0, 7),
+        prepaidDueOns: Array.isArray(meta.prepaidSocialDueOns)
+          ? meta.prepaidSocialDueOns.map((value) => String(value || "").slice(0, 10))
+          : [],
         joinedAt: String(row.joined_at || "").slice(0, 10),
         adherents: [],
       });
@@ -507,6 +540,34 @@ async function loadMembers(admin: SupabaseClient): Promise<MemberLite[]> {
   }
 
   return attachHousehold(members);
+}
+
+async function loadSettledSocialMembers(admin: SupabaseClient, year: number, month: number) {
+  const dueOns = [
+    `${year}-${pad2(month)}-10`,
+    `${year}-${pad2(month)}-18`,
+  ];
+  const settled = new Set<string>();
+  const pageSize = 1000;
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await admin
+      .from("member_dues_periods")
+      .select("capital, capital_open, members!inner(member_number)")
+      .in("due_on", dueOns)
+      .gt("capital", 0)
+      .lte("capital_open", 0)
+      .range(from, from + pageSize - 1);
+    if (error) throw new Error(error.message);
+    const rows = data || [];
+    for (const row of rows) {
+      const member = row.members as { member_number?: unknown } | { member_number?: unknown }[] | null;
+      const record = Array.isArray(member) ? member[0] : member;
+      const number = String(record?.member_number || "").trim();
+      if (number) settled.add(number);
+    }
+    if (rows.length < pageSize) break;
+  }
+  return settled;
 }
 
 async function loadDiscountRules(admin: SupabaseClient) {
@@ -565,11 +626,12 @@ async function generateDayOne(admin: SupabaseClient, todayIso: string) {
     return { ran: false, reason: "already_generated" as const, periodId: period.id, status: period.status };
   }
 
-  const [members, rules] = await Promise.all([
+  const [members, rules, settled] = await Promise.all([
     loadMembers(admin),
     loadDiscountRules(admin),
+    loadSettledSocialMembers(admin, year, month),
   ]);
-  const charges = buildCharges(members, year, month, todayIso, rules);
+  const charges = buildCharges(members, year, month, todayIso, rules, settled);
   const lines = packLinesFromCharges(charges);
   const packTotal = money(charges.reduce((sum, row) => sum + (Number(row.addAmount) || 0), 0));
   const availableAt = addDaysISO(todayIso, 1);
