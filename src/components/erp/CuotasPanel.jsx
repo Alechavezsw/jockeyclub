@@ -69,7 +69,7 @@ import {
   isAppPaymentAuto,
   withAppPaymentHandled,
 } from '../../domain/members/appPaymentRequests';
-import { billingAccountMember } from '../../domain/members/households';
+import { billingAccountMember, memberNumberOf } from '../../domain/members/households';
 import { repos } from '../../data/bootstrap';
 import DuesControlTab from '../admin/DuesControlTab';
 import OverdueDuesStrip from '../admin/OverdueDuesStrip';
@@ -251,10 +251,17 @@ export default function CuotasPanel({
   );
   useEffect(() => {
     if (searchParams.get('cobrar') !== '1') return;
-    setCollectSeed(null);
+    const socio = String(searchParams.get('socio') || '').replace(/\D/g, '');
+    const found = socio
+      ? (members || []).find((row) => {
+        const id = String(row.memberId || memberNumberOf(row) || '').replace(/\D/g, '');
+        return id === socio;
+      })
+      : null;
+    setCollectSeed(found || (socio ? { memberId: socio } : null));
     setAppRequestId('');
     setCollectOpen(true);
-  }, [searchParams]);
+  }, [searchParams, members]);
   const needOverdueList = padronReady && (view === 'mora' || overdueOpen || hubPanel === 'mora');
   const overdueMembers = useMemo(
     () => (needOverdueList ? getOverdueMembers(deferredMembers) : []),

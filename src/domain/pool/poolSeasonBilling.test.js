@@ -127,6 +127,19 @@ describe('quoteHouseholdPoolSeason', () => {
     expect(person.amount).toBe(0);
     expect(person.alreadyPaid).toBe(true);
   });
+
+  it('el canon cobrado el 30/11 cuenta para la temporada que abre el 1/12', () => {
+    const accesses = [{
+      kind: 'member',
+      memberId: '9174',
+      date: '2026-11-30',
+      status: 'active',
+      payment: { amount: 90000, scope: 'season', concept: 'Canon pileta temporada' },
+    }];
+    expect(memberHasPoolSeasonPass(accesses, '9174', '2026-12-01', settings)).toBe(true);
+    expect(memberHasPoolSeasonPass(accesses, '9174', '2027-03-15', settings)).toBe(true);
+    expect(memberHasPoolSeasonPass(accesses, '9174', '2026-11-30', settings)).toBe(true);
+  });
 });
 
 describe('selectHouseholdCanonIds', () => {

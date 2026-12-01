@@ -10,7 +10,7 @@ import {
   listHouseholdIntegrantes,
   memberNumberOf,
 } from '../members/households';
-import { poolSeasonWindow } from './poolSeason';
+import { poolSeasonCanonDateCounts, poolSeasonWindow } from './poolSeason';
 
 /** Defaults locales para no importar poolAccess (evita ciclo). */
 const BILLING_DEFAULTS = {
@@ -261,7 +261,6 @@ export function quotePersonPoolSeason(member, opts = {}) {
 export function memberHasPoolSeasonPass(accesses = [], memberId, today, settings = {}) {
   const id = String(memberId || '').replace(/\D/g, '') || String(memberId || '');
   if (!id) return false;
-  const win = poolSeasonWindow(today);
   const fee = billingCfg(settings).memberSeasonFee;
   return (accesses || []).some((row) => {
     if (row?.status === 'revoked') return false;
@@ -269,7 +268,7 @@ export function memberHasPoolSeasonPass(accesses = [], memberId, today, settings
     const mid = String(row?.memberId || '').replace(/\D/g, '') || String(row?.memberId || '');
     if (mid !== id) return false;
     const date = String(row?.date || '').slice(0, 10);
-    if (!date || date < win.open || date > win.close) return false;
+    if (!poolSeasonCanonDateCounts(date, today)) return false;
     const pay = row?.payment || {};
     if (pay.scope === 'season') return true;
     if (/temporada/i.test(String(pay.concept || ''))) return true;

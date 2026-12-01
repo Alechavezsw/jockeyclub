@@ -42,3 +42,15 @@ export function poolSeasonWindow(today) {
 export function isPoolSeasonLive(today) {
   return poolSeasonWindow(today).live === true;
 }
+
+/**
+ * Un canon cobrado antes del 1/12 (por ejemplo el 30/11) es de la temporada
+ * que abre ese 1/12, no de la que ya cerró en marzo.
+ */
+export function poolSeasonCanonDateCounts(date, today) {
+  const win = poolSeasonWindow(today);
+  const day = dayOf(date);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day > win.close) return false;
+  if (day >= win.open) return true;
+  return day > win.previousClose && day < win.open;
+}

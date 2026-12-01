@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Waves, Search, UserCheck, Upload, UserPlus,
   CheckCircle2, AlertTriangle, X, Trash2, FileHeart, ClipboardList, Download,
@@ -145,8 +146,25 @@ export default function PoolTab({
   const today = todayISODateAR();
   const settings = mergePoolSettings(poolSettings);
 
+  const [searchParams] = useSearchParams();
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState(null);
+  const seededSocio = useRef('');
+  useEffect(() => {
+    const socio = String(searchParams.get('socio') || '').replace(/\D/g, '');
+    if (!socio || seededSocio.current === socio) return;
+    const found = (members || []).find((row) => {
+      const id = String(row.memberId || memberNumberOf(row) || '').replace(/\D/g, '');
+      return id === socio;
+    });
+    if (!found) {
+      setQuery((current) => current || socio);
+      return;
+    }
+    seededSocio.current = socio;
+    setSelectedId(found.memberId);
+    setQuery('');
+  }, [searchParams, members]);
   const [guestName, setGuestName] = useState('');
   const [busy, setBusy] = useState(false);
   const [openingCash, setOpeningCash] = useState(false);

@@ -3930,6 +3930,11 @@ select.form-input,
   margin: 0.25rem auto 2rem;
 }
 
+.member-lookup--dash {
+  max-width: none;
+  margin: 0 0 1.15rem;
+}
+
 .member-lookup-status {
   display: inline-flex;
   align-items: center;
@@ -22142,7 +22147,24 @@ a.ops-outline-btn {
 }
 
 .pool-stats-lanes strong {
-  font-size: 0.95rem;
+  font-variant-numeric: tabular-nums;
+  font-size: 1.05rem;
+}
+
+.pool-unpaid-mark {
+  margin-top: 1rem;
+  padding: 0.2rem 0 0.4rem;
+}
+
+.pool-unpaid-mark-num {
+  margin: 0;
+  font-family: 'Playfair Display', Georgia, serif;
+  font-size: clamp(4.6rem, 12vw, 8.5rem);
+  font-weight: 700;
+  line-height: 0.85;
+  letter-spacing: -0.05em;
+  font-variant-numeric: tabular-nums;
+  color: #CA390C;
 }
 
 .pool-stats-lanes span,
