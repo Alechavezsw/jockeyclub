@@ -39,7 +39,7 @@ export function isAutoCashReceiptCandidate(movement) {
   // Asientos de cuota / pileta / reserva / MP ya mandan comprobante al acreditar
   // (deliverPaymentReceipt / deliverMpReceipt). No reenviar desde la hoja de caja.
   const source = String(movement.sourceModule || movement.source || '').toLowerCase();
-  if (['cuotas', 'pileta', 'reservas', 'mp', 'mercadopago'].includes(source)) return false;
+  if (['cuotas', 'pileta', 'reservas', 'colonia', 'otros_ingresos', 'concessions', 'conciliacion_cuotas', 'mp', 'mercadopago'].includes(source)) return false;
   if (isCashMemberPayment(movement)) return true;
   const label = `${movement.typeLabel || ''} ${movement.description || ''}`;
   if (/egreso|proveedor|sueldo|haberes|retenci[oó]n/i.test(label)) return false;

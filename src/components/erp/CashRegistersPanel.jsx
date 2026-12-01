@@ -34,6 +34,7 @@ import {
   cashMovementsSeed,
   chequesSeed,
   cashMovementMonthSheets,
+  cashMovementMonthLabel,
   filterAccessinCashMovements,
   filterAccessinCheques,
   formatAccessinCashDate,
@@ -280,6 +281,19 @@ function CashRegistersContent({
     ? calendarMonth
     : (String(live.asOf || '').slice(0, 7) || sheetMonth);
 
+  function showMonth(month) {
+    const key = String(month || '').slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(key)) return;
+    setSheetMonth(key);
+    setSheetPage(1);
+    setCalendarMonth(key);
+    setLedgerFilter((f) => (
+      f.onDate && !String(f.onDate).startsWith(key)
+        ? { ...f, onDate: null, showAll: false }
+        : f
+    ));
+  }
+
   function openDayIncome(date, extra = {}) {
     const day = String(date || '').slice(0, 10);
     const month = day.slice(0, 7);
@@ -316,16 +330,31 @@ function CashRegistersContent({
     [accessinCheques, ledgerFilter.query]
   );
 
+  const onDateMonth = String(ledgerFilter.onDate || '').slice(0, 7);
+  const pinnedMonth = /^\d{4}-\d{2}$/.test(onDateMonth)
+    ? onDateMonth
+    : (/^\d{4}-\d{2}$/.test(sheetMonth) ? sheetMonth : '');
+
   const monthSheets = useMemo(() => {
     const scoped = ledgerFilter.walletKind
       ? enrichedLedger.filter((row) => row.walletKind === ledgerFilter.walletKind)
       : enrichedLedger;
-    return cashMovementMonthSheets(scoped);
-  }, [enrichedLedger, ledgerFilter.walletKind]);
+    const sheets = cashMovementMonthSheets(scoped);
+    if (/^\d{4}-\d{2}$/.test(pinnedMonth) && !sheets.some((sheet) => sheet.key === pinnedMonth)) {
+      sheets.push({
+        key: pinnedMonth,
+        label: cashMovementMonthLabel(pinnedMonth),
+        count: 0,
+      });
+      sheets.sort((a, b) => b.key.localeCompare(a.key));
+    }
+    return sheets;
+  }, [enrichedLedger, ledgerFilter.walletKind, pinnedMonth]);
 
   const todayMonth = String(live.asOf || '').slice(0, 7);
-  const activeMonth = monthSheets.some((sheet) => sheet.key === sheetMonth)
-    ? sheetMonth
+  const preferredMonth = pinnedMonth || sheetMonth;
+  const activeMonth = monthSheets.some((sheet) => sheet.key === preferredMonth)
+    ? preferredMonth
     : (monthSheets.find((sheet) => sheet.key === todayMonth)?.key || monthSheets[0]?.key || '');
   const activeSheet = monthSheets.find((sheet) => sheet.key === activeMonth) || null;
   const activeSheetIndex = monthSheets.findIndex((sheet) => sheet.key === activeMonth);
@@ -750,7 +779,7 @@ function CashRegistersContent({
                 monthKey={activeCalendarMonth}
                 selectedDate={ledgerFilter.onDate || ''}
                 today={live.asOf}
-                onChangeMonth={setCalendarMonth}
+                onChangeMonth={showMonth}
                 onSelectDay={(date) => openDayIncome(date)}
               />
             </div>
@@ -860,7 +889,7 @@ function CashRegistersContent({
                           setSheetPage((page) => page - 1);
                           return;
                         }
-                        if (olderSheet) setSheetMonth(olderSheet.key);
+                        if (olderSheet) showMonth(olderSheet.key);
                       }}
                     >
                       <ChevronLeft size={14} />
@@ -876,7 +905,9 @@ function CashRegistersContent({
                       </span>
                       <strong className="cash-month-sheet-name serif-font">{activeSheet.label}</strong>
                       <span className="cash-month-sheet-meta">
-                        {pagedSheet.total.toLocaleString('es-AR')} movimientos
+                        {ledgerFilter.onDate
+                          ? `${pagedSheet.total.toLocaleString('es-AR')} del día`
+                          : `${pagedSheet.total.toLocaleString('es-AR')} movimientos`}
                         {pagedSheet.pageCount > 1
                           ? ` · ${pagedSheet.rows.length} en esta hoja`
                           : ''}
@@ -887,7 +918,7 @@ function CashRegistersContent({
                         className="form-input"
                         aria-label="Elegir mes"
                         value={activeMonth}
-                        onChange={(e) => setSheetMonth(e.target.value)}
+                        onChange={(e) => showMonth(e.target.value)}
                       >
                         {monthSheets.map((sheet) => (
                           <option key={sheet.key} value={sheet.key}>{sheet.label}</option>
@@ -904,7 +935,7 @@ function CashRegistersContent({
                           setSheetPage((page) => page + 1);
                           return;
                         }
-                        if (newerSheet) setSheetMonth(newerSheet.key);
+                        if (newerSheet) showMonth(newerSheet.key);
                       }}
                     >
                       {pagedSheet.page < pagedSheet.pageCount

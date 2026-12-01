@@ -46,6 +46,15 @@ function isTreasuryAccount(account) {
   return /banco|caja|mercado pago/i.test(`${account.name || ''} ${account.code || ''}`);
 }
 
+/** Cobro con tarjeta: entra el día del pago, aunque la cuenta no sea caja ni banco. */
+function isCardCollectionAccount(account) {
+  return /tarjetas?\s+a\s+cobrar/i.test(`${account?.name || ''} ${account?.code || ''}`);
+}
+
+function isMoneyAccount(account) {
+  return isTreasuryAccount(account) || isCardCollectionAccount(account);
+}
+
 export function isMercadoPagoMovement(row) {
   const blob = `${row?.walletName || ''} ${row?.walletId || ''} ${row?.description || ''} ${row?.typeLabel || ''} ${row?.paymentMethod || ''} ${row?.paymentMethodLabel || ''}`;
   return /mercado\s*pago|\bmp\b|wallet-mp/i.test(blob);
@@ -93,6 +102,7 @@ function accumulatePocketInflow(out, row) {
     out.mercadopagoCount += 1;
     return;
   }
+  if (row.walletKind === 'card') return;
   if (row.walletKind === 'cash' || /caja|efectivo/i.test(blob)) {
     out.efectivo = roundMoney(out.efectivo + amount);
     out.efectivoCount += 1;
@@ -182,6 +192,22 @@ function typeLabelFor(movementType) {
   if (movementType === 'expense' || movementType === 'transfer_out') return 'Egreso';
   if (movementType === 'transfer_in') return 'Traspaso';
   return 'Ingreso';
+}
+
+function incomeTypeLabel(source, conceptText, movementType) {
+  if (movementType !== 'income') return typeLabelFor(movementType);
+  if (isPorteriaJournalText(conceptText)) {
+    return /estacionamiento/i.test(conceptText)
+      ? 'RENDICION ESTACIONAMIENTO'
+      : 'RENDICION PORTERIA';
+  }
+  if (source === 'cuotas' || source === 'conciliacion_cuotas') return 'Cuota social';
+  if (source === 'pileta') return 'Canon pileta';
+  if (source === 'colonia') return 'Colonia';
+  if (source === 'reservas' || source === 'eventos') return 'Reserva';
+  if (source === 'concessions') return 'Concesión';
+  if (source === 'otros_ingresos') return 'Otro ingreso';
+  return typeLabelFor(movementType);
 }
 
 /** Quién rindió en asientos de portería/estacionamiento: `… — rindió Nombre · …`. */
@@ -475,19 +501,20 @@ export function asLedgerRowsFromJournal(entries = [], chart = DEFAULT_CHART_OF_A
     // de la app del mismo día (después del export) no están en el snapshot.
     if (!date || (after && date < after)) return;
     const source = String(entry.sourceModule || '');
-    // Impuestos / otros ingresos / reservas (seña MP, saldo) mueven tesorería si asientan contra caja o banco.
-    if (source && !['cuotas', 'caja', 'gastos', 'pileta', 'eventos', 'otros_ingresos', 'impuestos', 'reservas', 'colonia'].includes(source)) return;
+    const conceptText = entry.description || entry.concept || 'Movimiento de tesorería';
+    // Reclasificaciones que el propio asiento declara sin plata.
+    if (/sin movimiento de fondos/i.test(conceptText)) return;
     normalizeLines(entry.lines || [], list).forEach((line) => {
       const accountId = resolveAccountId(list, line.accountId) || line.accountId;
       const account = getAccountById(list, accountId);
-      if (!isTreasuryAccount(account)) return;
+      if (!isMoneyAccount(account)) return;
       const debit = Number(line.debit) || 0;
       const credit = Number(line.credit) || 0;
       const amount = roundMoney(debit || credit);
       if (!amount) return;
       const movementType = debit ? 'income' : 'expense';
-      const walletKind = walletKindForAccount(account);
-      const conceptText = entry.description || entry.concept || 'Movimiento de tesorería';
+      const card = isCardCollectionAccount(account);
+      const walletKind = card ? 'card' : walletKindForAccount(account);
       const porterName = porterNameFromJournalText(conceptText);
       const porteria = isPorteriaJournalText(conceptText);
       rows.push({
@@ -496,9 +523,7 @@ export function asLedgerRowsFromJournal(entries = [], chart = DEFAULT_CHART_OF_A
         date,
         amount,
         movementType,
-        typeLabel: porteria && movementType === 'income'
-          ? (/estacionamiento/i.test(conceptText) ? 'RENDICION ESTACIONAMIENTO' : 'RENDICION PORTERIA')
-          : typeLabelFor(movementType),
+        typeLabel: incomeTypeLabel(source, conceptText, movementType),
         description: conceptText,
         walletKind,
         walletName: account.name,
@@ -506,6 +531,7 @@ export function asLedgerRowsFromJournal(entries = [], chart = DEFAULT_CHART_OF_A
         memberName: porterName || '',
         group: porteria ? 'porteria' : null,
         origin: 'app',
+        sourceModule: source,
         journalEntryId: entry.id,
       });
     });

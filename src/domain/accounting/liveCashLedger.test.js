@@ -391,7 +391,64 @@ describe('liveCashLedger', () => {
       amount: 50000,
       walletName: 'Banco Macro',
       date: '2026-10-18',
+      typeLabel: 'Colonia',
     });
+  });
+
+  it('muestra tarjeta y concesión sin inflar el efectivo, y omite el asiento sin fondos', () => {
+    const live = buildLiveCashLedger({
+      snapshot: SNAPSHOT,
+      movements: [],
+      bankAccounts: BANKS,
+      cheques: [],
+      chartOfAccounts: DEFAULT_CHART_OF_ACCOUNTS,
+      journalEntries: [
+        {
+          id: 'je-card-1',
+          date: '2026-10-18',
+          status: 'posted',
+          sourceModule: 'cuotas',
+          origin: 'app',
+          description: 'Cobro cuota social (Tarjeta) - Socio: Ana (Cred. 4240)',
+          lines: [
+            { account: 'Tarjetas a cobrar', type: 'debit', amount: 77000 },
+            { account: 'Cuotas Sociales', type: 'credit', amount: 77000 },
+          ],
+        },
+        {
+          id: 'je-conc-1',
+          date: '2026-10-18',
+          status: 'posted',
+          sourceModule: 'concessions',
+          origin: 'app',
+          description: 'Canon concesión La Kelita · 2026-10',
+          lines: [
+            { account: 'Caja General', type: 'debit', amount: 1200 },
+            { account: 'Concesión Gastronómica', type: 'credit', amount: 1200 },
+          ],
+        },
+        {
+          id: 'je-nofunds',
+          date: '2026-10-18',
+          status: 'posted',
+          sourceModule: 'conciliacion_cuotas',
+          origin: 'app',
+          description: 'Reclasificación duplicada DATA - sin movimiento de fondos',
+          lines: [
+            { account: 'Caja General', type: 'debit', amount: 393000 },
+            { account: 'Tarjetas a cobrar', type: 'credit', amount: 393000 },
+          ],
+        },
+      ],
+      today: TODAY,
+    });
+    const card = live.ledger.find((row) => row.journalEntryId === 'je-card-1');
+    const concession = live.ledger.find((row) => row.journalEntryId === 'je-conc-1');
+    expect(card).toMatchObject({ amount: 77000, walletKind: 'card', typeLabel: 'Cuota social' });
+    expect(concession).toMatchObject({ amount: 1200, typeLabel: 'Concesión', walletKind: 'cash' });
+    expect(live.ledger.some((row) => row.journalEntryId === 'je-nofunds')).toBe(false);
+    expect(live.efectivo).toBeCloseTo(1800, 2);
+    expect(live.calendar.totalInflow).toBeCloseTo(78200, 2);
   });
 
   it('no duplica un movimiento de caja que ya tiene asiento', () => {
