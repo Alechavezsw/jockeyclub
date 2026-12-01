@@ -6,6 +6,32 @@ import { COLONIA_CHARGE_CONCEPTS, coloniaMethodLabel } from './coloniaConstants'
 import { coloniaPaymentCapital } from './coloniaLate';
 import { inscriptionAmount, planAmountFor } from './coloniaTariffs';
 
+const PLAN_CONCEPTS = ['colonia_cuota', 'colonia_temporada', 'colonia_promocion'];
+
+/** Conceptos que el operador eligió. Null = cobro histórico sin destino, se imputa como antes. */
+export function coloniaConceptsForScope(scope, { interest = 0 } = {}) {
+  const key = String(scope || '');
+  if (key === 'inscripcion') return ['colonia_inscripcion'];
+  if (key === 'plan') {
+    return Number(interest) > 0 ? [...PLAN_CONCEPTS, 'colonia_interes'] : [...PLAN_CONCEPTS];
+  }
+  return null;
+}
+
+function paymentTargets(payment) {
+  const raw = payment?.meta?.appliesTo ?? payment?.appliesTo ?? null;
+  if (!raw) return null;
+  const list = (Array.isArray(raw) ? raw : [raw])
+    .map((item) => String(item || '').trim())
+    .filter(Boolean);
+  return list.length ? list : null;
+}
+
+function chargeMatchesTarget(row, targets) {
+  if (!targets) return true;
+  return targets.includes(row.concept) || (row.id && targets.includes(String(row.id)));
+}
+
 export function moneyArs(value) {
   const n = Number(value);
   if (!Number.isFinite(n)) return 0;
@@ -25,9 +51,24 @@ function isInscriptionConcept(concept) {
   return String(concept || '') === 'colonia_inscripcion';
 }
 
+function applyToRows(rows, amount, accept) {
+  let left = moneyArs(amount);
+  for (const row of rows) {
+    if (left <= 0.009) break;
+    if (!accept(row) || row.open <= 0.009) continue;
+    const applied = Math.min(row.open, left);
+    row.paid = moneyArs(row.paid + applied);
+    row.open = moneyArs(row.open - applied);
+    left = moneyArs(left - applied);
+  }
+  return left;
+}
+
 /**
- * Imputa cobros confirmados a los cargos: primero inscripción, después mes/plan.
- * Permite cobrar inscripción y mes por separado sin partir la lógica de saldo.
+ * Imputa cobros confirmados.
+ * Sin destino guardado, primero entra la inscripción y después el plan.
+ * Si el operador eligió un concepto, ese cobro no paga otro.
+ * El interés solo cubre el cargo de interés, nunca el capital.
  */
 export function allocateColoniaPayments({ charges = [], payments = [] } = {}) {
   const live = (charges || [])
@@ -48,17 +89,22 @@ export function allocateColoniaPayments({ charges = [], payments = [] } = {}) {
       return String(a.createdAt).localeCompare(String(b.createdAt));
     });
 
-  let remaining = moneyArs(
-    (payments || [])
-      .filter(isConfirmedColoniaPayment)
-      .reduce((sum, payment) => sum + moneyArs(payment.amount), 0),
-  );
+  const confirmed = (payments || [])
+    .filter(isConfirmedColoniaPayment)
+    .toSorted((a, b) => String(a.created_at || a.createdAt || '').localeCompare(String(b.created_at || b.createdAt || '')));
 
-  for (const row of live) {
-    const applied = Math.min(row.amount, remaining);
-    row.paid = moneyArs(applied);
-    row.open = moneyArs(row.amount - applied);
-    remaining = moneyArs(remaining - applied);
+  for (const payment of confirmed) {
+    const targets = paymentTargets(payment);
+    const interest = moneyArs(payment?.meta?.interestAmount ?? payment?.interestAmount ?? 0);
+    const capital = coloniaPaymentCapital(payment);
+    if (interest > 0) {
+      applyToRows(live, interest, (row) => (
+        row.concept === 'colonia_interes' && chargeMatchesTarget(row, targets)
+      ));
+    }
+    applyToRows(live, capital, (row) => (
+      row.concept !== 'colonia_interes' && chargeMatchesTarget(row, targets)
+    ));
   }
 
   return live;

@@ -31,6 +31,17 @@ export function foldColoniaText(value) {
     .replace(/[\u0300-\u036f]/g, '');
 }
 
+/** Patrón ilike: ignora acentos y espacios de más. Las vocales ocupan un carácter. */
+export function coloniaSearchPattern(query) {
+  const folded = foldColoniaText(query).replace(/[%_\\,]/g, '');
+  if (folded.length < 2) return '';
+  const body = folded
+    .split('')
+    .map((ch) => (/[aeiou]/.test(ch) ? '_' : ch === ' ' ? '%' : ch))
+    .join('');
+  return `%${body}%`;
+}
+
 /** Padrón: número exacto (con ceros) o DNI entero. El texto no se parte para adivinar un número. */
 export function coloniaSocioHits(rows, query) {
   const parsed = clubMailMemberQuery(query);

@@ -20,7 +20,7 @@ import {
   coloniaSourceLabel,
   coloniaStatusLabel,
 } from '../../domain/colonia/coloniaPortal';
-import { coloniaCollectableScopes, summarizeColoniaAccount } from '../../domain/colonia/coloniaLedger';
+import { coloniaCollectableScopes, coloniaConceptsForScope, summarizeColoniaAccount } from '../../domain/colonia/coloniaLedger';
 import { canCollectColonia } from '../../domain/auth/roles';
 
 function money(n) {
@@ -45,9 +45,13 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
   const [charges, setCharges] = useState([]);
   const [payments, setPayments] = useState([]);
   const [busy, setBusy] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [searched, setSearched] = useState(false);
+  const [accountError, setAccountError] = useState('');
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
   const [method, setMethod] = useState('efectivo');
+  const [payScope, setPayScope] = useState(null);
   const [amount, setAmount] = useState('');
   const [ref, setRef] = useState('');
   const [bankId, setBankId] = useState(CLUB_BANK_ACCOUNTS[0]?.id || 'macro');
@@ -79,25 +83,42 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
     return () => { cancelled = true; };
   }, []);
 
-  async function runSearch(e) {
-    e?.preventDefault?.();
-    if (!seasonId || !query.trim()) return;
-    setBusy(true);
-    setError('');
-    try {
-      const rows = await repos.searchColoniaEnrollments({ seasonId, query });
-      setResults(rows);
-    } catch (err) {
-      setError(err?.message || 'Búsqueda fallida.');
-    } finally {
-      setBusy(false);
+  useEffect(() => {
+    if (!seasonId || query.trim().length < 2) {
+      setResults([]);
+      setSearched(false);
+      return undefined;
     }
-  }
+    let cancelled = false;
+    const handle = setTimeout(async () => {
+      setSearching(true);
+      setError('');
+      try {
+        const rows = await repos.searchColoniaEnrollments({ seasonId, query });
+        if (!cancelled) {
+          setResults(rows || []);
+          setSearched(true);
+        }
+      } catch (err) {
+        if (!cancelled) setError(err?.message || 'Búsqueda fallida.');
+      } finally {
+        if (!cancelled) setSearching(false);
+      }
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(handle);
+    };
+  }, [query, seasonId]);
 
   async function selectEnrollment(row) {
     setSelected(row);
     setMsg('');
     setError('');
+    setAccountError('');
+    setCharges([]);
+    setPayments([]);
+    setPayScope(null);
     try {
       const [c, p] = await Promise.all([
         repos.listColoniaCharges(row.id),
@@ -107,12 +128,21 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
       setPayments(p || []);
       setAmount(String(summarizeColoniaAccount({ charges: c || [], payments: p || [] }).balanceDue || ''));
     } catch (err) {
-      setError(err?.message || 'No se pudo abrir la inscripción.');
+      setAccountError(err?.message || 'No se pudo abrir la cuenta de Colonia.');
     }
+  }
+
+  function chooseScope(scope, value) {
+    setPayScope(scope);
+    setAmount(String(value));
   }
 
   async function collect() {
     if (!selected || !canCollect) return;
+    if (accountError) {
+      setError('No se puede cobrar: la cuenta no se pudo verificar.');
+      return;
+    }
     setBusy(true);
     setError('');
     setMsg('');
@@ -159,6 +189,11 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
         bankId: draft.bankId,
         pos,
       });
+      const concepts = coloniaConceptsForScope(payScope);
+      const paymentId = res?.payment?.id || res?.id;
+      if (concepts && paymentId && !res?.duplicate) {
+        await repos.coloniaStampPaymentTarget(paymentId, concepts);
+      }
       setMsg(draft.status === 'confirmed'
         ? (res?.cash_movement_id
           ? `Pago Colonia acreditado (${coloniaMethodLabel(draft.method)}). Entró a la caja del día y al asiento. No imputa cuota social.`
@@ -203,7 +238,7 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
       {error ? <p className="alert alert-danger" role="alert">{error}</p> : null}
       {msg ? <p className="alert alert-ok" role="status">{msg}</p> : null}
 
-      <form className="colonia-cash-search" onSubmit={runSearch}>
+      <form className="colonia-cash-search" onSubmit={(e) => e.preventDefault()}>
         <select value={seasonId || ''} onChange={(e) => setSeasonId(e.target.value)}>
           {seasons.map((s) => (
             <option key={s.id} value={s.id}>{s.name || s.code}</option>
@@ -214,18 +249,23 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
-        <button type="submit" className="btn btn-primary" disabled={busy}>
-          {busy ? <Loader2 className="spin" size={14} /> : <Search size={14} />}
+        <button type="submit" className="btn btn-primary" disabled={searching}>
+          {searching ? <Loader2 className="spin" size={14} /> : <Search size={14} />}
           {' '}
           Buscar
         </button>
       </form>
+
+      {searching ? <p className="muted">Buscando inscriptos…</p> : null}
+      {searched && !searching && !results.length ? <p className="muted">Ningún inscripto coincide.</p> : null}
 
       <ul className="colonia-cash-results">
         {results.map((row) => (
           <li key={row.id}>
             <button type="button" className="btn btn-ghost" onClick={() => selectEnrollment(row)}>
               <strong>{row.student?.full_name}</strong>
+              {' · '}
+              {row.student?.member_kind === 'socio' ? 'Socio' : 'No socio'}
               {' · '}
               {coloniaStatusLabel(row.status)}
               {' · '}
@@ -243,14 +283,23 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
           <p className="muted">
             Plan {selected.plan_key} · {coloniaStatusLabel(selected.status)} · origen {coloniaSourceLabel(selected.source)}
           </p>
-          <p>
-            Cargos {money(account.totalContracted)} · Cobrado {money(account.totalCollected)} · Saldo {money(account.balanceDue)}
-            {account.pendingConfirmation > 0 ? ` · Pendiente verificación ${money(account.pendingConfirmation)}` : ''}
-          </p>
-          <p className="muted">
-            Abierto: inscripción {money(scopes.inscriptionOpen)} · mes/plan {money(scopes.planOpen)}.
-            Se cobran por separado o juntos, en la misma cuenta Colonia.
-          </p>
+          {accountError ? (
+            <p className="alert alert-danger" role="alert">
+              {accountError} El saldo no se muestra en cero por este error.
+              <button type="button" className="btn btn-sm" onClick={() => selectEnrollment(selected)}>Reintentar</button>
+            </p>
+          ) : (
+            <>
+              <p>
+                Cargos {money(account.totalContracted)} · Cobrado {money(account.totalCollected)} · Saldo {money(account.balanceDue)}
+                {account.pendingConfirmation > 0 ? ` · Pendiente verificación ${money(account.pendingConfirmation)}` : ''}
+              </p>
+              <p className="muted">
+                Abierto: inscripción {money(scopes.inscriptionOpen)} · mes/plan {money(scopes.planOpen)}.
+                Se cobran por separado o juntos, en la misma cuenta Colonia.
+              </p>
+            </>
+          )}
 
           {canCollect ? (
             <div className="colonia-cash-form">
@@ -272,23 +321,23 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
               ) : null}
               <div className="colonia-pay-scopes" role="group" aria-label="Cobro separable">
                 {scopes.canPayInscription ? (
-                  <button type="button" className="btn btn-sm" disabled={busy} onClick={() => setAmount(String(scopes.inscriptionOpen))}>
+                  <button type="button" className="btn btn-sm" disabled={busy || Boolean(accountError)} aria-pressed={payScope === 'inscripcion'} onClick={() => chooseScope('inscripcion', scopes.inscriptionOpen)}>
                     {`Inscripción · ${money(scopes.inscriptionOpen)}`}
                   </button>
                 ) : null}
                 {scopes.canPayPlan ? (
-                  <button type="button" className="btn btn-sm" disabled={busy} onClick={() => setAmount(String(scopes.planOpen))}>
+                  <button type="button" className="btn btn-sm" disabled={busy || Boolean(accountError)} aria-pressed={payScope === 'plan'} onClick={() => chooseScope('plan', scopes.planOpen)}>
                     {`Mes/plan · ${money(scopes.planOpen)}`}
                   </button>
                 ) : null}
                 {scopes.canPayAll ? (
-                  <button type="button" className="btn btn-sm primary" disabled={busy} onClick={() => setAmount(String(scopes.totalOpen))}>
+                  <button type="button" className="btn btn-sm primary" disabled={busy || Boolean(accountError)} aria-pressed={payScope === 'todo'} onClick={() => chooseScope('todo', scopes.totalOpen)}>
                     {`Todo · ${money(scopes.totalOpen)}`}
                   </button>
                 ) : null}
               </div>
               <label>Importe</label>
-              <input value={amount} onChange={(e) => setAmount(e.target.value)} />
+              <input value={amount} onChange={(e) => { setAmount(e.target.value); setPayScope(null); }} />
               {coloniaMethodUsesBank(method) ? (
                 <label>Referencia
                   <input value={ref} onChange={(e) => setRef(e.target.value)} placeholder="Nº de operación" />
@@ -302,7 +351,7 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
                   sessionRef={posRef}
                 />
               ) : null}
-              <button type="button" className="btn btn-primary" disabled={busy} onClick={collect}>
+              <button type="button" className="btn btn-primary" disabled={busy || Boolean(accountError)} onClick={collect}>
                 Registrar cobro Colonia
               </button>
             </div>

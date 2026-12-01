@@ -10,6 +10,7 @@ import {
   coloniaAccountOnSheet,
   coloniaAccountStatus,
   coloniaPaymentsToComplete,
+  coloniaSearchPattern,
   coloniaDayHeading,
   coloniaHasAllergy,
   coloniaPickup,
@@ -33,6 +34,7 @@ import {
   coloniaAccountMonths,
   coloniaAmountForPayScope,
   coloniaCollectableScopes,
+  coloniaConceptsForScope,
   coloniaNextMonthLabel,
   summarizeColoniaAccount,
 } from './coloniaLedger';
@@ -564,6 +566,27 @@ describe('administración Colonia — inscripción y cobro', () => {
     });
     expect(settled.totalOpen).toBe(0);
     expect(settled.canPayAll).toBe(false);
+  });
+
+  it('un cobro de mes no cancela la inscripción, y el interés no paga capital', () => {
+    const charges = [
+      { concept: 'colonia_inscripcion', amount: 50000, status: 'posted' },
+      { concept: 'colonia_cuota', amount: 180000, status: 'posted' },
+      { concept: 'colonia_interes', amount: 27000, status: 'posted' },
+    ];
+    const month = coloniaCollectableScopes({
+      charges,
+      payments: [{
+        amount: 207000,
+        status: 'confirmed',
+        meta: { interestAmount: 27000, appliesTo: coloniaConceptsForScope('plan', { interest: 27000 }) },
+      }],
+    });
+    expect(month.inscriptionOpen).toBe(50000);
+    expect(month.planOpen).toBe(0);
+    expect(coloniaConceptsForScope('inscripcion')).toEqual(['colonia_inscripcion']);
+    expect(coloniaConceptsForScope('todo')).toBeNull();
+    expect(coloniaSearchPattern('Díaz')).toBe('%d__z%');
   });
 
   it('el borrador de pago no acepta un medio ajeno', () => {

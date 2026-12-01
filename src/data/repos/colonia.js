@@ -1,6 +1,7 @@
 /**
  * Repositorio Colonia — solo tablas/RPC colonia_*. Nunca dues ni outstanding_balance.
  */
+import { coloniaSearchPattern } from '../../domain/colonia/coloniaDesk';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { sb } from './shared.js';
 
@@ -219,6 +220,28 @@ export async function coloniaRecordPayment({
   });
   if (error) mapRpcMissing(error, 'No se pudo registrar el pago de Colonia');
   return data;
+}
+
+/** Guarda el concepto elegido. No cambia importe, estado ni interés. */
+export async function coloniaStampPaymentTarget(paymentId, appliesTo) {
+  const concepts = (Array.isArray(appliesTo) ? appliesTo : [appliesTo])
+    .map((item) => String(item || '').trim())
+    .filter(Boolean);
+  if (!paymentId || !concepts.length) return null;
+  requireCloud();
+  const { data: current, error: readError } = await sb()
+    .from('colonia_payments')
+    .select('id, meta')
+    .eq('id', paymentId)
+    .maybeSingle();
+  if (readError) mapRpcMissing(readError, 'No se pudo leer el cobro de Colonia');
+  const meta = { ...(current?.meta || {}), appliesTo: concepts };
+  const { error } = await sb()
+    .from('colonia_payments')
+    .update({ meta })
+    .eq('id', paymentId);
+  if (error) mapRpcMissing(error, 'No se pudo imputar el cobro al concepto elegido');
+  return meta;
 }
 
 export async function listColoniaAttendance(seasonId, day) {
@@ -447,27 +470,75 @@ export async function coloniaReportPortalTransfer({
   return data;
 }
 
-/** Buscar inscripción / alumno para Caja (staff). */
-export async function searchColoniaEnrollments({ seasonId, query }) {
+function quoteIlike(pattern) {
+  return `"${String(pattern).replace(/"/g, '')}"`;
+}
+
+/** Busca inscriptos de la temporada por nombre, DNI, socio, responsable o teléfono. */
+export async function searchColoniaEnrollments({ seasonId, query, limit = 40, offset = 0 } = {}) {
   requireCloud();
   const q = String(query || '').trim();
   if (!q || !seasonId) return [];
-  const { data, error } = await sb()
+  const pattern = coloniaSearchPattern(q);
+  const digits = q.replace(/\D/g, '');
+  const studentFilters = [];
+  const guardianFilters = [];
+  if (pattern) {
+    studentFilters.push(`full_name.ilike.${quoteIlike(pattern)}`);
+    guardianFilters.push(`full_name.ilike.${quoteIlike(pattern)}`);
+  }
+  if (digits.length >= 3) {
+    studentFilters.push(`document_number.ilike.${quoteIlike(`%${digits}%`)}`);
+    studentFilters.push(`member_number.ilike.${quoteIlike(`%${digits}%`)}`);
+    guardianFilters.push(`document_number.ilike.${quoteIlike(`%${digits}%`)}`);
+  }
+  if (digits.length >= 6) {
+    guardianFilters.push(`phone.ilike.${quoteIlike(`%${digits}%`)}`);
+  }
+  if (!studentFilters.length && !guardianFilters.length) return [];
+
+  const [students, guardians] = await Promise.all([
+    studentFilters.length
+      ? sb().from('colonia_students').select('id').or(studentFilters.join(',')).limit(80)
+      : Promise.resolve({ data: [], error: null }),
+    guardianFilters.length
+      ? sb().from('colonia_guardians').select('id').or(guardianFilters.join(',')).limit(80)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+  if (students.error) mapRpcMissing(students.error, 'No se pudo buscar alumnos de Colonia');
+  if (guardians.error) mapRpcMissing(guardians.error, 'No se pudo buscar responsables de Colonia');
+
+  const studentIds = (students.data || []).map((row) => row.id).filter(Boolean);
+  const guardianIds = new Set((guardians.data || []).map((row) => row.id).filter(Boolean));
+  if (studentIds.length) {
+    const { data: links, error: linkError } = await sb()
+      .from('colonia_enrollments')
+      .select('guardian_id')
+      .eq('season_id', seasonId)
+      .in('student_id', studentIds);
+    if (linkError) mapRpcMissing(linkError, 'No se pudo buscar el grupo de Colonia');
+    for (const row of links || []) {
+      if (row.guardian_id) guardianIds.add(row.guardian_id);
+    }
+  }
+  const guardianList = [...guardianIds];
+  if (!studentIds.length && !guardianList.length) return [];
+
+  let request = sb()
     .from('colonia_enrollments')
     .select('*, student:colonia_students(*), guardian:colonia_guardians(*)')
     .eq('season_id', seasonId)
-    .order('created_at', { ascending: false })
-    .limit(80);
+    .order('created_at', { ascending: false });
+  if (studentIds.length && guardianList.length) {
+    request = request.or(`student_id.in.(${studentIds.join(',')}),guardian_id.in.(${guardianList.join(',')})`);
+  } else if (studentIds.length) {
+    request = request.in('student_id', studentIds);
+  } else {
+    request = request.in('guardian_id', guardianList);
+  }
+  const from = Math.max(0, Number(offset) || 0);
+  const size = Math.min(80, Math.max(1, Number(limit) || 40));
+  const { data, error } = await request.range(from, from + size - 1);
   if (error) mapRpcMissing(error, 'No se pudo buscar en Colonia');
-  const needle = q.toLowerCase();
-  const digits = q.replace(/\D/g, '');
-  return (data || []).filter((row) => {
-    const name = String(row.student?.full_name || '').toLowerCase();
-    const gname = String(row.guardian?.full_name || '').toLowerCase();
-    const num = String(row.student?.member_number || '').replace(/\D/g, '');
-    const doc = String(row.student?.document_number || '').replace(/\D/g, '');
-    return name.includes(needle)
-      || gname.includes(needle)
-      || (digits && (num.includes(digits) || doc.includes(digits)));
-  });
+  return data || [];
 }
