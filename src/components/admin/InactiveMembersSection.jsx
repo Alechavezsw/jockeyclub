@@ -188,7 +188,7 @@ export default function InactiveMembersSection({
       {flag ? <p className="inactive-members-empty">{inactiveAuditOrigin(flag)}</p> : null}
       {planSummary.length ? (
         <p className="inactive-members-count">
-          Deuda histórica simulada, aparte de la cuenta:
+          Deuda histórica simulada, no exigible:
           {' '}
           {planSummary.map((row) => `${PLAN_CLASS[row.klass] || row.klass} ${Number(row.socios).toLocaleString('es-AR')}`).join(' · ')}
         </p>
