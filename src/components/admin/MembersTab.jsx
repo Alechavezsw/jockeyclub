@@ -309,100 +309,9 @@ function PadronStatCard({ label, value, color, active, onClick }) {
   );
 }
 
-/** Gestión de socios titulares y adherentes familiares. */
-export default function MembersTab({
-  members,
-  setMembers,
-  addJournalEntry,
-  formatCurrency,
-  onOpenProfile,
-  disciplineOptions = DISCIPLINE_OPTIONS,
-  tierCatalog = [],
-  setTierCatalog,
-  updateMember = null,
-  /** false = solo cobro (caja); true = alta / baja / editar padrón. */
-  canEditMember = true,
-  onAccountEntry = null,
-  membersCount = 0,
-  membersLoading = false,
-  membersProgress = { loaded: 0, total: 0 },
-  membershipApplications = [],
-  setMembershipApplications,
-  portalAccessRequests = [],
-  setPortalAccessRequests,
-  onSendMessage,
-  paymentPlans = [],
-  paymentTolerance = 1000,
-  /** Cabecera del panel: Alta / Baja / Reactivar con la misma lógica visual del contador. */
-  onPadronOpsChange = null,
-}) {
-  const { user } = useAuth();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const actorName = user?.fullName || user?.name || user?.email || '';
-  const actorId = user?.id || '';
-  const actorEmail = user?.email || '';
-  const allowPadronWrite = canEditMember && Boolean(setMembers || updateMember);
-  const {
-    SOCIETAS_MEMBERSHIP_ALTAS,
-    SOCIETAS_MEMBERSHIP_BAJAS,
-  } = useSnapshotSeed(['societasMembershipMoves'], membershipMovesSeed);
-  const tiers = getActiveTiers(tierCatalog);
-  const defaultTierId = tiers[0]?.id || 'socio_individual';
-  const [tierFilter, setTierFilter] = useState('todos');
-  const [quickFilter, setQuickFilter] = useState(() => (
-    readMembersPanel('titulares') === 'titulares' ? 'activos' : null
-  ));
-  const [exactTitulares, setExactTitulares] = useState(null);
-  const [exactActivos, setExactActivos] = useState(() => Number(membersCount) || 0);
-  const [inactiveOpenToken, setInactiveOpenToken] = useState(0);
-  const [inactiveCount, setInactiveCount] = useState(null);
-  const [inactiveReady, setInactiveReady] = useState(false);
-  const [inactiveLoading, setInactiveLoading] = useState(false);
-  const [padronReview, setPadronReview] = useState(null);
-  const [padronReviewError, setPadronReviewError] = useState('');
-  const [membersPanel, setMembersPanel] = useState(() => readMembersPanel('titulares'));
-  const [searchQuery, setSearchQuery] = useState('');
-  const [requestFocus, setRequestFocus] = useState(null);
-  const [remoteHits, setRemoteHits] = useState([]);
-  const [remoteSearching, setRemoteSearching] = useState(false);
-  const [page, setPage] = useState(1);
-  const [showAddForm, setShowAddForm] = useState(false);
-  const [altaSuccess, setAltaSuccess] = useState(null);
+/** Alta de socio. El tipeo vive acá y no vuelve a dibujar el padrón. */
+function MemberAltaForm({ formError, onCancel, onSubmit, tiers, tierCatalog, disciplineOptions, formatCurrency }) {
   const [form, setForm] = useState(() => emptyMemberForm());
-  const [formError, setFormError] = useState('');
-  const [expandedMemberId, setExpandedMemberId] = useState(null);
-  const [actionsMenuId, setActionsMenuId] = useState(null);
-  const [cardMember, setCardMember] = useState(null);
-  const [collectMember, setCollectMember] = useState(null);
-  const [altaPayDraft, setAltaPayDraft] = useState(null);
-  const altaPayDraftRef = useRef(null);
-  const altaPaySavedRef = useRef(null);
-  const altaPayDoneRef = useRef(false);
-  const [lifecycleTarget, setLifecycleTarget] = useState(null); // { member, action }
-  const [bajaOpen, setBajaOpen] = useState(false);
-  const [reactivateOpen, setReactivateOpen] = useState(false);
-  const [reactivateMember, setReactivateMember] = useState(null);
-  const [lifecycleBusy, setLifecycleBusy] = useState(false);
-  const [lifecycleError, setLifecycleError] = useState('');
-  const [credsTarget, setCredsTarget] = useState(null);
-  const [exportingPdf, setExportingPdf] = useState(false);
-  const [exportingExcel, setExportingExcel] = useState(false);
-  const [credsBusy, setCredsBusy] = useState(false);
-  const [credsError, setCredsError] = useState('');
-  const [credsResult, setCredsResult] = useState(null);
-  const [credsSending, setCredsSending] = useState('');
-  const [credsNotice, setCredsNotice] = useState('');
-  const [actionFlash, setActionFlash] = useState('');
-  const [pendingApplicationId, setPendingApplicationId] = useState(null);
-  const [credsFromRequest, setCredsFromRequest] = useState(null);
-
-  const [showAddAdherentId, setShowAddAdherentId] = useState(null);
-  const [adhName, setAdhName] = useState('');
-  const [adhPhoto, setAdhPhoto] = useState('');
-  const [adhRelationship, setAdhRelationship] = useState('Hijo/a');
-  const [adhTier, setAdhTier] = useState(defaultTierId);
-  const [adhDisciplines, setAdhDisciplines] = useState([]);
-
   const joinQuote = useMemo(
     () => duesOnJoin({
       tier: form.tier,
@@ -487,20 +396,688 @@ export default function MembersTab({
     }));
   };
 
-  const resetForm = () => {
-    setForm(emptyMemberForm());
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const el = document.getElementById('members-alta-form');
+      if (!el) return;
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const name = el.querySelector('input[placeholder="Apellido y nombres"]');
+      name?.focus?.();
+    }, 30);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  return (
+<form
+          id="members-alta-form"
+          onSubmit={(event) => { event.preventDefault(); void onSubmit(form); }}
+          className="glass-panel fade-in"
+          style={{
+            padding: '1.5rem',
+            background: 'var(--bg-secondary)',
+            border: '1px solid var(--border-glass)',
+            borderRadius: 14,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '1.35rem',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap', alignItems: 'flex-start' }}>
+            <div>
+              <h4 className="serif-font" style={{ fontSize: '1.25rem', margin: 0, color: 'var(--text-gold)' }}>
+                Alta de socio titular
+              </h4>
+              <p style={{ margin: '0.35rem 0 0', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                Complete la ficha institucional y, si corresponde, el grupo familiar. Los campos con * son obligatorios.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={onCancel}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              <X size={14} /> Cerrar
+            </button>
+          </div>
+
+          {/* 1. Datos personales */}
+          <section>
+            <h5 style={{ margin: '0 0 0.75rem', fontSize: '0.8rem', letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-gold)' }}>
+              1. Datos personales
+            </h5>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.85rem' }}>
+              <div style={{ gridColumn: '1 / -1', marginBottom: '0.25rem' }}>
+                <PhotoPicker
+                  value={form.photo}
+                  onChange={(photo) => updateForm('photo', photo)}
+                  label="Foto del titular (credencial)"
+                />
+              </div>
+              <div className="form-group" style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
+                <label className="form-label">Nombre completo *</label>
+                <input className="form-input" required value={form.name} onChange={(e) => updateForm('name', e.target.value)} placeholder="Apellido y nombres" />
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Tipo documento</label>
+                <select className="form-input" value={form.documentType} onChange={(e) => updateForm('documentType', e.target.value)}>
+                  <option value="DNI">DNI</option>
+                  <option value="Pasaporte">Pasaporte</option>
+                  <option value="CUIT">CUIT</option>
+                  <option value="Otro">Otro</option>
+                </select>
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">N° documento</label>
+                <input className="form-input" value={form.documentNumber} onChange={(e) => updateForm('documentNumber', e.target.value)} placeholder="Sin puntos" />
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Fecha de nacimiento</label>
+                <input type="date" className="form-input" value={form.birthDate} onChange={(e) => updateForm('birthDate', e.target.value)} />
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Género</label>
+                <select className="form-input" value={form.gender} onChange={(e) => updateForm('gender', e.target.value)}>
+                  <option value="">—</option>
+                  <option value="femenino">Femenino</option>
+                  <option value="masculino">Masculino</option>
+                  <option value="otro">Otro / Prefiere no decir</option>
+                </select>
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Estado civil</label>
+                <select className="form-input" value={form.maritalStatus} onChange={(e) => updateForm('maritalStatus', e.target.value)}>
+                  <option value="">—</option>
+                  <option value="soltero">Soltero/a</option>
+                  <option value="casado">Casado/a</option>
+                  <option value="union">Unión convivencial</option>
+                  <option value="divorciado">Divorciado/a</option>
+                  <option value="viudo">Viudo/a</option>
+                </select>
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Nacionalidad</label>
+                <input className="form-input" value={form.nationality} onChange={(e) => updateForm('nationality', e.target.value)} />
+              </div>
+            </div>
+          </section>
+
+          {/* 2. Contacto */}
+          <section>
+            <h5 style={{ margin: '0 0 0.75rem', fontSize: '0.8rem', letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-gold)' }}>
+              2. Contacto y domicilio
+            </h5>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.85rem' }}>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Email</label>
+                <input type="email" className="form-input" value={form.email} onChange={(e) => updateForm('email', e.target.value)} placeholder="correo@ejemplo.com" />
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Celular WhatsApp *</label>
+                <input className="form-input" required value={form.phone} onChange={(e) => updateForm('phone', e.target.value)} placeholder="+549264..." />
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Teléfono alternativo</label>
+                <input className="form-input" value={form.phoneAlt} onChange={(e) => updateForm('phoneAlt', e.target.value)} />
+              </div>
+              <div className="form-group" style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
+                <label className="form-label">Domicilio</label>
+                <input className="form-input" value={form.address} onChange={(e) => updateForm('address', e.target.value)} placeholder="Calle, número, barrio" />
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Localidad</label>
+                <input className="form-input" value={form.city} onChange={(e) => updateForm('city', e.target.value)} />
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Provincia</label>
+                <input className="form-input" value={form.province} onChange={(e) => updateForm('province', e.target.value)} />
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Código postal</label>
+                <input className="form-input" value={form.postalCode} onChange={(e) => updateForm('postalCode', e.target.value)} />
+              </div>
+            </div>
+          </section>
+
+          {/* 3. Datos de emergencia */}
+          <section>
+            <h5 style={{ margin: '0 0 0.75rem', fontSize: '0.8rem', letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-gold)' }}>
+              3. Datos de emergencia
+            </h5>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.85rem' }}>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Grupo sanguíneo</label>
+                <select className="form-input" value={form.bloodType} onChange={(e) => updateForm('bloodType', e.target.value)}>
+                  <option value="">Indique el grupo sanguíneo</option>
+                  <option value="A+">A+</option>
+                  <option value="A-">A−</option>
+                  <option value="B+">B+</option>
+                  <option value="B-">B−</option>
+                  <option value="AB+">AB+</option>
+                  <option value="AB-">AB−</option>
+                  <option value="O+">O+</option>
+                  <option value="O-">O−</option>
+                  <option value="Desconocido">Desconocido</option>
+                </select>
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Obra social</label>
+                <input
+                  className="form-input"
+                  value={form.healthInsurance}
+                  onChange={(e) => updateForm('healthInsurance', e.target.value)}
+                  placeholder="Indique la obra social"
+                />
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Contacto de emergencia</label>
+                <input
+                  className="form-input"
+                  value={form.emergencyContact}
+                  onChange={(e) => updateForm('emergencyContact', e.target.value)}
+                  placeholder="Nombre del contacto"
+                />
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Número de emergencia</label>
+                <input
+                  className="form-input"
+                  value={form.emergencyPhone}
+                  onChange={(e) => updateForm('emergencyPhone', e.target.value)}
+                  placeholder="Indique el número de emergencia"
+                />
+              </div>
+              <div className="form-group" style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
+                <label className="form-label">Clínica de emergencia</label>
+                <input
+                  className="form-input"
+                  value={form.emergencyClinic}
+                  onChange={(e) => updateForm('emergencyClinic', e.target.value)}
+                  placeholder="Indique la clínica de emergencia"
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* 4. Membresía */}
+          <section>
+            <h5 style={{ margin: '0 0 0.75rem', fontSize: '0.8rem', letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-gold)' }}>
+              4. Membresía y disciplinas
+            </h5>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.85rem' }}>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Categoría club *</label>
+                <select className="form-input" value={form.tier} onChange={(e) => updateForm('tier', e.target.value)}>
+                  {tiers.map((t) => (
+                    <option key={t.id} value={t.id}>{getTierOptionLabel(t)}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Estado</label>
+                <select className="form-input" value={form.status} onChange={(e) => updateForm('status', e.target.value)}>
+                  <option value="active">Activo</option>
+                  <option value="pending">Pendiente de aprobación</option>
+                  <option value="suspended">Suspendido</option>
+                </select>
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Fecha de ingreso</label>
+                <input
+                  type="date"
+                  className="form-input"
+                  lang="es-AR"
+                  value={form.joinDate}
+                  onChange={(e) => {
+                    const joinDate = e.target.value;
+                    setForm((prev) => ({
+                      ...prev,
+                      joinDate,
+                      nextDueDate: duesOnJoin({ tier: prev.tier }, joinDate || todayISODateAR()).nextDueDate,
+                    }));
+                  }}
+                />
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Hora (Argentina)</label>
+                <input
+                  type="time"
+                  className="form-input"
+                  lang="es-AR"
+                  value={form.joinTime || ''}
+                  onChange={(e) => updateForm('joinTime', e.target.value)}
+                />
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Próximo vencimiento de cuota</label>
+                <input
+                  type="date"
+                  className="form-input"
+                  lang="es-AR"
+                  value={form.nextDueDate}
+                  onChange={(e) => updateForm('nextDueDate', pinDuesDueDate(e.target.value))}
+                />
+                <p className="form-hint">Todas las cuotas vencen el día 10 de cada mes.</p>
+              </div>
+            </div>
+            <div style={{ marginTop: '0.85rem' }}>
+              <label className="form-label">Disciplinas <span className="members-alta-optional">Opcional</span></label>
+              <p style={{ margin: '0.2rem 0 0.45rem', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                Si participa en alguna actividad del club, márquela acá.
+              </p>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem', marginTop: 4 }}>
+                {disciplineOptions.map((d) => {
+                  const active = form.disciplines.includes(d);
+                  return (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => toggleDiscipline(d)}
+                      style={{
+                        padding: '0.35rem 0.75rem',
+                        borderRadius: 20,
+                        border: active ? '1px solid var(--primary-gold)' : '1px solid var(--border-glass)',
+                        background: active ? 'rgba(var(--primary-gold-rgb),0.15)' : 'var(--bg-tertiary)',
+                        color: active ? 'var(--text-gold)' : 'var(--text-secondary)',
+                        fontSize: '0.78rem',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        fontFamily: 'inherit',
+                      }}
+                    >
+                      {d}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+
+          {/* 4. Facturación */}
+          <section>
+            <h5 style={{ margin: '0 0 0.75rem', fontSize: '0.8rem', letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-gold)' }}>
+              5. Facturación y cobranza
+            </h5>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.85rem' }}>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Razón social / facturación</label>
+                <input className="form-input" value={form.billingName} onChange={(e) => updateForm('billingName', e.target.value)} placeholder="Si difiere del titular" />
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">CUIT / CUIL</label>
+                <input className="form-input" value={form.cuitCuil} onChange={(e) => updateForm('cuitCuil', e.target.value)} placeholder="XX-XXXXXXXX-X" />
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Condición IVA</label>
+                <select className="form-input" value={form.taxCondition} onChange={(e) => updateForm('taxCondition', e.target.value)}>
+                  <option value="consumidor_final">Consumidor final</option>
+                  <option value="monotributo">Monotributo</option>
+                  <option value="ri">Responsable inscripto</option>
+                  <option value="exento">Exento</option>
+                </select>
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Medio de pago habitual</label>
+                <select className="form-input" value={form.paymentMethod} onChange={(e) => updateForm('paymentMethod', e.target.value)}>
+                  <option value="transferencia">Transferencia</option>
+                  <option value="efectivo">Efectivo en sede</option>
+                  <option value="debito">Débito automático</option>
+                  <option value="tarjeta">Pago POS</option>
+                </select>
+              </div>
+            </div>
+            <div style={{ marginTop: '0.9rem' }}>
+              {joinQuote.outstandingBalance > 0.009 ? (
+                <p style={{ margin: '0 0 0.65rem', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
+                  Antes de registrar hay que cobrar la cuota
+                  {' '}
+                  <strong style={{ color: 'var(--text-gold)' }}>{formatCurrency(joinQuote.outstandingBalance)}</strong>
+                  . Los medios son los del cobro de cuotas: efectivo, transferencia, pago POS, débito, mixto y Mercado Pago.
+                </p>
+              ) : (
+                <p style={{ margin: '0 0 0.65rem', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
+                  Esta categoría no tiene cuota social para cobrar en el alta.
+                </p>
+              )}
+              {joinQuote.outstandingBalance > 0.009 && (
+                <div style={{
+                  marginTop: '0.65rem',
+                  padding: '0.75rem 0.9rem',
+                  borderRadius: 10,
+                  border: '1px solid var(--border-glass)',
+                  background: 'rgba(255,255,255,0.02)',
+                  fontSize: '0.82rem',
+                  color: 'var(--text-secondary)',
+                }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginBottom: 4 }}>
+                    <span>Categoría</span>
+                    <span style={{ color: 'var(--text-primary)' }}>{getTierDisplayName(form.tier)}</span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginBottom: 4 }}>
+                    <span>Ingreso</span>
+                    <span style={{ color: 'var(--text-primary)' }}>{form.joinDate || todayISODateAR()}</span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginBottom: 4 }}>
+                    <span>{joinQuote.firstSocial?.label || 'Primera cuota social'}</span>
+                    <span style={{ color: 'var(--text-primary)' }}>{formatCurrency(joinFee)}</span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginBottom: 4 }}>
+                    <span>Recargo</span>
+                    <span style={{ color: 'var(--text-primary)' }}>
+                      {joinQuote.firstSocial?.joinedAfterDue ? 'Sin recargo retroactivo' : 'Según el vencimiento de ese mes'}
+                    </span>
+                  </div>
+                  {duesAddOns > 0 ? (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginBottom: 4 }}>
+                      <span>Abono tenis</span>
+                      <span style={{ color: 'var(--text-primary)' }}>{formatCurrency(duesAddOns)}</span>
+                    </div>
+                  ) : null}
+                  <p style={{ margin: '0.35rem 0 0', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                    Es la cuota social de {joinQuote.firstSocial?.label?.replace(/^Primera cuota social — /, '') || 'ese mes'}.
+                    {' '}La siguiente es {joinQuote.nextDueDate}. No se vuelve a liquidar el mes de ingreso.
+                  </p>
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* 5. Grupo familiar (opcional) */}
+          <section className="members-alta-family">
+            <div className="members-alta-family-head">
+              <div>
+                <h5>
+                  6. Grupo familiar
+                  <span className="members-alta-optional">Opcional</span>
+                </h5>
+                <p>
+                  Adherentes del titular (cónyuge, hijos, etc.). No es obligatorio para dar el alta; también se pueden sumar después.
+                  {joinFee > 0 ? (
+                    <> La cuota del grupo es una sola, del titular, de <strong>{formatCurrency(joinFee)}</strong>, y se cobra antes de registrar.</>
+                  ) : null}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="members-alta-add-member"
+                onClick={addFamilyMember}
+              >
+                <Users size={15} aria-hidden /> Sumar integrante
+              </button>
+            </div>
+
+            {form.familyGroup.length === 0 ? (
+              <p className="members-alta-family-empty">
+                Sin integrantes por ahora. Podés registrar solo al titular.
+              </p>
+            ) : (
+              <div className="members-alta-family-list">
+                {form.familyGroup.map((row, index) => (
+                  <div key={row.id || index} className="members-alta-family-card">
+                    <div className="members-alta-family-card-top">
+                      <strong>Integrante {index + 1}</strong>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => removeFamilyMember(index)}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#f87171' }}
+                        aria-label="Quitar integrante"
+                      >
+                        <Trash2 size={14} /> Quitar
+                      </button>
+                    </div>
+                    <div className="members-alta-family-grid">
+                      <div style={{ gridColumn: '1 / -1' }}>
+                        <PhotoPicker
+                          value={row.photo}
+                          onChange={(photo) => updateFamilyMember(index, 'photo', photo)}
+                          label="Foto del adherente"
+                          size={72}
+                        />
+                      </div>
+                      <div className="form-group" style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
+                        <label className="form-label">Nombre completo</label>
+                        <input
+                          className="form-input"
+                          value={row.name}
+                          onChange={(e) => updateFamilyMember(index, 'name', e.target.value)}
+                          placeholder="Apellido y nombres"
+                        />
+                      </div>
+                      <div className="form-group" style={{ marginBottom: 0 }}>
+                        <label className="form-label">Vínculo</label>
+                        <select
+                          className="form-input"
+                          value={row.relationship}
+                          onChange={(e) => updateFamilyMember(index, 'relationship', e.target.value)}
+                        >
+                          {RELATIONSHIP_OPTIONS.map((opt) => (
+                            <option key={opt} value={opt}>{opt}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="form-group" style={{ marginBottom: 0 }}>
+                        <label className="form-label">DNI</label>
+                        <input
+                          className="form-input"
+                          value={row.documentNumber}
+                          onChange={(e) => updateFamilyMember(index, 'documentNumber', e.target.value)}
+                          placeholder="Sin puntos"
+                        />
+                      </div>
+                      <div className="form-group" style={{ marginBottom: 0 }}>
+                        <label className="form-label">Nacimiento</label>
+                        <input
+                          type="date"
+                          className="form-input"
+                          value={row.birthDate}
+                          onChange={(e) => updateFamilyMember(index, 'birthDate', e.target.value)}
+                        />
+                      </div>
+                      <div className="form-group" style={{ marginBottom: 0 }}>
+                        <label className="form-label">Categoría</label>
+                        {titularTierCarriesFamilyGroup(form.tier) ? (
+                          <input
+                            className="form-input"
+                            readOnly
+                            tabIndex={-1}
+                            aria-readonly="true"
+                            value={getTierDisplayName(householdIntegranteTierFor(form.tier), tierCatalog)}
+                          />
+                        ) : (
+                          <select
+                            className="form-input"
+                            value={row.tier}
+                            onChange={(e) => updateFamilyMember(index, 'tier', e.target.value)}
+                          >
+                            {tiers.map((t) => (
+                              <option key={t.id} value={t.id}>{t.name}</option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
+                      <div className="form-group" style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
+                        <label className="form-label">Disciplinas <span className="members-alta-optional">Opcional</span></label>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginTop: 4 }}>
+                          {disciplineOptions.map((d) => {
+                            const active = (row.disciplines || []).includes(d);
+                            return (
+                              <button
+                                key={d}
+                                type="button"
+                                onClick={() => toggleFamilyDiscipline(index, d)}
+                                style={{
+                                  padding: '0.3rem 0.65rem',
+                                  borderRadius: 20,
+                                  border: active ? '1px solid var(--primary-gold)' : '1px solid var(--border-glass)',
+                                  background: active ? 'rgba(var(--primary-gold-rgb),0.15)' : 'var(--bg-tertiary)',
+                                  color: active ? 'var(--text-gold)' : 'var(--text-secondary)',
+                                  fontSize: '0.75rem',
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                  fontFamily: 'inherit',
+                                }}
+                              >
+                                {d}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  className="members-alta-add-member is-block"
+                  onClick={addFamilyMember}
+                >
+                  <Plus size={15} aria-hidden /> Sumar otro integrante
+                </button>
+              </div>
+            )}
+          </section>
+
+          {/* 6. Notas */}
+          <section>
+            <h5 style={{ margin: '0 0 0.75rem', fontSize: '0.8rem', letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-gold)' }}>
+              7. Observaciones
+            </h5>
+            <textarea
+              className="form-input"
+              rows={3}
+              value={form.notes}
+              onChange={(e) => updateForm('notes', e.target.value)}
+              placeholder="Notas internas de secretaría, condiciones especiales, etc."
+              style={{ resize: 'vertical', fontFamily: 'inherit' }}
+            />
+          </section>
+
+          {formError && (
+            <p style={{ color: '#ef4444', margin: 0, fontSize: '0.88rem' }}>{formError}</p>
+          )}
+
+          <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', justifyContent: 'flex-end', borderTop: '1px solid var(--border-glass)', paddingTop: '1rem' }}>
+            <button type="button" className="btn btn-secondary" onClick={onCancel}>
+              Cancelar
+            </button>
+            <button type="submit" className="btn btn-tan" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 180, justifyContent: 'center' }}>
+              <UserPlus size={16} />
+              {joinQuote.outstandingBalance > 0.009 ? 'Cobrar cuota y registrar' : 'Registrar socio'}
+            </button>
+          </div>
+        </form>
+  );
+}
+
+/** Gestión de socios titulares y adherentes familiares. */
+export default function MembersTab({
+  members,
+  setMembers,
+  addJournalEntry,
+  formatCurrency,
+  onOpenProfile,
+  disciplineOptions = DISCIPLINE_OPTIONS,
+  tierCatalog = [],
+  setTierCatalog,
+  updateMember = null,
+  /** false = solo cobro (caja); true = alta / baja / editar padrón. */
+  canEditMember = true,
+  onAccountEntry = null,
+  membersCount = 0,
+  membersLoading = false,
+  membersProgress = { loaded: 0, total: 0 },
+  membershipApplications = [],
+  setMembershipApplications,
+  portalAccessRequests = [],
+  setPortalAccessRequests,
+  onSendMessage,
+  paymentPlans = [],
+  paymentTolerance = 1000,
+  /** Cabecera del panel: Alta / Baja / Reactivar con la misma lógica visual del contador. */
+  onPadronOpsChange = null,
+}) {
+  const { user } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const actorName = user?.fullName || user?.name || user?.email || '';
+  const actorId = user?.id || '';
+  const actorEmail = user?.email || '';
+  const allowPadronWrite = canEditMember && Boolean(setMembers || updateMember);
+  const {
+    SOCIETAS_MEMBERSHIP_ALTAS,
+    SOCIETAS_MEMBERSHIP_BAJAS,
+  } = useSnapshotSeed(['societasMembershipMoves'], membershipMovesSeed);
+  const tiers = getActiveTiers(tierCatalog);
+  const defaultTierId = tiers[0]?.id || 'socio_individual';
+  const [tierFilter, setTierFilter] = useState('todos');
+  const [quickFilter, setQuickFilter] = useState(() => (
+    readMembersPanel('titulares') === 'titulares' ? 'activos' : null
+  ));
+  const [exactTitulares, setExactTitulares] = useState(null);
+  const [exactActivos, setExactActivos] = useState(() => Number(membersCount) || 0);
+  const [inactiveOpenToken, setInactiveOpenToken] = useState(0);
+  const [inactiveCount, setInactiveCount] = useState(null);
+  const [inactiveReady, setInactiveReady] = useState(false);
+  const [inactiveLoading, setInactiveLoading] = useState(false);
+  const [padronReview, setPadronReview] = useState(null);
+  const [padronReviewError, setPadronReviewError] = useState('');
+  const [membersPanel, setMembersPanel] = useState(() => readMembersPanel('titulares'));
+  const [searchQuery, setSearchQuery] = useState('');
+  const [requestFocus, setRequestFocus] = useState(null);
+  const [remoteHits, setRemoteHits] = useState([]);
+  const [remoteSearching, setRemoteSearching] = useState(false);
+  const [page, setPage] = useState(1);
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [altaNonce, setAltaNonce] = useState(0);
+  const [altaSuccess, setAltaSuccess] = useState(null);
+  const [formError, setFormError] = useState('');
+  const [expandedMemberId, setExpandedMemberId] = useState(null);
+  const [actionsMenuId, setActionsMenuId] = useState(null);
+  const [cardMember, setCardMember] = useState(null);
+  const [collectMember, setCollectMember] = useState(null);
+  const [altaPayDraft, setAltaPayDraft] = useState(null);
+  const altaPayDraftRef = useRef(null);
+  const altaPaySavedRef = useRef(null);
+  const altaPayDoneRef = useRef(false);
+  const [lifecycleTarget, setLifecycleTarget] = useState(null); // { member, action }
+  const [bajaOpen, setBajaOpen] = useState(false);
+  const [reactivateOpen, setReactivateOpen] = useState(false);
+  const [reactivateMember, setReactivateMember] = useState(null);
+  const [lifecycleBusy, setLifecycleBusy] = useState(false);
+  const [lifecycleError, setLifecycleError] = useState('');
+  const [credsTarget, setCredsTarget] = useState(null);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [exportingExcel, setExportingExcel] = useState(false);
+  const [credsBusy, setCredsBusy] = useState(false);
+  const [credsError, setCredsError] = useState('');
+  const [credsResult, setCredsResult] = useState(null);
+  const [credsSending, setCredsSending] = useState('');
+  const [credsNotice, setCredsNotice] = useState('');
+  const [actionFlash, setActionFlash] = useState('');
+  const [pendingApplicationId, setPendingApplicationId] = useState(null);
+  const [credsFromRequest, setCredsFromRequest] = useState(null);
+
+  const [showAddAdherentId, setShowAddAdherentId] = useState(null);
+  const [adhName, setAdhName] = useState('');
+  const [adhPhoto, setAdhPhoto] = useState('');
+  const [adhRelationship, setAdhRelationship] = useState('Hijo/a');
+  const [adhTier, setAdhTier] = useState(defaultTierId);
+  const [adhDisciplines, setAdhDisciplines] = useState([]);
+
+  const resetAltaNotice = () => {
     setFormError('');
     setPendingApplicationId(null);
   };
 
   const openAltaForm = () => {
     setAltaSuccess(null);
-    resetForm();
+    resetAltaNotice();
+    setAltaNonce((n) => n + 1);
     setShowAddForm(true);
   };
 
   const closeAltaForm = () => {
-    resetForm();
+    resetAltaNotice();
     setShowAddForm(false);
   };
 
@@ -751,9 +1328,8 @@ export default function MembersTab({
     if (searchParams.get('alta') !== '1' || !allowPadronWrite) return;
     selectMembersPanel('titulares');
     setAltaSuccess(null);
-    setForm(emptyMemberForm());
-    setFormError('');
-    setPendingApplicationId(null);
+    resetAltaNotice();
+    setAltaNonce((n) => n + 1);
     setShowAddForm(true);
     const next = new URLSearchParams(searchParams);
     next.delete('alta');
@@ -926,8 +1502,7 @@ export default function MembersTab({
     }
   };
 
-  const handleAddMember = async (e) => {
-    e.preventDefault();
+  const handleAddMember = async (form) => {
     setFormError('');
     if (!allowPadronWrite) {
       setFormError('Tu rol no puede dar de alta socios.');
@@ -1071,7 +1646,7 @@ export default function MembersTab({
     });
     setAltaPayDraft(null);
     altaPayDraftRef.current = null;
-    resetForm();
+    resetAltaNotice();
     setShowAddForm(false);
     window.setTimeout(() => {
       document.getElementById('members-alta-success')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1188,18 +1763,6 @@ export default function MembersTab({
       throw err;
     }
   };
-
-  useEffect(() => {
-    if (!showAddForm) return undefined;
-    const timer = window.setTimeout(() => {
-      const el = document.getElementById('members-alta-form');
-      if (!el) return;
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      const focusable = el.querySelector('input:not([type="hidden"]):not([type="file"]), select, textarea');
-      focusable?.focus?.();
-    }, 30);
-    return () => window.clearTimeout(timer);
-  }, [showAddForm]);
 
   const handleConfirmCollect = async (payload) => {
     const member = collectMember;
@@ -1808,6 +2371,19 @@ export default function MembersTab({
 
   return (
     <div className={`glass-card fade-in members-tab${isSearching ? ' is-searching' : ''}${showAddForm ? ' is-alta-only' : ''}${activePanel ? ` panel-${activePanel}` : ''}`}>
+      {showAddForm ? (
+        <MemberAltaForm
+          key={altaNonce}
+          formError={formError}
+          onCancel={closeAltaForm}
+          onSubmit={handleAddMember}
+          tiers={tiers}
+          tierCatalog={tierCatalog}
+          disciplineOptions={disciplineOptions}
+          formatCurrency={formatCurrency}
+        />
+      ) : (
+        <>
       {actionFlash ? (
         <p className="member-action-flash" role="status">{actionFlash}</p>
       ) : null}
@@ -1988,569 +2564,6 @@ export default function MembersTab({
 
       </div>
       ) : null}
-
-      {/* Formulario Alta de Socio — ficha completa */}
-      {showAddForm && (
-        <form
-          id="members-alta-form"
-          onSubmit={handleAddMember}
-          className="glass-panel fade-in"
-          style={{
-            padding: '1.5rem',
-            background: 'var(--bg-secondary)',
-            border: '1px solid var(--border-glass)',
-            borderRadius: 14,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '1.35rem',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap', alignItems: 'flex-start' }}>
-            <div>
-              <h4 className="serif-font" style={{ fontSize: '1.25rem', margin: 0, color: 'var(--text-gold)' }}>
-                Alta de socio titular
-              </h4>
-              <p style={{ margin: '0.35rem 0 0', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-                Complete la ficha institucional y, si corresponde, el grupo familiar. Los campos con * son obligatorios.
-              </p>
-            </div>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => { resetForm(); setShowAddForm(false); }}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-            >
-              <X size={14} /> Cerrar
-            </button>
-          </div>
-
-          {/* 1. Datos personales */}
-          <section>
-            <h5 style={{ margin: '0 0 0.75rem', fontSize: '0.8rem', letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-gold)' }}>
-              1. Datos personales
-            </h5>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.85rem' }}>
-              <div style={{ gridColumn: '1 / -1', marginBottom: '0.25rem' }}>
-                <PhotoPicker
-                  value={form.photo}
-                  onChange={(photo) => updateForm('photo', photo)}
-                  label="Foto del titular (credencial)"
-                />
-              </div>
-              <div className="form-group" style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
-                <label className="form-label">Nombre completo *</label>
-                <input className="form-input" required value={form.name} onChange={(e) => updateForm('name', e.target.value)} placeholder="Apellido y nombres" />
-              </div>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Tipo documento</label>
-                <select className="form-input" value={form.documentType} onChange={(e) => updateForm('documentType', e.target.value)}>
-                  <option value="DNI">DNI</option>
-                  <option value="Pasaporte">Pasaporte</option>
-                  <option value="CUIT">CUIT</option>
-                  <option value="Otro">Otro</option>
-                </select>
-              </div>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">N° documento</label>
-                <input className="form-input" value={form.documentNumber} onChange={(e) => updateForm('documentNumber', e.target.value)} placeholder="Sin puntos" />
-              </div>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Fecha de nacimiento</label>
-                <input type="date" className="form-input" value={form.birthDate} onChange={(e) => updateForm('birthDate', e.target.value)} />
-              </div>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Género</label>
-                <select className="form-input" value={form.gender} onChange={(e) => updateForm('gender', e.target.value)}>
-                  <option value="">—</option>
-                  <option value="femenino">Femenino</option>
-                  <option value="masculino">Masculino</option>
-                  <option value="otro">Otro / Prefiere no decir</option>
-                </select>
-              </div>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Estado civil</label>
-                <select className="form-input" value={form.maritalStatus} onChange={(e) => updateForm('maritalStatus', e.target.value)}>
-                  <option value="">—</option>
-                  <option value="soltero">Soltero/a</option>
-                  <option value="casado">Casado/a</option>
-                  <option value="union">Unión convivencial</option>
-                  <option value="divorciado">Divorciado/a</option>
-                  <option value="viudo">Viudo/a</option>
-                </select>
-              </div>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Nacionalidad</label>
-                <input className="form-input" value={form.nationality} onChange={(e) => updateForm('nationality', e.target.value)} />
-              </div>
-            </div>
-          </section>
-
-          {/* 2. Contacto */}
-          <section>
-            <h5 style={{ margin: '0 0 0.75rem', fontSize: '0.8rem', letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-gold)' }}>
-              2. Contacto y domicilio
-            </h5>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.85rem' }}>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Email</label>
-                <input type="email" className="form-input" value={form.email} onChange={(e) => updateForm('email', e.target.value)} placeholder="correo@ejemplo.com" />
-              </div>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Celular WhatsApp *</label>
-                <input className="form-input" required value={form.phone} onChange={(e) => updateForm('phone', e.target.value)} placeholder="+549264..." />
-              </div>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Teléfono alternativo</label>
-                <input className="form-input" value={form.phoneAlt} onChange={(e) => updateForm('phoneAlt', e.target.value)} />
-              </div>
-              <div className="form-group" style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
-                <label className="form-label">Domicilio</label>
-                <input className="form-input" value={form.address} onChange={(e) => updateForm('address', e.target.value)} placeholder="Calle, número, barrio" />
-              </div>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Localidad</label>
-                <input className="form-input" value={form.city} onChange={(e) => updateForm('city', e.target.value)} />
-              </div>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Provincia</label>
-                <input className="form-input" value={form.province} onChange={(e) => updateForm('province', e.target.value)} />
-              </div>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Código postal</label>
-                <input className="form-input" value={form.postalCode} onChange={(e) => updateForm('postalCode', e.target.value)} />
-              </div>
-            </div>
-          </section>
-
-          {/* 3. Datos de emergencia */}
-          <section>
-            <h5 style={{ margin: '0 0 0.75rem', fontSize: '0.8rem', letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-gold)' }}>
-              3. Datos de emergencia
-            </h5>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.85rem' }}>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Grupo sanguíneo</label>
-                <select className="form-input" value={form.bloodType} onChange={(e) => updateForm('bloodType', e.target.value)}>
-                  <option value="">Indique el grupo sanguíneo</option>
-                  <option value="A+">A+</option>
-                  <option value="A-">A−</option>
-                  <option value="B+">B+</option>
-                  <option value="B-">B−</option>
-                  <option value="AB+">AB+</option>
-                  <option value="AB-">AB−</option>
-                  <option value="O+">O+</option>
-                  <option value="O-">O−</option>
-                  <option value="Desconocido">Desconocido</option>
-                </select>
-              </div>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Obra social</label>
-                <input
-                  className="form-input"
-                  value={form.healthInsurance}
-                  onChange={(e) => updateForm('healthInsurance', e.target.value)}
-                  placeholder="Indique la obra social"
-                />
-              </div>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Contacto de emergencia</label>
-                <input
-                  className="form-input"
-                  value={form.emergencyContact}
-                  onChange={(e) => updateForm('emergencyContact', e.target.value)}
-                  placeholder="Nombre del contacto"
-                />
-              </div>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Número de emergencia</label>
-                <input
-                  className="form-input"
-                  value={form.emergencyPhone}
-                  onChange={(e) => updateForm('emergencyPhone', e.target.value)}
-                  placeholder="Indique el número de emergencia"
-                />
-              </div>
-              <div className="form-group" style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
-                <label className="form-label">Clínica de emergencia</label>
-                <input
-                  className="form-input"
-                  value={form.emergencyClinic}
-                  onChange={(e) => updateForm('emergencyClinic', e.target.value)}
-                  placeholder="Indique la clínica de emergencia"
-                />
-              </div>
-            </div>
-          </section>
-
-          {/* 4. Membresía */}
-          <section>
-            <h5 style={{ margin: '0 0 0.75rem', fontSize: '0.8rem', letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-gold)' }}>
-              4. Membresía y disciplinas
-            </h5>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.85rem' }}>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Categoría club *</label>
-                <select className="form-input" value={form.tier} onChange={(e) => updateForm('tier', e.target.value)}>
-                  {tiers.map((t) => (
-                    <option key={t.id} value={t.id}>{getTierOptionLabel(t)}</option>
-                  ))}
-                </select>
-              </div>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Estado</label>
-                <select className="form-input" value={form.status} onChange={(e) => updateForm('status', e.target.value)}>
-                  <option value="active">Activo</option>
-                  <option value="pending">Pendiente de aprobación</option>
-                  <option value="suspended">Suspendido</option>
-                </select>
-              </div>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Fecha de ingreso</label>
-                <input
-                  type="date"
-                  className="form-input"
-                  lang="es-AR"
-                  value={form.joinDate}
-                  onChange={(e) => {
-                    const joinDate = e.target.value;
-                    setForm((prev) => ({
-                      ...prev,
-                      joinDate,
-                      nextDueDate: duesOnJoin({ tier: prev.tier }, joinDate || todayISODateAR()).nextDueDate,
-                    }));
-                  }}
-                />
-              </div>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Hora (Argentina)</label>
-                <input
-                  type="time"
-                  className="form-input"
-                  lang="es-AR"
-                  value={form.joinTime || ''}
-                  onChange={(e) => updateForm('joinTime', e.target.value)}
-                />
-              </div>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Próximo vencimiento de cuota</label>
-                <input
-                  type="date"
-                  className="form-input"
-                  lang="es-AR"
-                  value={form.nextDueDate}
-                  onChange={(e) => updateForm('nextDueDate', pinDuesDueDate(e.target.value))}
-                />
-                <p className="form-hint">Todas las cuotas vencen el día 10 de cada mes.</p>
-              </div>
-            </div>
-            <div style={{ marginTop: '0.85rem' }}>
-              <label className="form-label">Disciplinas <span className="members-alta-optional">Opcional</span></label>
-              <p style={{ margin: '0.2rem 0 0.45rem', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                Si participa en alguna actividad del club, márquela acá.
-              </p>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem', marginTop: 4 }}>
-                {disciplineOptions.map((d) => {
-                  const active = form.disciplines.includes(d);
-                  return (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => toggleDiscipline(d)}
-                      style={{
-                        padding: '0.35rem 0.75rem',
-                        borderRadius: 20,
-                        border: active ? '1px solid var(--primary-gold)' : '1px solid var(--border-glass)',
-                        background: active ? 'rgba(var(--primary-gold-rgb),0.15)' : 'var(--bg-tertiary)',
-                        color: active ? 'var(--text-gold)' : 'var(--text-secondary)',
-                        fontSize: '0.78rem',
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                        fontFamily: 'inherit',
-                      }}
-                    >
-                      {d}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </section>
-
-          {/* 4. Facturación */}
-          <section>
-            <h5 style={{ margin: '0 0 0.75rem', fontSize: '0.8rem', letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-gold)' }}>
-              5. Facturación y cobranza
-            </h5>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.85rem' }}>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Razón social / facturación</label>
-                <input className="form-input" value={form.billingName} onChange={(e) => updateForm('billingName', e.target.value)} placeholder="Si difiere del titular" />
-              </div>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">CUIT / CUIL</label>
-                <input className="form-input" value={form.cuitCuil} onChange={(e) => updateForm('cuitCuil', e.target.value)} placeholder="XX-XXXXXXXX-X" />
-              </div>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Condición IVA</label>
-                <select className="form-input" value={form.taxCondition} onChange={(e) => updateForm('taxCondition', e.target.value)}>
-                  <option value="consumidor_final">Consumidor final</option>
-                  <option value="monotributo">Monotributo</option>
-                  <option value="ri">Responsable inscripto</option>
-                  <option value="exento">Exento</option>
-                </select>
-              </div>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Medio de pago habitual</label>
-                <select className="form-input" value={form.paymentMethod} onChange={(e) => updateForm('paymentMethod', e.target.value)}>
-                  <option value="transferencia">Transferencia</option>
-                  <option value="efectivo">Efectivo en sede</option>
-                  <option value="debito">Débito automático</option>
-                  <option value="tarjeta">Pago POS</option>
-                </select>
-              </div>
-            </div>
-            <div style={{ marginTop: '0.9rem' }}>
-              {joinQuote.outstandingBalance > 0.009 ? (
-                <p style={{ margin: '0 0 0.65rem', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
-                  Antes de registrar hay que cobrar la cuota
-                  {' '}
-                  <strong style={{ color: 'var(--text-gold)' }}>{formatCurrency(joinQuote.outstandingBalance)}</strong>
-                  . Los medios son los del cobro de cuotas: efectivo, transferencia, pago POS, débito, mixto y Mercado Pago.
-                </p>
-              ) : (
-                <p style={{ margin: '0 0 0.65rem', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
-                  Esta categoría no tiene cuota social para cobrar en el alta.
-                </p>
-              )}
-              {joinQuote.outstandingBalance > 0.009 && (
-                <div style={{
-                  marginTop: '0.65rem',
-                  padding: '0.75rem 0.9rem',
-                  borderRadius: 10,
-                  border: '1px solid var(--border-glass)',
-                  background: 'rgba(255,255,255,0.02)',
-                  fontSize: '0.82rem',
-                  color: 'var(--text-secondary)',
-                }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginBottom: 4 }}>
-                    <span>Categoría</span>
-                    <span style={{ color: 'var(--text-primary)' }}>{getTierDisplayName(form.tier)}</span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginBottom: 4 }}>
-                    <span>Ingreso</span>
-                    <span style={{ color: 'var(--text-primary)' }}>{form.joinDate || todayISODateAR()}</span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginBottom: 4 }}>
-                    <span>{joinQuote.firstSocial?.label || 'Primera cuota social'}</span>
-                    <span style={{ color: 'var(--text-primary)' }}>{formatCurrency(joinFee)}</span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginBottom: 4 }}>
-                    <span>Recargo</span>
-                    <span style={{ color: 'var(--text-primary)' }}>
-                      {joinQuote.firstSocial?.joinedAfterDue ? 'Sin recargo retroactivo' : 'Según el vencimiento de ese mes'}
-                    </span>
-                  </div>
-                  {duesAddOns > 0 ? (
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginBottom: 4 }}>
-                      <span>Abono tenis</span>
-                      <span style={{ color: 'var(--text-primary)' }}>{formatCurrency(duesAddOns)}</span>
-                    </div>
-                  ) : null}
-                  <p style={{ margin: '0.35rem 0 0', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                    Es la cuota social de {joinQuote.firstSocial?.label?.replace(/^Primera cuota social — /, '') || 'ese mes'}.
-                    {' '}La siguiente es {joinQuote.nextDueDate}. No se vuelve a liquidar el mes de ingreso.
-                  </p>
-                </div>
-              )}
-            </div>
-          </section>
-
-          {/* 5. Grupo familiar (opcional) */}
-          <section className="members-alta-family">
-            <div className="members-alta-family-head">
-              <div>
-                <h5>
-                  6. Grupo familiar
-                  <span className="members-alta-optional">Opcional</span>
-                </h5>
-                <p>
-                  Adherentes del titular (cónyuge, hijos, etc.). No es obligatorio para dar el alta; también se pueden sumar después.
-                  {joinFee > 0 ? (
-                    <> La cuota del grupo es una sola, del titular, de <strong>{formatCurrency(joinFee)}</strong>, y se cobra antes de registrar.</>
-                  ) : null}
-                </p>
-              </div>
-              <button
-                type="button"
-                className="members-alta-add-member"
-                onClick={addFamilyMember}
-              >
-                <Users size={15} aria-hidden /> Sumar integrante
-              </button>
-            </div>
-
-            {form.familyGroup.length === 0 ? (
-              <p className="members-alta-family-empty">
-                Sin integrantes por ahora. Podés registrar solo al titular.
-              </p>
-            ) : (
-              <div className="members-alta-family-list">
-                {form.familyGroup.map((row, index) => (
-                  <div key={row.id || index} className="members-alta-family-card">
-                    <div className="members-alta-family-card-top">
-                      <strong>Integrante {index + 1}</strong>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => removeFamilyMember(index)}
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#f87171' }}
-                        aria-label="Quitar integrante"
-                      >
-                        <Trash2 size={14} /> Quitar
-                      </button>
-                    </div>
-                    <div className="members-alta-family-grid">
-                      <div style={{ gridColumn: '1 / -1' }}>
-                        <PhotoPicker
-                          value={row.photo}
-                          onChange={(photo) => updateFamilyMember(index, 'photo', photo)}
-                          label="Foto del adherente"
-                          size={72}
-                        />
-                      </div>
-                      <div className="form-group" style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
-                        <label className="form-label">Nombre completo</label>
-                        <input
-                          className="form-input"
-                          value={row.name}
-                          onChange={(e) => updateFamilyMember(index, 'name', e.target.value)}
-                          placeholder="Apellido y nombres"
-                        />
-                      </div>
-                      <div className="form-group" style={{ marginBottom: 0 }}>
-                        <label className="form-label">Vínculo</label>
-                        <select
-                          className="form-input"
-                          value={row.relationship}
-                          onChange={(e) => updateFamilyMember(index, 'relationship', e.target.value)}
-                        >
-                          {RELATIONSHIP_OPTIONS.map((opt) => (
-                            <option key={opt} value={opt}>{opt}</option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="form-group" style={{ marginBottom: 0 }}>
-                        <label className="form-label">DNI</label>
-                        <input
-                          className="form-input"
-                          value={row.documentNumber}
-                          onChange={(e) => updateFamilyMember(index, 'documentNumber', e.target.value)}
-                          placeholder="Sin puntos"
-                        />
-                      </div>
-                      <div className="form-group" style={{ marginBottom: 0 }}>
-                        <label className="form-label">Nacimiento</label>
-                        <input
-                          type="date"
-                          className="form-input"
-                          value={row.birthDate}
-                          onChange={(e) => updateFamilyMember(index, 'birthDate', e.target.value)}
-                        />
-                      </div>
-                      <div className="form-group" style={{ marginBottom: 0 }}>
-                        <label className="form-label">Categoría</label>
-                        {titularTierCarriesFamilyGroup(form.tier) ? (
-                          <input
-                            className="form-input"
-                            readOnly
-                            tabIndex={-1}
-                            aria-readonly="true"
-                            value={getTierDisplayName(householdIntegranteTierFor(form.tier), tierCatalog)}
-                          />
-                        ) : (
-                          <select
-                            className="form-input"
-                            value={row.tier}
-                            onChange={(e) => updateFamilyMember(index, 'tier', e.target.value)}
-                          >
-                            {tiers.map((t) => (
-                              <option key={t.id} value={t.id}>{t.name}</option>
-                            ))}
-                          </select>
-                        )}
-                      </div>
-                      <div className="form-group" style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
-                        <label className="form-label">Disciplinas <span className="members-alta-optional">Opcional</span></label>
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginTop: 4 }}>
-                          {disciplineOptions.map((d) => {
-                            const active = (row.disciplines || []).includes(d);
-                            return (
-                              <button
-                                key={d}
-                                type="button"
-                                onClick={() => toggleFamilyDiscipline(index, d)}
-                                style={{
-                                  padding: '0.3rem 0.65rem',
-                                  borderRadius: 20,
-                                  border: active ? '1px solid var(--primary-gold)' : '1px solid var(--border-glass)',
-                                  background: active ? 'rgba(var(--primary-gold-rgb),0.15)' : 'var(--bg-tertiary)',
-                                  color: active ? 'var(--text-gold)' : 'var(--text-secondary)',
-                                  fontSize: '0.75rem',
-                                  fontWeight: 600,
-                                  cursor: 'pointer',
-                                  fontFamily: 'inherit',
-                                }}
-                              >
-                                {d}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-                <button
-                  type="button"
-                  className="members-alta-add-member is-block"
-                  onClick={addFamilyMember}
-                >
-                  <Plus size={15} aria-hidden /> Sumar otro integrante
-                </button>
-              </div>
-            )}
-          </section>
-
-          {/* 6. Notas */}
-          <section>
-            <h5 style={{ margin: '0 0 0.75rem', fontSize: '0.8rem', letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-gold)' }}>
-              7. Observaciones
-            </h5>
-            <textarea
-              className="form-input"
-              rows={3}
-              value={form.notes}
-              onChange={(e) => updateForm('notes', e.target.value)}
-              placeholder="Notas internas de secretaría, condiciones especiales, etc."
-              style={{ resize: 'vertical', fontFamily: 'inherit' }}
-            />
-          </section>
-
-          {formError && (
-            <p style={{ color: '#ef4444', margin: 0, fontSize: '0.88rem' }}>{formError}</p>
-          )}
-
-          <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', justifyContent: 'flex-end', borderTop: '1px solid var(--border-glass)', paddingTop: '1rem' }}>
-            <button type="button" className="btn btn-secondary" onClick={() => { resetForm(); setShowAddForm(false); }}>
-              Cancelar
-            </button>
-            <button type="submit" className="btn btn-tan" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 180, justifyContent: 'center' }}>
-              <UserPlus size={16} />
-              {joinQuote.outstandingBalance > 0.009 ? 'Cobrar cuota y registrar' : 'Registrar socio'}
-            </button>
-          </div>
-        </form>
-      )}
 
       {altaSuccess ? (
         <div
@@ -3362,6 +3375,8 @@ export default function MembersTab({
         />
       ) : null}
 
+        </>
+      )}
       {collectMember && (
         <CollectDuesModal
           member={collectMember}
