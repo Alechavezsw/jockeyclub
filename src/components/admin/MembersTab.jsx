@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Search, Filter, Plus, Check, CheckCircle2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Trash2, Users, UserMinus, UserPlus, X, CreditCard, Camera, FileDown, FileSpreadsheet, Pencil, KeyRound, MoreVertical } from 'lucide-react';
 import { collectionPeriodChoices, duesOnJoin, isDuesExemptMember, pinDuesDueDate, quotaHeadline, toWhatsAppPhone } from '../../domain/members/dues';
 import { duesMonthsPhrase } from '../../domain/members/duesImputations';
@@ -336,6 +337,7 @@ export default function MembersTab({
   onPadronOpsChange = null,
 }) {
   const { user } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
   const actorName = user?.fullName || user?.name || user?.email || '';
   const actorId = user?.id || '';
   const actorEmail = user?.email || '';
@@ -745,6 +747,19 @@ export default function MembersTab({
     }
   }, []);
 
+  useEffect(() => {
+    if (searchParams.get('alta') !== '1' || !allowPadronWrite) return;
+    selectMembersPanel('titulares');
+    setAltaSuccess(null);
+    setForm(emptyMemberForm());
+    setFormError('');
+    setPendingApplicationId(null);
+    setShowAddForm(true);
+    const next = new URLSearchParams(searchParams);
+    next.delete('alta');
+    setSearchParams(next, { replace: true });
+  }, [allowPadronWrite, searchParams, selectMembersPanel, setSearchParams]);
+
   const titularesCount = Math.max(
     Number(exactTitulares) || 0,
     Number(household.titularesActivos) || 0,
@@ -1052,6 +1067,7 @@ export default function MembersTab({
       name: registered.name,
       memberId: registered.memberId,
       familyCount: (registered.adherents || []).length,
+      member: registered,
     });
     setAltaPayDraft(null);
     altaPayDraftRef.current = null;
@@ -1791,7 +1807,7 @@ export default function MembersTab({
   }, [inactiveOpenToken, selectMembersPanel]);
 
   return (
-    <div className={`glass-card fade-in members-tab${isSearching ? ' is-searching' : ''}${activePanel ? ` panel-${activePanel}` : ''}`}>
+    <div className={`glass-card fade-in members-tab${isSearching ? ' is-searching' : ''}${showAddForm ? ' is-alta-only' : ''}${activePanel ? ` panel-${activePanel}` : ''}`}>
       {actionFlash ? (
         <p className="member-action-flash" role="status">{actionFlash}</p>
       ) : null}
@@ -2558,6 +2574,14 @@ export default function MembersTab({
             </p>
           </div>
           <div className="members-alta-success-actions">
+            <button
+              type="button"
+              className="btn btn-tan btn-sm"
+              onClick={() => openCredentials(altaSuccess.member)}
+              disabled={!altaSuccess.member}
+            >
+              <KeyRound size={14} aria-hidden="true" /> Generar usuario en la app
+            </button>
             <button
               type="button"
               className="btn btn-secondary btn-sm"

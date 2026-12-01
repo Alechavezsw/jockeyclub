@@ -4,11 +4,11 @@ import {
   Users, Calendar,   DollarSign, Activity, MessageSquare, ClipboardList,
   Radio, BookOpen, ShieldAlert, BellRing, CheckCircle2,
   PartyPopper, FileSpreadsheet, Wind, Newspaper,
-  ChevronRight, AlertTriangle, Waves, Banknote, Receipt, Sun,
+  ChevronRight, AlertTriangle, Waves, Banknote, Receipt, Sun, UserPlus,
 } from 'lucide-react';
 import { useSedeWeather } from '../../hooks/useSedeWeather';
 import { formatObservedClock } from '../../domain/weather/sedeWeather';
-import { canAccessConcessions, isSuperAdmin } from '../../domain/auth/roles';
+import { canAccessConcessions, canManageMembers, isSuperAdmin } from '../../domain/auth/roles';
 import { reviewItemsForAccess } from '../../domain/review/buildClubReview';
 import { isAlertVisible, ALERT_SEVERITY } from '../../domain/alerts/alerts';
 import { poolCanonByDay } from '../../domain/pool/poolAccess';
@@ -740,7 +740,18 @@ export default function AdminDashboardTab({
     <div className="fade-in ops-dash">
       <section className="ops-dash-hero ops-dash-hero--solo">
         <div className="ops-dash-hero-main">
-          <h2 className="ops-dash-title">Panel de administración</h2>
+          <div className="ops-dash-title-row">
+            <h2 className="ops-dash-title">Panel de administración</h2>
+            {permittedTabs.includes('members') && canManageMembers(userRole) ? (
+              <button
+                type="button"
+                className="btn btn-primary ops-dash-alta"
+                onClick={() => navigate('/panel/members?alta=1')}
+              >
+                <UserPlus size={14} aria-hidden="true" /> Alta de socio
+              </button>
+            ) : null}
+          </div>
           {userName ? (
             <p className="ops-dash-kicker" style={{ marginTop: '-0.55rem', marginBottom: '0.85rem' }}>
               {userName} · {formatLongDate()}

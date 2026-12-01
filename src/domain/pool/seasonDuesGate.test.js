@@ -80,6 +80,35 @@ describe('piletaPayAccess', () => {
     expect(access.detail).toMatch(/mora/i);
   });
 
+  it('el 1, con solo diciembre abierto, puede pagar pileta aunque nextDue haya quedado viejo', () => {
+    const access = piletaPayAccess({
+      memberId: '1004',
+      name: 'Socio individual',
+      status: 'active',
+      tier: 'socio_individual',
+      outstandingBalance: 40000,
+      nextDueDate: '2026-11-10',
+      duesOpenPeriods: [{ dueOn: '2026-12-10', capital: 40000, capitalOpen: 40000, lateBase: 40000 }],
+    }, { today: '2026-12-01' });
+    expect(access.canPay).toBe(true);
+    expect(access.mora).toBe(false);
+    expect(access.detail).not.toMatch(/mora/i);
+  });
+
+  it('un mes anterior todavía abierto sigue en mora antes del 10', () => {
+    const access = piletaPayAccess({
+      ...familiar,
+      outstandingBalance: 140000,
+      nextDueDate: '2026-12-10',
+      duesOpenPeriods: [
+        { dueOn: '2026-11-10', capital: 70000, capitalOpen: 70000 },
+        { dueOn: '2026-12-10', capital: 70000, capitalOpen: 70000 },
+      ],
+    }, { today: '2026-12-01' });
+    expect(access.canPay).toBe(false);
+    expect(access.detail).toMatch(/mora/i);
+  });
+
   it('antes del 10, con solo la cuota del mes en curso, no está en mora de pileta', () => {
     const access = piletaPayAccess({
       ...familiar,
@@ -238,6 +267,16 @@ describe('hasPriorMonthDuesDebt', () => {
       nextDueDate: '2026-11-10',
       outstandingBalance: 70000,
     }, '2026-11-18')).toBe(false);
+  });
+
+  it('diciembre abierto no es deuda anterior aunque nextDue siga en noviembre', () => {
+    expect(hasPriorMonthDuesDebt({
+      ...familiar,
+      tier: 'socio_individual',
+      outstandingBalance: 40000,
+      nextDueDate: '2026-11-10',
+      duesOpenPeriods: [{ dueOn: '2026-12-10', capital: 40000, capitalOpen: 40000 }],
+    }, '2026-12-01')).toBe(false);
   });
 
   it('nextDue de un mes anterior sí es prior', () => {
