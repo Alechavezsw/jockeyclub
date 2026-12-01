@@ -9,6 +9,17 @@ import { isSupabaseConfigured } from '../../lib/supabase';
 import FoldableSection from './FoldableSection';
 import { formatInstantAR } from '../../lib/arDate';
 
+const PLAN_CLASS = {
+  A: 'Meses comprobados',
+  B: 'Parcial',
+  C: 'Saldo sin meses',
+  D: 'Grupo pendiente',
+  E: 'No socio',
+  F: 'Convenio',
+  G: 'Sin deuda',
+  H: 'Crédito',
+};
+
 const PAGE = 40;
 
 function categoryOf(member) {
@@ -34,6 +45,7 @@ export default function InactiveMembersSection({
   const [auditRows, setAuditRows] = useState([]);
   const [auditError, setAuditError] = useState('');
   const [flag, setFlag] = useState('');
+  const [planSummary, setPlanSummary] = useState([]);
 
   useEffect(() => {
     if (!isSupabaseConfigured || typeof repos.listInactiveMemberAudit !== 'function') return undefined;
@@ -47,6 +59,19 @@ export default function InactiveMembersSection({
       })
       .catch((error) => {
         if (!cancelled) setAuditError(error?.message || 'No se pudo leer la auditoría.');
+      });
+    return () => { cancelled = true; };
+  }, [openToken]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || typeof repos.inactiveDebtPlanSummary !== 'function') return undefined;
+    let cancelled = false;
+    repos.inactiveDebtPlanSummary()
+      .then((rows) => {
+        if (!cancelled) setPlanSummary(rows || []);
+      })
+      .catch(() => {
+        if (!cancelled) setPlanSummary([]);
       });
     return () => { cancelled = true; };
   }, [openToken]);
@@ -161,7 +186,13 @@ export default function InactiveMembersSection({
         </div>
       ) : null}
       {flag ? <p className="inactive-members-empty">{inactiveAuditOrigin(flag)}</p> : null}
-      {auditError ? <p className="inactive-members-empty" role="alert">{auditError}</p> : null}
+      {planSummary.length ? (
+        <p className="inactive-members-count">
+          Deuda histórica simulada, aparte de la cuenta:
+          {' '}
+          {planSummary.map((row) => `${PLAN_CLASS[row.klass] || row.klass} ${Number(row.socios).toLocaleString('es-AR')}`).join(' · ')}
+        </p>
+      ) : null}
 
       <div className="inactive-members-tools">
         <label className="inactive-members-search">

@@ -1113,6 +1113,40 @@ export async function listInactiveMemberAudit(memberNumber = null) {
   return all;
 }
 
+export async function listInactiveDebtPlan({ klass = null, memberNumber = null } = {}) {
+  if (!supabase) return [];
+  const number = memberNumber == null
+    ? null
+    : String(memberNumber).replace(/\D/g, '').replace(/^0+/, '');
+  const seen = new Set();
+  const all = [];
+  for (let from = 0; from < 20000; from += INACTIVE_AUDIT_PAGE) {
+    let request = sb().rpc('list_inactive_debt_plan', {
+      p_klass: klass || null,
+      p_number: number || null,
+    });
+    if (!number) request = request.range(from, from + INACTIVE_AUDIT_PAGE - 1);
+    const { data, error } = await request;
+    if (error) throw error;
+    const rows = data || [];
+    for (const row of rows) {
+      const id = String(row.member_id || row.member_number || '');
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      all.push(row);
+    }
+    if (number || rows.length < INACTIVE_AUDIT_PAGE) break;
+  }
+  return all;
+}
+
+export async function inactiveDebtPlanSummary() {
+  if (!supabase) return [];
+  const { data, error } = await sb().rpc('inactive_debt_plan_summary');
+  if (error) throw error;
+  return data || [];
+}
+
 export async function listHouseholdHistory(principalNumber) {
   const key = String(principalNumber || '').replace(/\D/g, '').replace(/^0+/, '');
   if (!key || !supabase) return [];
