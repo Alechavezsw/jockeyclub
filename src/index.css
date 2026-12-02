@@ -22603,16 +22603,6 @@ a.ops-outline-btn {
   background: color-mix(in srgb, var(--primary-gold) 22%, transparent);
 }
 
-.season-dues-rule {
-  margin: 0 0 0.85rem;
-  padding: 0.8rem 0.95rem;
-  border: 1px solid color-mix(in srgb, #ca390c 28%, #d8c7a4);
-  background: #fffdf8;
-  color: #3f3830;
-  font-size: 0.82rem;
-  line-height: 1.45;
-}
-
 .pool-entrance-hint {
   margin: 0.35rem 0 0;
   color: var(--text-secondary);

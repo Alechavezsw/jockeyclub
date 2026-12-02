@@ -136,6 +136,22 @@
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
+.access-manual-hits button.is-colonia {
+  background: color-mix(in srgb, #5eead4 16%, var(--bg-tertiary));
+  border-color: #5eead4;
+}
+.access-manual-hits button.is-colonia strong,
+.access-manual-hits button.is-colonia span {
+  color: #99f6e4;
+}
+[data-theme='light'] .access-manual-hits button.is-colonia {
+  background: #e7f7f4;
+  border-color: #0f766e;
+}
+[data-theme='light'] .access-manual-hits button.is-colonia strong,
+[data-theme='light'] .access-manual-hits button.is-colonia span {
+  color: #0f766e;
+}
 .access-camera-error {
   margin: 0;
   font-size: 0.8rem;

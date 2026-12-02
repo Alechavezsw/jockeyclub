@@ -20,8 +20,6 @@ import { searchMembersDirectory, listMembersGateIndex, getMemberByNumber, attach
 import { poolIngressToAccessLog } from '../domain/credentials/accessLog';
 import { familyPrincipalOf, memberNumberOf } from '../domain/members/households';
 import { listHouseholdByPrincipal } from '../data/repos';
-import { isPoolSeasonLive } from '../domain/pool/poolSeason';
-import { SEASON_DUES_GATE_COPY } from '../domain/pool/seasonDuesGate';
 import { isDuesExemptMember } from '../domain/members/dues';
 
 function PoolFact({ ok, bad, label, children }) {
@@ -347,15 +345,6 @@ export default function PoolEntranceView({
           </button>
         ) : null}
       </div>
-
-      {settings.seasonBlocksUnpaidDues !== false ? (
-        <p className="season-dues-rule">
-          {SEASON_DUES_GATE_COPY.lead}
-          {' '}
-          {SEASON_DUES_GATE_COPY.mora}
-          {isPoolSeasonLive(today) ? '' : ' Rige en temporada, diciembre a marzo.'}
-        </p>
-      ) : null}
 
       {error ? <p className="conc-error" role="alert">{error}</p> : null}
 

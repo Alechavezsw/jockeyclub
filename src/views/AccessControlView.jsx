@@ -26,6 +26,7 @@ import '../styles/accessGate.css';
 import { clubEntryGate } from '../domain/pool/seasonDuesGate';
 import { familyPrincipalOf, isFamilyDependent, memberNumberOf } from '../domain/members/households';
 import { isOperationalMember } from '../domain/members/operationalVisibility';
+import { isColoniaGuestMember } from '../domain/members/dues';
 import { isActiveReservation, reservationDay } from '../domain/reservations/memberBookings';
 import {
   getGuestPassById,
@@ -603,6 +604,15 @@ export default function AccessControlView({
     if (cooldownTimerRef.current) clearTimeout(cooldownTimerRef.current);
   }, []);
 
+  const coloniaGuestNumbers = useMemo(() => {
+    const numbers = new Set();
+    for (const row of members) {
+      if (!isColoniaGuestMember(row)) continue;
+      const number = memberNumberOf(row);
+      if (number) numbers.add(String(number));
+    }
+    return numbers;
+  }, [members]);
   const memberIndex = useMemo(() => buildGateMemberIndex(members), [members]);
   const localHits = useMemo(
     () => queryGateMemberIndex(memberIndex, manualCode, 8),
@@ -863,17 +873,27 @@ export default function AccessControlView({
             </div>
             {hits.length > 0 ? (
               <ul id="access-manual-hits" className="access-manual-hits" role="listbox" aria-label="Socios encontrados">
-                {hits.map((member) => (
+                {hits.map((member) => {
+                  const principal = familyPrincipalOf(member);
+                  const coloniaGuest = isColoniaGuestMember(member)
+                    || (principal && coloniaGuestNumbers.has(String(principal)) && isFamilyDependent(member));
+                  return (
                   <li key={member.memberId || member.id} role="option">
-                    <button type="button" onClick={() => admitMember(member)}>
+                    <button
+                      type="button"
+                      className={coloniaGuest ? 'is-colonia' : ''}
+                      onClick={() => admitMember(member)}
+                    >
                       <strong>{member.name}</strong>
                       <span>
+                        {coloniaGuest ? 'Colonia · no socio · ' : ''}
                         {member.documentNumber ? `DNI ${member.documentNumber}` : 'Sin DNI'}
                         {member.memberId ? ` · N° ${member.memberId}` : ''}
                       </span>
                     </button>
                   </li>
-                ))}
+                  );
+                })}
               </ul>
             ) : null}
             <p id="access-manual-hint" className="access-manual-hint">
