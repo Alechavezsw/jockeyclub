@@ -314,6 +314,61 @@ describe('cuota a tarifa vigente, por mes', () => {
     expect(preview.quota).toBe(140000);
   });
 
+  it('un mes a medias en el período no vuelve a la tarifa llena y el resto vencido lleva el 10 %', () => {
+    const member = {
+      memberId: 'resto-oct',
+      memberNumber: 'resto-oct',
+      name: 'Resto octubre',
+      tier: 'socio_familiar',
+      outstandingBalance: 160000,
+      cuotaCategories: ['SOCIO FAMILIAR'],
+      duesOpenPeriods: [
+        { dueOn: '2026-10-10', capital: 20000, lateBase: 20000 },
+        { dueOn: '2026-11-10', capital: 70000, lateBase: 70000 },
+        { dueOn: '2026-12-10', capital: 70000, lateBase: 70000 },
+      ],
+      feeLedgerLines: [
+        line({
+          member_number: 'resto-oct',
+          line_date: '2026-10-01',
+          type_label: 'Cuota (SOCIO FAMILIAR)',
+          description: 'Octubre del 2026',
+          amount: 70000,
+          collected: 0,
+          pending: 70000,
+          source: 'liquidation',
+        }),
+        line({
+          member_number: 'resto-oct',
+          line_date: '2026-11-01',
+          type_label: 'Cuota (SOCIO FAMILIAR)',
+          description: 'Noviembre del 2026',
+          amount: 70000,
+          collected: 0,
+          pending: 70000,
+          source: 'liquidation',
+        }),
+        line({
+          member_number: 'resto-oct',
+          line_date: '2026-12-01',
+          type_label: 'Cuota (SOCIO FAMILIAR)',
+          description: 'Diciembre del 2026',
+          amount: 70000,
+          collected: 0,
+          pending: 70000,
+          source: 'liquidation',
+        }),
+      ],
+      paymentHistory: [],
+    };
+    const choices = collectionPeriodChoices(member, new Date('2026-12-01T15:00:00-03:00'), { chargeScope: 'social' });
+    expect(choices.map((row) => [row.dueOn, row.capital, row.surcharge])).toEqual([
+      ['2026-10-10', 20000, 2000],
+      ['2026-11-10', 70000, 7000],
+      ['2026-12-10', 70000, 0],
+    ]);
+  });
+
   it('100132: social $42.000 y tenis $12.000, sin volver a $70.000', () => {
     const member = luciano();
     const social = collectionPeriodChoices(member, TODAY, { chargeScope: 'social' });
