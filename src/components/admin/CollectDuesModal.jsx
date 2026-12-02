@@ -48,7 +48,8 @@ import { billingAccountMember, memberNumberOf } from '../../domain/members/house
 import { activePaymentPlans } from '../../domain/system/paymentPlans';
 import { computePosFinancing } from '../../domain/members/posFinancing';
 import { signedDuesReceiptUrl, uploadDuesReceipt } from '../../data/storage';
-import { parseDuesReceipt } from '../../data/parseDuesReceipt';
+import { fileFromStoredReceipt, parseDuesReceipt } from '../../data/parseDuesReceipt';
+import { matchReceiptToDuesMonths } from '../../domain/members/receiptDuesMatch';
 import { money } from '../../domain/money';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import * as repos from '../../data/repos';
@@ -179,6 +180,7 @@ function ReceiptParsePanel({
   amount,
   formatCurrency,
   paymentTolerance = 1000,
+  monthNote = '',
   onChange,
 }) {
   if (reading) {
@@ -209,6 +211,11 @@ function ReceiptParsePanel({
       <div style={{ fontSize: '0.72rem', letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-gold)' }}>
         Desglose del comprobante
       </div>
+      {monthNote ? (
+        <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text-secondary)', lineHeight: 1.35 }}>
+          {monthNote}
+        </p>
+      ) : null}
       {mismatch ? (
         <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text-gold)', lineHeight: 1.35 }}>
           {parsedAmount > Number(amount || 0) + 0.01 ? (
@@ -811,6 +818,34 @@ export default function CollectDuesModal({
     }
     return undefined;
   }, [seedReceipt?.path, seedReceipt?.dataUrl, seedReceipt?.name, member?.memberId]);
+
+  useEffect(() => {
+    if (!(seedReceipt?.path || seedReceipt?.dataUrl)) return undefined;
+    let cancelled = false;
+    setReadingReceipt(true);
+    fileFromStoredReceipt(seedReceipt)
+      .then((file) => (file
+        ? parseDuesReceipt(file, { expectedAmount: seedRequestAmount, methodHint: initialMethod })
+        : null))
+      .then((parsed) => {
+        if (!cancelled && parsed) setReceiptParse(parsed);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setReadingReceipt(false);
+      });
+    return () => { cancelled = true; };
+  }, [seedReceipt?.path, seedReceipt?.dataUrl, seedReceipt?.name, seedRequestAmount, initialMethod, member?.memberId]);
+
+  const receiptMonthMatch = useMemo(
+    () => matchReceiptToDuesMonths(receiptParse, periodChoices),
+    [receiptParse, periodChoices],
+  );
+  const receiptMonthKey = receiptMonthMatch?.ok ? receiptMonthMatch.dueOns.join('|') : '';
+  useEffect(() => {
+    if (!receiptMonthKey) return;
+    setSelectedDueOns(receiptMonthKey.split('|'));
+  }, [receiptMonthKey]);
   const canPickMonths = periodChoices.length > 1 || separable;
   const needsReceipt = duesMethodNeedsReceipt(method);
   const isMixed = method === 'mixto';
@@ -2382,6 +2417,9 @@ export default function CollectDuesModal({
               amount={cash}
               formatCurrency={formatCurrency}
               paymentTolerance={paymentTolerance}
+              monthNote={receiptMonthMatch?.ok
+                ? `Corresponde a ${duesMonthsPhrase(receiptMonthMatch.dates)}.`
+                : (receiptMonthMatch?.reason || '')}
               onChange={setReceiptParse}
             />
           </div>

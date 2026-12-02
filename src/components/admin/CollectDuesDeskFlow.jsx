@@ -13,6 +13,15 @@ import * as repos from '../../data/repos';
 import { formatCurrency as formatCurrencyDefault } from '../../domain/accounting/journal';
 import { money } from '../../domain/money';
 import {
+  appPaymentRequestAmountLabel,
+  appPaymentRequestBankId,
+  appPaymentRequestCollectMethod,
+  appPaymentRequestMethodLabel,
+  appPaymentRequestReceipt,
+  parseAppPaymentAmountLabel,
+} from '../../domain/members/appPaymentRequests';
+import { appPaymentRequestPeriodDisplay } from '../../domain/members/duesPaymentRequestPeriods';
+import {
   duesStandingDisplayHint,
   memberDuesStandingSummary,
 } from '../../domain/accounting/appMonthlyDebts';
@@ -112,6 +121,7 @@ export default function CollectDuesDeskFlow({
   tierCatalog = [],
   onCollected,
   seedMember = null,
+  notice = null,
 }) {
   const [query, setQuery] = useState('');
   const [remoteHits, setRemoteHits] = useState([]);
@@ -311,15 +321,31 @@ export default function CollectDuesDeskFlow({
   if (!open) return null;
 
   if (member) {
+    const period = notice ? appPaymentRequestPeriodDisplay(notice, member) : null;
     return (
       <CollectDuesModal
         member={member}
         members={members}
         formatCurrency={formatCurrency}
-        onClose={() => setMember(null)}
+        onClose={() => {
+          setMember(null);
+          if (seedId) onClose?.();
+        }}
         onConfirm={handleConfirm}
         paymentPlans={paymentPlans}
         paymentTolerance={paymentTolerance}
+        initialMethod={notice ? appPaymentRequestCollectMethod(notice) : null}
+        initialBankId={notice ? appPaymentRequestBankId(notice) : null}
+        seedReceipt={notice ? appPaymentRequestReceipt(notice) : null}
+        seedRequestAmount={notice
+          ? (parseAppPaymentAmountLabel(appPaymentRequestAmountLabel(notice)) ?? notice?.meta?.amount ?? null)
+          : null}
+        seedPeriodDueOns={period?.periodDueOns || null}
+        sourceNotice={notice ? [
+          `Solicitud de pago desde la app · ${appPaymentRequestMethodLabel(notice)}`,
+          appPaymentRequestAmountLabel(notice) || '',
+          period?.periodLabel ? `Período ${period.periodLabel}` : '',
+        ].filter(Boolean).join(' · ') : ''}
       />
     );
   }

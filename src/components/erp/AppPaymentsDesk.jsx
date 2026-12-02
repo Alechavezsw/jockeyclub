@@ -9,6 +9,7 @@ import {
   isAppPaymentAuto,
 } from '../../domain/members/appPaymentRequests';
 import { formatShortDate } from '../../domain/members/dues';
+import { appPaymentRequestPeriodDisplay } from '../../domain/members/duesPaymentRequestPeriods';
 import { signedDuesReceiptUrl } from '../../data/storage';
 
 function receiptIsPdf(receipt) {
@@ -90,6 +91,7 @@ export default function AppPaymentsDesk({ messages = [], members = [], onBack, o
               const amount = appPaymentRequestAmountLabel(msg);
               const auto = isAppPaymentAuto(msg);
               const when = formatShortDate(msg.date || String(msg.createdAt || '').slice(0, 10));
+              const period = appPaymentRequestPeriodDisplay(msg, member).periodLabel;
               return (
                 <li key={msg.id}>
                   <div>
@@ -99,6 +101,7 @@ export default function AppPaymentsDesk({ messages = [], members = [], onBack, o
                       {' · '}
                       {appPaymentRequestMethodLabel(msg)}
                       {amount ? ` · ${amount}` : ''}
+                      {period ? ` · ${period}` : ''}
                       {when ? ` · ${when}` : ''}
                     </span>
                     <AppPaymentReceipt message={msg} />
