@@ -71,6 +71,16 @@ describe('interés de la cuota de Colonia', () => {
       ['Solo inscripción', 50000],
     ]);
     expect(one.choices.map((row) => row.amount)).toEqual([550000, 50000, 500000]);
+    const pair = quoteColoniaEnrollmentDue({
+      planKey: 'promo_2',
+      memberKind: 'no_socio',
+      pupilCount: 2,
+      tariffs: COLONIA_OFFICIAL_TARIFFS_2026_2027,
+      paidOn: '2026-11-27',
+      season,
+    });
+    expect(pair.planCapital).toBe(340000);
+    expect(pair.inscription).toBe(100000);
     expect(three).toMatchObject({
       planEach: 490000,
       planCapital: 1470000,
