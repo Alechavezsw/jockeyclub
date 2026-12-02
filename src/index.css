@@ -34194,6 +34194,11 @@ button.debit-moves-row:disabled {
   gap: 0.4rem;
   align-items: center;
 }
+.colonia-pay-scopes .btn.primary {
+  background: #14382c;
+  color: #fff8ea;
+  border-color: #14382c;
+}
 .colonia-plans {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -34253,7 +34258,8 @@ button.debit-moves-row:disabled {
 .colonia-pass-head strong { display: block; color: #14382c; font-size: 1.05rem; }
 .colonia-pass-head span { display: block; color: #5d6b62; font-size: 0.78rem; }
 .colonia-pass-actions, .colonia-more-kids { display: flex; gap: 0.35rem; flex-wrap: wrap; }
-.colonia-pass-fields, .colonia-guard { display: grid; grid-template-columns: 1fr 1fr; gap: 0.45rem; align-items: start; }
+.colonia-pass-fields, .colonia-guard { display: grid; grid-template-columns: 1.4fr 0.8fr 0.9fr; gap: 0.45rem; align-items: start; }
+.colonia-pass-fields .colonia-member-search { grid-column: 1 / -1; }
 .colonia-pass-fields > label,
 .colonia-pass-fields .colonia-member-search > label,
 .colonia-guard > label {

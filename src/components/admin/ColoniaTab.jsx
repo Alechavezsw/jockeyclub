@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { startTransition, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -379,6 +379,41 @@ function ColoniaPayDesk({
           sessionRef={posRef}
         />
       ) : null}
+    </>
+  );
+}
+
+function PupilIdentityFields({ pupil, onChange }) {
+  const [draft, setDraft] = useState(pupil);
+  const sent = useRef(pupil);
+  useEffect(() => {
+    const last = sent.current;
+    const external = pupil.fullName !== last.fullName
+      || pupil.documentNumber !== last.documentNumber
+      || pupil.birthDate !== last.birthDate;
+    if (!external) return;
+    sent.current = pupil;
+    setDraft(pupil);
+  }, [pupil]);
+  function patch(partial) {
+    setDraft((prev) => {
+      const next = { ...prev, ...partial };
+      sent.current = next;
+      startTransition(() => onChange(next));
+      return next;
+    });
+  }
+  return (
+    <>
+      <label><span>Nombre</span>
+        <input value={draft.fullName} autoComplete="off" onChange={(e) => patch({ fullName: e.target.value })} />
+      </label>
+      <label><span>DNI</span>
+        <input value={draft.documentNumber} inputMode="numeric" autoComplete="off" onChange={(e) => patch({ documentNumber: e.target.value })} />
+      </label>
+      <label><span>Nacimiento</span>
+        <input type="date" value={draft.birthDate} onChange={(e) => patch({ birthDate: e.target.value })} />
+      </label>
     </>
   );
 }
@@ -2127,15 +2162,7 @@ export default function ColoniaTab({
                 ) : null}
               </div>
             ) : null}
-            <label><span>Nombre</span>
-              <input value={pupil.fullName} onChange={(e) => onChange({ ...pupil, fullName: e.target.value })} />
-            </label>
-            <label><span>DNI</span>
-              <input value={pupil.documentNumber} onChange={(e) => onChange({ ...pupil, documentNumber: e.target.value })} />
-            </label>
-            <label><span>Nacimiento</span>
-              <input type="date" value={pupil.birthDate} onChange={(e) => onChange({ ...pupil, birthDate: e.target.value })} />
-            </label>
+            <PupilIdentityFields pupil={pupil} onChange={onChange} />
             {student.memberKind === 'socio' ? (
               <label><span>Nº socio</span>
                 <input value={pupil.memberNumber} onChange={(e) => onChange({ ...pupil, memberNumber: e.target.value })} />
@@ -2426,73 +2453,6 @@ export default function ColoniaTab({
                   </div>
                 ) : null}
               </div>
-              <div className="colonia-step">
-                <p>2 · Plan</p>
-                {enrollPlans.notes.map((note) => (
-                  <p key={note} className="muted">{note}</p>
-                ))}
-                <div className="colonia-pay-scopes" role="group" aria-label="Plan de Colonia">
-                  {enrollPlans.plans.flatMap(({ key }) => {
-                    const offer = coloniaEnrollPayChoices({
-                      planKey: key,
-                      memberKind: student.memberKind,
-                      pupilCount: namedPupils,
-                      tariffs: COLONIA_OFFICIAL_TARIFFS_2026_2027,
-                      paidOn: todayIso(),
-                      season: season || COLONIA_SEASON_2026_2027,
-                    });
-                    const short = key === 'cuota'
-                      ? 'Mes'
-                      : key === 'temporada'
-                        ? 'Temporada'
-                        : key === 'promo_2'
-                          ? 'Promo 2 hermanos'
-                          : key === 'promo_3'
-                            ? 'Promo 3 hermanos'
-                            : key === 'hermano_4'
-                              ? '4º hermano'
-                              : 'Plan';
-                    return offer.choices
-                      .filter((row) => row.key !== 'inscripcion')
-                      .map((row) => ({
-                        id: `${key}:${row.key}`,
-                        plan: key,
-                        scope: row.key,
-                        label: row.key === 'todo' ? `${short} + inscripción` : row.label,
-                        amount: row.amount,
-                      }));
-                  }).concat(
-                    enrollOffer.choices.some((row) => row.key === 'inscripcion')
-                      ? [{
-                        id: 'inscripcion',
-                        plan: planKey,
-                        scope: 'inscripcion',
-                        label: 'Solo inscripción',
-                        amount: enrollOffer.choices.find((row) => row.key === 'inscripcion').amount,
-                      }]
-                      : [],
-                  ).map((row) => {
-                    const on = row.scope === 'inscripcion'
-                      ? enrollScope === 'inscripcion'
-                      : planKey === row.plan && enrollScope === row.scope;
-                    return (
-                      <button
-                        key={row.id}
-                        type="button"
-                        className={on ? 'btn btn-sm primary' : 'btn btn-sm'}
-                        disabled={busy || Boolean(enrollHold)}
-                        onClick={() => {
-                          if (row.plan !== planKey) changePlan(row.plan);
-                          setEnrollPayScope(row.scope);
-                          setEnrollHold(null);
-                        }}
-                      >
-                        {row.label} · {money(row.amount)}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
               {student.memberKind === 'socio' && anchorMember && householdBusy ? (
                 <p className="muted">Buscando el grupo familiar…</p>
               ) : null}
@@ -2596,6 +2556,73 @@ export default function ColoniaTab({
               {draftValidation.warnings.map((w) => (
                 <p key={w.code} className="colonia-banner warn">{w.message}</p>
               ))}
+              <div className="colonia-step">
+                <p>Plan, antes de pagar</p>
+                {enrollPlans.notes.map((note) => (
+                  <p key={note} className="muted">{note}</p>
+                ))}
+                <div className="colonia-pay-scopes" role="group" aria-label="Plan de Colonia">
+                  {enrollPlans.plans.flatMap(({ key }) => {
+                    const offer = coloniaEnrollPayChoices({
+                      planKey: key,
+                      memberKind: student.memberKind,
+                      pupilCount: namedPupils,
+                      tariffs: COLONIA_OFFICIAL_TARIFFS_2026_2027,
+                      paidOn: todayIso(),
+                      season: season || COLONIA_SEASON_2026_2027,
+                    });
+                    const short = key === 'cuota'
+                      ? 'Mes'
+                      : key === 'temporada'
+                        ? 'Temporada'
+                        : key === 'promo_2'
+                          ? 'Promo 2 hermanos'
+                          : key === 'promo_3'
+                            ? 'Promo 3 hermanos'
+                            : key === 'hermano_4'
+                              ? '4º hermano'
+                              : 'Plan';
+                    return offer.choices
+                      .filter((row) => row.key !== 'inscripcion')
+                      .map((row) => ({
+                        id: `${key}:${row.key}`,
+                        plan: key,
+                        scope: row.key,
+                        label: row.key === 'todo' ? `${short} + inscripción` : row.label,
+                        amount: row.amount,
+                      }));
+                  }).concat(
+                    enrollOffer.choices.some((row) => row.key === 'inscripcion')
+                      ? [{
+                        id: 'inscripcion',
+                        plan: planKey,
+                        scope: 'inscripcion',
+                        label: 'Solo inscripción',
+                        amount: enrollOffer.choices.find((row) => row.key === 'inscripcion').amount,
+                      }]
+                      : [],
+                  ).map((row) => {
+                    const on = row.scope === 'inscripcion'
+                      ? enrollScope === 'inscripcion'
+                      : planKey === row.plan && enrollScope === row.scope;
+                    return (
+                      <button
+                        key={row.id}
+                        type="button"
+                        className={on ? 'btn btn-sm primary' : 'btn btn-sm'}
+                        disabled={busy || Boolean(enrollHold)}
+                        onClick={() => {
+                          if (row.plan !== planKey) changePlan(row.plan);
+                          setEnrollPayScope(row.scope);
+                          setEnrollHold(null);
+                        }}
+                      >
+                        {row.label} · {money(row.amount)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
               <div className="colonia-step">
                 <p>Pago, y después la inscripción</p>
                 <ColoniaPayDesk
