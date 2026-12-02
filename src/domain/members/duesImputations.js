@@ -15,6 +15,12 @@ const MONTHS_ES = [
   'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
 ];
 
+/** Antes de octubre 2026 el capital queda fijo: no lleva 10 % aunque el mes esté vencido. */
+export function duesMonthKeepsFlatCapital(dueOn) {
+  const due = String(dueOn || '').slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(due) && due < '2026-10-01';
+}
+
 export function isJoinFeeDueOn(dueOn) {
   return String(dueOn || '').slice(0, 10) === JOIN_FEE_DUE_ON;
 }

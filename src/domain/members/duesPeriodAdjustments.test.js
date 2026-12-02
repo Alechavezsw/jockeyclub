@@ -74,7 +74,7 @@ describe('applyDuesPeriodAdjustments', () => {
     const member = { tier: 'socio_familiar', duesPeriodAdjustments: [adj({ due_on: '2026-08-10', capital: 63000 })] };
     const rows = applyDuesPeriodAdjustments(member, base, PAID_ON, { chargeScope: 'social' });
     expect(rows.map((row) => row.dueOn)).toEqual(['2026-08-10', '2026-10-10', '2026-11-10']);
-    expect(rows[0]).toMatchObject({ capital: 63000, surcharge: 6300, payable: 69300, kind: 'overdue' });
+    expect(rows[0]).toMatchObject({ capital: 63000, surcharge: 0, payable: 63000, kind: 'overdue' });
   });
 
   it('no crea un mes que no empezó ni reabre un mes cubierto', () => {

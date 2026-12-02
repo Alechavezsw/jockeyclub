@@ -25,6 +25,7 @@ import { applyFrozenDuesPeriods } from './frozenDuesAgreement';
 import {
   duesMonthLabel,
   firstSocialQuotaLabel,
+  duesMonthKeepsFlatCapital,
   isJoinFeeDueOn,
   JOIN_FEE_DUE_ON,
   JOIN_FEE_LABEL,
@@ -1350,6 +1351,7 @@ export function duesPayableAmount(base, { paidOn = new Date(), dueOn, tier } = {
   const amount = money(base);
   if (amount <= 0) return 0;
   if (isJoinFeeDueOn(dueOn)) return amount;
+  if (duesMonthKeepsFlatCapital(dueOn)) return amount;
   const paidIso = argentinaDay(paidOn);
   const dueIso = dueOn
     ? argentinaDay(dueOn)

@@ -1834,6 +1834,7 @@ export default function MembersTab({
       actorEmail,
       presentedOn: payload.presentedOn,
       amount: payload.amount,
+      duesQuote: payload.duesQuote,
     });
     const nextStatus = action === 'activate'
       ? 'active'
@@ -1862,6 +1863,7 @@ export default function MembersTab({
         reactivateActorEmail: nextMeta.reactivateActorEmail,
         reactivateRegistradaAt: nextMeta.reactivateRegistradaAt,
         reactivateMonto: nextMeta.reactivateMonto,
+        reactivateCuotas: nextMeta.reactivateCuotas,
       };
 
     let savedMember = next;
@@ -3388,6 +3390,12 @@ export default function MembersTab({
           formatCurrency={formatCurrency}
           onClose={() => setCollectMember(null)}
           onConfirm={handleConfirmCollect}
+          onPeriodAdjustments={(rows) => {
+            if (typeof setMembers !== 'function' || !collectMember?.id) return;
+            setMembers((prev) => (prev || []).map((row) => (
+              row.id === collectMember.id ? { ...row, duesPeriodAdjustments: rows || [] } : row
+            )));
+          }}
           paymentPlans={paymentPlans}
           paymentTolerance={paymentTolerance}
         />

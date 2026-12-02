@@ -182,6 +182,35 @@ export function appPaymentRequestPeriodDisplay(message, member = null) {
   };
 }
 
+/**
+ * El aviso de la app se imputa solo si nombra meses cobrables
+ * y la suma de esos meses es el importe avisado. Si no, es inviable.
+ */
+export function appNoticeCollectMatch({ amount, periodDueOns, choices } = {}) {
+  const asked = Math.round((Number(amount) || 0) * 100) / 100;
+  const dues = uniqueDueOns(periodDueOns);
+  if (!(asked > EPS) || !dues.length) return null;
+  const open = (choices || []).filter((row) => row && row.kind !== 'advance');
+  const byDue = new Map(open.map((row) => [String(row.dueOn || '').slice(0, 10), row]));
+  const missing = dues.filter((due) => !byDue.has(due));
+  const rows = dues.map((due) => byDue.get(due)).filter(Boolean);
+  const total = Math.round(rows.reduce((sum, row) => {
+    const payable = Number(row.payable);
+    const fallback = Number(row.capital || 0) + Number(row.surcharge || 0);
+    return sum + (Number.isFinite(payable) ? payable : fallback);
+  }, 0) * 100) / 100;
+  if (missing.length || Math.abs(total - asked) > 1) {
+    return { ok: false, missing, total, asked };
+  }
+  return {
+    ok: true,
+    total,
+    asked,
+    dueOns: rows.map((row) => row.selectKey || String(row.dueOn).slice(0, 10)),
+    dates: rows.map((row) => String(row.dueOn).slice(0, 10)),
+  };
+}
+
 /** ¿El importe de la solicitud cuadra con el capital exigible actual? */
 export function appPaymentRequestAmountMatchesMember(message, member, amount) {
   const asked = Number(amount);

@@ -69,6 +69,7 @@ import {
   allocateNextMemberNumber,
   applyMemberListRefresh,
   attachHouseholdToMembers,
+  correctedFamilyLink,
   detachMemberFromFamilyGroup,
   familyPrincipalOf,
   householdAccountHint,
@@ -417,6 +418,9 @@ export default function MemberProfilePanel({
   const [cardMember, setCardMember] = useState(null);
   const [familyEdit, setFamilyEdit] = useState(null);
   const [familyEditMsg, setFamilyEditMsg] = useState('');
+  const [familyFix, setFamilyFix] = useState(null);
+  const [familyFixBusy, setFamilyFixBusy] = useState(false);
+  const [familyFixMsg, setFamilyFixMsg] = useState('');
   const [familyDetach, setFamilyDetach] = useState(null);
   const [familyDetachMsg, setFamilyDetachMsg] = useState('');
   const [familyDetachBusy, setFamilyDetachBusy] = useState(false);
@@ -429,6 +433,8 @@ export default function MemberProfilePanel({
   const [householdEpoch, setHouseholdEpoch] = useState(0);
   const [coloniaEnrollments, setColoniaEnrollments] = useState([]);
   const [fichaPdfBusy, setFichaPdfBusy] = useState(false);
+  const [duesAdjustments, setDuesAdjustments] = useState(null);
+  const [duesBooks, setDuesBooks] = useState(null);
   const setMembersRef = useRef(setMembers);
   setMembersRef.current = setMembers;
   const [searchParams, setSearchParams] = useSearchParams();
@@ -445,11 +451,45 @@ export default function MemberProfilePanel({
     return true;
   });
   const canCollect = !selfService && Boolean(setMembers || updateMember);
+  const canDropMonth = ['admin', 'superadmin'].includes(String(role || '').toLowerCase())
+    || (Array.isArray(roles) && roles.some((item) => ['admin', 'superadmin'].includes(String(item?.roleKey || item?.key || item?.role || item || '').toLowerCase())));
   const canRegularize = !selfService && isSupabaseConfigured && canAdjustMemberBalance({ roles, role });
   const disciplineOptions = useMemo(() => {
     const fromCatalog = getDisciplineOptions(disciplineCatalog);
     return fromCatalog.length ? fromCatalog : DISCIPLINE_OPTIONS;
   }, [disciplineCatalog]);
+
+  useEffect(() => {
+    if (selfService || !member?.id || !isSupabaseConfigured || typeof repos.listDuesPeriodAdjustments !== 'function') {
+      setDuesAdjustments(null);
+      return undefined;
+    }
+    let cancelled = false;
+    repos.listDuesPeriodAdjustments(member.id)
+      .then((rows) => { if (!cancelled) setDuesAdjustments(rows || []); })
+      .catch(() => { if (!cancelled) setDuesAdjustments([]); });
+    return () => { cancelled = true; };
+  }, [selfService, member?.id]);
+
+  useEffect(() => {
+    if (selfService || !member?.id || !isSupabaseConfigured) {
+      setDuesBooks(null);
+      return undefined;
+    }
+    let cancelled = false;
+    const number = memberNumberOf(member) || member.memberId;
+    Promise.all([
+      number && typeof repos.listFeeLedgerLinesByMemberNumber === 'function'
+        ? repos.listFeeLedgerLinesByMemberNumber(number).catch(() => [])
+        : Promise.resolve([]),
+      typeof repos.listFrozenDuesAgreement === 'function'
+        ? repos.listFrozenDuesAgreement(member.id).catch(() => null)
+        : Promise.resolve(null),
+    ]).then(([lines, agreement]) => {
+      if (!cancelled) setDuesBooks({ lines: lines || [], agreement: agreement || null });
+    });
+    return () => { cancelled = true; };
+  }, [selfService, member?.id, member?.memberId]);
 
   const profileMemberId = memberNumberOf(member) || String(member?.memberId || member?.id || '');
   useEffect(() => {
@@ -1187,7 +1227,13 @@ export default function MemberProfilePanel({
   const status = STATUS_COPY[member.status] || STATUS_COPY.pending;
   const appAccess = memberAppAccess(member);
   const duesExempt = isDuesExemptMember(member);
-  const duesStanding = memberDuesStandingSummary(member);
+  const duesBooksReady = selfService || !isSupabaseConfigured || duesBooks !== null;
+  const duesStanding = memberDuesStandingSummary({
+    ...member,
+    ...(Array.isArray(duesAdjustments) ? { duesPeriodAdjustments: duesAdjustments } : {}),
+    ...(duesBooks?.lines?.length ? { feeLedgerLines: duesBooks.lines } : {}),
+    ...(duesBooks?.agreement ? { frozenDuesAgreement: duesBooks.agreement } : {}),
+  });
   const balance = duesStanding.clear ? 0 : duesStanding.totalDebt;
   const hasDebt = !duesStanding.clear && balance > 0;
   const quota = quotaHeadline(member);
@@ -1334,16 +1380,20 @@ export default function MemberProfilePanel({
             {selfService ? null : <CurrentAccountCutNote members={members} />}
           </div>
           <div className="mp-balance-value">
-            {!hasDebt
-              ? (duesStanding.kind === 'credit'
-                ? duesStandingDisplayAmount(duesStanding, formatCurrency)
-                : (duesStanding.title || quota.title || 'Al día'))
-              : hideCurrentAccount
-                ? 'En administración'
-                : duesStandingDisplayAmount(duesStanding, formatCurrency)}
+            {!duesBooksReady
+              ? '…'
+              : (!hasDebt
+                ? (duesStanding.kind === 'credit'
+                  ? duesStandingDisplayAmount(duesStanding, formatCurrency)
+                  : (duesStanding.title || quota.title || 'Al día'))
+                : hideCurrentAccount
+                  ? 'En administración'
+                  : duesStandingDisplayAmount(duesStanding, formatCurrency))}
           </div>
           <div className="mp-balance-hint">
-            {!hasDebt
+            {!duesBooksReady
+              ? 'Leyendo los meses de la ficha…'
+              : !hasDebt
               ? (duesStanding.kind === 'credit'
                 ? (duesStandingDisplayHint(duesStanding, formatCurrency) || 'Se descuenta en el próximo cobro')
                 : (duesStanding.hint || quota.hint || 'Sin deuda de cuota'))
@@ -1358,6 +1408,51 @@ export default function MemberProfilePanel({
                         ? `Vence hoy · ${dueFact.value}`
                         : `Próximo vencimiento ${dueFact.value}`))))}
           </div>
+          {canDropMonth && (duesStanding.months || []).length ? (
+            <ul style={{ listStyle: 'none', margin: '0.55rem 0 0', padding: 0, display: 'grid', gap: '0.3rem' }}>
+              {duesStanding.months.map((row) => (
+                <li key={row.dueOn} style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', alignItems: 'center' }}>
+                  <span>{row.label || row.dueOn}</span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={async () => {
+                      const label = row.label || row.dueOn;
+                      const reason = window.prompt(`Motivo para borrar ${label} (mínimo 8 caracteres). Queda anotado y sale de toda la app.`);
+                      if (reason == null) return;
+                      if (reason.trim().length < 8) {
+                        setCollectFlash('Falta el motivo (mínimo 8 caracteres).');
+                        window.setTimeout(() => setCollectFlash(''), 4000);
+                        return;
+                      }
+                      try {
+                        await repos.ajustarCuotaPeriodo({
+                          memberDbId: member.id,
+                          dueOn: String(row.dueOn).slice(0, 10),
+                          action: 'remove',
+                          reason: reason.trim(),
+                        });
+                        const rows = await repos.listDuesPeriodAdjustments(member.id);
+                        setDuesAdjustments(rows || []);
+                        if (typeof setMembers === 'function') {
+                          setMembers((prev) => (prev || []).map((row) => (
+                            row.id === member.id ? { ...row, duesPeriodAdjustments: rows || [] } : row
+                          )));
+                        }
+                        setCollectFlash(`${label} borrado. Quedó anotado.`);
+                        window.setTimeout(() => setCollectFlash(''), 4000);
+                      } catch (err) {
+                        setCollectFlash(err?.message || 'No se pudo borrar el mes.');
+                        window.setTimeout(() => setCollectFlash(''), 5000);
+                      }
+                    }}
+                  >
+                    Borrar
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
           {(() => {
             const meta = member?.meta && typeof member.meta === 'object' ? member.meta : {};
             const adminNotes = Object.entries(meta)
@@ -2113,6 +2208,23 @@ export default function MemberProfilePanel({
                             <Pencil size={13} /> Editar
                           </button>
                         ) : null}
+                        {canEditFamily && source ? (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setFamilyFixMsg('');
+                              setFamilyFix({
+                                source,
+                                principal: String(familyPrincipalOf(source) || ''),
+                                reason: '',
+                              });
+                            }}
+                          >
+                            Corregir grupo
+                          </button>
+                        ) : null}
                         {canEditFamily
                           && adh.relationship !== 'Titular'
                           && source
@@ -2305,6 +2417,19 @@ export default function MemberProfilePanel({
                               addJournalEntry,
                               onAccountEntry,
                             });
+                            if (isSupabaseConfigured && member?.id && typeof repos.getMember === 'function') {
+                              const fresh = await repos.getMember(member.id, { withPayments: true }).catch(() => null);
+                              const lines = member.memberId && typeof repos.listFeeLedgerLinesByMemberNumber === 'function'
+                                ? await repos.listFeeLedgerLinesByMemberNumber(member.memberId).catch(() => [])
+                                : [];
+                              if (fresh && typeof updateMember === 'function') {
+                                await updateMember({
+                                  ...fresh,
+                                  feeLedgerLines: lines || [],
+                                  paymentHistory: fresh.paymentHistory || result.member.paymentHistory,
+                                });
+                              }
+                            }
                             if (typeof onSendMessage === 'function') {
                               try {
                                 const { duesVoidedReceiptMessage } = await import('../../domain/members/duesPaymentNotice');
@@ -2325,7 +2450,7 @@ export default function MemberProfilePanel({
                           }
                         }}
                       >
-                        Anular
+                        Anular cobro
                       </button>
                     ) : null}
                   </div>
@@ -2524,6 +2649,14 @@ export default function MemberProfilePanel({
           formatCurrency={formatCurrency}
           onClose={() => setCollectOpen(false)}
           onConfirm={handleConfirmCollect}
+          onPeriodAdjustments={(rows) => {
+            setDuesAdjustments(rows || []);
+            if (typeof setMembers === 'function') {
+              setMembers((prev) => (prev || []).map((row) => (
+                row.id === member.id ? { ...row, duesPeriodAdjustments: rows || [] } : row
+              )));
+            }
+          }}
           paymentPlans={paymentPlans}
           paymentTolerance={paymentTolerance}
         />
@@ -2958,6 +3091,93 @@ export default function MemberProfilePanel({
               </button>
               {familyEditMsg ? <span className="mp-edit-ok" style={{ color: '#f87171' }}>{familyEditMsg}</span> : null}
             </div>
+          </form>
+        </ModalDialog>
+      ) : null}
+
+      {familyFix ? (
+        <ModalDialog
+          onClose={() => {
+            if (familyFixBusy) return;
+            setFamilyFix(null);
+            setFamilyFixMsg('');
+          }}
+          labelledBy="family-fix-title"
+          contentClassName="modal-content glass-panel"
+          contentStyle={{
+            width: '92%',
+            maxWidth: 480,
+            background: 'var(--bg-secondary)',
+            border: '1px solid var(--border-glass)',
+            padding: '1.25rem',
+          }}
+        >
+          <h4 id="family-fix-title" className="serif-font" style={{ marginTop: 0 }}>Corregir grupo</h4>
+          <p style={{ marginTop: 0, color: 'var(--text-secondary)', fontSize: '0.88rem' }}>
+            {familyFix.source?.name || 'La ficha'} pasa al titular que indiques. El saldo y las cuotas no se mueven.
+          </p>
+          <form
+            onSubmit={async (event) => {
+              event.preventDefault();
+              if (!updateMember || familyFixBusy) return;
+              setFamilyFixBusy(true);
+              setFamilyFixMsg('');
+              try {
+                const principal = String(familyFix.principal || '').replace(/\D/g, '');
+                const host = principal && typeof repos.getMemberByNumber === 'function'
+                  ? await repos.getMemberByNumber(principal).catch(() => null)
+                  : null;
+                if (!host) throw new Error('No hay un socio con ese número de titular.');
+                const next = correctedFamilyLink(familyFix.source, {
+                  principalNumber: memberNumberOf(host) || principal,
+                  groupName: host.familyGroupName || `Grupo ${memberNumberOf(host) || principal}`,
+                  reason: familyFix.reason,
+                  actorName: user?.fullName || user?.name || 'Administración',
+                });
+                await updateMember(next);
+                setFamilyFix(null);
+              } catch (err) {
+                setFamilyFixMsg(err?.message || 'No se pudo corregir el grupo.');
+              } finally {
+                setFamilyFixBusy(false);
+              }
+            }}
+          >
+            <label className="form-group" style={{ display: 'block' }}>
+              <span className="form-label">Nº del titular correcto</span>
+              <input
+                className="form-input"
+                value={familyFix.principal}
+                onChange={(ev) => setFamilyFix((curr) => (curr ? { ...curr, principal: ev.target.value } : curr))}
+                inputMode="numeric"
+                disabled={familyFixBusy}
+              />
+            </label>
+            <label className="form-group" style={{ display: 'block' }}>
+              <span className="form-label">Motivo</span>
+              <textarea
+                className="form-input"
+                rows={2}
+                value={familyFix.reason}
+                onChange={(ev) => setFamilyFix((curr) => (curr ? { ...curr, reason: ev.target.value } : curr))}
+                placeholder="Al menos 8 caracteres. Queda en la ficha."
+                disabled={familyFixBusy}
+              />
+            </label>
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={familyFixBusy}
+                onClick={() => { setFamilyFix(null); setFamilyFixMsg(''); }}
+              >
+                Cancelar
+              </button>
+              <button type="submit" className="btn btn-primary" disabled={!updateMember || familyFixBusy}>
+                {familyFixBusy ? 'Guardando…' : 'Guardar corrección'}
+              </button>
+            </div>
+            {familyFixMsg ? <p className="conc-error" role="alert">{familyFixMsg}</p> : null}
           </form>
         </ModalDialog>
       ) : null}

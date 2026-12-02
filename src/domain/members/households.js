@@ -297,6 +297,46 @@ export function allocateNextMemberNumber(members = []) {
   return String(next);
 }
 
+/**
+ * Corrige el titular del grupo. No toca saldo, cuotas ni cobros.
+ * El motivo queda en la ficha para la trazabilidad.
+ */
+export function correctedFamilyLink(member, {
+  principalNumber,
+  groupName = '',
+  reason = '',
+  actorName = '',
+  at = '',
+} = {}) {
+  const next = String(principalNumber || '').replace(/\D/g, '');
+  const why = String(reason || '').trim();
+  if (!next) throw new Error('Falta el número del titular correcto.');
+  if (why.length < 8) throw new Error('Falta el motivo de la corrección (mínimo 8 caracteres).');
+  const previous = String(familyPrincipalOf(member) || memberNumberOf(member) || '');
+  const same = previous.replace(/^0+/, '') === next.replace(/^0+/, '');
+  if (previous && same) throw new Error('Ese ya es el titular del grupo.');
+  const stamp = at || new Date().toISOString();
+  const meta = {
+    ...(member?.meta && typeof member.meta === 'object' ? member.meta : {}),
+    familyPrincipalNumber: next,
+    familyGroupName: String(groupName || '').trim() || member?.familyGroupName || `Grupo ${next}`,
+    familyGroupCorrection: {
+      at: stamp,
+      from: previous || null,
+      to: next,
+      reason: why,
+      by: String(actorName || '').trim(),
+    },
+  };
+  return {
+    ...member,
+    familyPrincipalNumber: next,
+    familyGroupName: meta.familyGroupName,
+    outstandingBalance: member?.outstandingBalance,
+    meta,
+  };
+}
+
 /** Integrante cargado bajo otro socio titular. */
 export function isFamilyDependent(member) {
   const principal = familyPrincipalOf(member);

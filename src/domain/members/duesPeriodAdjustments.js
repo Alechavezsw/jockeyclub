@@ -12,7 +12,7 @@
  */
 
 import { money } from '../money.js';
-import { duesMonthLabel } from './duesImputations.js';
+import { duesMonthKeepsFlatCapital, duesMonthLabel } from './duesImputations.js';
 import { DUES_LATE_RATE, DUES_LATE_TIER_IDS } from './tiers.js';
 
 const EPS = 0.009;
@@ -140,6 +140,7 @@ export function applyDuesPeriodAdjustments(member, rows, paidOn = new Date(), {
   const surchargeFor = (dueOn, capital) => {
     const due = new Date(`${dueOn}T12:00:00`);
     const overdue = Number.isFinite(due.getTime()) && due < when;
+    if (duesMonthKeepsFlatCapital(dueOn)) return 0;
     return overdue && lateOk ? money(capital * DUES_LATE_RATE) : 0;
   };
 

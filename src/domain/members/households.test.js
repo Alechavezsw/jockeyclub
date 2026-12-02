@@ -16,6 +16,7 @@ import {
   memberMatchesDirectoryQuery,
   rankMemberSearchHit,
   clearFamilyHouseholdLink,
+  correctedFamilyLink,
   detachMemberFromFamilyGroup,
   isFamilyGroupVisibleMember,
   prepareFamilyMemberForBaja,
@@ -396,5 +397,26 @@ describe('households', () => {
     expect(merged.members).toHaveLength(2);
     expect(merged.members.map((m) => m.memberId).sort()).toEqual(['3501', '4928']);
     expect(family.members).toHaveLength(2);
+  });
+
+  it('corregir el grupo cambia el titular y no el saldo', () => {
+    const next = correctedFamilyLink({
+      memberId: '3501',
+      outstandingBalance: 70000,
+      familyPrincipalNumber: '1000',
+      meta: { familyPrincipalNumber: '1000' },
+    }, {
+      principalNumber: '2000',
+      reason: 'Estaba en el grupo equivocado',
+      actorName: 'Administración',
+      at: '2026-12-02T12:00:00.000Z',
+    });
+    expect(next.familyPrincipalNumber).toBe('2000');
+    expect(next.outstandingBalance).toBe(70000);
+    expect(next.meta.familyGroupCorrection).toMatchObject({
+      from: '1000',
+      to: '2000',
+      reason: 'Estaba en el grupo equivocado',
+    });
   });
 });

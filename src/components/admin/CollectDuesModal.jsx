@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useOptionalAuth } from '../../context/AuthContext';
 import { X, Banknote, Landmark, QrCode, CreditCard, Upload, Copy, Check, Split, WalletCards, Wallet, ChevronDown } from 'lucide-react';
 import ModalDialog from '../ModalDialog';
 import MercadoPagoCheckout from '../MercadoPagoCheckout';
@@ -24,6 +25,7 @@ import {
 } from '../../domain/members/duesCollectObligations';
 import { accessinHistoryForMember } from '../../domain/accounting/accessinMemberHistory';
 import { duesMonthsPhrase } from '../../domain/members/duesImputations';
+import { appNoticeCollectMatch } from '../../domain/members/duesPaymentRequestPeriods';
 import { parseAppPaymentAmountLabel } from '../../domain/members/appPaymentRequests';
 import {
   assertMixedPosMoraAllocation,
@@ -344,6 +346,7 @@ export default function CollectDuesModal({
   seedRequestAmount = null,
   /** Períodos de la solicitud (nunca next_due_date de ficha). */
   seedPeriodDueOns = null,
+  onPeriodAdjustments = null,
   /** `abono_tenis`: cobra el abono aparte de la cuota social (sin 10 %). */
   chargeScope = null,
   /** Monto mensual de tenis (fila del padrón); si falta, se usa el de la cuenta. */
@@ -353,6 +356,8 @@ export default function CollectDuesModal({
   /** Mercado Pago necesita la ficha creada antes del QR. */
   onPrepareAccount = null,
 }) {
+  const auth = useOptionalAuth();
+  const canDropMonth = ['admin', 'superadmin'].includes(String(auth?.role || '').toLowerCase());
   const forcedTennis = String(chargeScope || '').trim().toLowerCase() === 'abono_tenis';
   const forcedSocial = ['social', 'cuota', 'quota'].includes(String(chargeScope || '').trim().toLowerCase());
   const [liveMember, setLiveMember] = useState(member);
@@ -615,10 +620,8 @@ export default function CollectDuesModal({
         const due = String(key).includes(':') ? String(key).slice(String(key).indexOf(':') + 1) : key;
         return seedDue.has(due.slice(0, 10));
       });
-      if (matched.length) {
-        setSelectedDueOns(matched);
-        return;
-      }
+      setSelectedDueOns(matched);
+      return;
     }
     setSelectedDueOns(owedChoiceKey ? owedChoiceKey.split('|') : []);
   }, [choiceKey, owedChoiceKey, seedPeriodKey]);
@@ -630,12 +633,27 @@ export default function CollectDuesModal({
     }
   }, [initialMethod, member?.memberId]);
 
+  const noticeMatch = useMemo(
+    () => appNoticeCollectMatch({
+      amount: seedRequestAmount,
+      periodDueOns: seedPeriodKey ? seedPeriodKey.split('|') : [],
+      choices: periodChoices,
+    }),
+    [seedRequestAmount, seedPeriodKey, periodChoices],
+  );
+  const noticeBlocked = Boolean(noticeMatch && !noticeMatch.ok);
   const isOnAccount = isOnAccountDuesMethod(method);
   const skipSurcharge = tennisOnly || duesMethodSkipsSurcharge(method);
   const selectedRows = useMemo(() => {
+    if (noticeBlocked) {
+      const wanted = new Set(seedPeriodKey ? seedPeriodKey.split('|') : []);
+      return periodChoices.filter((row) => (
+        row.kind !== 'advance' && wanted.has(String(row.dueOn || '').slice(0, 10))
+      ));
+    }
     if (!selectedDueOns.length) return periodChoices.filter((row) => row.kind !== 'advance');
     return periodChoices.filter((row) => selectedDueOns.includes(row.selectKey || String(row.dueOn).slice(0, 10)));
-  }, [periodChoices, selectedDueOns]);
+  }, [periodChoices, selectedDueOns, noticeBlocked, seedPeriodKey]);
   const selectedSocialDueOns = useMemo(
     () => selectedRows
       .filter((row) => row.rowScope !== 'tenis')
@@ -841,7 +859,7 @@ export default function CollectDuesModal({
     () => matchReceiptToDuesMonths(receiptParse, periodChoices),
     [receiptParse, periodChoices],
   );
-  const receiptMonthKey = receiptMonthMatch?.ok ? receiptMonthMatch.dueOns.join('|') : '';
+  const receiptMonthKey = !seedPeriodKey && receiptMonthMatch?.ok ? receiptMonthMatch.dueOns.join('|') : '';
   useEffect(() => {
     if (!receiptMonthKey) return;
     setSelectedDueOns(receiptMonthKey.split('|'));
@@ -1121,6 +1139,10 @@ export default function CollectDuesModal({
   };
 
   const handleConfirm = async () => {
+    if (noticeBlocked) {
+      setError('Este aviso no coincide con los meses cobrables. No se imputa.');
+      return;
+    }
     setError('');
     if (!tennisOnly && isDuesExemptMember(account)) {
       setError('Esta categoría no abona cuota social.');
@@ -1509,6 +1531,34 @@ export default function CollectDuesModal({
           </p>
         ) : null}
 
+        {noticeBlocked ? (
+          <div
+            role="alert"
+            style={{
+              marginBottom: '1rem',
+              padding: '0.85rem 0.95rem',
+              borderRadius: 10,
+              border: '1px solid rgba(180, 35, 24, 0.45)',
+              background: 'rgba(180, 35, 24, 0.08)',
+            }}
+          >
+            <p style={{ margin: 0, fontWeight: 700, color: '#b42318' }}>
+              No se puede imputar
+            </p>
+            <p style={{ margin: '0.35rem 0 0', fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+              El aviso es {formatCurrency(noticeMatch.asked)}
+              {seedPeriodKey ? ` por ${duesMonthsPhrase(seedPeriodKey.split('|'))}` : ''}.
+              {noticeMatch.missing?.length
+                ? ` No están para cobrar: ${duesMonthsPhrase(noticeMatch.missing)}.`
+                : ''}
+              {noticeMatch.total > 0.01
+                ? ` Lo abierto de ese aviso suma ${formatCurrency(noticeMatch.total)}.`
+                : ' Ninguno de esos meses está abierto.'}
+              {' '}No coincide, así que no se imputa.
+            </p>
+          </div>
+        ) : null}
+
         {agreementError ? (
           <p style={{ margin: '0 0 1rem', fontSize: '0.85rem', color: 'var(--danger, #b42318)' }}>
             {agreementError} El cobro queda frenado hasta leer el acuerdo.
@@ -1686,6 +1736,38 @@ export default function CollectDuesModal({
                       <b className="tabular-nums" style={{ color: 'var(--text-gold)' }}>
                         {formatCurrency(rowSkipSurcharge ? row.capital : row.payable)}
                       </b>
+                      {canDropMonth && row.rowScope !== 'tenis' ? (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={async (event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            const label = row.displayLabel || row.label || 'ese mes';
+                            const reason = window.prompt(`Motivo para borrar ${label} (mínimo 8 caracteres). Queda anotado y sale de toda la app.`);
+                            if (reason == null) return;
+                            if (reason.trim().length < 8) {
+                              window.alert('Falta el motivo (mínimo 8 caracteres).');
+                              return;
+                            }
+                            try {
+                              await repos.ajustarCuotaPeriodo({
+                                memberDbId: accountDbId,
+                                dueOn: String(row.dueOn).slice(0, 10),
+                                action: 'remove',
+                                reason: reason.trim(),
+                              });
+                              const rows = await repos.listDuesPeriodAdjustments(accountDbId);
+                              setPeriodAdjustments(rows || []);
+                              onPeriodAdjustments?.(rows || []);
+                            } catch (err) {
+                              window.alert(err?.message || 'No se pudo borrar el mes.');
+                            }
+                          }}
+                        >
+                          Borrar
+                        </button>
+                      ) : null}
                     </label>
                   </li>
                 );
@@ -2478,6 +2560,7 @@ export default function CollectDuesModal({
                 hydrating
                 || submitting
                 || collectionBlocked
+                || noticeBlocked
                 || readingReceipt
                 || mixReading
                 || (!periodChoices.length)
