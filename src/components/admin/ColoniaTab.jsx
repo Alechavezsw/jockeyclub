@@ -477,6 +477,7 @@ export default function ColoniaTab({
     () => COLONIA_SECTIONS.filter((item) => {
       if (['reportes', 'hermanos', 'cuenta'].includes(item.key)) return canFinance;
       if (item.key === 'inscripciones') return canOperate && canFinance;
+      if (item.key === 'inscriptos') return canOperate;
       if (item.key === 'asistencia') return canAttend;
       return canOperate;
     }),
@@ -558,11 +559,10 @@ export default function ColoniaTab({
   const inscriptionPrice = inscriptionAmount(COLONIA_OFFICIAL_TARIFFS_2026_2027);
   const pupilCount = rosterPreview.length;
   const namedPupils = Math.max(1, filledSiblings);
-  const enrollPlans = useMemo(() => coloniaVisibleEnrollPlans({
-    memberKind: student.memberKind,
-    pupilCount: namedPupils,
-    periodicity: season?.promotion_periodicity ?? null,
-  }), [student.memberKind, namedPupils, season?.promotion_periodicity]);
+  const enrollPlans = useMemo(
+    () => coloniaVisibleEnrollPlans({ pupilCount }),
+    [pupilCount],
+  );
   useEffect(() => {
     if (!enrollPlans.plans.some((row) => row.key === planKey)) {
       setPlanKey(COLONIA_PLAN_KEYS.cuota);
@@ -2374,7 +2374,7 @@ export default function ColoniaTab({
       ) : null}
 
       {activeSection === 'inscripciones' ? (
-        <section className="colonia-panel colonia-grid-2">
+        <section className="colonia-panel">
           <div>
             <h3><Baby size={16} /> Nueva inscripción</h3>
             <div className="colonia-form colonia-enroll">
@@ -2428,45 +2428,70 @@ export default function ColoniaTab({
               </div>
               <div className="colonia-step">
                 <p>2 · Plan</p>
-                <div className="colonia-plans" role="listbox" aria-label="Plan de Colonia">
-                  {enrollPlans.plans.map(({ key, label }) => {
+                {enrollPlans.notes.map((note) => (
+                  <p key={note} className="muted">{note}</p>
+                ))}
+                <div className="colonia-pay-scopes" role="group" aria-label="Plan de Colonia">
+                  {enrollPlans.plans.flatMap(({ key }) => {
                     const offer = coloniaEnrollPayChoices({
                       planKey: key,
                       memberKind: student.memberKind,
-                      pupilCount: 1,
+                      pupilCount: namedPupils,
                       tariffs: COLONIA_OFFICIAL_TARIFFS_2026_2027,
                       paidOn: todayIso(),
                       season: season || COLONIA_SEASON_2026_2027,
                     });
-                    const each = coloniaSinPromoEach(student.memberKind, key) || offer.perPupil;
-                    const planNote = each
-                      ? `${money(offer.planEach)} por cada chico`
-                      : money(offer.planCapital);
-                    const note = offer.planCapital > 0 && offer.inscription > 0
-                      ? `${planNote} + inscripción ${money(offer.inscription)}`
-                      : offer.planCapital > 0
-                        ? `${planNote} · sin inscripción`
-                        : offer.inscription > 0
-                          ? `Solo inscripción ${money(offer.inscription)}`
-                          : 'Sin canon';
+                    const short = key === 'cuota'
+                      ? 'Mes'
+                      : key === 'temporada'
+                        ? 'Temporada'
+                        : key === 'promo_2'
+                          ? 'Promo 2 hermanos'
+                          : key === 'promo_3'
+                            ? 'Promo 3 hermanos'
+                            : key === 'hermano_4'
+                              ? '4º hermano'
+                              : 'Plan';
+                    return offer.choices
+                      .filter((row) => row.key !== 'inscripcion')
+                      .map((row) => ({
+                        id: `${key}:${row.key}`,
+                        plan: key,
+                        scope: row.key,
+                        label: row.key === 'todo' ? `${short} + inscripción` : row.label,
+                        amount: row.amount,
+                      }));
+                  }).concat(
+                    enrollOffer.choices.some((row) => row.key === 'inscripcion')
+                      ? [{
+                        id: 'inscripcion',
+                        plan: planKey,
+                        scope: 'inscripcion',
+                        label: 'Solo inscripción',
+                        amount: enrollOffer.choices.find((row) => row.key === 'inscripcion').amount,
+                      }]
+                      : [],
+                  ).map((row) => {
+                    const on = row.scope === 'inscripcion'
+                      ? enrollScope === 'inscripcion'
+                      : planKey === row.plan && enrollScope === row.scope;
                     return (
                       <button
-                        key={key}
+                        key={row.id}
                         type="button"
-                        role="option"
-                        aria-selected={planKey === key}
-                        className={planKey === key ? 'is-on' : ''}
-                        onClick={() => changePlan(key)}
+                        className={on ? 'btn btn-sm primary' : 'btn btn-sm'}
+                        disabled={busy || Boolean(enrollHold)}
+                        onClick={() => {
+                          if (row.plan !== planKey) changePlan(row.plan);
+                          setEnrollPayScope(row.scope);
+                          setEnrollHold(null);
+                        }}
                       >
-                        <strong>{label}</strong>
-                        <span>{note}{offer.interest > 0 ? ` + interés ${money(offer.interest)}` : ''}</span>
+                        {row.label} · {money(row.amount)}
                       </button>
                     );
                   })}
                 </div>
-                {enrollPlans.notes.map((note) => (
-                  <p key={note} className="muted">{note}</p>
-                ))}
               </div>
               {student.memberKind === 'socio' && anchorMember && householdBusy ? (
                 <p className="muted">Buscando el grupo familiar…</p>
@@ -2573,22 +2598,6 @@ export default function ColoniaTab({
               ))}
               <div className="colonia-step">
                 <p>Pago, y después la inscripción</p>
-                <div className="colonia-pay-scopes" role="group" aria-label="Qué cobrar">
-                  {enrollOffer.choices.map((row) => (
-                    <button
-                      key={row.key}
-                      type="button"
-                      className={enrollScope === row.key ? 'btn btn-sm primary' : 'btn btn-sm'}
-                      disabled={busy || Boolean(enrollHold)}
-                      onClick={() => {
-                        setEnrollPayScope(row.key);
-                        setEnrollHold(null);
-                      }}
-                    >
-                      {row.label} · {money(row.amount)}
-                    </button>
-                  ))}
-                </div>
                 <ColoniaPayDesk
                   method={enrollPayMethod}
                   onMethod={(id) => {
@@ -2649,35 +2658,38 @@ export default function ColoniaTab({
               </div>
             </div>
           </div>
-          <div>
-            <h3>Inscripciones ({enrollments.length})</h3>
-            <ul className="colonia-list">
-              {enrollments.map((row) => (
-                <li key={row.id}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedEnrollment(row);
-                      refreshAccount(row.id);
-                      setSection('alumnos');
-                    }}
-                  >
-                    <strong>{row.student?.full_name || '—'}</strong>
-                    <span>
-                      {coloniaStatusLabel(row.status)}
-                      {' · '}
-                      {row.plan_key}
-                      {' · '}
-                      {row.student?.member_kind}
-                      {' · '}
-                      {coloniaSourceLabel(row.source)}
-                    </span>
-                  </button>
-                </li>
-              ))}
-              {!enrollments.length ? <li className="muted">Sin inscripciones en esta temporada.</li> : null}
-            </ul>
-          </div>
+        </section>
+      ) : null}
+
+      {activeSection === 'inscriptos' ? (
+        <section className="colonia-panel">
+          <h3>Inscriptos ({enrollments.length})</h3>
+          <ul className="colonia-list">
+            {enrollments.map((row) => (
+              <li key={row.id}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedEnrollment(row);
+                    refreshAccount(row.id);
+                    setSection('alumnos');
+                  }}
+                >
+                  <strong>{row.student?.full_name || '—'}</strong>
+                  <span>
+                    {coloniaStatusLabel(row.status)}
+                    {' · '}
+                    {row.plan_key}
+                    {' · '}
+                    {row.student?.member_kind}
+                    {' · '}
+                    {coloniaSourceLabel(row.source)}
+                  </span>
+                </button>
+              </li>
+            ))}
+            {!enrollments.length ? <li className="muted">Sin inscriptos en esta temporada.</li> : null}
+          </ul>
         </section>
       ) : null}
 

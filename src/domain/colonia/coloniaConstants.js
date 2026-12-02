@@ -77,6 +77,7 @@ export const COLONIA_ACTIVITY_KINDS = Object.freeze([
 export const COLONIA_SECTIONS = Object.freeze([
   { key: 'hoy', label: 'Hoy' },
   { key: 'inscripciones', label: 'Inscripciones' },
+  { key: 'inscriptos', label: 'Inscriptos' },
   { key: 'alumnos', label: 'Alumnos' },
   { key: 'cuenta', label: 'Cuenta' },
   { key: 'hermanos', label: 'Hermanos y promociones' },

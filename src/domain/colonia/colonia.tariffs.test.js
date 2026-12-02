@@ -97,12 +97,15 @@ describe('colonia domain', () => {
     expect(draft.errors.some((e) => e.code === 'guardian_document')).toBe(true);
   });
 
-  it('sumar alumnos no cambia el alta a una promoción', () => {
+  it('al sumar chicos aparece la promo que corresponde', () => {
     const one = coloniaVisibleEnrollPlans({ pupilCount: 1 });
     expect(one.plans.map((row) => row.key)).toEqual(['cuota', 'temporada']);
-    const pair = coloniaVisibleEnrollPlans({ pupilCount: 3 });
-    expect(pair.plans.map((row) => row.key)).toEqual(['cuota', 'temporada']);
-    expect(pair.notes[0]).toMatch(/sin promoción/i);
+    expect(one.notes[0]).toMatch(/sin promoción/i);
+    const pair = coloniaVisibleEnrollPlans({ pupilCount: 2 });
+    expect(pair.plans.map((row) => row.key)).toEqual(['cuota', 'temporada', 'promo_2']);
+    const three = coloniaVisibleEnrollPlans({ pupilCount: 3 });
+    expect(three.plans.map((row) => row.key)).toEqual(['cuota', 'temporada', 'promo_3']);
+    expect(three.notes[0]).toMatch(/promo de 3/i);
     expect(coloniaSinPromoEach('no_socio', 'cuota')).toBe(true);
     expect(coloniaSinPromoEach('socio', 'cuota')).toBe(true);
     expect(coloniaSinPromoEach('socio', 'temporada')).toBe(true);
