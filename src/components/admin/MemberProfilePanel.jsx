@@ -15,7 +15,7 @@ import VirtualCard from '../VirtualCard';
 import GuestPassPanel from '../GuestPassPanel';
 import CollectDuesModal from './CollectDuesModal';
 import ModalDialog from '../ModalDialog';
-import { MemberLifecycleModal } from './MemberAdminModals';
+import { HouseholdGroupBajaModal, MemberLifecycleModal } from './MemberAdminModals';
 import { downloadMemberFichaPdf } from '../../domain/members/exportMemberFichaPdf';
 import {
   dbMemberIsDuesExempt,
@@ -51,6 +51,7 @@ import { cobranzasSeed, filterAccessinCobranzas } from '../../domain/accounting/
 import { buildDetailedCcAccountEntries } from '../../domain/accounting/detailedCurrentAccounts';
 import useSnapshots from '../../hooks/useSnapshots';
 import {
+  bajaEffectiveOn,
   buildLifecycleMeta,
   collectMemberMeta,
   isPendingBaja,
@@ -73,6 +74,7 @@ import {
   familyPrincipalOf,
   householdAccountHint,
   householdMemberAsAdherent,
+  householdMembersForGroupBaja,
   householdRoleLabel,
   isFamilyDependent,
   isFamilyGroupVisibleMember,
@@ -423,6 +425,10 @@ export default function MemberProfilePanel({
   const [familyBajaTarget, setFamilyBajaTarget] = useState(null);
   const [familyBajaBusy, setFamilyBajaBusy] = useState(false);
   const [familyBajaError, setFamilyBajaError] = useState('');
+  const [groupBajaMode, setGroupBajaMode] = useState(null);
+  const [groupBajaBusy, setGroupBajaBusy] = useState(false);
+  const [groupBajaError, setGroupBajaError] = useState('');
+  const [groupBajaMsg, setGroupBajaMsg] = useState('');
   const [householdPayments, setHouseholdPayments] = useState([]);
   const [householdExtras, setHouseholdExtras] = useState([]);
   const [householdReady, setHouseholdReady] = useState(false);
@@ -586,6 +592,11 @@ export default function MemberProfilePanel({
     ]);
   }, [householdReady, householdExtras.length, familyGroup.titular, familyGroup.members]);
 
+  const groupBajaMembers = useMemo(
+    () => householdMembersForGroupBaja(householdExtras),
+    [householdExtras],
+  );
+
   const familySource = householdExtras;
   const canEditFamily = !selfService && allowEdit;
   const householdHealth = useMemo(
@@ -667,6 +678,65 @@ export default function MemberProfilePanel({
       )));
     }
     return savedMember;
+  };
+
+  const commitHouseholdGroupBaja = async (payload) => {
+    const people = householdMembersForGroupBaja(householdExtras);
+    if (people.length < 2) {
+      throw new Error('El grupo necesita al titular y al menos un integrante.');
+    }
+    const presentedOn = payload.presentedOn || todayISODateAR();
+    const effective = bajaEffectiveOn(presentedOn);
+    const pending = Boolean(effective && effective > presentedOn);
+    const note = String(payload.detail || '').trim();
+    const detail = payload.reasonId === 'grupo' || /grupo familiar completo/i.test(note)
+      ? note
+      : [note, 'Grupo familiar completo'].filter(Boolean).join('. ');
+    const savedRows = [];
+    for (const person of people) {
+      const status = pending ? 'active' : 'inactive';
+      const lifecycle = {
+        status,
+        action: 'delete',
+        reasonId: payload.reasonId,
+        reasonLabel: payload.reasonLabel,
+        detail,
+        actorName,
+        actorId,
+        actorEmail: user?.email || '',
+        presentedOn,
+        amount: person.outstandingBalance || 0,
+      };
+      let saved = person;
+      if (isSupabaseConfigured && typeof repos.setMemberLifecycle === 'function') {
+        saved = await repos.setMemberLifecycle(person, lifecycle) || person;
+      } else if (typeof updateMember === 'function') {
+        const nextMeta = buildLifecycleMeta(collectMemberMeta(person), lifecycle);
+        const next = {
+          ...person,
+          status,
+          meta: nextMeta,
+          bajaMotivo: nextMeta.bajaMotivo,
+          bajaFecha: nextMeta.bajaFecha,
+          bajaPresentada: nextMeta.bajaPresentada,
+          bajaMonto: nextMeta.bajaMonto,
+          bajaDetail: nextMeta.bajaDetail,
+          bajaKind: nextMeta.bajaKind,
+          bajaActorName: nextMeta.bajaActorName,
+          pendingBaja: nextMeta.pendingBaja,
+        };
+        saved = await updateMember(next) || next;
+      }
+      savedRows.push(saved);
+    }
+    if (typeof setMembers === 'function' && savedRows.length) {
+      const byNumber = new Map(savedRows.map((row) => [memberNumberOf(row), row]));
+      setMembers((prev) => (prev || []).map((row) => {
+        const saved = byNumber.get(memberNumberOf(row));
+        return saved ? { ...row, ...saved } : row;
+      }));
+    }
+    return { savedRows, effective, pending };
   };
 
   const openAddFamily = () => {
@@ -1476,11 +1546,44 @@ export default function MemberProfilePanel({
               : ''}
           </p>
           {canEditFamily ? (
-            <button type="button" className="btn btn-primary btn-sm" onClick={openAddFamily}>
-              <Plus size={14} /> Agregar
-            </button>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              {groupBajaMembers.length >= 2 ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    onClick={() => {
+                      setSection('familia');
+                      setGroupBajaError('');
+                      setGroupBajaMsg('');
+                      setGroupBajaMode('baja');
+                    }}
+                  >
+                    <UserMinus size={14} /> Baja del grupo
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => {
+                      setSection('familia');
+                      setGroupBajaError('');
+                      setGroupBajaMsg('');
+                      setGroupBajaMode('licencia');
+                    }}
+                  >
+                    Licenciar grupo
+                  </button>
+                </>
+              ) : null}
+              <button type="button" className="btn btn-primary btn-sm" onClick={openAddFamily}>
+                <Plus size={14} /> Agregar
+              </button>
+            </div>
           ) : null}
         </div>
+        {groupBajaMsg ? (
+          <p className="member-action-flash" role="status">{groupBajaMsg}</p>
+        ) : null}
         {!householdReady ? (
           <p className="mp-family-loading" role="status" aria-live="polite">
             <Loader2 size={16} className="mp-family-loading-spin" />
@@ -1982,9 +2085,37 @@ export default function MemberProfilePanel({
                   : `${familyRows.length} integrante${familyRows.length === 1 ? '' : 's'}`}
               </p>
               {canEditFamily ? (
-                <button type="button" className="btn btn-primary btn-sm" onClick={openAddFamily}>
-                  <Plus size={14} /> Agregar integrante
-                </button>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  {groupBajaMembers.length >= 2 ? (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        onClick={() => {
+                          setGroupBajaError('');
+                          setGroupBajaMsg('');
+                          setGroupBajaMode('baja');
+                        }}
+                      >
+                        <UserMinus size={14} /> Baja del grupo
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => {
+                          setGroupBajaError('');
+                          setGroupBajaMsg('');
+                          setGroupBajaMode('licencia');
+                        }}
+                      >
+                        Licenciar grupo
+                      </button>
+                    </>
+                  ) : null}
+                  <button type="button" className="btn btn-primary btn-sm" onClick={openAddFamily}>
+                    <Plus size={14} /> Agregar integrante
+                  </button>
+                </div>
               ) : null}
             </div>
             {!householdReady ? (
@@ -3069,6 +3200,43 @@ export default function MemberProfilePanel({
           </form>
         </ModalDialog>
       ) : null}
+
+      <HouseholdGroupBajaModal
+        key={groupBajaMode ? `grupo-${groupBajaMode}` : 'grupo-closed'}
+        open={Boolean(groupBajaMode)}
+        mode={groupBajaMode || 'baja'}
+        members={groupBajaMembers}
+        busy={groupBajaBusy}
+        error={groupBajaError}
+        onClose={() => {
+          if (groupBajaBusy) return;
+          setGroupBajaMode(null);
+          setGroupBajaError('');
+        }}
+        onConfirm={async (payload) => {
+          setGroupBajaBusy(true);
+          setGroupBajaError('');
+          try {
+            const result = await commitHouseholdGroupBaja(payload);
+            const count = result.savedRows.length;
+            const when = result.effective
+              ? ` Rige el ${result.effective.split('-').reverse().join('/')}.`
+              : '';
+            setGroupBajaMsg(
+              payload.mode === 'licencia'
+                ? `Licencia del grupo: ${count} personas.${when} El mes en curso se cobra.`
+                : `Baja del grupo: ${count} personas.${when} El mes en curso se cobra.`,
+            );
+            setGroupBajaMode(null);
+            setHouseholdEpoch((n) => n + 1);
+          } catch (err) {
+            setGroupBajaError(err?.message || 'No se pudo registrar la baja del grupo.');
+            setHouseholdEpoch((n) => n + 1);
+          } finally {
+            setGroupBajaBusy(false);
+          }
+        }}
+      />
 
       <MemberLifecycleModal
         key={familyBajaTarget ? `baja-${familyBajaTarget.memberId}` : 'baja-closed'}

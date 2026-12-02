@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { FileDown, FileSpreadsheet } from 'lucide-react';
 import FoldableSection from './FoldableSection';
 import { livePadronBajas, membershipMovesSeed, summarizeBajas, uniqueBajas } from '../../domain/members/membershipMoves';
+import { exportBajasLicenciasExcel, exportBajasLicenciasPdf } from '../../domain/members/exportBajasLicencias';
 import { useSnapshotSeed } from '../../hooks/useSnapshots';
 import { formatInstantAR } from '../../lib/arDate';
 
@@ -29,6 +31,7 @@ function MoveStatCard({ label, value, color, active, onClick }) {
 export default function MembershipMovesSection({ members = [], embedded = false }) {
   const [view, setView] = useState('bajas');
   const [kind, setKind] = useState(null);
+  const [exporting, setExporting] = useState('');
 
   const {
     SOCIETAS_MEMBERSHIP_ALTAS: societasAltas,
@@ -59,6 +62,18 @@ export default function MembershipMovesSection({ members = [], embedded = false 
     ));
   }, [societasAltas, members, snap.periodTo]);
   const summary = useMemo(() => summarizeBajas(bajas), [bajas]);
+  const downloadLists = async (format) => {
+    if (exporting) return;
+    setExporting(format);
+    try {
+      if (format === 'pdf') await exportBajasLicenciasPdf(bajas);
+      else await exportBajasLicenciasExcel(bajas);
+    } catch (err) {
+      window.alert(err?.message || 'No se pudo descargar la lista.');
+    } finally {
+      setExporting('');
+    }
+  };
   const rows = view === 'altas'
     ? altas
     : (kind ? bajas.filter((row) => row.kind === kind) : bajas);
@@ -94,6 +109,18 @@ export default function MembershipMovesSection({ members = [], embedded = false 
         </div>
       )}
     >
+
+      {view === 'bajas' ? (
+        <div className="membership-moves-downloads">
+          <span>Lista de bajas y licencias</span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => downloadLists('pdf')} disabled={Boolean(exporting)}>
+            <FileDown size={14} aria-hidden /> {exporting === 'pdf' ? 'PDF…' : 'PDF'}
+          </button>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => downloadLists('xlsx')} disabled={Boolean(exporting)}>
+            <FileSpreadsheet size={14} aria-hidden /> {exporting === 'xlsx' ? 'Excel…' : 'Excel'}
+          </button>
+        </div>
+      ) : null}
 
       {view === 'bajas' ? (
         <div className="members-stat-cards" aria-label="Motivos de baja">

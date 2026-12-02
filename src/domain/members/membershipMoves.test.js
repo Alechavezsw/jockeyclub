@@ -8,6 +8,8 @@ import {
   membershipMoveExportRows,
   uniqueBajas,
   livePadronBajas,
+  bajaLicenciaLists,
+  bajaLicenciaTableRows,
 } from './membershipMoves';
 
 describe('membershipMoves', () => {
@@ -79,5 +81,24 @@ describe('membershipMoves', () => {
     expect(rows[0].kind).toBe('Alta en el portal');
     expect(rows[1].kind).toBe('Mora / falta de pago');
     expect(rows[2].kind).toBe('Alta');
+  });
+
+  it('separa bajas y licencias para la lista descargable', () => {
+    const { bajas, licencias } = bajaLicenciaLists([
+      { memberId: '10798', name: 'Monica Vives', date: '2026-08-03', motivo: 'LICENCIA 1 AÑO', effectiveOn: '2026-09-01' },
+      { memberId: '10446', name: 'Andrea Calvo', date: '2026-08-11', motivo: 'BAJA POR NO PAGAR' },
+    ]);
+    expect(licencias.map((row) => row.memberId)).toEqual(['10798']);
+    expect(bajas.map((row) => row.memberId)).toEqual(['10446']);
+    expect(bajaLicenciaTableRows(licencias)[0]).toEqual([
+      '10798',
+      'Monica Vives',
+      '',
+      '03/08/2026',
+      '01/09/2026',
+      'LICENCIA 1 AÑO',
+      'Licencia',
+      '',
+    ]);
   });
 });
