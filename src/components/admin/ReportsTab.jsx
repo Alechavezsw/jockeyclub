@@ -27,7 +27,8 @@ import {
 } from '../../domain/reports/dailyBackupStore';
 import { getTierDisplayName, TIER_COLORS } from '../../domain/members/tiers';
 import { isDuesExemptMember } from '../../domain/members/dues';
-import { membershipMoveExportRows, membershipMovesSeed } from '../../domain/members/membershipMoves';
+import { livePadronBajas, membershipMoveExportRows, membershipMovesSeed } from '../../domain/members/membershipMoves';
+import { exportBajasLicenciasExcel, exportBajasLicenciasPdf } from '../../domain/members/exportBajasLicencias';
 import { supplierRunningBalance } from '../../domain/accounting/suppliers';
 import { useSnapshotSeed } from '../../hooks/useSnapshots';
 
@@ -312,6 +313,19 @@ export default function ReportsTab({
         mem.adherents?.length || 0,
       ])
     );
+  };
+
+  const bajasYLicencias = () => [
+    ...(movesSeed.SOCIETAS_MEMBERSHIP_BAJAS || []),
+    ...livePadronBajas(members),
+  ];
+
+  const handleExportBajasPdf = () => {
+    void exportBajasLicenciasPdf(bajasYLicencias());
+  };
+
+  const handleExportBajasExcel = () => {
+    void exportBajasLicenciasExcel(bajasYLicencias());
   };
 
   const handleExportMovesCSV = () => {
@@ -780,9 +794,13 @@ export default function ReportsTab({
       module: 'socios',
       icon: Users,
       title: 'Altas y bajas',
-      description: 'Movimientos del período. Cada baja sale con el motivo ya clasificado.',
+      description: 'El CSV trae altas y bajas. PDF y Excel traen la lista de bajas y la de licencias.',
       actions: (
-        <button type="button" className="btn btn-primary" onClick={handleExportMovesCSV}><Download size={14} /> CSV</button>
+        <>
+          <button type="button" className="btn btn-primary" onClick={handleExportMovesCSV}><Download size={14} /> CSV</button>
+          <button type="button" className="btn btn-secondary" onClick={handleExportBajasPdf}><FileText size={14} /> PDF</button>
+          <button type="button" className="btn btn-secondary" onClick={handleExportBajasExcel}><FileSpreadsheet size={14} /> Excel</button>
+        </>
       ),
     },
     {

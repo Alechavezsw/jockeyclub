@@ -19,6 +19,7 @@ import {
   detachMemberFromFamilyGroup,
   isFamilyGroupVisibleMember,
   prepareFamilyMemberForBaja,
+  householdMembersForGroupBaja,
   suggestedTierAfterFamilyDetach,
   householdRoleLabel,
   householdAccountHint,
@@ -121,6 +122,16 @@ describe('households', () => {
     expect(isFamilyGroupVisibleMember({ status: 'active' })).toBe(true);
     expect(isFamilyGroupVisibleMember({ status: 'suspended' })).toBe(true);
     expect(isFamilyGroupVisibleMember({ status: 'inactive' })).toBe(false);
+  });
+
+  it('la baja del grupo junta al titular y a los integrantes que siguen activos', () => {
+    const eligible = householdMembersForGroupBaja([
+      hija,
+      { ...hijo, status: 'inactive', name: 'Ya de baja' },
+      titular,
+    ]);
+    expect(eligible.map((member) => member.memberId)).toEqual(['10009', '4928']);
+    expect(eligible.every((member) => member.familyPrincipalNumber === 10009)).toBe(true);
   });
 
   it('muestra el parentesco guardado en la ficha del integrante', () => {

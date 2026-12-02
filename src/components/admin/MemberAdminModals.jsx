@@ -19,7 +19,7 @@ import {
   canReactivateMember,
   reasonLabel,
 } from '../../domain/members/memberAdminActions';
-import { memberMatchesDirectoryQuery } from '../../domain/members/households';
+import { isTitularMember, memberMatchesDirectoryQuery } from '../../domain/members/households';
 import { PADRON_BAJA_OPTIONS } from '../../domain/members/membershipMoves';
 import { money } from '../../domain/money';
 import { appMonthlyDebtForMember } from '../../domain/accounting/appMonthlyDebts';
@@ -454,6 +454,176 @@ export function MemberBajaModal({
         </button>
         <button type="button" className="btn btn-danger" onClick={confirm} disabled={busy || !selected || !reason || alreadyInactive}>
           {busy ? 'Guardando…' : 'Confirmar baja'}
+        </button>
+      </div>
+    </ModalDialog>
+  );
+}
+
+/**
+ * Baja o licencia de todo el hogar: mismo motivo y misma fecha para el titular y los integrantes.
+ */
+export function HouseholdGroupBajaModal({
+  open,
+  mode = 'baja',
+  members = [],
+  busy = false,
+  error = '',
+  onClose,
+  onConfirm,
+}) {
+  const licencia = mode === 'licencia';
+  const [reasonId, setReasonId] = useState(licencia ? 'licencia' : 'grupo');
+  const [presentedOn, setPresentedOn] = useState(() => todayISODateAR());
+  const [detail, setDetail] = useState('');
+  const [localError, setLocalError] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    setReasonId(licencia ? 'licencia' : 'grupo');
+    setPresentedOn(todayISODateAR());
+    setDetail('');
+    setLocalError('');
+  }, [open, licencia]);
+
+  if (!open) return null;
+
+  const reason = PADRON_BAJA_OPTIONS.find((opt) => opt.id === (licencia ? 'licencia' : reasonId)) || null;
+  const shownError = localError || error;
+
+  const confirm = () => {
+    const note = detail.trim();
+    const fecha = String(presentedOn || '').slice(0, 10);
+    if (!reason) {
+      setLocalError('Elegí el motivo.');
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
+      setLocalError('Elegí la fecha.');
+      return;
+    }
+    if (reason.id === 'otro' && note.length < 4) {
+      setLocalError('En Otro contá el motivo, al menos unas palabras.');
+      return;
+    }
+    if (members.length < 2) {
+      setLocalError('El grupo necesita al titular y al menos un integrante.');
+      return;
+    }
+    setLocalError('');
+    onConfirm?.({
+      member: members[0],
+      reasonId: reason.id,
+      reasonLabel: reason.label,
+      detail: note,
+      presentedOn: fecha,
+      mode: licencia ? 'licencia' : 'baja',
+    });
+  };
+
+  return (
+    <ModalDialog
+      onClose={busy ? undefined : onClose}
+      labelledBy="household-baja-title"
+      contentStyle={{
+        width: 'min(94vw, 640px)',
+        padding: '1.25rem',
+        background: 'var(--bg-secondary)',
+        border: '1px solid var(--border-glass)',
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginBottom: '0.85rem' }}>
+        <div>
+          <h4 id="household-baja-title" className="serif-font" style={{ margin: 0, color: 'var(--text-gold)' }}>
+            {licencia ? 'Licenciar grupo familiar' : 'Baja del grupo familiar'}
+          </h4>
+          <p style={{ margin: '0.35rem 0 0', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+            {licencia
+              ? 'La licencia alcanza al titular y a cada integrante. El mes en curso se cobra. Rige el 1.º del mes siguiente.'
+              : 'La baja alcanza al titular y a cada integrante. El mes en curso se cobra. Rige el 1.º del mes siguiente.'}
+          </p>
+        </div>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={onClose} disabled={busy} aria-label="Cerrar">
+          <X size={14} />
+        </button>
+      </div>
+
+      <ul className="members-search-requests" aria-label="Integrantes del grupo" style={{ marginBottom: '0.75rem' }}>
+        {members.map((member) => (
+          <li key={member.id || member.memberId}>
+            <span className="members-search-request" style={{ cursor: 'default' }}>
+              <strong>{member.name || `Socio ${member.memberId}`}</strong>
+              <span>
+                Nº {member.memberId}
+                {isTitularMember(member) ? ' · Titular' : ' · Integrante'}
+              </span>
+            </span>
+          </li>
+        ))}
+      </ul>
+
+      {licencia ? (
+        <p style={{ margin: '0 0 0.85rem', fontSize: '0.85rem' }}>
+          Motivo: <strong>Licencia</strong>. Queda en cada ficha y en Altas y bajas.
+        </p>
+      ) : (
+        <>
+          <div className="members-stat-cards members-baja-reasons" role="radiogroup" aria-label="Motivo de baja" style={{ marginBottom: '0.45rem' }}>
+            {PADRON_BAJA_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                role="radio"
+                aria-checked={reasonId === opt.id}
+                className={`members-stat-card${reasonId === opt.id ? ' is-on' : ''}`}
+                style={{ '--stat-accent': opt.color }}
+                onClick={() => setReasonId(opt.id)}
+                disabled={busy}
+              >
+                <span>{opt.label}</span>
+              </button>
+            ))}
+          </div>
+          <p style={{ margin: '0 0 0.85rem', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+            {reason ? `Motivo elegido: ${reason.label}.` : 'Elegí un motivo.'}
+            {' '}El mismo queda en cada ficha.
+          </p>
+        </>
+      )}
+
+      <label className="form-group" style={{ display: 'block', marginBottom: '0.85rem' }}>
+        <span className="form-label">Fecha *</span>
+        <input
+          className="form-input"
+          type="date"
+          value={presentedOn}
+          onChange={(e) => setPresentedOn(e.target.value)}
+          disabled={busy}
+          required
+        />
+      </label>
+
+      <label className="form-group" style={{ display: 'block', marginBottom: '0.85rem' }}>
+        <span className="form-label">Detalle {reason?.id === 'otro' ? '*' : ''}</span>
+        <textarea
+          className="form-input"
+          rows={2}
+          value={detail}
+          onChange={(e) => setDetail(e.target.value)}
+          placeholder={licencia ? 'Nota o expediente, si hace falta' : 'Nota, si hace falta'}
+          disabled={busy}
+          style={{ resize: 'vertical' }}
+        />
+      </label>
+
+      {shownError ? <p className="conc-error" role="alert">{shownError}</p> : null}
+
+      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+        <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>
+          Cancelar
+        </button>
+        <button type="button" className="btn btn-danger" onClick={confirm} disabled={busy || members.length < 2}>
+          {busy ? 'Guardando…' : (licencia ? 'Confirmar licencia' : 'Confirmar baja del grupo')}
         </button>
       </div>
     </ModalDialog>

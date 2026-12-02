@@ -387,6 +387,23 @@ export function prepareFamilyMemberForBaja(member) {
   };
 }
 
+/**
+ * Titular e integrantes que todavía se pueden dar de baja o licenciar juntos.
+ * El que ya está de baja no entra. El vínculo del hogar se conserva.
+ */
+export function householdMembersForGroupBaja(rows = []) {
+  const eligible = (rows || []).filter((member) => {
+    if (!member) return false;
+    return String(member.status || 'active').toLowerCase() !== 'inactive';
+  });
+  return eligible.toSorted((a, b) => {
+    const rank = (member) => (isTitularMember(member) ? 0 : 1);
+    const byRole = rank(a) - rank(b);
+    if (byRole !== 0) return byRole;
+    return String(memberNumberOf(a) || '').localeCompare(String(memberNumberOf(b) || ''), 'es', { numeric: true });
+  });
+}
+
 /** Visible en el grupo vigente. La baja efectiva no. Suspendidos sí se ven. */
 export function isFamilyGroupVisibleMember(member) {
   if (isOperationalMember(member)) return true;
