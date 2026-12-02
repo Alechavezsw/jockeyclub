@@ -193,6 +193,13 @@ export function accessRequestTrailKey(item = {}) {
   return item.id ? `id:${item.id}` : '';
 }
 
+/** El pedido que se repite actualiza la fila. La bandeja mira esa hora, no la del alta. */
+export function accessRequestActivityAt(item = {}) {
+  const created = String(item.createdAt || item.created_at || '');
+  const updated = String(item.updatedAt || item.updated_at || '');
+  return updated > created ? updated : created;
+}
+
 export function accessRequestIsOpen(item, now = Date.now()) {
   if (!item || item.status !== 'pending') return false;
   const created = new Date(item.createdAt || 0).getTime();
@@ -207,7 +214,7 @@ export function effectiveAccessStatus(item, now = Date.now()) {
 
 /** El último pedido por ficha. Los anteriores no se muestran. */
 export function oneAccessRequestTrail(list = []) {
-  const sorted = [...list].sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  const sorted = [...list].sort((a, b) => accessRequestActivityAt(b).localeCompare(accessRequestActivityAt(a)));
   const seen = new Set();
   const out = [];
   for (const item of sorted) {
@@ -225,7 +232,7 @@ export function splitAccessRequestInbox(list = [], now = Date.now()) {
   const openIds = new Set(open.map((item) => item.id));
   const hidden = (list || [])
     .filter((item) => !openIds.has(item.id))
-    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    .sort((a, b) => accessRequestActivityAt(b).localeCompare(accessRequestActivityAt(a)));
   return { open, hidden };
 }
 

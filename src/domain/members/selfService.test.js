@@ -191,6 +191,22 @@ describe('selfService', () => {
     ], now);
     expect(inbox.open.map((r) => r.id)).toEqual(['a']);
     expect(inbox.hidden.map((r) => r.id)).toEqual(['b', 'c']);
+    const repeated = {
+      id: 'old',
+      memberNumber: '10634',
+      status: 'pending',
+      createdAt: '2026-12-01T21:36:00.000Z',
+      updatedAt: '2026-12-02T20:45:00.000Z',
+    };
+    const newer = {
+      id: 'new',
+      memberNumber: '10983',
+      status: 'pending',
+      createdAt: '2026-12-02T18:40:00.000Z',
+      updatedAt: '2026-12-02T18:40:00.000Z',
+    };
+    expect(splitAccessRequestInbox([newer, repeated], Date.parse('2026-12-02T20:50:00.000Z')).open.map((r) => r.id))
+      .toEqual(['old', 'new']);
   });
 
   it('si ya tiene usuario, el trámite es recuperar clave', () => {

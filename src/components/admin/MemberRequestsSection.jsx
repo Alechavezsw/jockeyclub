@@ -5,6 +5,7 @@ import JoinClubPlaque from './JoinClubPlaque';
 import { publicJoinUrl } from '../../domain/members/selfService';
 import {
   accessReasonLabel,
+  accessRequestActivityAt,
   accessRequestIsOpen,
   buildRequestDetail,
   effectiveAccessStatus,
@@ -438,7 +439,7 @@ export default function MemberRequestsSection({
                       {item.memberNumber ? <span>Nº {item.memberNumber}</span> : null}
                       <span>{accessReasonLabel(item.reason)}</span>
                       <span>{item.phone || 'Sin celular'}</span>
-                      <span>{formatRequestWhen(item.createdAt)}</span>
+                      <span>{formatRequestWhen(accessRequestActivityAt(item))}</span>
                     </p>
                     <p className={`member-requests-card-match${match ? '' : ' is-miss'}`}>
                       {match ? `Ficha: ${match.name}` : 'Sin ficha automática'}
