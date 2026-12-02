@@ -65,8 +65,8 @@ import {
 import { countOverdueMembers, getOverdueMembers, isDuesExemptMember } from '../../domain/members/dues';
 import {
   appPaymentRequestMemberId,
-  groupOpenAppPaymentRequests,
   isAppPaymentAuto,
+  listCuotasInboxPayments,
   withAppPaymentHandled,
 } from '../../domain/members/appPaymentRequests';
 import { billingAccountMember, memberNumberOf } from '../../domain/members/households';
@@ -269,7 +269,7 @@ export default function CuotasPanel({
     [needOverdueList, deferredMembers],
   );
   const appPaymentCount = useMemo(
-    () => groupOpenAppPaymentRequests(messages).dues.length,
+    () => listCuotasInboxPayments(messages).length,
     [messages],
   );
   const markAppRequestHandled = async (messageId) => {
@@ -313,6 +313,7 @@ export default function CuotasPanel({
     }
     const holder = billingAccountMember(found, members) || found;
     if (holder !== found) setFlash('La cuota va a la cuenta del titular.');
+    void markAppRequestHandled(msg.id);
     setCollectSeed(holder);
     setAppRequest(msg);
     setAppRequestId(msg.id || '');

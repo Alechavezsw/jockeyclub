@@ -1,16 +1,21 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Smartphone } from 'lucide-react';
 import {
+  appPaymentDeskStatus,
   appPaymentRequestAmountLabel,
   appPaymentRequestMemberId,
   appPaymentRequestMethodLabel,
   appPaymentRequestReceipt,
-  groupOpenAppPaymentRequests,
   isAppPaymentAuto,
+  keepLocalPaymentHandled,
+  listCuotasInboxPayments,
+  listDuesAppPayments,
 } from '../../domain/members/appPaymentRequests';
 import { formatShortDate } from '../../domain/members/dues';
 import { appPaymentRequestPeriodDisplay } from '../../domain/members/duesPaymentRequestPeriods';
 import { signedDuesReceiptUrl } from '../../data/storage';
+import { repos } from '../../data/bootstrap';
+import { isSupabaseConfigured } from '../../lib/supabase';
 
 function receiptIsPdf(receipt) {
   const mime = String(receipt?.mimeType || '').toLowerCase();
@@ -61,9 +66,53 @@ function AppPaymentReceipt({ message }) {
   );
 }
 
+function paymentFields(msg, byNumber) {
+  const memberId = appPaymentRequestMemberId(msg);
+  const member = byNumber.get(memberId) || null;
+  const period = appPaymentRequestPeriodDisplay(msg, member).periodLabel;
+  return {
+    memberId,
+    member,
+    name: msg.sender || member?.name || `Socio Nº ${memberId || '—'}`,
+    method: appPaymentRequestMethodLabel(msg),
+    amount: appPaymentRequestAmountLabel(msg),
+    period,
+    when: formatShortDate(msg.date || String(msg.createdAt || '').slice(0, 10)),
+    auto: isAppPaymentAuto(msg),
+    status: appPaymentDeskStatus(msg),
+  };
+}
+
 export default function AppPaymentsDesk({ messages = [], members = [], onBack, onImpute, onCloseRequest }) {
-  const rows = groupOpenAppPaymentRequests(messages).dues;
+  const [history, setHistory] = useState(false);
+  const [historyRows, setHistoryRows] = useState(null);
+  const [historyError, setHistoryError] = useState('');
+  const rows = listCuotasInboxPayments(messages);
   const byNumber = new Map((members || []).map((row) => [String(row.memberId || ''), row]));
+
+  useEffect(() => {
+    if (!history) return undefined;
+    let cancelled = false;
+    setHistoryError('');
+    setHistoryRows(listDuesAppPayments(messages));
+    if (!isSupabaseConfigured || typeof repos.listAppDuesPaymentNotices !== 'function') {
+      return undefined;
+    }
+    repos.listAppDuesPaymentNotices()
+      .then((loaded) => {
+        if (!cancelled && Array.isArray(loaded)) {
+          setHistoryRows(keepLocalPaymentHandled(loaded, messages));
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) setHistoryError(err?.message || 'No se pudo cargar el historial.');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [history, messages]);
+
+  const tableRows = historyRows || listDuesAppPayments(messages);
 
   return (
     <div className="fade-in cuotas-panel">
@@ -77,41 +126,102 @@ export default function AppPaymentsDesk({ messages = [], members = [], onBack, o
           <Smartphone size={18} aria-hidden="true" />
           <div>
             <h3 id="cuotas-app-pay-title">Pagos por la app</h3>
-            <p>Avisos de cuota social. La reserva no entra acá. Mercado Pago se acredita solo; la transferencia queda abierta hasta Imputar.</p>
+            <p>
+              Avisos nuevos de cuota social. Lo que ya se vio, se imputó o se cerró no vuelve a esta lista.
+              La reserva no entra acá.
+            </p>
           </div>
+          <button
+            type="button"
+            className={`btn btn-sm ${history ? 'btn-secondary' : 'btn-primary'}`}
+            aria-pressed={history}
+            onClick={() => setHistory((open) => !open)}
+          >
+            {history ? 'Solo pendientes' : 'Todos los ingresos'}
+          </button>
           <span className="cuotas-app-pay-count">{rows.length}</span>
         </header>
-        {rows.length === 0 ? (
-          <p className="cuotas-app-pay-empty">No hay pagos de cuota avisados desde la app.</p>
+
+        {history ? (
+          <>
+            {historyError ? <p className="cuotas-app-pay-empty" role="alert">{historyError}</p> : null}
+            {tableRows.length === 0 ? (
+              <p className="cuotas-app-pay-empty">Todavía no hay pagos de cuota avisados desde la app.</p>
+            ) : (
+              <div className="table-responsive cuotas-app-pay-table">
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Número</th>
+                      <th>Socio</th>
+                      <th>Medio</th>
+                      <th>Importe</th>
+                      <th>Período</th>
+                      <th>Fecha</th>
+                      <th>Estado</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {tableRows.map((msg) => {
+                      const fields = paymentFields(msg, byNumber);
+                      const pending = fields.status === 'Pendiente';
+                      return (
+                        <tr key={msg.id}>
+                          <td>{fields.memberId || '—'}</td>
+                          <td>{fields.name}</td>
+                          <td>{fields.method}</td>
+                          <td>{fields.amount || '—'}</td>
+                          <td>{fields.period || '—'}</td>
+                          <td>{fields.when || '—'}</td>
+                          <td>{fields.status}</td>
+                          <td>
+                            {pending || fields.status === 'Visto' ? (
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-emerald"
+                                onClick={() => (fields.auto ? onCloseRequest?.(msg) : onImpute?.(msg, fields.member))}
+                              >
+                                {fields.auto ? 'Cerrar' : 'Imputar'}
+                              </button>
+                            ) : (
+                              '—'
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
+        ) : rows.length === 0 ? (
+          <p className="cuotas-app-pay-empty">No hay pagos nuevos de la app.</p>
         ) : (
           <ul className="cuotas-app-pay-list">
             {rows.map((msg) => {
-              const memberId = appPaymentRequestMemberId(msg);
-              const member = byNumber.get(memberId) || null;
-              const amount = appPaymentRequestAmountLabel(msg);
-              const auto = isAppPaymentAuto(msg);
-              const when = formatShortDate(msg.date || String(msg.createdAt || '').slice(0, 10));
-              const period = appPaymentRequestPeriodDisplay(msg, member).periodLabel;
+              const fields = paymentFields(msg, byNumber);
               return (
                 <li key={msg.id}>
                   <div>
-                    <strong>{msg.sender || member?.name || `Socio Nº ${memberId || '—'}`}</strong>
+                    <strong>{fields.name}</strong>
                     <span>
-                      {memberId ? `Nº ${memberId}` : 'Sin Nº'}
+                      {fields.memberId ? `Nº ${fields.memberId}` : 'Sin Nº'}
                       {' · '}
-                      {appPaymentRequestMethodLabel(msg)}
-                      {amount ? ` · ${amount}` : ''}
-                      {period ? ` · ${period}` : ''}
-                      {when ? ` · ${when}` : ''}
+                      {fields.method}
+                      {fields.amount ? ` · ${fields.amount}` : ''}
+                      {fields.period ? ` · ${fields.period}` : ''}
+                      {fields.when ? ` · ${fields.when}` : ''}
                     </span>
                     <AppPaymentReceipt message={msg} />
                   </div>
                   <button
                     type="button"
                     className="btn btn-sm btn-emerald"
-                    onClick={() => (auto ? onCloseRequest?.(msg) : onImpute?.(msg, member))}
+                    onClick={() => (fields.auto ? onCloseRequest?.(msg) : onImpute?.(msg, fields.member))}
                   >
-                    {auto ? 'Cerrar' : 'Imputar'}
+                    {fields.auto ? 'Cerrar' : 'Imputar'}
                   </button>
                 </li>
               );

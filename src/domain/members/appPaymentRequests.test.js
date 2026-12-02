@@ -18,6 +18,9 @@ import {
   isAppPaymentRequest,
   isOpenAppPaymentRequest,
   listOpenAppPaymentRequests,
+  listCuotasInboxPayments,
+  appPaymentDeskStatus,
+  keepLocalPaymentHandled,
   parseAppPaymentAmountLabel,
   withAppPaymentHandled,
   withAppPaymentRead,
@@ -59,6 +62,20 @@ describe('appPaymentRequests', () => {
     expect(read.meta.paymentHandled).toBeUndefined();
     expect(isOpenAppPaymentRequest(read)).toBe(true);
     expect(isOpenAppPaymentRequest(withAppPaymentHandled(read))).toBe(false);
+  });
+
+  it('la bandeja de cuotas no vuelve a mostrar lo leído ni lo cerrado', () => {
+    const read = { ...transfer, id: 'visto', isRead: true };
+    const closed = withAppPaymentHandled({ ...transfer, id: 'cerrado' });
+    expect(listCuotasInboxPayments([transfer, read, closed]).map((row) => row.id)).toEqual(['1']);
+    expect(appPaymentDeskStatus(transfer)).toBe('Pendiente');
+    expect(appPaymentDeskStatus(read)).toBe('Visto');
+    expect(appPaymentDeskStatus(closed)).toBe('Cerrado');
+    const polled = keepLocalPaymentHandled(
+      [{ ...transfer, id: 'cerrado', isRead: false, meta: { ...transfer.meta } }],
+      [closed],
+    );
+    expect(polled[0].meta.paymentHandled).toBe(true);
   });
 
   it('quedan abiertas hasta paymentHandled, aunque estén leídas en MD', () => {
