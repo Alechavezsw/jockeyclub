@@ -255,9 +255,9 @@ export function paymentCorrespondsTo(payment, { isBooking = false } = {}) {
     if (period && period !== '—') return duesPaymentDescription(period, { tennis });
   }
   if (cleaned && period && period !== '—' && !cleaned.toLowerCase().includes(period.toLowerCase())) {
-    return `${cleaned} · ${period}`;
+    return sayPoolFee(`${cleaned} · ${period}`);
   }
-  if (cleaned) return cleaned;
+  if (cleaned) return sayPoolFee(cleaned);
   if (period && period !== '—') return duesPaymentDescription(period, { tennis });
   return onAccount ? 'Pago a cuenta' : `Pago de ${tennis ? 'abono tenis' : 'cuota social'}`;
 }
@@ -368,6 +368,12 @@ export function receiptMethodLabel(payment) {
   return method || '—';
 }
 
+function sayPoolFee(text) {
+  return String(text || '')
+    .replace(/canon\s+de\s+pileta/gi, 'Derecho a pileta')
+    .replace(/canon\s+pileta/gi, 'Derecho a pileta');
+}
+
 function isOnAccountPayment(payment) {
   const method = String(payment?.method || '').trim().toLowerCase();
   return method === 'a_cuenta' || /a\s*cuenta/i.test(String(payment?.methodLabel || payment?.concept || ''));
@@ -425,7 +431,7 @@ async function buildPaymentReceiptDoc({ member, payment, kind = 'recibo' }) {
   const receiptNo = payment.receiptNumber || payment.receipt || payment.id;
   const category = receiptCategoryLabel(member);
   const isBooking = payment.kind === 'reserva' || payment.bookingScope === 'deposit' || payment.bookingScope === 'total';
-  const corresponds = paymentCorrespondsTo(payment, { isBooking });
+  const corresponds = sayPoolFee(paymentCorrespondsTo(payment, { isBooking }));
   const methodText = receiptMethodLabel(payment);
 
   const startY = drawReportHeader(doc, {
@@ -636,12 +642,21 @@ async function buildPaymentReceiptDoc({ member, payment, kind = 'recibo' }) {
     }
   }
 
+  const cardInterest = Number(payment?.cardFinancing?.financingAmount) || 0;
+  const poolReceipt = payment?.kind === 'pileta' || /pileta/i.test(corresponds);
+  if (poolReceipt && cardInterest > 0.01) {
+    bodyRows.push(['', 'Intereses tarjeta', formatCurrency(cardInterest), formatCurrency(cardInterest)]);
+  }
+  const paidTotal = poolReceipt && cardInterest > 0.01
+    ? (Number(payment.cardFinancing?.voucherTotal) || (Number(payment.amount) || 0) + cardInterest)
+    : payment.amount;
+
   autoTable(doc, {
     startY: y + 4,
     head: [['FECHA', 'CORRESPONDE A', 'MONTO', 'ABONADO']],
     body: bodyRows,
     foot: [
-      ['', '', onAccount ? 'ENTREGADO' : 'TOTAL PAGO', formatCurrency(payment.amount)],
+      ['', '', onAccount ? 'ENTREGADO' : 'TOTAL PAGO', formatCurrency(paidTotal)],
     ],
     styles: { fontSize: 9, cellPadding: 2.4 },
     headStyles: { fillColor: BRAND.green, textColor: BRAND.cream, fontStyle: 'bold' },

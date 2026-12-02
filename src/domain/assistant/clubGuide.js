@@ -192,7 +192,7 @@ export const CLUB_GUIDE = [
     tab: 'settings',
     title: 'Configuración',
     keywords: 'configuracion sistema sede pileta zonda vencimiento cuit mercado pago avisos mora',
-    teach: 'Configuración está en Sistema, al lado de Migración. Ahí se guarda la sede, el día de las cuotas, los avisos del 5, el 10 y el 11, el canon de pileta, Mercado Pago y el Zonda. Vive en el libro.',
+    teach: 'Configuración está en Sistema, al lado de Migración. Ahí se guarda la sede, el día de las cuotas, los avisos del 5, el 10 y el 11, el derecho a pileta, Mercado Pago y el Zonda. Vive en el libro.',
   },
   {
     id: 'config-reservas',

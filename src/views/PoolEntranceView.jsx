@@ -389,7 +389,7 @@ export default function PoolEntranceView({
             <PoolFact ok={dues <= 0} bad={dues > 0} label="Cuota social">
               {dues > 0 ? `No pagó · ${formatCurrency(dues)}` : 'Pagó / al día'}
             </PoolFact>
-            <PoolFact ok={Boolean(eval_.seasonPaid || eval_.paidToday)} bad={!eval_.seasonPaid && !eval_.paidToday} label="Canon pileta">
+            <PoolFact ok={Boolean(eval_.seasonPaid || eval_.paidToday)} bad={!eval_.seasonPaid && !eval_.paidToday} label="Derecho a pileta">
               {eval_.seasonPaid || eval_.paidToday
                 ? `Temporada abonada${eval_.seasonReason ? ` · ${eval_.seasonReason}` : ''}`
                 : `Pendiente · ${formatCurrency(eval_.seasonAmountDue ?? settings.memberSeasonFee)}`}
