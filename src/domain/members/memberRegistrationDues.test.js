@@ -90,17 +90,25 @@ describe('primera cuota social del alta', () => {
     expect(alta.nextDueDate).toBe('2026-12-10');
   });
 
-  it('AMET usa la tarifa del convenio y no el 10 %', () => {
-    const alta = duesOnJoin({
+  it('AMET se inscribe sin cobrar la cuota de entrada', () => {
+    const familiar = duesOnJoin({
       ...titular({
         tier: 'socio_familiar_amet',
         cuotaCategories: ['SOCIO FAMILIAR (AMET)'],
       }),
     }, '2026-11-20');
-    expect(alta.socialCapital).toBe(68250);
-    expect(alta.firstSocial.dueOn).toBe('2026-11-18');
-    expect(alta.firstSocial.lateBase).toBe(0);
-    expect(alta.nextDueDate).toBe('2026-12-18');
+    expect(familiar.socialCapital).toBe(0);
+    expect(familiar.outstandingBalance).toBe(0);
+    expect(familiar.firstSocial).toBeNull();
+    expect(familiar.duesOpenPeriods).toBeUndefined();
+    expect(familiar.nextDueDate).toBe('2026-12-18');
+    expect(shouldChargeFirstSocialQuota({
+      ...titular({
+        tier: 'socio_individual_amet',
+        cuotaCategories: ['SOCIO INDIVIDUAL (AMET)'],
+        joinDate: '2026-11-20',
+      }),
+    })).toBe(false);
   });
 
   it('el abono de tenis queda aparte de la cuota social', () => {
@@ -204,5 +212,46 @@ describe('primera cuota social del alta', () => {
     }
     expect(total).toBe(490000);
     expect(REFERENCE_ALTAS).toHaveLength(10);
+  });
+
+  it('tres rondas de alta: AMET se registra y el resto cobra solo si corresponde', () => {
+    const rounds = ['2026-12-02', '2026-12-10', '2026-12-15'];
+    const cases = [
+      ['socio_familiar', 'SOCIO FAMILIAR', 70000, 'Cobrar cuota y registrar'],
+      ['socio_individual', 'SOCIO INDIVIDUAL', 40000, 'Cobrar cuota y registrar'],
+      ['socio_familiar_amet', 'SOCIO FAMILIAR (AMET)', 0, 'Registrar socio'],
+      ['socio_individual_amet', 'SOCIO INDIVIDUAL (AMET)', 0, 'Registrar socio'],
+      ['grupo_familiar_familiar', 'GRUPO FAMILIAR (Familiar)', 0, 'Registrar socio'],
+      ['grupo_familiar_amet', 'GRUPO FAMILIAR (AMET)', 0, 'Registrar socio'],
+      ['grupo_familiar_vitalicio', 'GRUPO FAMILIAR (Vitalicio)', 0, 'Registrar socio'],
+      ['grupo_familiar_fundador', 'GRUPO FAMILIAR FUNDADOR', 0, 'Registrar socio'],
+      ['socio_vitalicio', 'SOCIO (Vitalicio)', 0, 'Registrar socio'],
+      ['fundador', 'FUNDADOR', 0, 'Registrar socio'],
+      ['comision', 'COMISION', 0, 'Registrar socio'],
+    ];
+    rounds.forEach((joinDate, round) => {
+      cases.forEach(([tier, category, capital, button], index) => {
+        const principal = tier.startsWith('grupo_familiar') ? '1000' : String(3000 + round * 20 + index);
+        const member = titular({
+          memberId: String(3000 + round * 20 + index),
+          tier,
+          cuotaCategories: [category],
+          familyPrincipalNumber: tier.startsWith('grupo_familiar') ? principal : undefined,
+        });
+        const alta = duesOnJoin(member, joinDate);
+        const label = alta.outstandingBalance > 0.009 ? 'Cobrar cuota y registrar' : 'Registrar socio';
+        expect(label, `${tier} ${joinDate}`).toBe(button);
+        expect(alta.socialCapital, `${tier} ${joinDate}`).toBe(capital);
+        expect(shouldChargeFirstSocialQuota({ ...member, joinDate, chargeFirstDues: true })).toBe(capital > 0);
+        if (capital > 0) {
+          const afterDue = joinDate > alta.firstSocial.dueOn;
+          expect(alta.firstSocial.lateBase).toBe(afterDue ? 0 : capital);
+          expect(alta.firstSocial.dueOn.slice(0, 7)).toBe(joinDate.slice(0, 7));
+        } else {
+          expect(alta.firstSocial).toBeNull();
+          expect(alta.duesOpenPeriods).toBeUndefined();
+        }
+      });
+    });
   });
 });

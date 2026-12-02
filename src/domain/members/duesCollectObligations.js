@@ -631,6 +631,21 @@ export function unreconciledHistoricalBalance(member, paidOn = new Date()) {
  * Un pago parcial conserva el remanente. Un recargo ya anotado no se vuelve a sumar.
  * El saldo de ficha no se reescribe.
  */
+function storedOpenRemainder(member, dueOn) {
+  const ym = String(dueOn || '').slice(0, 7);
+  if (!/^\d{4}-\d{2}$/.test(ym)) return null;
+  const rows = duesOpenPeriodsRaw(member);
+  if (!Array.isArray(rows)) return null;
+  const hit = rows.find((row) => String(row?.dueOn || row?.due_on || '').slice(0, 7) === ym);
+  if (!hit || hit.voidedAt) return null;
+  const open = money(hit.capitalOpen ?? hit.capital_open ?? hit.capital);
+  if (!(open > EPS)) return null;
+  return {
+    open,
+    late: money(hit.lateBase ?? hit.late_base ?? 0),
+  };
+}
+
 export function collectionChoicesFromFeeLedger(member, paidOn = new Date(), {
   chargeScope = 'social',
   tariffOf = null,
@@ -656,7 +671,7 @@ export function collectionChoicesFromFeeLedger(member, paidOn = new Date(), {
     const pending = money(row.capitalOpen);
     const applied = money(row.collected || 0);
     let originalCapital = money(row.amount || row.capital || pending);
-    const partial = applied > EPS && pending + EPS < originalCapital;
+    let partial = applied > EPS && pending + EPS < originalCapital;
     let capital = pending;
     let tariffUpdate = 0;
     let needsReview = false;
@@ -672,8 +687,24 @@ export function collectionChoicesFromFeeLedger(member, paidOn = new Date(), {
     }
     const alreadyCharged = money(recorded.get(dueOn.slice(0, 7)) || 0);
     let surcharge = 0;
+    const storedOpen = storedOpenRemainder(member, dueOn);
+    // El período ya cobrado a medias manda sobre el auxiliar viejo (octubre $70.000 con resto $20.000).
+    if (
+      storedOpen
+      && storedOpen.open > EPS
+      && storedOpen.open + EPS < pending
+      && storedOpen.open + EPS < capital
+    ) {
+      capital = storedOpen.open;
+      tariffUpdate = 0;
+      partial = true;
+      needsReview = false;
+    }
     if (needsReview || tennisScope) surcharge = 0;
     else if (alreadyCharged > EPS) surcharge = alreadyCharged;
+    else if (storedOpen && partial && overdue && allowsLate && storedOpen.late > EPS) {
+      surcharge = money(Math.min(storedOpen.late, capital) * DUES_LATE_RATE);
+    }
     else if (!partial && overdue && allowsLate) surcharge = money(capital * DUES_LATE_RATE);
     const frozenHit = frozenByDue.get(dueOn);
     if (frozenHit) {

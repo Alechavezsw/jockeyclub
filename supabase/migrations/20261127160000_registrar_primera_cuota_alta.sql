@@ -1,7 +1,7 @@
 -- Primera cuota social del mes de alta.
 -- No es un cargo de inscripción. Una sola obligación, idempotente.
 -- No reescribe altas ya conciliadas (meta.altaMonthlyQuotaReconciliation).
--- No aplicar en producción hasta autorización expresa.
+-- AMET (familiar e individual) se inscribe sin esta cuota.
 
 create or replace function public.registrar_primera_cuota_alta(
   p_member_id uuid,
@@ -114,7 +114,9 @@ begin
     );
   end if;
 
-  if not public.member_is_dues_exempt(v_member) then
+  if v_tier in ('socio_familiar_amet', 'socio_individual_amet') then
+    v_amount := 0;
+  elsif not public.member_is_dues_exempt(v_member) then
     select
       case
         when (elem->>'isActive') = 'false' then null
@@ -271,7 +273,13 @@ begin
   end if;
 
   if v_amount <= 0 and v_tennis <= 0 then
-    return jsonb_build_object('status', 'skipped', 'reason', 'sin_tarifa');
+    return jsonb_build_object(
+      'status', 'skipped',
+      'reason', case
+        when v_tier in ('socio_familiar_amet', 'socio_individual_amet') then 'amet_sin_cargo_inicial'
+        else 'sin_tarifa'
+      end
+    );
   end if;
 
   update public.members
@@ -330,4 +338,4 @@ revoke all on function public.registrar_primera_cuota_alta(uuid, date, boolean) 
 grant execute on function public.registrar_primera_cuota_alta(uuid, date, boolean) to authenticated;
 
 comment on function public.registrar_primera_cuota_alta(uuid, date, boolean) is
-  'Primera cuota social del mes de ingreso. Una obligación, sin recargo retroactivo si el alta es posterior al vencimiento. No modifica altas ya conciliadas.';
+  'Primera cuota social del mes de ingreso. Una obligación, sin recargo retroactivo si el alta es posterior al vencimiento. AMET no genera cargo en el alta. No modifica altas ya conciliadas.';
