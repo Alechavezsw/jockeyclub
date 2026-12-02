@@ -87,14 +87,12 @@ export function coloniaVisibleEnrollPlans({ pupilCount = 1 } = {}) {
   return { plans, notes };
 }
 
-/** No socio: temporada y promos de 2 o 3 se cobran por chico. El cuarto no lleva plan. */
+/** No socio: la temporada se cobra por chico. La promo de hermanos es un importe del grupo. El cuarto no lleva plan. */
 export function coloniaPlanChargedPerPupil(memberKind, planKey) {
   const kind = normalizeMemberKind(memberKind);
   const plan = String(planKey || '').toLowerCase();
   if (kind !== 'no_socio') return false;
-  return plan === COLONIA_PLAN_KEYS.temporada
-    || plan === COLONIA_PLAN_KEYS.promo_2
-    || plan === COLONIA_PLAN_KEYS.promo_3;
+  return plan === COLONIA_PLAN_KEYS.temporada;
 }
 
 /**

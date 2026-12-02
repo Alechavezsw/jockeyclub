@@ -595,8 +595,8 @@ export default function ColoniaTab({
   const pupilCount = rosterPreview.length;
   const namedPupils = Math.max(1, filledSiblings);
   const enrollPlans = useMemo(
-    () => coloniaVisibleEnrollPlans({ pupilCount }),
-    [pupilCount],
+    () => coloniaVisibleEnrollPlans({ pupilCount: namedPupils }),
+    [namedPupils],
   );
   useEffect(() => {
     if (!enrollPlans.plans.some((row) => row.key === planKey)) {
@@ -2108,7 +2108,10 @@ export default function ColoniaTab({
     const showGroupSearch = student.memberKind === 'socio' && anchorMember && familyPool.length === 0;
     const hits = !showGroupSearch || (pupilFilled && !searchReady) ? [] : pupilGroupHits(query);
     const familyName = anchorMember ? memberDisplayName(anchorMember) : '';
-    const expanded = Boolean(openPupil[slot]) || (!pupilFilled && familyPool.length === 0);
+    const manualDefault = familyPool.length === 0;
+    const expanded = Object.prototype.hasOwnProperty.call(openPupil, slot)
+      ? Boolean(openPupil[slot])
+      : manualDefault;
     return (
       <article className="colonia-pass">
         <header className="colonia-pass-head">
@@ -2127,7 +2130,12 @@ export default function ColoniaTab({
           </div>
           <div className="colonia-pass-actions">
             {pupilFilled || familyPool.length ? (
-              <button type="button" className="btn" onClick={() => setOpenPupil((prev) => ({ ...prev, [slot]: !prev[slot] }))}>
+              <button type="button" className="btn" onClick={() => setOpenPupil((prev) => {
+                const current = Object.prototype.hasOwnProperty.call(prev, slot)
+                  ? Boolean(prev[slot])
+                  : familyPool.length === 0;
+                return { ...prev, [slot]: !current };
+              })}>
                 {expanded ? 'Listo' : (pupilFilled ? 'Corregir' : 'Cargar a mano')}
               </button>
             ) : null}
@@ -2584,13 +2592,22 @@ export default function ColoniaTab({
                               : 'Plan';
                     return offer.choices
                       .filter((row) => row.key !== 'inscripcion')
-                      .map((row) => ({
-                        id: `${key}:${row.key}`,
-                        plan: key,
-                        scope: row.key,
-                        label: row.key === 'todo' ? `${short} + inscripción` : row.label,
-                        amount: row.amount,
-                      }));
+                      .map((row) => {
+                        const kids = namedPupils;
+                        const planPart = coloniaSinPromoEach(student.memberKind, key) && !offer.perPupil
+                          ? offer.planEach * kids
+                          : offer.planCapital;
+                        const interest = offer.late ? Math.round(planPart * offer.rate * 100) / 100 : 0;
+                        return {
+                          id: `${key}:${row.key}`,
+                          plan: key,
+                          scope: row.key,
+                          label: row.key === 'todo' ? `${short} + inscripción` : row.label,
+                          amount: row.key === 'todo'
+                            ? planPart + offer.inscription + interest
+                            : planPart + interest,
+                        };
+                      });
                   }).concat(
                     enrollOffer.choices.some((row) => row.key === 'inscripcion')
                       ? [{
@@ -2657,12 +2674,12 @@ export default function ColoniaTab({
                 <div>
                   <span>
                     {enrollScope === 'inscripcion'
-                      ? `Inscripción ${money(enrollmentInscriptionTotal)}${pupilCount > 1 ? ` × ${pupilCount}` : ''}`
+                      ? `Inscripción ${money(enrollmentInscriptionTotal)}${namedPupils > 1 ? ` × ${namedPupils}` : ''}`
                       : enrollScope === 'plan'
                         ? `${planKey === 'cuota' ? 'Cuota' : planKey === 'temporada' ? 'Temporada' : 'Plan'} ${money(enrollmentPlanTotal)}${enrollmentInterest > 0 ? ` + interés 15 % ${money(enrollmentInterest)}` : ''}`
                         : planKey === 'hermano_4'
                           ? `Solo inscripción ${money(enrollmentInscriptionTotal)}`
-                          : `Inscripción ${money(inscriptionPrice)}${pupilCount > 1 ? ` × ${pupilCount}` : ''}${enrollmentPlanTotal > 0 ? ` + ${planKey === 'cuota' ? 'cuota' : enrollQuote.perPupil && pupilCount > 1 ? `${money(enrollQuote.planEach)} cada uno` : 'plan'} ${enrollQuote.perPupil && pupilCount > 1 ? '' : money(enrollmentPlanTotal)}` : ''}${enrollmentInterest > 0 ? ` + interés 15 % ${money(enrollmentInterest)}` : ''}`}
+                          : `Inscripción ${money(inscriptionPrice)}${namedPupils > 1 ? ` × ${namedPupils}` : ''}${enrollmentPlanTotal > 0 ? ` + ${planKey === 'cuota' ? 'cuota' : enrollQuote.perPupil && namedPupils > 1 ? `${money(enrollQuote.planEach)} cada uno` : 'plan'} ${enrollQuote.perPupil && namedPupils > 1 ? '' : money(enrollmentPlanTotal)}` : ''}${enrollmentInterest > 0 ? ` + interés 15 % ${money(enrollmentInterest)}` : ''}`}
                   </span>
                   <strong>{money(enrollmentCollectAmount)}</strong>
                 </div>

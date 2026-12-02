@@ -93,7 +93,11 @@ export function coloniaEnrollPayChoices(args = {}) {
     ? 'Solo temporada'
     : planKey === 'cuota'
       ? 'Solo mes'
-      : 'Solo el plan';
+      : planKey === 'promo_2'
+        ? 'Solo promo 2 hermanos'
+        : planKey === 'promo_3'
+          ? 'Solo promo 3 hermanos'
+          : 'Solo el plan';
   const planDue = moneyArs(quote.planCapital + quote.interest);
   const choices = [];
   if (planDue > 0) {
