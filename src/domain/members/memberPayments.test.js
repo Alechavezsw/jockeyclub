@@ -134,7 +134,7 @@ describe('payMemberDues', () => {
     };
     const result = recordDuesCollection(member, {
       method: 'efectivo',
-      amount: 128000,
+      amount: 124000,
       today: new Date(2026, 10, 10, 12, 0, 0),
       periodDueOns: ['2026-09-10', '2026-10-10', '2026-11-10'],
     });
@@ -146,9 +146,9 @@ describe('payMemberDues', () => {
         '2026-11-10',
       ]);
       expect(periods.schedule.map((row) => row.capital)).toEqual([40000, 40000, 40000]);
-      expect(periods.schedule.map((row) => row.lateBase)).toEqual([40000, 40000, 40000]);
+      expect(periods.schedule.map((row) => row.lateBase)).toEqual([0, 40000, 40000]);
       expect(periods.bakedSurcharge).toBe(3600);
-      expect(periods.surcharge).toBe(8000);
+      expect(periods.surcharge).toBe(4000);
     } finally {
       setRuntimeTierCatalog(null);
     }

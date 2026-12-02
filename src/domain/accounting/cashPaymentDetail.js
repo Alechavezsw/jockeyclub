@@ -102,10 +102,24 @@ export function feeImputationLines(movement, member) {
   const order = day <= dueDay
     ? [previous, current, next, next2]
     : [current, previous, next, next2];
-  // Exacto primero (evita que un adelanto se coma una atrasada más barata).
+  // Exacto primero (evita que un adelanto se coma una atrasada más cara).
+  // Antes de octubre el capital no lleva 10 %, así que vale lo mismo que el mes
+  // en curso al día o que un adelanto. En ese empate manda el mes del pago,
+  // y después del 10 manda el adelanto, no el mes viejo.
+  const exact = [];
   for (const period of order) {
     const lines = linesForFeePeriod(member, period, paidOn, amount, 'exact');
-    if (lines.length) return lines;
+    if (lines.length) exact.push({ period, lines });
+  }
+  if (exact.length === 1) return exact[0].lines;
+  if (exact.length > 1) {
+    const keyOf = (period) => periodKeyOf(period.year, period.month);
+    const pick = (key) => exact.find((row) => keyOf(row.period) === key);
+    const currentHit = pick(periodKeyOf(current.year, current.month));
+    const nextHit = pick(periodKeyOf(next.year, next.month));
+    if (day <= dueDay && currentHit) return currentHit.lines;
+    if (day > dueDay && (currentHit || nextHit)) return (currentHit || nextHit).lines;
+    return exact[0].lines;
   }
   // De más: cubre el período; el sobrante es saldo a favor (no va al recaudado).
   for (const period of order) {

@@ -302,7 +302,12 @@ export function matchGuideTopics(query = '') {
     .map((topic) => {
       const words = topicWords(topic);
       const hits = tokens.filter((token) => (
-        words.some((word) => word === token || word.startsWith(token) || token.startsWith(word))
+        words.some((word) => {
+          if (word === token) return true;
+          const shorter = Math.min(word.length, token.length);
+          if (shorter < 4) return false;
+          return word.startsWith(token) || token.startsWith(word);
+        })
       )).length;
       return { ...topic, hits };
     })

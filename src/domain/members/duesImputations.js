@@ -114,7 +114,7 @@ export function openPeriodsFromChoices(choices = [], balance = 0) {
     rows.push({
       dueOn: String(row.dueOn).slice(0, 10),
       capital,
-      lateBase: row.frozenHistorical ? 0 : lateBase,
+      lateBase: row.frozenHistorical || duesMonthKeepsFlatCapital(row.dueOn) ? 0 : lateBase,
       frozenHistorical: Boolean(row.frozenHistorical),
     });
     left = money(left - capital);
@@ -142,10 +142,12 @@ export function imputeDuesPayment(periods = [], cash, paidOn) {
     if (!(left > 0.009)) break;
     const capitalOpen = money(period.capitalOpen ?? period.capital);
     const due = String(period.dueOn).slice(0, 10);
-    const storedBase = isJoinFeeDueOn(due) || period.frozenHistorical ? 0 : money(period.lateBase);
+    const storedBase = isJoinFeeDueOn(due) || period.frozenHistorical || duesMonthKeepsFlatCapital(due)
+      ? 0
+      : money(period.lateBase);
     // Desde octubre, si el mes está en mora y no quedó base, el 10 % es de la cuota abierta.
-    // Un período del acuerdo histórico no usa esa actualización ni ese recargo.
-    const lateBase = period.frozenHistorical
+    // Antes de octubre el capital queda fijo. Un acuerdo histórico tampoco lleva ese recargo.
+    const lateBase = period.frozenHistorical || duesMonthKeepsFlatCapital(due)
       ? 0
       : (storedBase > 0.009
         ? storedBase
