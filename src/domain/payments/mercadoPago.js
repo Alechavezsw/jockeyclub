@@ -73,7 +73,7 @@ export function mpBackPath(kind) {
 }
 
 export function mpCheckoutTitle(kind) {
-  if (kind === 'pool') return 'Canon pileta · Jockey Club San Juan';
+  if (kind === 'pool') return 'Derecho a pileta · Jockey Club San Juan';
   if (kind === 'subscription') return 'Suscripción cuota social · Jockey Club San Juan';
   if (kind === 'booking' || kind === 'reservation') return 'Seña reserva · Jockey Club San Juan';
   if (kind === 'colonia') return 'Colonia de Verano · Jockey Club San Juan';

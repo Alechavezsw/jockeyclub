@@ -162,13 +162,13 @@ export async function recordPoolCanon({
   const data = await unwrap(
     sb().rpc('record_pool_canon', {
       p_amount: Number(amount),
-      p_concept: concept || 'Canon pileta',
+      p_concept: concept || 'Derecho a pileta',
       p_member_id: isUuid(memberDbId) ? memberDbId : null,
       p_date: date || todayAR(),
       p_method: method || 'efectivo',
       p_bank_journal: bankJournal || null,
     }),
-    'No se pudo registrar el canon de pileta',
+    'No se pudo registrar el derecho a pileta',
   );
   return {
     journalEntry: { id: data?.journal_entry_id || null },

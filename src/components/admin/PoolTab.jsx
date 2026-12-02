@@ -34,6 +34,7 @@ import {
 import { verifyPoolCanonCircle } from '../../domain/pool/poolCircle';
 import { deliverPaymentReceipt } from '../../domain/payments/deliverPaymentReceipt';
 import { downloadPaymentReceiptPdf } from '../../domain/members/exportPaymentReceiptPdf';
+import { sayPoolFee } from '../../domain/pool/poolAccess';
 import { familyPrincipalOf, memberNumberOf } from '../../domain/members/households';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { listHouseholdByPrincipal, listPoolAccesses } from '../../data/repos';
@@ -100,8 +101,9 @@ function poolBoletoPayment(charged, member, today) {
     date: charged?.date || today,
     method: charged?.payment?.method,
     methodLabel: poolMethodLabel(charged?.payment?.method),
-    concept: charged?.payment?.concept || `Canon pileta temporada · ${member?.name || 'socio'}`,
+    concept: sayPoolFee(charged?.payment?.concept || `Derecho a pileta temporada · ${member?.name || 'socio'}`),
     kind: 'pileta',
+    cardFinancing: charged?.payment?.cardFinancing || null,
   };
 }
 
@@ -120,7 +122,7 @@ function readFileAsDataUrl(file) {
 
 /**
  * Operación de pileta: habilitar socios con revisación médica,
- * cobro de canon (efectivo / QR MP) e invitados del día.
+ * cobro del derecho a pileta (efectivo / QR MP) e invitados del día.
  */
 export default function PoolTab({
   members = [],
@@ -518,7 +520,7 @@ export default function PoolTab({
     });
     const circle = verifyPoolCanonCircle({ entry, charged, method });
     if (!circle.ok) {
-      throw new Error(`Canon incompleto: ${circle.issues.join(' · ')}`);
+      throw new Error(`Derecho a pileta incompleto: ${circle.issues.join(' · ')}`);
     }
     for (const row of charged.accountEntries || []) onUpsertMemberAccountEntry?.(row);
     if (typeof setMembers === 'function' && charged.accountEntries?.length) {
@@ -528,7 +530,10 @@ export default function PoolTab({
       const log = poolIngressToAccessLog(charged);
       if (log) setEntryLogs((prev) => [log, ...(prev || [])]);
     }
-    const payment = poolBoletoPayment(charged, person, today);
+    const payment = {
+      ...poolBoletoPayment(charged, person, today),
+      cardFinancing: draft.cardFinancing || null,
+    };
     if (deliver && payment.amount > 0 && payment.method !== 'mercadopago') {
       rememberBoleto(charged, person);
       void deliverPaymentReceipt({
@@ -543,7 +548,7 @@ export default function PoolTab({
 
   const handleChargeCanon = async (people = []) => {
     if (!people.length) {
-      setError('Elegí al menos una persona del grupo con canon pendiente.');
+      setError('Elegí al menos una persona del grupo con el derecho a pileta pendiente.');
       return;
     }
     const draft = canonDraftRef.current || {};
@@ -589,7 +594,7 @@ export default function PoolTab({
         }
       }
       if (!chargedRows.length) {
-        setError('Esas personas no tienen canon pendiente.');
+        setError('Esas personas no tienen el derecho a pileta pendiente.');
         return;
       }
       const names = chargedRows.map((row) => row.person.name);
@@ -603,15 +608,16 @@ export default function PoolTab({
         date: today,
         method: first.method,
         methodLabel: first.methodLabel,
-        concept: `Canon pileta temporada · ${joinNames(names)}`,
+        concept: `Derecho a pileta temporada · ${joinNames(names)}`,
         kind: 'pileta',
+        cardFinancing: first.cardFinancing || draft.cardFinancing || null,
       };
       setBoletos([{ member: titular, payment: combined }]);
       setCanonBanner({ total, count: names.length, names, payment: combined, member: titular });
       try {
         await downloadPaymentReceiptPdf({ member: titular, payment: combined });
       } catch (err) {
-        setError(err?.message || 'El canon quedó cobrado. No se pudo descargar el comprobante.');
+        setError(err?.message || 'El derecho a pileta quedó cobrado. No se pudo descargar el comprobante.');
       }
       if (combined.method !== 'mercadopago') {
         void deliverPaymentReceipt({
@@ -622,7 +628,7 @@ export default function PoolTab({
         });
       }
     } catch (err) {
-      setError(err?.message || 'No se pudo cobrar el canon.');
+      setError(err?.message || 'No se pudo cobrar el derecho a pileta.');
     } finally {
       setBusy(false);
     }
@@ -713,7 +719,7 @@ export default function PoolTab({
       });
       const circle = verifyPoolCanonCircle({ entry, charged, method: guestPayMethod });
       if (!circle.ok) {
-        throw new Error(`Canon incompleto: ${circle.issues.join(' · ')}`);
+        throw new Error(`Derecho a pileta incompleto: ${circle.issues.join(' · ')}`);
       }
       setPoolAccesses(withChargedPoolEntry(accesses, entry, charged));
       for (const row of charged.accountEntries || []) onUpsertMemberAccountEntry?.(row);
@@ -736,7 +742,9 @@ export default function PoolTab({
             method,
             methodLabel: poolMethodLabel(method),
             receiptNumber: charged.cashMovementId || charged.journalEntryId || charged.id,
-            concept: charged.payment?.concept || `Canon pileta invitado · ${charged.guestName || 'invitado'}`,
+            concept: sayPoolFee(charged.payment?.concept || `Derecho a pileta invitado · ${charged.guestName || 'invitado'}`),
+            kind: 'pileta',
+            cardFinancing: guestDraft.cardFinancing || null,
           },
           onSendMessage,
           kind: 'pileta',
@@ -758,14 +766,14 @@ export default function PoolTab({
           <h2 className="serif-font">{settings.seasonLabel}</h2>
           <div className="pool-lanes" aria-hidden="true"><i /><i /><i /><i /></div>
           <p>
-            Habilitar cobra el canon de temporada con los mismos medios y el mismo formulario que una cuota.
+            Habilitar cobra el derecho a pileta de temporada con los mismos medios y el mismo formulario que una cuota.
             Mercado Pago se acredita cuando confirma. No es la cuota social y no lleva el 10&nbsp;% de mora.
           </p>
         </div>
         <div className="pool-hero-kpis">
           <div><strong>{stats.members}</strong><span>Socios hoy</span></div>
           <div><strong>{stats.guests}</strong><span>Invitados</span></div>
-          <div><strong>{formatCurrency(stats.collected)}</strong><span>Canon cobrado</span></div>
+          <div><strong>{formatCurrency(stats.collected)}</strong><span>Derecho cobrado</span></div>
         </div>
       </header>
 
@@ -933,7 +941,7 @@ export default function PoolTab({
                                   canonCap > 0 ? slotsLeft : null,
                                 ));
                               }}
-                              aria-label={`Cobrar canon de ${person.name}`}
+                              aria-label={`Cobrar derecho a pileta de ${person.name}`}
                             />
                           </label>
                           <button
@@ -1047,7 +1055,7 @@ export default function PoolTab({
                   </ul>
                 </div>
                 <div className={`pool-check ${eval_.seasonPaid || eval_.paidToday ? 'is-ok' : 'is-bad'}`}>
-                  <strong>Canon de temporada</strong>
+                  <strong>Derecho a pileta</strong>
                   <span>
                     {eval_.seasonPaid || eval_.paidToday
                       ? `Abonado${eval_.seasonReason ? ` · ${eval_.seasonReason}` : ''}`
@@ -1060,7 +1068,7 @@ export default function PoolTab({
               {showCanonDone ? (
                 <div className="pool-canon-banner" role="status">
                   <CheckCircle2 size={72} strokeWidth={2.25} aria-hidden />
-                  <p>CANON COBRADO</p>
+                  <p>DERECHO A PILETA COBRADO</p>
                   {canonBanner?.total ? <span>{formatCurrency(canonBanner.total)}</span> : null}
                   {canonBanner?.payment ? (
                     <button
@@ -1089,7 +1097,7 @@ export default function PoolTab({
                         formatCurrency={formatCurrency}
                         disabled={busy}
                         paymentPlans={paymentPlans}
-                        ariaLabel="Método de pago del canon de temporada"
+                        ariaLabel="Método de pago del derecho a pileta"
                         onDraft={(draft) => {
                           canonDraftRef.current = draft;
                           setPayMethod(draft.method);
@@ -1107,7 +1115,7 @@ export default function PoolTab({
                           mode="qr"
                           amount={Number(eval_.seasonAmountDue) || 0}
                           memberNumber={selected.memberId}
-                          concept={`Canon pileta temporada · ${selected.name}`}
+                          concept={`Derecho a pileta temporada · ${selected.name}`}
                           disabled={busy || !eval_.canPayCanon}
                           onApproved={async () => {
                             const rows = await listPoolAccesses();
@@ -1325,11 +1333,11 @@ export default function PoolTab({
         <div className="pool-kpi-grid">
           <article><span>Socios hoy</span><strong>{seasonStats.dayMembers}</strong></article>
           <article><span>Invitados hoy</span><strong>{seasonStats.dayGuests}</strong></article>
-          <article><span>Canon hoy</span><strong>{formatCurrency(seasonStats.dayCollected)}</strong></article>
+          <article><span>Derecho hoy</span><strong>{formatCurrency(seasonStats.dayCollected)}</strong></article>
           <article><span>Socios temporada</span><strong>{seasonStats.seasonMembers}</strong></article>
           <article><span>Invitados temporada</span><strong>{seasonStats.seasonGuests}</strong></article>
           <article><span>Ingresos temporada</span><strong>{seasonStats.seasonEntries}</strong></article>
-          <article><span>Canon temporada</span><strong>{formatCurrency(seasonStats.seasonCollected)}</strong></article>
+          <article><span>Derecho temporada</span><strong>{formatCurrency(seasonStats.seasonCollected)}</strong></article>
           <article><span>Revocados</span><strong>{seasonStats.revoked}</strong></article>
         </div>
         <div className="pool-sheets" role="tablist" aria-label="Hojas de pileta">

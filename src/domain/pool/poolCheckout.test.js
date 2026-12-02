@@ -26,7 +26,7 @@ describe('chargePoolCanon', () => {
       },
       recordPoolCanon: async (payload) => {
         expect(payload.amount).toBe(5000);
-        expect(payload.concept).toBe('Canon pileta — Ana Pérez');
+        expect(payload.concept).toBe('Derecho a pileta — Ana Pérez');
         expect(payload.memberDbId).toBe('11111111-1111-4111-8111-111111111111');
         return {
           journalEntry: { id: 'je-1' },

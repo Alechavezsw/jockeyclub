@@ -36,7 +36,7 @@ Socio: cuota mensual $ 150.000, temporada $ 390.000, 2 hermanos $ 280.000, 3 her
 No socio: temporada $ 490.000 por cada chico (también 2 y 3 hermanos). Cuota mensual no socio $ 180.000.
 El 15 % de la cuota de Colonia corre desde diciembre: el 10 de ese mes sin interés, desde el 11 se suma al cobrar. Noviembre no lleva ese 15 %. La inscripción, la temporada y la cuota social no llevan ese 15 %.
 Las promos de hermanos son temporada completa, no una cuota mensual.`,
-  pileta: `La pileta no es la cuota social. El apto médico se carga en la ficha. El canon de pileta, si corresponde, se cobra antes de dar el apto por cargado.
+  pileta: `La pileta no es la cuota social. El apto médico se carga en la ficha. El derecho a pileta, si corresponde, se cobra antes de dar el apto por cargado.
 Un no socio de pileta o de colonia puede tener acceso a la app sin cuota social.
 La entrada del día es la pantalla Entrada pileta. El abono de la temporada no se mezcla con la mora de la cuota.`,
   roles: `Liquidan cuotas: superadministrador y contador. El administrador no entra a Contabilidad. Cajero y portería ven su caja, no el diario.

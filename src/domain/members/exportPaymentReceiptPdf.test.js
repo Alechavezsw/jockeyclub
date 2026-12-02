@@ -14,6 +14,14 @@ import {
 } from './exportPaymentReceiptPdf';
 
 describe('exportPaymentReceiptPdf helpers', () => {
+  it('el canon de pileta se llama derecho a pileta', () => {
+    expect(paymentCorrespondsTo({
+      kind: 'pileta',
+      concept: 'Canon pileta temporada · LAHOZ PIANTANIDA',
+      amount: 90000,
+    })).toBe('Derecho a pileta temporada · LAHOZ PIANTANIDA');
+  });
+
   it('muestra la categoría del socio (grupo / socio familiar)', () => {
     expect(receiptCategoryLabel({ tier: 'socio_familiar' })).toMatch(/FAMILIAR/i);
     expect(receiptCategoryLabel({ cuotaCategories: ['GRUPO FAMILIAR (Familiar)'] }))

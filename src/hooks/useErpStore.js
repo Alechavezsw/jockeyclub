@@ -761,7 +761,7 @@ export default function useErpStore({
     async ({ amount, concept, memberDbId, date, method = 'efectivo', bankJournal = null }) => {
       const fee = Number(amount);
       if (!fee || fee <= 0) throw new Error('Importe de canon inválido.');
-      const description = String(concept || 'Canon pileta').trim();
+      const description = String(concept || 'Derecho a pileta').trim();
       const when = date || todayAR();
       const payMethod = String(method || 'efectivo').toLowerCase();
       if (cloud()) {
@@ -808,7 +808,7 @@ export default function useErpStore({
             sourceModule: 'pileta',
             lines: [
               { accountId: debitAccountId, debit: fee, credit: 0, memo: debitAccountName },
-              { accountId: incomeAccountId, debit: 0, credit: fee, memo: 'Canon pileta' },
+              { accountId: incomeAccountId, debit: 0, credit: fee, memo: 'Derecho a pileta' },
             ],
           };
         }
