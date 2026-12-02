@@ -269,8 +269,8 @@ describe('poolAccess', () => {
       { date: '2026-08-30', status: 'active', payment: { amount: 8000 } },
     ], { month: '2026-09' });
     expect(rows).toEqual([
-      { id: 'pool-canon-2026-09-30', date: '2026-09-30', label: 'Canon pileta · 2 ingresos', amount: 12000, source: 'pool' },
-      { id: 'pool-canon-2026-09-29', date: '2026-09-29', label: 'Canon pileta · 1 ingreso', amount: 8000, source: 'pool' },
+      { id: 'pool-canon-2026-09-30', date: '2026-09-30', label: 'Derecho a pileta · 2 ingresos', amount: 12000, source: 'pool' },
+      { id: 'pool-canon-2026-09-29', date: '2026-09-29', label: 'Derecho a pileta · 1 ingreso', amount: 8000, source: 'pool' },
     ]);
   });
 

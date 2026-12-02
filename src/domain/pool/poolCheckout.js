@@ -7,7 +7,7 @@ import {
 import { poolMethodLabel } from './poolAccess';
 
 
-export const POOL_MP_PENDING = 'El canon de Mercado Pago se acredita cuando confirma el pago.';
+export const POOL_MP_PENDING = 'El derecho a pileta de Mercado Pago se acredita cuando confirma el pago.';
 
 /**
  * Canon cobrado en caja: cargo + pago en la cuenta del socio (neto 0).
@@ -26,8 +26,8 @@ export function buildPoolAccountEntries({ entry, member } = {}) {
   const baseId = entry?.id || `pool-${Date.now().toString(36)}`;
   const memberName = member?.name || entry?.memberName || '';
   const description = entry?.kind === 'guest'
-    ? `Canon pileta invitado · ${entry.guestName || 'invitado'}`
-    : `Canon pileta · ${memberName || 'socio'}`;
+    ? `Derecho a pileta invitado · ${entry.guestName || 'invitado'}`
+    : `Derecho a pileta · ${memberName || 'socio'}`;
   const voucher = String(entry?.cashMovementId || entry?.journalEntryId || entry?.id || '');
 
   return [
@@ -92,11 +92,11 @@ export async function chargePoolCanon({ entry, member, recordPoolCanon, bankId =
   const who = entry.kind === 'guest'
     ? `${entry.guestName || 'invitado'} (anfitrión ${member?.name || entry.memberName || 'socio'})`
     : (member?.name || entry.memberName || 'socio');
-  const concept = `Canon pileta — ${who}`;
+  const concept = `Derecho a pileta — ${who}`;
   if (method === 'mixto') {
     const sum = Math.round(splits.reduce((total, row) => total + Number(row.amount), 0) * 100) / 100;
     if (splits.length < 2 || Math.abs(sum - amount) > 0.05) {
-      throw new Error('Medio de pago inválido para el canon de pileta.');
+      throw new Error('Medio de pago inválido para el derecho a pileta.');
     }
     let journalEntryId = null;
     let cashMovementId = null;
@@ -104,7 +104,7 @@ export async function chargePoolCanon({ entry, member, recordPoolCanon, bankId =
     for (const line of splits) {
       const lineMethod = line.method === 'pos' || line.method === 'pago pos' ? 'tarjeta' : line.method;
       if (!['efectivo', 'transferencia', 'tarjeta'].includes(lineMethod)) {
-        throw new Error('Medio de pago inválido para el canon de pileta.');
+        throw new Error('Medio de pago inválido para el derecho a pileta.');
       }
       const lineBank = journalAccountForPayment(lineMethod, line.bankId || bankId);
       const savedLine = await recordPoolCanon({
@@ -139,7 +139,7 @@ export async function chargePoolCanon({ entry, member, recordPoolCanon, bankId =
   }
   const rpcMethod = method === 'a_cuenta' ? 'efectivo' : method;
   if (!['efectivo', 'transferencia', 'tarjeta', 'debito'].includes(rpcMethod)) {
-    throw new Error('Medio de pago inválido para el canon de pileta.');
+    throw new Error('Medio de pago inválido para el derecho a pileta.');
   }
   const bankJournal = journalAccountForPayment(rpcMethod, bankId);
   const saved = await recordPoolCanon({

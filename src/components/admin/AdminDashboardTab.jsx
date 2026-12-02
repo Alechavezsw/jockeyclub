@@ -452,7 +452,7 @@ export default function AdminDashboardTab({
       bump(row.date, row.amount, row.id || `pool-${row.date}`);
     }
     for (const row of finance.recentIncomes || []) {
-      if (/^canon pileta/i.test(String(row.label || ''))) continue;
+      if (/^(canon|derecho a) pileta/i.test(String(row.label || ''))) continue;
       bump(row.date, row.amount, row.id);
     }
 
@@ -467,7 +467,7 @@ export default function AdminDashboardTab({
   }, [showOpsBooks, cashMoves, finance.recentIncomes, monthKey, poolMonthRows, todayKey]);
   const todayIncomeRows = useMemo(() => {
     const poolToday = poolMonthRows.find((row) => row.date === todayKey);
-    const base = (todayIncomes || []).filter((row) => !/^canon pileta/i.test(String(row.label || '')));
+    const base = (todayIncomes || []).filter((row) => !/^(canon|derecho a) pileta/i.test(String(row.label || '')));
     return poolToday ? [poolToday, ...base] : base;
   }, [poolMonthRows, todayKey, todayIncomes]);
 

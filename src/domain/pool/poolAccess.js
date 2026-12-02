@@ -407,7 +407,13 @@ export function poolSearchFlags(snap, dues, formatMoney) {
   return flags;
 }
 
-export function buildPoolMpPayload({ amount, memberId, memberName, concept = 'Canon pileta' }) {
+export function sayPoolFee(text) {
+  return String(text || '')
+    .replace(/canon\s+de\s+pileta/gi, 'Derecho a pileta')
+    .replace(/canon\s+pileta/gi, 'Derecho a pileta');
+}
+
+export function buildPoolMpPayload({ amount, memberId, memberName, concept = 'Derecho a pileta' }) {
   const ref = `POOL-${String(memberId || '').slice(0, 8)}-${Date.now().toString(36).toUpperCase()}`;
   return [
     'mercadopago:',
@@ -469,7 +475,7 @@ export function enableMemberPoolAccess({
       paidAt: new Date().toISOString(),
       ref: paymentRef || null,
       concept: fee > 0
-        ? 'Canon pileta temporada'
+        ? 'Derecho a pileta temporada'
         : (personQuote.reason || 'Acceso pileta temporada'),
       scope: isSeasonCharge ? 'season' : 'day',
     },
@@ -888,7 +894,7 @@ export function poolCanonByDay(accesses = [], { month = '', limit = 8 } = {}) {
     .map(([date, current]) => ({
       id: `pool-canon-${date}`,
       date,
-      label: `Canon pileta · ${current.count} ${current.count === 1 ? 'ingreso' : 'ingresos'}`,
+      label: `Derecho a pileta · ${current.count} ${current.count === 1 ? 'ingreso' : 'ingresos'}`,
       amount: current.amount,
       source: 'pool',
     }));

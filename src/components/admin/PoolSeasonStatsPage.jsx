@@ -87,7 +87,7 @@ export default function PoolSeasonStatsPage({
             </p>
           </section>
           <p className="pool-stats-note">
-            El canon de pileta no es la cuota social y no lleva recargo.
+            El derecho a pileta no es la cuota social y no lleva recargo.
             {' '}
             {report.memberVisits} ingresos de socios y {report.guestVisits} de invitados en la temporada.
           </p>

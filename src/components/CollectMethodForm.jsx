@@ -4,7 +4,7 @@ import {
 } from 'lucide-react';
 import { CLUB_BANK_ACCOUNTS } from '../domain/members/clubBanks';
 import { MIXED_DUES_METHODS } from '../domain/members/memberPayments';
-import { computePosFinancing } from '../domain/members/posFinancing';
+import { buildCardFinancingMeta, computePosFinancing } from '../domain/members/posFinancing';
 import { activePaymentPlans } from '../domain/system/paymentPlans';
 
 /** Misma lista, orden y textos que el cobro de cuota (CollectDuesModal). */
@@ -64,7 +64,7 @@ function CopyBtn({ value }) {
 
 /**
  * Medios y formulario de cobro, iguales al de una cuota.
- * El canon de pileta sigue siendo un importe cerrado: A cuenta y Mixto
+ * El derecho a pileta sigue siendo un importe cerrado: A cuenta y Mixto
  * tienen que sumar ese importe.
  */
 export default function CollectMethodForm({
@@ -132,7 +132,7 @@ export default function CollectMethodForm({
       if (Math.abs(onAccountAmount - due) > 0.01) {
         ready = false;
         blockReason = onAccountAmount > 0
-          ? 'El canon se cobra entero. El importe tiene que ser el total.'
+          ? 'El derecho a pileta se cobra entero. El importe tiene que ser el total.'
           : '';
       }
     }
@@ -166,6 +166,7 @@ export default function CollectMethodForm({
       rpcMethod,
       splits,
       confirmPosTotal,
+      cardFinancing: posPreview?.financingAmount > 0.009 ? buildCardFinancingMeta(posPreview) : null,
     });
   }, [
     method, bankId, planId, due, onAccountAmount, mixTotal, mixLines,
@@ -235,7 +236,7 @@ export default function CollectMethodForm({
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', padding: '0.9rem', borderRadius: 10, border: '1px solid var(--border-glass)', marginBottom: '1rem' }}>
           <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
             El socio entrega un importe a cuenta. Entra en <strong style={{ color: 'var(--text-gold)' }}>Caja General</strong>.
-            El canon de pileta se cobra entero: el importe tiene que ser el total.
+            El derecho a pileta se cobra entero: el importe tiene que ser el total.
           </p>
           <label className="form-group" style={{ marginBottom: 0 }}>
             <span className="form-label">Importe entregado *</span>

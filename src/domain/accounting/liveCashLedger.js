@@ -202,7 +202,7 @@ function incomeTypeLabel(source, conceptText, movementType) {
       : 'RENDICION PORTERIA';
   }
   if (source === 'cuotas' || source === 'conciliacion_cuotas') return 'Cuota social';
-  if (source === 'pileta') return 'Canon pileta';
+  if (source === 'pileta') return 'Derecho a pileta';
   if (source === 'colonia') return 'Colonia';
   if (source === 'reservas' || source === 'eventos') return 'Reserva';
   if (source === 'concessions') return 'Concesión';
