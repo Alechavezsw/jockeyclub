@@ -232,6 +232,16 @@ export default function AccessControlView({
     setCameraError('');
   }, []);
 
+  const coloniaGuestNumbers = useMemo(() => {
+    const numbers = new Set();
+    for (const row of members) {
+      if (!shouldMarkColoniaFromGate(row, null)) continue;
+      const number = memberNumberOf(row);
+      if (number) numbers.add(String(number));
+    }
+    return numbers;
+  }, [members]);
+
   const admitMember = useCallback(async (seed, { via = 'manual' } = {}) => {
     if (!seed) return;
     const { member, gateMembers } = await hydrateGateMember(seed, members);
@@ -620,15 +630,6 @@ export default function AccessControlView({
     if (cooldownTimerRef.current) clearTimeout(cooldownTimerRef.current);
   }, []);
 
-  const coloniaGuestNumbers = useMemo(() => {
-    const numbers = new Set();
-    for (const row of members) {
-      if (!shouldMarkColoniaFromGate(row, null)) continue;
-      const number = memberNumberOf(row);
-      if (number) numbers.add(String(number));
-    }
-    return numbers;
-  }, [members]);
   const memberIndex = useMemo(() => buildGateMemberIndex(members), [members]);
   const localHits = useMemo(
     () => queryGateMemberIndex(memberIndex, manualCode, 8),
