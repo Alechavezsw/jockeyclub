@@ -95,7 +95,7 @@ export const FACILITIES = [
     slots: ['11:00', '20:00'],
     guestLimit: 60,
     isOutdoor: false,
-    defaultPrice: 170000,
+    defaultPrice: 200000,
     ...salonRules({ createStatus: 'pending', capacity: 60, maxGuests: 0, intervalHours: 8, maxPerMonth: 56 }),
   },
   {

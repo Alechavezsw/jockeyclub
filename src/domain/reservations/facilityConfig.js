@@ -166,6 +166,9 @@ export function normalizeFacilityConfig(facility = {}) {
 
   return {
     ...facility,
+    defaultPrice: (String(facility.id || '') === 'salon_anhelo' || /anhelo/i.test(String(facility.name || '')))
+      ? 200000
+      : facility.defaultPrice,
     status: facility.status || 'disponible',
     spaceType: inferSpaceType(facility),
     image: facility.image || '',

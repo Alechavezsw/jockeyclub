@@ -53,7 +53,7 @@ Cuotas: Operación → Cuotas. El día 1 se liquida el mes. Liquidan el superadm
 Cobrar: ficha del titular → Cobrar. Se ofrecen los meses atrasados y el mes en curso si ya se liquidó. No se ofrece un mes que no empezó, salvo un adelanto pedido, ni un mes ya pago. Cada mes entra entero, no se parte. El 10 % se suma al cobrar si ese mes venció y el medio no es débito. El recibo nombra los meses en español. El comprobante sale solo al mail y al portal.
 Adelanto: meses que todavía no empezaron. Solo capital, sin 10 %. Cuando ese mes se liquide, ya figura pago.
 Descuento de mostrador: baja el dinero que entra. No cambia el capital ni el 10 %.
-Reservas: Operación → Reservas. Salón y Espacio Verde: seña del 50 % a la cuenta del titular, aparte de la cuota. Comisión no paga esos salones ni Espacio Verde. Canchas y pileta se pagan.
+Reservas: Operación → Reservas. Salón y Espacio Verde: seña del 50 % a la cuenta del titular, aparte de la cuota. Salón Anhelo es $ 200.000 y se reserva solo con ese total, sin seña. Comisión no paga esos salones ni Espacio Verde. Canchas y pileta se pagan.
 Pileta: Entrada pileta es el ingreso. Pileta es la caja del canon. En temporada, desde el 11, sin la cuota del mes no entra a pileta ni a la sede.
 Caja: Gestión → Operación. Efectivo, bancos, cheques y cobranzas. Un cobro acreditado a un socio manda el comprobante solo.
 Portal del socio: https://www.jockeyclubsj.com.ar/cuenta. Ahí paga y ve la cuenta. Las reservas las hace en el portal. No usa el panel.

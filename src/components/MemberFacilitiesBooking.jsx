@@ -33,7 +33,7 @@ import {
   reservationDepositAmount,
   reservationBalanceAfterDeposit,
   memberWaivesSalonRental,
-  RESERVATION_DEPOSIT_RATE,
+  isAnheloSpace,
 } from '../domain/reservations/bookingRules';
 import { upcomingMemberReservations } from '../domain/reservations/memberBookings';
 import { isTurnStillBookable } from '../domain/reservations/slotTime';
@@ -361,11 +361,12 @@ export default function MemberFacilitiesBooking({
   };
 
   const salonWaived = memberWaivesSalonRental(member, selectedFacility);
+  const anheloFull = isAnheloSpace(selectedFacility);
   const bookingPrice = reservationPriceForMember(selectedFacility, member);
-  const depositDue = reservationDepositAmount(bookingPrice);
-  const balanceAfterDeposit = reservationBalanceAfterDeposit(bookingPrice);
+  const depositDue = salonWaived ? 0 : reservationDepositAmount(selectedFacility);
+  const balanceAfterDeposit = anheloFull ? 0 : reservationBalanceAfterDeposit(selectedFacility);
   const bank = CLUB_BANK_ACCOUNTS[0];
-  const bookingMpConcept = `Seña 50% ${selectedFacility?.name || 'Reserva'} ${selectedDate || ''} ${time || ''}`.trim();
+  const bookingMpConcept = `${anheloFull ? 'Reserva total' : 'Seña 50%'} ${selectedFacility?.name || 'Reserva'} ${selectedDate || ''} ${time || ''}`.trim();
   const namesReady = guestNameList.map((name) => name.trim()).filter(Boolean).length === guests;
   const bookingReadyForPay = Boolean(
     selectedFacility
@@ -483,7 +484,9 @@ export default function MemberFacilitiesBooking({
 
     const chargeToAccount = payMethod === 'cuenta_corriente';
     if (depositDue > 0 && !chargeToAccount && payMethod === 'transferencia' && !receiptFile) {
-      setErrorMessage('Adjuntá el comprobante de la seña (50 %).');
+      setErrorMessage(anheloFull
+        ? 'Adjuntá el comprobante del total de Salón Anhelo.'
+        : 'Adjuntá el comprobante de la seña (50 %).');
       return;
     }
     if (depositDue > 0 && !chargeToAccount && !sendMessage) {
@@ -501,7 +504,9 @@ export default function MemberFacilitiesBooking({
         await sendMessage(bookingPaymentNotice({
           memberName: member.name,
           memberId: member.memberId,
-          amountLabel: `${formatCurrency(depositDue)} (seña 50 % · total ${formatCurrency(bookingPrice)})`,
+          amountLabel: anheloFull
+            ? `${formatCurrency(depositDue)} (total Salón Anhelo)`
+            : `${formatCurrency(depositDue)} (seña 50 % · total ${formatCurrency(bookingPrice)})`,
           facilityName: selectedFacility.name,
           dateLabel: selectedDateLabel,
           time,
@@ -1047,11 +1052,13 @@ export default function MemberFacilitiesBooking({
                   </div>
                 ) : bookingPrice > 0 ? (
                   <div className="mfb-pay">
-                    <label className="form-label" htmlFor="mfb-pay-method">Pago de la seña</label>
+                    <label className="form-label" htmlFor="mfb-pay-method">
+                      {anheloFull ? 'Pago del total' : 'Pago de la seña'}
+                    </label>
                     <p className="mfb-book-hint">
-                      Total {formatCurrency(bookingPrice)} · seña 50 % {formatCurrency(depositDue)}.
-                      El resto ({formatCurrency(balanceAfterDeposit)}) queda en cuenta, aparte de la cuota.
-                      Mismo criterio en salones y Espacio Verde: Mercado Pago o transferencia.
+                      {anheloFull
+                        ? `Salón Anhelo se reserva solo pagando el total ${formatCurrency(bookingPrice)}. No queda saldo.`
+                        : `Total ${formatCurrency(bookingPrice)} · seña 50 % ${formatCurrency(depositDue)}. El resto (${formatCurrency(balanceAfterDeposit)}) queda en cuenta, aparte de la cuota. Mismo criterio en salones y Espacio Verde: Mercado Pago o transferencia.`}
                     </p>
                     <select
                       id="mfb-pay-method"
@@ -1083,7 +1090,7 @@ export default function MemberFacilitiesBooking({
                           depositAmount: depositDue,
                           status: 'confirmed',
                         } : null}
-                        label={`Pagar seña ${formatCurrency(depositDue)}`}
+                        label={anheloFull ? `Pagar total ${formatCurrency(depositDue)}` : `Pagar seña ${formatCurrency(depositDue)}`}
                         disabled={!bookingReadyForPay || paying || bookingSuccess}
                         onApproved={handleMercadoPagoApproved}
                       />

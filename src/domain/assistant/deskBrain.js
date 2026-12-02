@@ -23,7 +23,7 @@ Consultar deuda, mora y boleto no muestran los meses futuros como deuda.`,
 Sí pueden pagar una reserva u otro cargo que no sea cuota, y el comprobante de ese cobro sí les llega.
 El abono de tenis, si está en la ficha o en el grupo, se cobra igual: $ 12.000 por mes, sin el 10 %, aparte de la cuota, a la cuenta del titular.`,
   reserva: `La reserva de instalación (salón, Espacio Verde) es aparte de la cuota social. No es mora y no lleva el 10 % de la cuota.
-Siempre seña del 50 % del precio total. El resto queda pendiente en la cuenta del titular.
+Siempre seña del 50 % del precio total, salvo Salón Anhelo: ahí el alquiler es $ 200.000 y se reserva solo si se paga el 100 %. El resto, cuando hay seña, queda pendiente en la cuenta del titular.
 Mercado Pago, transferencia o aviso de pago de reserva: el monto es la seña, salvo que el socio pague el resto a propósito.
 Comisión (presidente o comisión directiva) no paga canon de salones ni Espacio Verde: Anhelo, Bustos, Maurín, Refugio y Espacio Verde a $ 0, sin seña. No aplica a canchas ni pileta. Vitalicio y fundador sí pagan, salvo que también sean comisión.`,
   grupo: `El grupo familiar vive en la ficha del titular. Se lee titular más integrantes, cada uno con su número real.
