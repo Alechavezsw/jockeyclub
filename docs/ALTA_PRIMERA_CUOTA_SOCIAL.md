@@ -6,7 +6,7 @@ La obligación que se genera al dar de alta a un socio titular es la **cuota soc
 
 - La fecha de alta se lee en `America/Argentina/Buenos_Aires`.
 - El período es el mes de esa fecha. El identificador interno sigue siendo el día 10 (el 18 si es AMET). Ese día nombra el período; no es, por sí solo, una mora anterior al ingreso.
-- La tarifa sale de la categoría vigente (catálogo `member_tiers` en la base; si no hay, familiar $ 70.000, individual $ 40.000, AMET familiar $ 68.250, AMET individual $ 39.000).
+- La tarifa sale de la categoría vigente (catálogo `member_tiers` en la base; si no hay, familiar $ 70.000, individual $ 40.000). AMET (familiar e individual) se inscribe sin esa cuota: el mes de ingreso no se cobra en el mostrador.
 - El integrante del grupo no genera otra cuota social. La cuota es del titular.
 - Vitalicio, fundador, comisión, pileta no socio y colonia no socio no generan cuota social.
 - Si el alta es **el día del vencimiento o antes**, el 10 % de mora corre desde el día siguiente, como en cualquier cuota de ese mes.

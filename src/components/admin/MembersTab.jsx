@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Search, Filter, Plus, Check, CheckCircle2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Trash2, Users, UserMinus, UserPlus, X, CreditCard, Camera, FileDown, FileSpreadsheet, Pencil, KeyRound, MoreVertical } from 'lucide-react';
-import { collectionPeriodChoices, duesOnJoin, isDuesExemptMember, pinDuesDueDate, quotaHeadline, toWhatsAppPhone } from '../../domain/members/dues';
+import { collectionPeriodChoices, duesOnJoin, isAmetDuesMember, isDuesExemptMember, pinDuesDueDate, quotaHeadline, toWhatsAppPhone } from '../../domain/members/dues';
 import { duesMonthsPhrase } from '../../domain/members/duesImputations';
 import { persistDuesCollection, recordDuesCollection } from '../../domain/members/memberPayments';
 import { deliverPaymentReceipt } from '../../domain/payments/deliverPaymentReceipt';
@@ -733,6 +733,10 @@ function MemberAltaForm({ formError, onCancel, onSubmit, tiers, tierCatalog, dis
                   {' '}
                   <strong style={{ color: 'var(--text-gold)' }}>{formatCurrency(joinQuote.outstandingBalance)}</strong>
                   . Los medios son los del cobro de cuotas: efectivo, transferencia, pago POS, débito, mixto y Mercado Pago.
+                </p>
+              ) : isAmetDuesMember({ tier: form.tier }) ? (
+                <p style={{ margin: '0 0 0.65rem', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
+                  AMET se inscribe sin cobrar la cuota de entrada. El mes de ingreso no se cobra en el mostrador.
                 </p>
               ) : (
                 <p style={{ margin: '0 0 0.65rem', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>

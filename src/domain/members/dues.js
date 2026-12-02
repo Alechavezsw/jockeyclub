@@ -2876,10 +2876,11 @@ export function diffAutomaticDues(before = [], after = []) {
 
 /**
  * Primera cuota social: la tarifa de la categoría en el mes de ingreso.
- * Individual $ 40.000, familiar $ 70.000. AMET usa su tarifa. El integrante no genera otra.
+ * Individual $ 40.000, familiar $ 70.000. AMET se inscribe sin ese cargo.
+ * El integrante no genera otra.
  */
 export function joinFeeAmountForMember(member, on = new Date()) {
-  if (!member || isDuesExemptMember(member) || isFamilyDependent(member)) return 0;
+  if (!member || isDuesExemptMember(member) || isFamilyDependent(member) || isAmetDuesMember(member)) return 0;
   return money(duesAmountForMember(member, on, { chargeScope: 'social' }));
 }
 
