@@ -281,6 +281,25 @@ export async function listColoniaAttendance(seasonId, day) {
   return data || [];
 }
 
+export async function coloniaMarkPresentFromGate({
+  memberUuid,
+  memberNumber,
+  documentNumber,
+  day,
+  operatorName,
+}) {
+  requireCloud();
+  const { data, error } = await sb().rpc('colonia_mark_present_from_gate', {
+    p_member_id: memberUuid || null,
+    p_member_number: memberNumber || null,
+    p_document_number: documentNumber || null,
+    p_day: day || null,
+    p_operator_name: operatorName || null,
+  });
+  if (error) mapRpcMissing(error, 'No se pudo marcar la asistencia de Colonia');
+  return data;
+}
+
 export async function coloniaUpsertAttendance({ enrollmentId, day, status, operatorName, note }) {
   requireCloud();
   const { data, error } = await sb().rpc('colonia_upsert_attendance', {

@@ -26,11 +26,12 @@ import '../styles/accessGate.css';
 import { clubEntryGate } from '../domain/pool/seasonDuesGate';
 import { familyPrincipalOf, isFamilyDependent, memberNumberOf } from '../domain/members/households';
 import { isOperationalMember } from '../domain/members/operationalVisibility';
-import { isColoniaGuestMember } from '../domain/members/dues';
+import { shouldMarkColoniaFromGate } from '../domain/colonia/coloniaGateAttendance';
 import { isActiveReservation, reservationDay } from '../domain/reservations/memberBookings';
 import {
   getGuestPassById,
   getMemberByNumber,
+  coloniaMarkPresentFromGate,
   searchMembersDirectory,
   verifyMemberCredential,
 } from '../data/repos';
@@ -255,6 +256,21 @@ export default function AccessControlView({
     const standingNote = currentMonthOnly
       ? `Mes en curso pendiente${owed > 0.01 ? ` (${formatCurrency(owed)})` : ''} · puede pasar`
       : 'Al día';
+    let coloniaNote = '';
+    if (isAllowed && isSupabaseConfigured && shouldMarkColoniaFromGate(member, coloniaGuestNumbers)) {
+      try {
+        const mark = await coloniaMarkPresentFromGate({
+          memberUuid: member.id || null,
+          memberNumber: member.memberId || '',
+          documentNumber: member.documentNumber || '',
+          day: clubDay,
+          operatorName,
+        });
+        if (mark?.marked) coloniaNote = 'Asistencia de Colonia: presente';
+      } catch {
+        coloniaNote = '';
+      }
+    }
     const notes = isSuspended
       ? 'Cuenta suspendida'
       : entry.blocked
@@ -272,7 +288,7 @@ export default function AccessControlView({
         ? 'ACCESO AUTORIZADO'
         : (isSuspended ? 'ACCESO DENEGADO' : (entry.title || 'ACCESO DENEGADO')),
       detail: isAllowed
-        ? `${member.name} · ${member.tier?.toUpperCase() || 'SOCIO'} · ${standingNote}`
+        ? `${member.name} · ${member.tier?.toUpperCase() || 'SOCIO'} · ${standingNote}${coloniaNote ? ` · ${coloniaNote}` : ''}`
         : `${member.name} · ${notes}`,
       warning,
       memberName: member.name,
@@ -303,7 +319,7 @@ export default function AccessControlView({
     setManualHint('');
     setRemoteHits([]);
     beginCooldown(warning ? COOLDOWN_MS + 1200 : COOLDOWN_MS);
-  }, [formatCurrency, setEntryLogs, beginCooldown, clubDay, poolCfg, members, entryLogs, operatorName]);
+  }, [formatCurrency, setEntryLogs, beginCooldown, clubDay, poolCfg, members, entryLogs, operatorName, coloniaGuestNumbers]);
 
   /** Lectura que no se pudo resolver por falta de conexión: no es un rechazo, y se anota aparte. */
   const showUnverified = useCallback((who, detail, notes) => {
@@ -607,7 +623,7 @@ export default function AccessControlView({
   const coloniaGuestNumbers = useMemo(() => {
     const numbers = new Set();
     for (const row of members) {
-      if (!isColoniaGuestMember(row)) continue;
+      if (!shouldMarkColoniaFromGate(row, null)) continue;
       const number = memberNumberOf(row);
       if (number) numbers.add(String(number));
     }
@@ -874,9 +890,7 @@ export default function AccessControlView({
             {hits.length > 0 ? (
               <ul id="access-manual-hits" className="access-manual-hits" role="listbox" aria-label="Socios encontrados">
                 {hits.map((member) => {
-                  const principal = familyPrincipalOf(member);
-                  const coloniaGuest = isColoniaGuestMember(member)
-                    || (principal && coloniaGuestNumbers.has(String(principal)) && isFamilyDependent(member));
+                  const coloniaGuest = shouldMarkColoniaFromGate(member, coloniaGuestNumbers);
                   return (
                   <li key={member.memberId || member.id} role="option">
                     <button

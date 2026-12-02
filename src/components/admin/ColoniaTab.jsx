@@ -12,6 +12,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import MercadoPagoCheckout from '../MercadoPagoCheckout';
+import ModalDialog from '../ModalDialog';
 import PaymentMethodTiles from '../PaymentMethodTiles';
 import ColoniaPosFields from './ColoniaPosFields';
 import { CLUB_BANK_ACCOUNTS } from '../../domain/members/clubBanks';
@@ -258,6 +259,7 @@ function ColoniaBars({ items }) {
 }
 
 const COLONIA_PAGE_SIZE = 8;
+const INSCRIPTOS_PAGE_SIZE = 10;
 
 const COLONIA_ROLL_STATUSES = Object.freeze([
   { id: 'presente', label: 'Presente' },
@@ -499,6 +501,9 @@ export default function ColoniaTab({
   const [extraStudents, setExtraStudents] = useState([]);
   const [rosterQuery, setRosterQuery] = useState('');
   const [rosterPage, setRosterPage] = useState(0);
+  const [inscriptosQuery, setInscriptosQuery] = useState('');
+  const [inscriptosPage, setInscriptosPage] = useState(0);
+  const [chargeOpen, setChargeOpen] = useState(false);
   const [siblingPage, setSiblingPage] = useState(0);
   const [siblingQuery, setSiblingQuery] = useState('');
   const [slotQuery, setSlotQuery] = useState({});
@@ -663,6 +668,18 @@ export default function ColoniaTab({
     () => new Map(accountRows.map((row) => [row.enrollment?.id, row])),
     [accountRows],
   );
+  const inscriptosRows = useMemo(() => {
+    const source = inscriptosQuery.trim()
+      ? enrollments.filter((row) => enrollmentMatchesRoster(row, inscriptosQuery))
+      : enrollments;
+    return source.toSorted((a, b) => String(a.student?.full_name || '').localeCompare(String(b.student?.full_name || ''), 'es'));
+  }, [enrollments, inscriptosQuery]);
+  const inscriptosPages = Math.max(1, Math.ceil(inscriptosRows.length / INSCRIPTOS_PAGE_SIZE));
+  const inscriptosPageSafe = Math.min(inscriptosPage, inscriptosPages - 1);
+  const inscriptosSlice = inscriptosRows.slice(
+    inscriptosPageSafe * INSCRIPTOS_PAGE_SIZE,
+    inscriptosPageSafe * INSCRIPTOS_PAGE_SIZE + INSCRIPTOS_PAGE_SIZE,
+  );
   const paymentsToComplete = useMemo(
     () => coloniaPaymentsToComplete(seasonPayments, enrollments),
     [seasonPayments, enrollments],
@@ -680,6 +697,25 @@ export default function ColoniaTab({
       season: seasonView,
     }),
   })), [enrollments, seasonCharges, seasonPayments, season?.promotion_periodicity, seasonView]);
+  const monthPayById = useMemo(() => {
+    const map = new Map();
+    for (const month of monthBooks) {
+      const name = String(month.label || '').replace(/\s+de\s+\d{4}.*/, '').toLowerCase();
+      for (const line of month.lines || []) {
+        if (!line?.enrollment?.id || line.status === 'proximo') continue;
+        const word = line.status === 'pago'
+          ? 'pagado'
+          : line.status === 'pendiente'
+            ? 'por comprobar'
+            : 'impago';
+        const id = line.enrollment.id;
+        const text = `${name} ${word}`;
+        const prev = map.get(id);
+        map.set(id, prev ? `${prev} · ${text}` : text);
+      }
+    }
+    return map;
+  }, [monthBooks]);
   const currentMonthKey = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
   const accountMonthKey = accountMonth === 'todos' || monthBooks.some((month) => month.key === accountMonth)
     ? accountMonth
@@ -1071,6 +1107,23 @@ export default function ColoniaTab({
     } catch (err) {
       setAccountNotice(err?.message || 'No se pudo enviar el mail.');
     }
+  }
+
+  function enrollmentOwed(row) {
+    return Number(accountById.get(row?.id)?.summary?.balanceDue) || 0;
+  }
+
+  function openInscriptoCharge(row) {
+    if (!row) return;
+    if (!(enrollmentOwed(row) > 0)) {
+      setChargeOpen(false);
+      setMsg('No debe Colonia.');
+      return;
+    }
+    setMsg('');
+    setSelectedEnrollment(row);
+    refreshAccount(row.id, row);
+    setChargeOpen(true);
   }
 
   function openEnrollment(row) {
@@ -1807,6 +1860,11 @@ export default function ColoniaTab({
         return;
       }
     }
+    const who = selectedEnrollment.student?.full_name || 'el alumno';
+    const accepted = window.confirm(
+      `¿Registrar el cobro de ${money(charged)} a ${who} por Colonia, en ${coloniaMethodLabel(payMethod)}? Revisá alumno, importe y medio. No es la cuota social.`,
+    );
+    if (!accepted) return;
     setBusy(true);
     try {
       const draft = buildColoniaPaymentDraft({
@@ -1957,6 +2015,11 @@ export default function ColoniaTab({
       return;
     }
     const who = enrollment || selectedEnrollment;
+    const name = who?.student?.full_name || 'el alumno';
+    const accepted = window.confirm(
+      `¿Completar el pago de Colonia de ${name}? Revisá que el aviso corresponda antes de acreditarlo.`,
+    );
+    if (!accepted) return;
     setBusy(true);
     setMsg('');
     try {
@@ -1968,7 +2031,6 @@ export default function ColoniaTab({
         guardian: who?.guardian,
         season,
       }));
-      const name = who?.student?.full_name || 'el alumno';
       setMsg(result?.cash_movement_id
         ? `Pago de ${name} completado. Entró a la caja del día y al asiento de Colonia.`
         : `Pago de ${name} completado. Quedó acreditado en Colonia.`);
@@ -2708,34 +2770,176 @@ export default function ColoniaTab({
       {activeSection === 'inscriptos' ? (
         <section className="colonia-panel">
           <h3>Inscriptos ({enrollments.length})</h3>
-          <ul className="colonia-list">
-            {enrollments.map((row) => (
-              <li key={row.id}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedEnrollment(row);
-                    refreshAccount(row.id);
-                    setSection('alumnos');
-                  }}
-                >
-                  <strong>{row.student?.full_name || '—'}</strong>
-                  <span>
-                    {coloniaStatusLabel(row.status)}
-                    {' · '}
-                    {row.plan_key}
-                    {' · '}
-                    {row.student?.member_kind}
-                    {' · '}
-                    {coloniaSourceLabel(row.source)}
-                  </span>
-                </button>
-              </li>
-            ))}
-            {!enrollments.length ? <li className="muted">Sin inscriptos en esta temporada.</li> : null}
-          </ul>
+          <div className="colonia-form">
+            <label><span>Buscar alumno</span>
+              <input
+                value={inscriptosQuery}
+                placeholder="Nombre, Nº o DNI"
+                onChange={(e) => {
+                  setInscriptosQuery(e.target.value);
+                  setInscriptosPage(0);
+                }}
+              />
+            </label>
+          </div>
+          {inscriptosQuery.trim() && !inscriptosRows.length ? (
+            <p className="colonia-search-miss">{clubMailSearchMissMessage(inscriptosQuery)}</p>
+          ) : null}
+          <div className="table-container">
+            <table className="admin-table colonia-account-table">
+              <thead>
+                <tr>
+                  <th>Alumno</th>
+                  <th>Estado</th>
+                  <th>Plan</th>
+                  <th>Condición</th>
+                  <th>Origen</th>
+                  <th>Responsable</th>
+                  <th>Saldo</th>
+                </tr>
+              </thead>
+              <tbody>
+                {inscriptosSlice.map((row) => {
+                  const owed = enrollmentOwed(row);
+                  return (
+                    <tr
+                      key={row.id}
+                      className={owed > 0 ? 'is-pick' : ''}
+                      onClick={() => openInscriptoCharge(row)}
+                    >
+                      <td><strong>{row.student?.full_name || '—'}</strong></td>
+                      <td>{coloniaStatusLabel(row.status)}</td>
+                      <td>{coloniaPlanLabel(row.plan_key)}</td>
+                      <td>{row.student?.member_kind === 'no_socio' ? 'No socio' : 'Socio'}</td>
+                      <td>{coloniaSourceLabel(row.source)}</td>
+                      <td>{row.guardian?.full_name || '—'}</td>
+                      <td>{money(owed)}</td>
+                    </tr>
+                  );
+                })}
+                {!inscriptosSlice.length ? (
+                  <tr>
+                    <td colSpan={7} className="muted">Sin inscriptos en esta temporada.</td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          </div>
+          <div className="dues-section-pager colonia-pager">
+            <span className="dues-section-pager-meta">
+              {inscriptosRows.length
+                ? `${inscriptosPageSafe * INSCRIPTOS_PAGE_SIZE + 1}–${Math.min(inscriptosRows.length, (inscriptosPageSafe + 1) * INSCRIPTOS_PAGE_SIZE)} de ${inscriptosRows.length}`
+                : '0'}
+            </span>
+            <div className="dues-section-pager-btns">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={inscriptosPageSafe <= 0}
+                onClick={() => setInscriptosPage(inscriptosPageSafe - 1)}
+                aria-label="Página anterior"
+              >
+                <ChevronLeft size={16} />
+              </button>
+              <span className="dues-section-pager-page">{inscriptosPageSafe + 1} / {inscriptosPages}</span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={inscriptosPageSafe >= inscriptosPages - 1}
+                onClick={() => setInscriptosPage(inscriptosPageSafe + 1)}
+                aria-label="Página siguiente"
+              >
+                <ChevronRight size={16} />
+              </button>
+            </div>
+          </div>
         </section>
       ) : null}
+
+      <ModalDialog
+            open={chargeOpen && Boolean(selectedEnrollment)}
+            onClose={() => setChargeOpen(false)}
+            labelledBy="colonia-cobro-titulo"
+            contentStyle={{ maxWidth: '720px', width: 'min(720px, 94vw)', padding: '1.1rem 1.15rem' }}
+          >
+            {selectedEnrollment ? (
+              <div className="colonia-ficha">
+                <header className="colonia-ficha-head" style={{ display: 'flex', justifyContent: 'space-between', gap: '0.75rem' }}>
+                  <div>
+                    <h4 id="colonia-cobro-titulo">{selectedEnrollment.student?.full_name || 'Alumno'}</h4>
+                    <p className="muted">
+                      {selectedEnrollment.student?.member_kind === 'no_socio' ? 'No socio' : 'Socio'}
+                      {' · '}
+                      {coloniaPlanLabel(selectedEnrollment.plan_key)}
+                      {selectedEnrollment.guardian?.full_name ? ` · Responsable ${selectedEnrollment.guardian.full_name}` : ''}
+                    </p>
+                  </div>
+                  <button type="button" className="btn btn-sm" onClick={() => setChargeOpen(false)}>Cerrar</button>
+                </header>
+                {canCollect && selectedEnrollment.status !== 'cancelada' && fichaDue > 0 ? (
+                  <div className="colonia-ficha-charge">
+                    <p className="muted">
+                      Inscripción {money(fichaInscriptionDue)}
+                      {' · '}
+                      mes/plan {money(fichaPlanDue)}
+                      {fichaLateInterest > 0 ? ` · interés 15 % ${money(fichaLateInterest)}` : ''}
+                      {' · '}
+                      a cobrar {money(fichaPayable)}
+                    </p>
+                    <div className="colonia-pay-scopes" role="group" aria-label="Cobro separable">
+                      {fichaInscriptionDue > 0 ? (
+                        <button type="button" className="btn btn-sm" disabled={busy || payMethod === 'mercadopago'} onClick={() => submitPayment(fichaInscriptionDue, 'inscripcion')}>
+                          {`Cobrar inscripción · ${money(fichaInscriptionDue)}`}
+                        </button>
+                      ) : null}
+                      {fichaPlanDue > 0 ? (
+                        <button type="button" className="btn btn-sm" disabled={busy || payMethod === 'mercadopago'} onClick={() => submitPayment(fichaPlanDue + fichaLateInterest, 'plan')}>
+                          {`Cobrar mes/plan · ${money(fichaPlanDue + fichaLateInterest)}`}
+                        </button>
+                      ) : null}
+                      <button type="button" className="btn btn-sm primary" disabled={busy || payMethod === 'mercadopago'} onClick={() => submitPayment(fichaPayable)}>
+                        {`Cobrar todo · ${money(fichaPayable)}`}
+                      </button>
+                    </div>
+                    <ColoniaPayDesk
+                      method={payMethod}
+                      onMethod={setPayMethod}
+                      bankId={payBankId}
+                      onBank={setPayBankId}
+                      reference={payRef}
+                      onReference={setPayRef}
+                      disabled={busy}
+                      notes={false}
+                      plans={paymentPlans}
+                      amount={fichaPayable}
+                      posRef={payPosRef}
+                    />
+                    {payMethod === 'mercadopago' ? (
+                      <MercadoPagoCheckout
+                        kind="colonia"
+                        mode="qr"
+                        amount={fichaPayable}
+                        enrollmentId={selectedEnrollment.id}
+                        memberNumber={fichaSocio?.memberNumber || ''}
+                        concept={`Colonia de Verano · ${selectedEnrollment.student?.full_name || ''}`}
+                        disabled={busy}
+                        onApproved={() => {
+                          void refreshAccount(selectedEnrollment.id);
+                          void reloadSeasonLists();
+                        }}
+                      />
+                    ) : (
+                      <button type="button" className="btn primary" disabled={busy} onClick={() => submitPayment(fichaPayable)}>
+                        {`Confirmar cobro · ${money(fichaPayable)}`}
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <p className="muted">No debe Colonia.</p>
+                )}
+              </div>
+            ) : null}
+      </ModalDialog>
 
       {activeSection === 'alumnos' ? (
         <section className="colonia-panel">
@@ -2768,6 +2972,7 @@ export default function ColoniaTab({
                   <th>Contratado</th>
                   <th>Cobrado</th>
                   <th>Saldo</th>
+                  <th>Mes</th>
                   <th>Comprobante</th>
                 </tr>
               </thead>
@@ -2799,7 +3004,19 @@ export default function ColoniaTab({
                       <td>{money(summary?.totalContracted)}</td>
                       <td>{money(summary?.totalCollected)}</td>
                       <td>{money(summary?.balanceDue)}</td>
+                      <td>{monthPayById.get(row.id) || '—'}</td>
                       <td>
+                        <button
+                          type="button"
+                          className="btn btn-sm primary"
+                          disabled={busy || !(Number(summary?.balanceDue) > 0)}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            openInscriptoCharge(row);
+                          }}
+                        >
+                          Cobrar
+                        </button>
                         <button
                           type="button"
                           className="btn btn-sm"
@@ -2816,7 +3033,7 @@ export default function ColoniaTab({
                 })}
                 {!rosterSlice.length ? (
                   <tr>
-                    <td colSpan={10} className="muted">Sin inscriptos en esta temporada.</td>
+                    <td colSpan={11} className="muted">Sin inscriptos en esta temporada.</td>
                   </tr>
                 ) : null}
               </tbody>
@@ -2842,16 +3059,8 @@ export default function ColoniaTab({
                 canCollect={canCollect}
                 onComplete={confirmPendingPayment}
               />
+              {canCollect && selectedEnrollment.status !== 'cancelada' && fichaDue > 0 ? (
               <div className="colonia-ficha-charge">
-                <p>
-                  {fichaSocio
-                    ? `Se cobra a ${fichaSocio.name}${fichaSocio.memberNumber ? ` · Nº ${fichaSocio.memberNumber}` : ''}.`
-                    : 'El cobro queda en esta ficha de Colonia.'}
-                  {' '}
-                  No es la cuota social.
-                </p>
-                {canCollect && selectedEnrollment.status !== 'cancelada' && fichaDue > 0 ? (
-                  <>
                     <p className="muted">
                       Inscripción {money(fichaInscriptionDue)}
                       {' · '}
@@ -2927,11 +3136,8 @@ export default function ColoniaTab({
                         {`Confirmar cobro · ${money(fichaPayable)}`}
                       </button>
                     )}
-                  </>
-                ) : canCollect && selectedEnrollment.status !== 'cancelada' && !fichaReview.length ? (
-                  <p className="muted">Al día. No hay saldo de Colonia para cobrar.</p>
-                ) : null}
               </div>
+              ) : null}
               {paidReceiptForEnrollment(selectedEnrollment) ? (
                 <button
                   type="button"
@@ -2978,7 +3184,7 @@ export default function ColoniaTab({
         <section className="colonia-panel">
           <h3><Wallet size={16} /> Cuenta de Colonia</h3>
           <p className="muted">
-            Cada mes de la temporada por separado: lo cobrado y lo que falta de ese mes. No es la cuota social.
+            Un mes por vez. El número es quién todavía debe ese mes. No es la cuota social.
           </p>
           <ColoniaPaymentReview
             rows={paymentsToComplete}
@@ -2986,9 +3192,13 @@ export default function ColoniaTab({
             canCollect={canCollect}
             onComplete={confirmPendingPayment}
           />
-          <div className="colonia-sheet-bar">
-            <div className="colonia-sheets" role="tablist" aria-label="Hojas de la cuenta">
-              {[...monthBooks, { key: 'todos', label: 'Todos', lines: accountRows }].map((sheet) => (
+          <div className="colonia-month-pick" role="tablist" aria-label="Mes de la cuenta">
+            {monthBooks.filter((month) => month.key <= currentMonthKey).concat([{ key: 'todos', label: 'Temporada', lines: accountRows }]).map((sheet) => {
+              const owing = (sheet.lines || []).filter((row) => row.status === 'falta').length;
+              const short = sheet.key === 'todos'
+                ? 'Temporada'
+                : String(sheet.label || '').replace(/\s+de\s+\d{4}.*/, '');
+              return (
                 <button
                   key={sheet.key}
                   type="button"
@@ -2997,11 +3207,18 @@ export default function ColoniaTab({
                   className={accountMonthKey === sheet.key ? 'is-on' : ''}
                   onClick={() => setAccountMonth(sheet.key)}
                 >
-                  {sheet.label}
-                  <b>{(sheet.lines || []).filter((row) => row.status === 'falta').length}</b>
+                  <strong>{short}</strong>
+                  <span>{owing ? `Deben ${owing}` : 'Al día'}</span>
                 </button>
-              ))}
-            </div>
+              );
+            })}
+          </div>
+          <p className="colonia-month-note">
+            {accountMonthKey === 'todos'
+              ? 'Toda la temporada: primero quien debe, después quien ya pagó.'
+              : `${monthBooks.find((month) => month.key === accountMonthKey)?.label || 'Este mes'}: primero quien debe ese mes.`}
+          </p>
+          <div className="colonia-sheet-bar">
             <button type="button" className="btn" onClick={downloadAccountSheets}>
               Excel
             </button>
@@ -3016,7 +3233,7 @@ export default function ColoniaTab({
                   <th>Plan</th>
                   <th>Cobrado</th>
                   <th>Falta</th>
-                  <th>Próximo mes</th>
+                  {accountMonthKey === 'todos' ? <th>Próximo mes</th> : null}
                   <th>Estado</th>
                   <th>Avisos</th>
                   <th>Comprobante</th>
@@ -3024,7 +3241,10 @@ export default function ColoniaTab({
                 </tr>
               </thead>
               <tbody>
-                {accountVisible.map((row) => {
+                {[...accountVisible].toSorted((a, b) => {
+                  const rank = (row) => (row.status === 'falta' ? 0 : row.status === 'pendiente' ? 1 : 2);
+                  return rank(a) - rank(b);
+                }).map((row) => {
                   const student = row.enrollment.student || {};
                   const payer = coloniaPayer(row);
                   const canNotify = row.noticeAmount > 0;
@@ -3041,8 +3261,14 @@ export default function ColoniaTab({
                       <td>{row.plan || '—'}</td>
                       <td>{money(row.summary.totalCollected)}</td>
                       <td>{money(row.owed)}</td>
-                      <td>{row.nextAmount > 0 ? `${row.nextLabel} · ${money(row.nextAmount)}` : '—'}</td>
-                      <td>{coloniaAccountStatus(row)}</td>
+                      {accountMonthKey === 'todos' ? (
+                        <td>{row.nextAmount > 0 ? `${row.nextLabel} · ${money(row.nextAmount)}` : '—'}</td>
+                      ) : null}
+                      <td>
+                        {accountMonthKey === 'todos'
+                          ? coloniaAccountStatus(row)
+                          : `${String(monthBooks.find((month) => month.key === accountMonthKey)?.label || '').replace(/\s+de\s+\d{4}.*/, '')} ${row.status === 'pago' ? 'pagado' : row.status === 'pendiente' ? 'por comprobar' : 'impago'}`}
+                      </td>
                       <td>
                         {canNotify ? (
                           <div className="colonia-account-actions">
@@ -3081,7 +3307,7 @@ export default function ColoniaTab({
                 })}
                 {!accountVisible.length ? (
                   <tr>
-                    <td colSpan={10} className="muted">Nadie en este mes.</td>
+                    <td colSpan={accountMonthKey === 'todos' ? 10 : 9} className="muted">Nadie en este mes.</td>
                   </tr>
                 ) : null}
               </tbody>
