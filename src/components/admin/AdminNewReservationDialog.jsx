@@ -9,6 +9,7 @@ import {
   reservationBalanceAfterDeposit,
   memberWaivesSalonRental,
   RESERVATION_DEPOSIT_RATE,
+  isAnheloSpace,
   validateMemberBooking,
 } from '../../domain/reservations/bookingRules';
 import { facilityDayTaken, hasReservationConflict } from '../../domain/reservations/conflicts';
@@ -91,9 +92,10 @@ export default function AdminNewReservationDialog({
   const facility = catalog.find((f) => f.id === facilityId) || null;
   const turns = facilityTurns(facility);
   const salonWaived = memberWaivesSalonRental(member, facility);
+  const anheloFull = isAnheloSpace(facility);
   const total = reservationPriceForMember(facility, member);
-  const deposit = reservationDepositAmount(total);
-  const payFull = payScope === 'total';
+  const deposit = salonWaived ? 0 : reservationDepositAmount(facility);
+  const payFull = anheloFull || payScope === 'total';
   const chargeAmount = payFull ? total : deposit;
   const remainingAfterPay = payFull ? 0 : reservationBalanceAfterDeposit(total);
   const bank = CLUB_BANK_ACCOUNTS[0];
@@ -250,7 +252,7 @@ export default function AdminNewReservationDialog({
       endTime: check.turn.endTime,
       estimatedPrice: total,
       depositAmount: total > 0 ? deposit : 0,
-      depositRate: total > 0 ? RESERVATION_DEPOSIT_RATE : null,
+      depositRate: total > 0 ? (anheloFull ? 1 : RESERVATION_DEPOSIT_RATE) : null,
       paymentMethod: total > 0 ? method : null,
       chargedPrice: total > 0 && method !== 'cuenta_corriente' ? chargeAmount : 0,
       notes: noteParts.join('\n'),
@@ -894,34 +896,42 @@ export default function AdminNewReservationDialog({
                   ¿Cuánto cobra ahora?
                 </span>
                 <div className="admin-new-res-scope" role="radiogroup" aria-label="Monto a cobrar">
-                  <label>
-                    <input
-                      type="radio"
-                      name="admin-res-scope"
-                      checked={!payFull}
-                      onChange={() => {
-                        setPayScope('deposit');
-                        setError('');
-                        setMpPaidIntent(null);
-                      }}
-                    />
-                    <strong>Seña 50 %</strong>
-                    <span>{money(deposit)} · resta {money(reservationBalanceAfterDeposit(total))} en cuenta</span>
-                  </label>
-                  <label>
-                    <input
-                      type="radio"
-                      name="admin-res-scope"
-                      checked={payFull}
-                      onChange={() => {
-                        setPayScope('total');
-                        setError('');
-                        setMpPaidIntent(null);
-                      }}
-                    />
-                    <strong>Total</strong>
-                    <span>{money(total)} · queda saldado</span>
-                  </label>
+                  {anheloFull ? (
+                    <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                      Salón Anhelo se reserva solo con el total {money(total)}. No hay seña.
+                    </p>
+                  ) : (
+                    <>
+                      <label>
+                        <input
+                          type="radio"
+                          name="admin-res-scope"
+                          checked={!payFull}
+                          onChange={() => {
+                            setPayScope('deposit');
+                            setError('');
+                            setMpPaidIntent(null);
+                          }}
+                        />
+                        <strong>Seña 50 %</strong>
+                        <span>{money(deposit)} · resta {money(reservationBalanceAfterDeposit(total))} en cuenta</span>
+                      </label>
+                      <label>
+                        <input
+                          type="radio"
+                          name="admin-res-scope"
+                          checked={payFull}
+                          onChange={() => {
+                            setPayScope('total');
+                            setError('');
+                            setMpPaidIntent(null);
+                          }}
+                        />
+                        <strong>Total</strong>
+                        <span>{money(total)} · queda saldado</span>
+                      </label>
+                    </>
+                  )}
                 </div>
               </div>
               <div className="admin-new-res-pay-row is-accent">

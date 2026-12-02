@@ -7,8 +7,17 @@ import { todayISODateAR } from '../../lib/arDate.js';
 import { facilityDayTaken, hasReservationConflict } from './conflicts.js';
 import { isRealBookableSpace } from './facilities.js';
 
-/** Seña obligatoria de toda reserva: 50 % del total. Va a la cuenta, aparte de la cuota. */
+/** Seña obligatoria de toda reserva, salvo Salón Anhelo: ahí se paga el total. */
 export const RESERVATION_DEPOSIT_RATE = 0.5;
+/** Salón Anhelo: alquiler fijo. Se reserva solo si se paga el 100 %. */
+export const ANHELO_RENTAL_PRICE = 200000;
+
+export function isAnheloSpace(value) {
+  if (!value || typeof value !== 'object') return false;
+  const id = String(value.id || value.facilityId || value.facility_id || '').toLowerCase();
+  const name = String(value.name || value.facilityName || value.facility_name || '').toLowerCase();
+  return id === 'salon_anhelo' || name.includes('anhelo');
+}
 
 /**
  * Comisión no paga canon de alquiler de salones ni Espacio Verde: reserva a costo 0.
@@ -27,6 +36,7 @@ export function reservationTotalPrice(facilityOrAmount, reservation = null) {
       if (Number.isFinite(fromRow) && fromRow >= 0) return Math.round(fromRow);
     }
   }
+  if (isAnheloSpace(facilityOrAmount)) return ANHELO_RENTAL_PRICE;
   if (typeof facilityOrAmount === 'number' || typeof facilityOrAmount === 'string') {
     const n = Number(facilityOrAmount);
     return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
@@ -44,17 +54,18 @@ export function reservationPriceForMember(facilityOrAmount, member, reservation 
   return reservationTotalPrice(facilityOrAmount, reservation);
 }
 
-/** Seña 50 % (redondeo a peso). Sin total → 0. */
+/** Seña 50 %. Salón Anhelo: el 100 % del alquiler. Sin total → 0. */
 export function reservationDepositAmount(totalOrFacility, reservation = null) {
   const total = reservationTotalPrice(totalOrFacility, reservation);
   if (!(total > 0)) return 0;
+  if (isAnheloSpace(totalOrFacility) || isAnheloSpace(reservation)) return total;
   return Math.round(total * RESERVATION_DEPOSIT_RATE);
 }
 
 /** Saldo del alquiler después de la seña. */
 export function reservationBalanceAfterDeposit(totalOrFacility, reservation = null) {
   const total = reservationTotalPrice(totalOrFacility, reservation);
-  return Math.max(0, total - reservationDepositAmount(total));
+  return Math.max(0, total - reservationDepositAmount(totalOrFacility, reservation));
 }
 
 /** Lo ya cobrado de esta reserva: total, seña cargada o nada. */

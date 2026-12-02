@@ -263,6 +263,14 @@ describe('comisión sin canon de salón ni Espacio Verde', () => {
     expect(reservationPriceForMember(verde, comision)).toBe(0);
   });
 
+  it('Salón Anhelo se reserva solo con el total de $ 200.000', () => {
+    expect(reservationTotalPrice(anhelo)).toBe(200000);
+    expect(reservationDepositAmount(anhelo)).toBe(200000);
+    expect(reservationBalanceAfterDeposit(anhelo)).toBe(0);
+    expect(reservationPriceForMember(anhelo, { memberId: '2', tier: 'socio_familiar' })).toBe(200000);
+    expect(reservationDepositAmount({ id: 'salon_anhelo', defaultPrice: 170000 })).toBe(200000);
+  });
+
   it('vitalicio y socio común pagan el salón y Espacio Verde', () => {
     expect(memberWaivesSalonRental(vitalicio, anhelo)).toBe(false);
     expect(reservationPriceForMember(anhelo, vitalicio)).toBe(reservationTotalPrice(anhelo));
