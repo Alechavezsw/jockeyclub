@@ -1,4 +1,5 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { signedDuesReceiptUrl } from './storage';
 
 /** Lee imagen/PDF como base64 (sin prefijo data:). */
 export function fileToBase64(file) {
@@ -50,6 +51,9 @@ export async function parseDuesReceipt(file, { expectedAmount = null, methodHint
       bankOrCard: data.bankOrCard ? String(data.bankOrCard) : null,
       reference: data.reference ? String(data.reference) : null,
       payerName: data.payerName ? String(data.payerName) : null,
+      coveredMonths: Array.isArray(data.coveredMonths)
+        ? data.coveredMonths.map((value) => String(value || '').slice(0, 7)).filter((value) => /^\d{4}-\d{2}$/.test(value))
+        : [],
       notes: data.notes ? String(data.notes) : null,
       confidence: data.confidence != null ? Number(data.confidence) : null,
       source: data.source || 'gemini',
@@ -57,4 +61,23 @@ export async function parseDuesReceipt(file, { expectedAmount = null, methodHint
   } catch {
     return null;
   }
+}
+
+/** Arma un archivo desde el comprobante que el socio ya subió. */
+export async function fileFromStoredReceipt(receipt) {
+  if (!receipt) return null;
+  const name = receipt.name || 'comprobante';
+  if (receipt.dataUrl) {
+    const response = await fetch(receipt.dataUrl);
+    if (!response.ok) return null;
+    const blob = await response.blob();
+    return new File([blob], name, { type: receipt.mimeType || blob.type || 'application/octet-stream' });
+  }
+  if (!receipt.path) return null;
+  const url = await signedDuesReceiptUrl(receipt.path);
+  if (!url) return null;
+  const response = await fetch(url);
+  if (!response.ok) return null;
+  const blob = await response.blob();
+  return new File([blob], name, { type: receipt.mimeType || blob.type || 'application/octet-stream' });
 }

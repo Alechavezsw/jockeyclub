@@ -28,6 +28,7 @@ function emptyParse() {
     bankOrCard: null,
     reference: null,
     payerName: null,
+    coveredMonths: [],
     notes: null,
     confidence: 0,
     source: "none",
@@ -47,6 +48,12 @@ function normalizeParse(raw: Record<string, unknown>, source: string) {
     bankOrCard: raw.bankOrCard ? String(raw.bankOrCard).slice(0, 120) : null,
     reference: raw.reference ? String(raw.reference).slice(0, 80) : null,
     payerName: raw.payerName ? String(raw.payerName).slice(0, 120) : null,
+    coveredMonths: Array.isArray(raw.coveredMonths)
+      ? raw.coveredMonths
+        .map((value) => String(value || "").slice(0, 7))
+        .filter((value) => /^\d{4}-\d{2}$/.test(value))
+        .slice(0, 12)
+      : [],
     notes: raw.notes ? String(raw.notes).slice(0, 240) : null,
     confidence: Number.isFinite(confidence) ? Math.min(1, Math.max(0, confidence)) : 0,
     source,
@@ -71,7 +78,8 @@ async function askGeminiReceipt(input: {
 Leés transferencias bancarias y tickets de tarjeta (POS / voucher).
 No inventés datos: si no se ve, poné null.
 Respondé SOLO un JSON:
-{"amount":number|null,"date":"YYYY-MM-DD"|null,"time":"HH:MM"|null,"method":"transferencia"|"tarjeta"|"desconocido","bankOrCard":string|null,"reference":string|null,"payerName":string|null,"notes":string|null,"confidence":0..1}
+{"amount":number|null,"date":"YYYY-MM-DD"|null,"time":"HH:MM"|null,"method":"transferencia"|"tarjeta"|"desconocido","bankOrCard":string|null,"reference":string|null,"payerName":string|null,"coveredMonths":["YYYY-MM"]|[],"notes":string|null,"confidence":0..1}
+coveredMonths: meses de cuota que el texto del comprobante nombra (concepto, referencia o leyenda), en orden. Si no está escrito el mes, dejá []. No los deduzcas de la fecha de la transferencia.
 ${hint} ${expected}`.trim();
 
   const mime = String(input.mimeType || "application/octet-stream");

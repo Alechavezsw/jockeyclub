@@ -208,6 +208,7 @@ export default function CuotasPanel({
   const [collectOpen, setCollectOpen] = useState(false);
   const [collectSeed, setCollectSeed] = useState(null);
   const [appRequestId, setAppRequestId] = useState('');
+  const [appRequest, setAppRequest] = useState(null);
 
   const [evSocio, setEvSocio] = useState('');
   const [evSpace, setEvSpace] = useState('all');
@@ -297,14 +298,13 @@ export default function CuotasPanel({
     const number = appPaymentRequestMemberId(msg);
     const found = member
       || (members || []).find((row) => String(row.memberId) === String(number))
-      || null;
+      || (number ? { memberId: number, name: msg.sender || '' } : null);
     if (!found) {
       setCollectSeed(null);
+      setAppRequest(null);
       setAppRequestId('');
       setCollectOpen(true);
-      setFlash(number
-        ? `No está en el padrón cargado. Buscalo por Nº ${number}.`
-        : 'Buscá al socio para imputar este aviso.');
+      setFlash('Buscá al socio para imputar este aviso.');
       return;
     }
     if (isDuesExemptMember(found)) {
@@ -314,6 +314,7 @@ export default function CuotasPanel({
     const holder = billingAccountMember(found, members) || found;
     if (holder !== found) setFlash('La cuota va a la cuenta del titular.');
     setCollectSeed(holder);
+    setAppRequest(msg);
     setAppRequestId(msg.id || '');
     setCollectOpen(true);
   };
@@ -345,6 +346,7 @@ export default function CuotasPanel({
     if (balancesOnly && ['import_collections', 'impute_events', 'mora', 'collect_dues', 'app_payments'].includes(next)) return;
     if (next === 'collect_dues') {
       setCollectSeed(null);
+      setAppRequest(null);
       setAppRequestId('');
       setCollectOpen(true);
       return;
@@ -983,6 +985,74 @@ export default function CuotasPanel({
     }
   };
 
+  const collectChrome = (
+    <>
+      <CollectDuesDeskFlow
+        open={collectOpen}
+        seedMember={collectSeed}
+        notice={appRequest}
+        onClose={() => {
+          setCollectOpen(false);
+          setCollectSeed(null);
+          setAppRequest(null);
+          setAppRequestId('');
+          if (searchParams.get('cobrar') === '1') {
+            const next = new URLSearchParams(searchParams);
+            next.delete('cobrar');
+            setSearchParams(next, { replace: true });
+          }
+        }}
+        members={members}
+        setMembers={setMembers}
+        addJournalEntry={addJournalEntry}
+        onAccountEntry={onUpsertMemberAccountEntry}
+        onSendMessage={onSendMessage}
+        formatCurrency={fmt}
+        paymentPlans={paymentPlans}
+        paymentTolerance={duesSettings?.paymentTolerance}
+        tierCatalog={tierCatalog}
+        onCollected={({ message, member: paidMember, payment }) => {
+          if (appRequestId) void markAppRequestHandled(appRequestId);
+          setAppRequestId('');
+          setAppRequest(null);
+          const text = message || 'Cobro registrado.';
+          setSuccessBanner({
+            message: text,
+            member: paidMember || null,
+            payment: payment || null,
+          });
+          setFlash('');
+        }}
+      />
+      {successBanner ? (
+        typeof successBanner === 'object' && successBanner.payment && successBanner.member ? (
+          <CollectReceiptActionsBanner
+            member={successBanner.member}
+            payment={successBanner.payment}
+            message={successBanner.message}
+            onSendMessage={onSendMessage}
+            formatCurrency={fmt}
+            onClose={() => setSuccessBanner(null)}
+          />
+        ) : (
+          <div className="cuotas-success-banner" role="status" aria-live="polite">
+            <span>{typeof successBanner === 'string' ? successBanner : successBanner.message}</span>
+            <button
+              type="button"
+              className="cuotas-success-banner-close"
+              aria-label="Cerrar aviso"
+              onClick={() => setSuccessBanner(null)}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )
+      ) : null}
+      {flash ? <p className="ig-ok">{flash}</p> : null}
+      {error ? <p className="ig-error">{error}</p> : null}
+    </>
+  );
+
   if (view === 'accounts') {
     return (
       <FeeChartAccountsPanel
@@ -1283,13 +1353,16 @@ export default function CuotasPanel({
 
   if (view === 'app_payments') {
     return (
-      <AppPaymentsDesk
-        messages={messages}
-        members={members}
-        onBack={goHome}
-        onImpute={openAppPayment}
-        onCloseRequest={(msg) => { void markAppRequestHandled(msg?.id); }}
-      />
+      <>
+        <AppPaymentsDesk
+          messages={messages}
+          members={members}
+          onBack={goHome}
+          onImpute={openAppPayment}
+          onCloseRequest={(msg) => { void markAppRequestHandled(msg?.id); }}
+        />
+        {collectChrome}
+      </>
     );
   }
 
@@ -2164,66 +2237,7 @@ export default function CuotasPanel({
         )}
       />
 
-      <CollectDuesDeskFlow
-        open={collectOpen}
-        seedMember={collectSeed}
-        onClose={() => {
-          setCollectOpen(false);
-          setCollectSeed(null);
-          if (searchParams.get('cobrar') === '1') {
-            const next = new URLSearchParams(searchParams);
-            next.delete('cobrar');
-            setSearchParams(next, { replace: true });
-          }
-        }}
-        members={members}
-        setMembers={setMembers}
-        addJournalEntry={addJournalEntry}
-        onAccountEntry={onUpsertMemberAccountEntry}
-        onSendMessage={onSendMessage}
-        formatCurrency={fmt}
-        paymentPlans={paymentPlans}
-        paymentTolerance={duesSettings?.paymentTolerance}
-        tierCatalog={tierCatalog}
-        onCollected={({ message, member: paidMember, payment }) => {
-          if (appRequestId) void markAppRequestHandled(appRequestId);
-          setAppRequestId('');
-          const text = message || 'Cobro registrado.';
-          setSuccessBanner({
-            message: text,
-            member: paidMember || null,
-            payment: payment || null,
-          });
-          setFlash('');
-        }}
-      />
-
-      {successBanner ? (
-        typeof successBanner === 'object' && successBanner.payment && successBanner.member ? (
-          <CollectReceiptActionsBanner
-            member={successBanner.member}
-            payment={successBanner.payment}
-            message={successBanner.message}
-            onSendMessage={onSendMessage}
-            formatCurrency={fmt}
-            onClose={() => setSuccessBanner(null)}
-          />
-        ) : (
-          <div className="cuotas-success-banner" role="status" aria-live="polite">
-            <span>{typeof successBanner === 'string' ? successBanner : successBanner.message}</span>
-            <button
-              type="button"
-              className="cuotas-success-banner-close"
-              aria-label="Cerrar aviso"
-              onClick={() => setSuccessBanner(null)}
-            >
-              <X size={14} />
-            </button>
-          </div>
-        )
-      ) : null}
-      {flash ? <p className="ig-ok">{flash}</p> : null}
-      {error ? <p className="ig-error">{error}</p> : null}
+      {collectChrome}
 
       <LiquidateNowDialog
         open={Boolean(liquidateConfirmId)}
