@@ -111,10 +111,51 @@ export function livePadronBajas(members = []) {
       documentNumber: member.documentNumber,
       date: String(presented || member?.bajaFecha || member?.meta?.bajaFecha || '').slice(0, 10),
       motivo,
+      effectiveOn: String(member?.bajaFecha || member?.meta?.bajaFecha || '').slice(0, 10),
       actorName: member?.bajaActorName || member?.meta?.bajaActorName || member?.meta?.lastLifecycle?.actorName || '',
       registeredAt: member?.bajaRegistradaAt || member?.meta?.bajaRegistradaAt || member?.meta?.lastLifecycle?.registeredAt || '',
     }];
   });
+}
+
+export const BAJA_LICENCIA_HEADERS = [
+  'Número',
+  'Nombre',
+  'DNI',
+  'Fecha',
+  'Vigencia',
+  'Motivo',
+  'Clasificación',
+  'Registró',
+];
+
+function bajaListDate(iso) {
+  const raw = String(iso || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const [year, month, day] = raw.split('-');
+  return `${day}/${month}/${year}`;
+}
+
+/** Separa el padrón de bajas: licencia en su lista, el resto en bajas. */
+export function bajaLicenciaLists(rows = []) {
+  const all = uniqueBajas(rows);
+  return {
+    licencias: all.filter((row) => row.kind === 'licencia'),
+    bajas: all.filter((row) => row.kind !== 'licencia'),
+  };
+}
+
+export function bajaLicenciaTableRows(rows = []) {
+  return rows.map((row) => [
+    row.memberId || '',
+    row.name || '',
+    row.documentNumber || '',
+    bajaListDate(row.date),
+    bajaListDate(row.effectiveOn),
+    row.motivo || '',
+    row.kindLabel || '',
+    row.actorName || '',
+  ]);
 }
 
 export function uniqueBajas(rows = []) {
