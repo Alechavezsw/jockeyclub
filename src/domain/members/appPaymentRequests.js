@@ -90,6 +90,51 @@ export function groupOpenAppPaymentRequests(messages = []) {
   return { dues, bookings, all: open };
 }
 
+/**
+ * Bandeja de Cuotas: solo avisos de cuota que nadie abrió ni cerró.
+ * Leído, imputado o cerrado no vuelve a salir.
+ */
+export function isCuotasInboxPayment(message) {
+  if (!isAppPaymentDuesRequest(message)) return false;
+  if (message?.meta?.paymentHandled === true) return false;
+  if (message?.isRead === true) return false;
+  return true;
+}
+
+export function listCuotasInboxPayments(messages = []) {
+  return (messages || [])
+    .filter(isCuotasInboxPayment)
+    .toSorted((a, b) => String(b.createdAt || b.date || '').localeCompare(String(a.createdAt || a.date || '')));
+}
+
+export function listDuesAppPayments(messages = []) {
+  return (messages || [])
+    .filter(isAppPaymentDuesRequest)
+    .toSorted((a, b) => String(b.createdAt || b.date || '').localeCompare(String(a.createdAt || a.date || '')));
+}
+
+export function appPaymentDeskStatus(message) {
+  if (message?.meta?.paymentHandled === true) return 'Cerrado';
+  if (message?.isRead === true) return 'Visto';
+  return 'Pendiente';
+}
+
+/** El poll no pisa un cierre que acaba de hacerse y la base todavía no devolvió. */
+export function keepLocalPaymentHandled(fromDb = [], previous = []) {
+  const handledAt = new Map();
+  for (const row of previous || []) {
+    if (row?.meta?.paymentHandled === true) {
+      handledAt.set(String(row.id), row.meta.paymentHandledAt || '');
+    }
+  }
+  if (!handledAt.size) return fromDb;
+  return (fromDb || []).map((row) => {
+    if (row?.meta?.paymentHandled === true) return row;
+    if (!handledAt.has(String(row.id))) return row;
+    return withAppPaymentHandled(row, handledAt.get(String(row.id)) || undefined);
+  });
+}
+
 export function appPaymentRequestMemberId(message) {
   return String(message?.senderId || message?.meta?.memberId || '').trim();
 }

@@ -85,6 +85,20 @@ export async function listMessages({ limit, memberNumber, forStaff } = {}) {
   return newest(rows);
 }
 
+export async function listAppDuesPaymentNotices({ limit = 500 } = {}) {
+  const cap = Number(limit) > 0 ? Math.min(Number(limit), 500) : 500;
+  const rows = await unwrap(
+    sb().from('messages')
+      .select('*')
+      .eq('recipient_key', 'ops')
+      .eq('meta->>kind', 'dues_payment')
+      .order('created_at', { ascending: false })
+      .limit(cap),
+    'No se pudieron cargar los pagos de la app',
+  );
+  return (rows || []).map(M.messageFromRow);
+}
+
 export async function insertMessage(msg) {
   const saved = await unwrap(
     sb().from('messages').insert(M.messageToRow(msg)).select().single(),

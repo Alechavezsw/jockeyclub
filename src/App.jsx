@@ -18,6 +18,7 @@ import { DEFAULT_CHART_OF_ACCOUNTS } from './domain/accounting/chartOfAccounts';
 import { buildFacilityCatalog } from './domain/reservations/facilityConfig';
 import { validateMemberBooking, reservationCollectedAmount } from './domain/reservations/bookingRules';
 import { countUnread, markMessageRead, messageReaderKey, rememberReadMessage, withRememberedReads } from './domain/messaging/messages';
+import { keepLocalPaymentHandled } from './domain/members/appPaymentRequests';
 import {
   buildNotifications,
   duesBellItem,
@@ -1716,7 +1717,10 @@ function ClubPortal() {
       });
       setMessages((prev) => {
         const reader = messageReaderKey({ userId: user?.id, memberId: user?.memberId });
-        const fromDb = withRememberedReads(list || [], reader, prev);
+        const fromDb = keepLocalPaymentHandled(
+          withRememberedReads(list || [], reader, prev),
+          prev,
+        );
         const dbIds = new Set(fromDb.map((m) => String(m.id)));
         const dbClientIds = new Set(fromDb.map((m) => m.clientId).filter(Boolean).map(String));
         // Conservar envíos locales aún no confirmados (evita que el poll borre el alta)

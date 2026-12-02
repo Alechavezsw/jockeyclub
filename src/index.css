@@ -27605,8 +27605,15 @@ html.help-marks-off .help-slot.ops-msg-room-slot.has-help > .ops-msg-room {
   color: var(--text-muted);
   font-size: 0.86rem;
 }
-.cuotas-app-pay-count {
+.cuotas-app-pay-head .btn {
   margin-left: auto;
+  flex-shrink: 0;
+}
+.cuotas-app-pay-table {
+  max-height: min(70vh, 720px);
+  overflow: auto;
+}
+.cuotas-app-pay-count {
   min-width: 1.6rem;
   height: 1.6rem;
   padding: 0 0.4rem;
