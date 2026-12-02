@@ -1,12 +1,64 @@
+import { useEffect, useState } from 'react';
 import { ArrowLeft, Smartphone } from 'lucide-react';
 import {
   appPaymentRequestAmountLabel,
   appPaymentRequestMemberId,
   appPaymentRequestMethodLabel,
+  appPaymentRequestReceipt,
   groupOpenAppPaymentRequests,
   isAppPaymentAuto,
 } from '../../domain/members/appPaymentRequests';
 import { formatShortDate } from '../../domain/members/dues';
+import { signedDuesReceiptUrl } from '../../data/storage';
+
+function receiptIsPdf(receipt) {
+  const mime = String(receipt?.mimeType || '').toLowerCase();
+  const name = String(receipt?.name || '').toLowerCase();
+  return mime.includes('pdf') || name.endsWith('.pdf');
+}
+
+function AppPaymentReceipt({ message }) {
+  const receipt = appPaymentRequestReceipt(message);
+  const path = receipt?.path || '';
+  const dataUrl = receipt?.dataUrl || '';
+  const [url, setUrl] = useState(dataUrl);
+
+  useEffect(() => {
+    if (!path || dataUrl) {
+      setUrl(dataUrl);
+      return undefined;
+    }
+    let cancelled = false;
+    signedDuesReceiptUrl(path).then((signed) => {
+      if (!cancelled) setUrl(signed || '');
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [path, dataUrl]);
+
+  if (!receipt) {
+    return <p className="cuotas-app-pay-receipt-missing">Sin comprobante adjunto.</p>;
+  }
+
+  const pdf = receiptIsPdf(receipt);
+  return (
+    <div className="cuotas-app-pay-receipt">
+      {url && !pdf ? (
+        <a href={url} target="_blank" rel="noopener noreferrer">
+          <img src={url} alt="Comprobante de la transferencia" />
+        </a>
+      ) : null}
+      {url ? (
+        <a href={url} target="_blank" rel="noopener noreferrer">
+          Ver comprobante
+        </a>
+      ) : (
+        <span>{receipt.name || 'Comprobante'} · no se pudo abrir</span>
+      )}
+    </div>
+  );
+}
 
 export default function AppPaymentsDesk({ messages = [], members = [], onBack, onImpute, onCloseRequest }) {
   const rows = groupOpenAppPaymentRequests(messages).dues;
@@ -49,6 +101,7 @@ export default function AppPaymentsDesk({ messages = [], members = [], onBack, o
                       {amount ? ` · ${amount}` : ''}
                       {when ? ` · ${when}` : ''}
                     </span>
+                    <AppPaymentReceipt message={msg} />
                   </div>
                   <button
                     type="button"
