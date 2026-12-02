@@ -62,20 +62,29 @@ export function coloniaSinPromoEach(memberKind, planKey) {
   return (kind === 'socio' || kind === 'no_socio') && (plan === 'cuota' || plan === 'temporada');
 }
 
-/** El alta suma alumnos sin promoción. El mes y la temporada no se cambian por la cantidad. */
+/** Con un chico: mes o temporada. Al sumar, aparece la promo que corresponde. */
 export function coloniaVisibleEnrollPlans({ pupilCount = 1 } = {}) {
   const kids = Math.max(1, Number(pupilCount) || 1);
-  return {
-    plans: [
-      { key: 'cuota', label: 'Sin promoción · mes' },
-      { key: 'temporada', label: 'Sin promoción · temporada' },
-    ],
-    notes: [
-      kids < 2
-        ? 'Con un solo chico se anota sin promoción: mes o temporada.'
-        : 'Los alumnos que sumás entran sin promoción. Cada uno queda en su cuenta.',
-    ],
-  };
+  const plans = [
+    { key: 'cuota', label: 'Mes' },
+    { key: 'temporada', label: 'Temporada' },
+  ];
+  const notes = [];
+  if (kids < 2) {
+    notes.push('Con un solo chico se anota sin promoción: mes o temporada.');
+  } else if (kids === 2) {
+    plans.push({ key: 'promo_2', label: 'Promo 2 hermanos' });
+    notes.push('Con 2 chicos el importe sube y podés pagar la promo de 2 hermanos.');
+  } else if (kids === 3) {
+    plans.push({ key: 'promo_3', label: 'Promo 3 hermanos' });
+    notes.push('Con 3 chicos el importe sube y podés pagar la promo de 3 hermanos.');
+  } else if (kids === 4) {
+    plans.push({ key: 'hermano_4', label: '4º hermano' });
+    notes.push('El cuarto hermano solo paga la inscripción.');
+  } else {
+    notes.push('No hay tarifa para el quinto chico o más.');
+  }
+  return { plans, notes };
 }
 
 /** No socio: temporada y promos de 2 o 3 se cobran por chico. El cuarto no lleva plan. */
