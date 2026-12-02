@@ -38,6 +38,15 @@ import {
   Activity, Trophy, Wind, Loader2
 } from 'lucide-react';
 
+function duesAvailabilityNotice(monthsLabel, dueDay) {
+  const phrase = String(monthsLabel || '').trim();
+  const named = phrase ? phrase.charAt(0).toLowerCase() + phrase.slice(1) : '';
+  const several = / y |,/.test(named);
+  if (!named) return `Ya está disponible la cuota del mes y vence el ${dueDay}.`;
+  if (several) return `Ya están disponibles las cuotas de ${named} y vencen el ${dueDay}.`;
+  return `Ya está disponible la cuota de ${named} y vence el ${dueDay}.`;
+}
+
 const COMMS_PAGE_SIZE = 5;
 
 function scrollToId(id) {
@@ -926,7 +935,7 @@ export default function DashboardView({
           <span>
             <ShieldAlert size={16} style={{ verticalAlign: -3, marginRight: 6 }} />
             {membersCanViewCurrentAccounts
-              ? `${duesMonthsLabel ? `${duesMonthsLabel}. ` : (duesLateLabel ? `${duesLateLabel}. ` : '')}Deuda: ${formatCurrency(duesPayable)}${Number(duesStanding?.surcharge) > 0 ? ` (capital ${formatCurrency(duesStanding.quota || (duesPayable - Number(duesStanding.surcharge)))} + recargo ${formatCurrency(duesStanding.surcharge)})` : ''}. Vence el ${duesDueDay} de cada mes.`
+              ? `${duesAvailabilityNotice(duesMonthsLabel, duesDueDay)} ${formatCurrency(duesPayable)}${Number(duesStanding?.surcharge) > 0 ? ` (capital ${formatCurrency(duesStanding.quota || (duesPayable - Number(duesStanding.surcharge)))} + recargo ${formatCurrency(duesStanding.surcharge)})` : ''}.`
               : 'Hay un pendiente de cuota. Regularizalo en administración.'}
           </span>
           {membersCanViewCurrentAccounts && canOperateAccount ? (
