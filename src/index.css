@@ -27607,7 +27607,7 @@ html.help-marks-off .help-slot.ops-msg-room-slot.has-help > .ops-msg-room {
 }
 @media (max-width: 860px) {
   .button-help-toggle {
-    bottom: calc(3.65rem + env(safe-area-inset-bottom));
+    display: none;
   }
 }
 .action-help-pop {
