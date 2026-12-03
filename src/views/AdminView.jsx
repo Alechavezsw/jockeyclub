@@ -52,6 +52,7 @@ const AlertsPanel = lazy(() => import('../components/erp/AlertsPanel'));
 const ClubEventsPanel = lazy(() => import('../components/erp/ClubEventsPanel'));
 const AdminDashboardTab = lazy(() => import('../components/admin/AdminDashboardTab'));
 const MembersTab = lazy(() => import('../components/admin/MembersTab'));
+const IncomePulse = lazy(() => import('../components/admin/IncomePulse'));
 const MemberLookupPanel = lazy(() => import('../components/admin/MemberLookupPanel'));
 const MembersWithAppPanel = lazy(() => import('../components/admin/MembersWithAppPanel'));
 const AmetMembersPanel = lazy(() => import('../components/admin/AmetMembersPanel'));
@@ -1587,6 +1588,7 @@ export default function AdminView({
         <MemberLookupPanel
           members={members}
           onOpenProfile={(id) => navigate(`/panel/members/${id}`)}
+          onOpenPadron={() => setActiveTab('members')}
         />
       </WarmPane>
 
@@ -2063,7 +2065,7 @@ export default function AdminView({
               type="button"
               className={`admin-dock-btn${on ? ' is-on' : ''}`}
               aria-current={on ? 'page' : undefined}
-              onClick={() => setActiveTab(item.key)}
+              onClick={() => setActiveTab(item.key === 'members' ? 'members_search' : item.key)}
             >
               <span className="admin-dock-icon" aria-hidden="true">
                 <Icon size={18} strokeWidth={on ? 2.4 : 2} />
@@ -2095,6 +2097,16 @@ export default function AdminView({
           aria-label="Cerrar menú"
           onClick={() => setRailMenuOpen(false)}
         />
+      ) : null}
+      {showOpsBooks ? (
+        <Suspense fallback={null}>
+          <IncomePulse
+            journalEntries={journalEntries}
+            chartOfAccounts={chartOfAccounts}
+            cashMovements={erp.cashMovements || []}
+            formatCurrency={formatCurrency}
+          />
+        </Suspense>
       ) : null}
       <JevFloatChat
         operatorName={user?.fullName || ''}
