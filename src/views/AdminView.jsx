@@ -1,4 +1,4 @@
-import { lazy, Suspense, useDeferredValue, useEffect, useLayoutEffect, useMemo, useState, useTransition } from 'react';
+import { lazy, Suspense, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Users, Calendar, DollarSign, Activity, ShieldAlert,
@@ -89,6 +89,24 @@ const TAB_FALLBACK = (
     <p className="ops-muted" style={{ margin: 0 }}>Cargando módulo…</p>
   </article>
 );
+
+/** La pantalla que se deja sigue montada, pero no se vuelve a dibujar hasta que se abre de nuevo. */
+function WarmPane({ on, children }) {
+  const frozen = useRef(null);
+  // El elemento guardado es el último dibujo de esa pantalla. No dispara otro render.
+  // eslint-disable-next-line react-hooks/refs -- se lee y se escribe el último elemento a propósito
+  if (on) frozen.current = children;
+  // eslint-disable-next-line react-hooks/refs
+  if (!frozen.current) return null;
+  return (
+    <div hidden={!on}>
+      <Suspense fallback={TAB_FALLBACK}>
+        {/* eslint-disable-next-line react-hooks/refs */}
+        {on ? children : frozen.current}
+      </Suspense>
+    </div>
+  );
+}
 
 /** Prefetch de pestañas pesadas al pasar el mouse por el rail. */
 const TAB_PREFETCH = {
@@ -283,6 +301,8 @@ export default function AdminView({
     ),
   );
   const activeTab = routeTabAllowed ? routeTab : permittedTabs[0] || 'dashboard';
+  const [highlightTab, setHighlightTab] = useState(activeTab);
+  const screenTab = useDeferredValue(highlightTab);
   const accountingSubTabFocus = (
     activeTab === 'accounting'
     || activeTab === 'books'
@@ -558,8 +578,13 @@ export default function AdminView({
   };
 
   const [, startNav] = useTransition();
+  const skipHighlightSync = useRef(false);
   const goToTab = (tabKey, focus = null) => {
     prefetchTab(tabKey);
+    if (tabKey !== 'qr_gate' && tabKey !== 'pool' && tabKey !== 'pool_gate') {
+      skipHighlightSync.current = true;
+      setHighlightTab(tabKey);
+    }
     startNav(() => goToTabNow(tabKey, focus));
   };
   const goToTabNow = (tabKey, focus = null) => {
@@ -650,7 +675,7 @@ export default function AdminView({
 
   useLayoutEffect(() => {
     keepPageAtTop();
-  }, [activeTab]);
+  }, [screenTab]);
 
   useEffect(() => {
     if (!railMenuOpen) return undefined;
@@ -827,7 +852,15 @@ export default function AdminView({
   );
 
   useEffect(() => {
-    const parent = navGroups.find((g) => g.tabs.some((t) => tabOrChildMatches(t, activeTab)));
+    if (skipHighlightSync.current) {
+      skipHighlightSync.current = false;
+      return;
+    }
+    setHighlightTab(activeTab);
+  }, [activeTab]);
+
+  useEffect(() => {
+    const parent = navGroups.find((g) => g.tabs.some((t) => tabOrChildMatches(t, highlightTab)));
     if (!parent) return;
     setOpenGroups((prev) => {
       if (prev.has(parent.id)) return prev;
@@ -835,7 +868,7 @@ export default function AdminView({
       next.add(parent.id);
       return next;
     });
-  }, [activeTab, navGroups]);
+  }, [highlightTab, navGroups]);
 
   const toggleGroup = (groupId) => {
     setOpenGroups((prev) => {
@@ -1205,16 +1238,16 @@ export default function AdminView({
               <HelpSlot className="admin-rail-line" helpId="rail.dashboard" helpLabel="Inicio">
                 <button
                   type="button"
-                  className={`admin-rail-item is-pin${activeTab === 'dashboard' ? ' is-active' : ''}`}
+                  className={`admin-rail-item is-pin${highlightTab === 'dashboard' ? ' is-active' : ''}`}
                   onMouseDown={preventButtonScroll}
                   onMouseEnter={() => prefetchTab('dashboard')}
                   onFocus={() => prefetchTab('dashboard')}
                   onClick={() => setActiveTab('dashboard')}
-                  aria-current={activeTab === 'dashboard' ? 'page' : undefined}
+                  aria-current={highlightTab === 'dashboard' ? 'page' : undefined}
                   title="Inicio"
                 >
                   <span className="admin-rail-icon" aria-hidden="true">
-                    <LayoutDashboard size={18} strokeWidth={activeTab === 'dashboard' ? 2.4 : 2} />
+                    <LayoutDashboard size={18} strokeWidth={highlightTab === 'dashboard' ? 2.4 : 2} />
                   </span>
                   <span className="admin-rail-label">Inicio</span>
                 </button>
@@ -1224,17 +1257,17 @@ export default function AdminView({
               <HelpSlot className="admin-rail-line" helpId="rail.jev" helpLabel="IA Jockey">
                 <button
                   type="button"
-                  className={`admin-rail-item is-pin is-ai${activeTab === 'jev' ? ' is-active' : ''}`}
+                  className={`admin-rail-item is-pin is-ai${highlightTab === 'jev' ? ' is-active' : ''}`}
                   onMouseDown={preventButtonScroll}
                   onMouseEnter={() => prefetchTab('jev')}
                   onFocus={() => prefetchTab('jev')}
                   onClick={() => setActiveTab('jev')}
-                  aria-current={activeTab === 'jev' ? 'page' : undefined}
+                  aria-current={highlightTab === 'jev' ? 'page' : undefined}
                   title="IA Jockey"
                   aria-label="IA Jockey"
                 >
                   <span className="admin-rail-icon" aria-hidden="true">
-                    <Sparkles size={18} strokeWidth={activeTab === 'jev' ? 2.4 : 2} />
+                    <Sparkles size={18} strokeWidth={highlightTab === 'jev' ? 2.4 : 2} />
                   </span>
                   <span className="admin-rail-label">IA Jockey</span>
                 </button>
@@ -1247,7 +1280,7 @@ export default function AdminView({
           {navGroups.map((group) => {
             const GroupIcon = GROUP_ICONS[group.id] || LayoutDashboard;
             const isOpen = openGroups.has(group.id);
-            const hasActive = group.tabs.some((t) => tabOrChildMatches(t, activeTab));
+            const hasActive = group.tabs.some((t) => tabOrChildMatches(t, highlightTab));
             const railCount = group.tabs.reduce(
               (n, tab) => n + 1 + (tab.children?.length || 0),
               0,
@@ -1277,8 +1310,8 @@ export default function AdminView({
                 <div className="admin-rail-submenu" hidden={!isOpen}>
                   {group.tabs.map((tab) => {
                     const Icon = tab.icon;
-                    const isActive = activeTab === tab.key;
-                    const childActive = (tab.children || []).some((child) => child.key === activeTab);
+                    const isActive = highlightTab === tab.key;
+                    const childActive = (tab.children || []).some((child) => child.key === highlightTab);
                     return (
                       <div key={tab.key} className={`admin-rail-branch${childActive ? ' has-active-child' : ''}`}>
                         <HelpSlot className="admin-rail-line" helpId={`rail.${tab.key}`} helpLabel={tab.label}>
@@ -1307,7 +1340,7 @@ export default function AdminView({
                         </HelpSlot>
                         {(tab.children || []).map((child) => {
                           const ChildIcon = child.icon;
-                          const isChildActive = activeTab === child.key;
+                          const isChildActive = highlightTab === child.key;
                           return (
                             <HelpSlot key={child.key} className="admin-rail-line" helpId={`rail.${child.key}`} helpLabel={child.label}>
                               <button
@@ -1341,13 +1374,13 @@ export default function AdminView({
       <div className="admin-main">
       <div className="page-stage">
       {/* Cabecera solo fuera del Inicio (el dashboard ya trae su propia intro) */}
-      {activeTab !== 'dashboard' && activeTab !== 'events' && activeTab !== 'accounting' && activeTab !== 'books' && activeTab !== 'informes' && activeTab !== 'caja' && activeTab !== 'operation' && activeTab !== 'jev' && activeTab !== 'messaging' && activeTab !== 'members_search' && activeTab !== 'members_app' && activeTab !== 'members_amet' && activeTab !== 'members_tenis' && activeTab !== 'members_stats' && activeTab !== 'colonia' && activeTab !== 'settings_bookings' && activeTab !== 'settings_colonia' && activeTab !== 'gate_porter_books' && (
+      {screenTab !== 'dashboard' && screenTab !== 'events' && screenTab !== 'accounting' && screenTab !== 'books' && screenTab !== 'informes' && screenTab !== 'caja' && screenTab !== 'operation' && screenTab !== 'jev' && screenTab !== 'messaging' && screenTab !== 'members_search' && screenTab !== 'members_app' && screenTab !== 'members_amet' && screenTab !== 'members_tenis' && screenTab !== 'members_stats' && screenTab !== 'colonia' && screenTab !== 'settings_bookings' && screenTab !== 'settings_colonia' && screenTab !== 'gate_porter_books' && (
         <div className="page-header" style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}>
           <div>
             <h1 className="page-title">{panelMeta.title}</h1>
             <p className="page-subtitle">{panelMeta.subtitle}</p>
           </div>
-          {activeTab === 'members' ? (
+          {screenTab === 'members' ? (
             <div className="page-header-aside">
               <div className="page-header-member-tools">
                 <div
@@ -1369,7 +1402,7 @@ export default function AdminView({
       {/* --- CONTENIDO DE CADA TAB --- */}
       <Suspense fallback={TAB_FALLBACK}>
 
-      {activeTab === 'dashboard' && (
+      <WarmPane on={screenTab === 'dashboard'}>
         <AdminDashboardTab
           userRole={userRole}
           userName={user?.fullName || ROLE_LABELS[userRole] || ''}
@@ -1412,9 +1445,9 @@ export default function AdminView({
           portalAccessRequests={portalAccessRequests}
           jevReview={clubReview}
         />
-      )}
+      </WarmPane>
 
-      {activeTab === 'jev' && (
+      <WarmPane on={screenTab === 'jev'}>
         <JevReviewTab
           review={clubReview}
           permittedTabs={permittedTabs}
@@ -1439,13 +1472,13 @@ export default function AdminView({
           portalRequests={portalAccessRequests}
           concessions={erp.concessions || []}
         />
-      )}
+      </WarmPane>
 
-      {activeTab === 'subscriptions' && (
+      <WarmPane on={screenTab === 'subscriptions'}>
         <SubscriptionsPanel />
-      )}
+      </WarmPane>
 
-      {activeTab === 'dues' && (
+      <WarmPane on={screenTab === 'dues'}>
         <CuotasPanel
           initialView={!liquidateDues || searchParams.get('vista') === 'saldos' ? 'balances' : 'hub'}
           balancesOnly={!liquidateDues}
@@ -1491,10 +1524,10 @@ export default function AdminView({
           messages={messages}
           setMessages={setMessages}
         />
-      )}
+      </WarmPane>
 
-      {activeTab === 'members' && (
-        routeEntityId && !profileMember && (membersLoading || !profileLookupDone) ? (
+      <WarmPane on={screenTab === 'members'}>
+        {routeEntityId && !profileMember && (membersLoading || !profileLookupDone) ? (
           <article className="glass-card fade-in">
             <p className="ops-muted" style={{ margin: 0 }}>Cargando ficha del socio…</p>
           </article>
@@ -1547,17 +1580,17 @@ export default function AdminView({
             paymentPlans={paymentPlans}
             paymentTolerance={duesSettings?.paymentTolerance}
           />
-        )
-      )}
+        )}
+      </WarmPane>
 
-      {activeTab === 'members_search' && (
+      <WarmPane on={screenTab === 'members_search'}>
         <MemberLookupPanel
           members={members}
           onOpenProfile={(id) => navigate(`/panel/members/${id}`)}
         />
-      )}
+      </WarmPane>
 
-      {activeTab === 'members_app' && (
+      <WarmPane on={screenTab === 'members_app'}>
         <MembersWithAppPanel
           members={members}
           membersLoading={membersLoading}
@@ -1578,9 +1611,9 @@ export default function AdminView({
           messages={messages}
           setMessages={setMessages}
         />
-      )}
+      </WarmPane>
 
-      {activeTab === 'members_amet' && (
+      <WarmPane on={screenTab === 'members_amet'}>
         <AmetMembersPanel
           members={members}
           membersLoading={membersLoading}
@@ -1594,13 +1627,13 @@ export default function AdminView({
           paymentPlans={paymentPlans}
           paymentTolerance={duesSettings?.paymentTolerance}
         />
-      )}
+      </WarmPane>
 
-      {activeTab === 'colonia' && (
+      <WarmPane on={screenTab === 'colonia'}>
         <ColoniaTab roles={user?.roles || []} role={userRole} members={members} onSendMessage={sendMessage} paymentPlans={paymentPlans} />
-      )}
+      </WarmPane>
 
-      {activeTab === 'members_tenis' && (
+      <WarmPane on={screenTab === 'members_tenis'}>
         <TenisMembersPanel
           members={members}
           membersLoading={membersLoading}
@@ -1614,18 +1647,18 @@ export default function AdminView({
           paymentPlans={paymentPlans}
           paymentTolerance={duesSettings?.paymentTolerance}
         />
-      )}
+      </WarmPane>
 
-      {activeTab === 'members_stats' && (
+      <WarmPane on={screenTab === 'members_stats'}>
         <MembersStatsPanel
           members={members}
           membersLoading={membersLoading}
           entryLogs={entryLogs}
           formatCurrency={formatCurrency}
         />
-      )}
+      </WarmPane>
 
-      {activeTab === 'bookings' && (
+      <WarmPane on={screenTab === 'bookings'}>
         <BookingsTab
           reservations={reservations}
           setReservations={setReservations}
@@ -1635,9 +1668,9 @@ export default function AdminView({
           facilityCatalog={facilityCatalog}
           onSendMessage={sendMessage}
         />
-      )}
+      </WarmPane>
 
-      {activeTab === 'disciplines' && (
+      <WarmPane on={screenTab === 'disciplines'}>
         <DisciplinesTab
           members={members}
           setMembers={manageMembers ? setMembers : null}
@@ -1647,26 +1680,26 @@ export default function AdminView({
           setCatalog={manageMembers ? setDisciplineCatalog : null}
           onOpenMember={(id) => navigate(`/panel/members/${id}`)}
         />
-      )}
+      </WarmPane>
 
-      {activeTab === 'pool_day' && (
+      <WarmPane on={screenTab === 'pool_day'}>
         <PoolDayIncomePage
           poolAccesses={poolAccesses}
           setPoolAccesses={setPoolAccesses}
           formatCurrency={formatCurrency}
         />
-      )}
+      </WarmPane>
 
-      {activeTab === 'pool_stats' && (
+      <WarmPane on={screenTab === 'pool_stats'}>
         <PoolSeasonStatsPage
           members={members}
           poolAccesses={poolAccesses}
           poolSettings={poolSettings}
           formatCurrency={formatCurrency}
         />
-      )}
+      </WarmPane>
 
-      {activeTab === 'pool' && (
+      <WarmPane on={screenTab === 'pool'}>
         <PoolTab
           members={members}
           setMembers={memberSet}
@@ -1685,17 +1718,17 @@ export default function AdminView({
           onSendMessage={sendMessage}
           paymentPlans={paymentPlans}
         />
-      )}
+      </WarmPane>
 
-      {activeTab === 'access' && (
+      <WarmPane on={screenTab === 'access'}>
         <AccessLogsTab
           entryLogs={entryLogs}
           poolAccesses={poolAccesses}
           onOpenGate={() => navigate('/acceso')}
         />
-      )}
+      </WarmPane>
 
-      {activeTab === 'gate_income' && (
+      <WarmPane on={screenTab === 'gate_income'}>
         <PorteriaIncomePanel
           items={erp.otherIncomes}
           onCreate={erp.createOtherIncomeRecord}
@@ -1706,18 +1739,18 @@ export default function AdminView({
           receiverName={user?.fullName || ''}
           poolSettings={poolSettings}
         />
-      )}
+      </WarmPane>
 
-      {activeTab === 'gate_porter_books' && (
+      <WarmPane on={screenTab === 'gate_porter_books'}>
         <PorteriaBooksPanel
           items={erp.otherIncomes}
           rendererId={user?.id || ''}
           rendererName={user?.fullName || ''}
           rendererIsPorter={user?.role === 'gate_operator' || (user?.roles || []).some((role) => role?.roleKey === 'gate_operator')}
         />
-      )}
+      </WarmPane>
 
-      {activeTab === 'concessions' && showConcessionsTab && (
+      <WarmPane on={screenTab === 'concessions' && showConcessionsTab}>
         <Suspense fallback={TAB_FALLBACK}>
           <ConcessionsTab
             concessions={erp.concessions || []}
@@ -1734,18 +1767,18 @@ export default function AdminView({
             recordedByName={user?.fullName || user?.email || 'admin'}
           />
         </Suspense>
-      )}
+      </WarmPane>
 
-      {(activeTab === 'accounting' || activeTab === 'books' || activeTab === 'informes' || activeTab === 'caja' || activeTab === 'operation') && (
+      <WarmPane on={(screenTab === 'accounting' || screenTab === 'books' || screenTab === 'informes' || screenTab === 'caja' || screenTab === 'operation')}>
         <AccountingTab
           section={
-            activeTab === 'books'
+            screenTab === 'books'
               ? 'books'
-              : activeTab === 'informes'
+              : screenTab === 'informes'
                 ? 'informes'
-                : activeTab === 'caja'
+                : screenTab === 'caja'
                   ? 'caja'
-                  : activeTab === 'operation'
+                  : screenTab === 'operation'
                     ? 'operation'
                     : 'general'
           }
@@ -1830,10 +1863,10 @@ export default function AdminView({
           reservations={reservations}
           paymentPlans={paymentPlans}
         />
-      )}
+      </WarmPane>
 
-      {activeTab === 'staff' && (
-        routeEntityId ? (
+      <WarmPane on={screenTab === 'staff'}>
+        {routeEntityId ? (
           <StaffProfilePanel
             employee={profileStaff}
             onBack={() => navigate('/panel/staff')}
@@ -1847,17 +1880,17 @@ export default function AdminView({
             hrRecords={staffHrRecords}
             setHrRecords={setStaffHrRecords}
           />
-        )
-      )}
+        )}
+      </WarmPane>
 
-      {activeTab === 'teachers' && (
+      <WarmPane on={screenTab === 'teachers'}>
         <TeachersTab
           userRole={userRole}
           disciplineCatalog={disciplineCatalog}
         />
-      )}
+      </WarmPane>
 
-      {activeTab === 'events' && (
+      <WarmPane on={screenTab === 'events'}>
         <ClubEventsPanel
           clubEvents={erp.clubEvents || []}
           eventRegistrations={erp.eventRegistrations || []}
@@ -1866,9 +1899,9 @@ export default function AdminView({
           registerMemberToEvent={erp.registerMemberToEvent}
           revokeEventRegistration={erp.revokeEventRegistration}
         />
-      )}
+      </WarmPane>
 
-      {activeTab === 'alerts' && (
+      <WarmPane on={screenTab === 'alerts'}>
         <div className="glass-card fade-in" style={{ padding: '1.25rem' }}>
           <AlertsPanel
             alerts={erp.alerts || []}
@@ -1878,18 +1911,18 @@ export default function AdminView({
             senderName={user?.fullName || user?.name || 'Administración Jockey Club'}
           />
         </div>
-      )}
+      </WarmPane>
 
-      {activeTab === 'claims' && (
+      <WarmPane on={screenTab === 'claims'}>
         <ClaimsTab
           claims={claims}
           setClaims={setClaims}
           staffMembers={staffMembers}
           setStaffMembers={setStaffMembers}
         />
-      )}
+      </WarmPane>
 
-      {activeTab === 'messaging' && (
+      <WarmPane on={screenTab === 'messaging'}>
         <MessagingTab
           members={members}
           messages={messages}
@@ -1898,17 +1931,17 @@ export default function AdminView({
           onRefresh={refreshMessages}
           onSendMessage={sendMessage}
         />
-      )}
+      </WarmPane>
 
-      {activeTab === 'news' && (
+      <WarmPane on={screenTab === 'news'}>
         <NewsCmsTab
           newsList={latestNews}
           setNewsList={setNewsList}
           authorName={user?.fullName || ROLE_LABELS[userRole] || ''}
         />
-      )}
+      </WarmPane>
 
-      {activeTab === 'reports' && (
+      <WarmPane on={screenTab === 'reports'}>
         <ReportsTab
           members={members}
           reservations={reservations}
@@ -1948,14 +1981,14 @@ export default function AdminView({
           retenciones={erp.retenciones || []}
           newsList={latestNews || []}
         />
-      )}
+      </WarmPane>
 
-      {activeTab === 'surveys' && (
+      <WarmPane on={screenTab === 'surveys'}>
         <SurveysTab surveys={surveys} setSurveys={setSurveys} />
-      )}
+      </WarmPane>
 
-      {activeTab === 'system' && (
-        routeEntityId ? (
+      <WarmPane on={screenTab === 'system'}>
+        {routeEntityId ? (
           <PortalUserProfilePanel
             profileId={routeEntityId}
             onBack={() => navigate('/panel/system')}
@@ -1967,10 +2000,10 @@ export default function AdminView({
             registeredUsersCount={registeredUsersCount}
             setRegisteredUsersCount={setRegisteredUsersCount}
           />
-        )
-      )}
+        )}
+      </WarmPane>
 
-      {activeTab === 'settings' && (
+      <WarmPane on={screenTab === 'settings'}>
         <SystemSettingsTab
           clubSettings={clubSettings}
           setClubSettings={setClubSettings}
@@ -1986,9 +2019,9 @@ export default function AdminView({
           setIsZondaActive={setIsZondaActive}
           goToTab={goToTab}
         />
-      )}
+      </WarmPane>
 
-      {activeTab === 'settings_colonia' && (
+      <WarmPane on={screenTab === 'settings_colonia'}>
         <ColoniaTab
           roles={user?.roles || []}
           role={userRole}
@@ -1996,20 +2029,20 @@ export default function AdminView({
           onlySection="configuracion"
           paymentPlans={paymentPlans}
         />
-      )}
+      </WarmPane>
 
-      {activeTab === 'settings_bookings' && (
+      <WarmPane on={screenTab === 'settings_bookings'}>
         <ClubFacilitiesPanel
           reservations={reservations}
           isZondaActive={isZondaActive}
           facilityCatalog={facilityCatalog}
           setFacilityCatalog={setFacilityCatalog}
         />
-      )}
+      </WarmPane>
 
-      {activeTab === 'migration' && (
+      <WarmPane on={screenTab === 'migration'}>
         <MigrationTab setMembers={manageMembers ? setMembers : null} setReservations={setReservations} />
-      )}
+      </WarmPane>
       </Suspense>
       </div>
       </div>
@@ -2023,7 +2056,7 @@ export default function AdminView({
           { key: 'messaging', label: 'Mensajes', icon: Phone },
         ].filter((item) => permittedTabs.includes(item.key)).slice(0, 4).map((item) => {
           const Icon = item.icon;
-          const on = activeTab === item.key || activeTab.startsWith(`${item.key}_`);
+          const on = highlightTab === item.key || highlightTab.startsWith(`${item.key}_`);
           return (
             <button
               key={item.key}
