@@ -533,6 +533,8 @@ export default function PoolTab({
     const payment = {
       ...poolBoletoPayment(charged, person, today),
       cardFinancing: draft.cardFinancing || null,
+      paymentPlanLabel: draft.cardFinancing?.planLabel || null,
+      paymentPlanSnapshot: draft.cardFinancing?.paymentPlanSnapshot || null,
     };
     if (deliver && payment.amount > 0 && payment.method !== 'mercadopago') {
       rememberBoleto(charged, person);
@@ -611,6 +613,8 @@ export default function PoolTab({
         concept: `Derecho a pileta temporada · ${joinNames(names)}`,
         kind: 'pileta',
         cardFinancing: first.cardFinancing || draft.cardFinancing || null,
+        paymentPlanLabel: first.paymentPlanLabel || draft.cardFinancing?.planLabel || null,
+        paymentPlanSnapshot: first.paymentPlanSnapshot || draft.cardFinancing?.paymentPlanSnapshot || null,
       };
       setBoletos([{ member: titular, payment: combined }]);
       setCanonBanner({ total, count: names.length, names, payment: combined, member: titular });
@@ -745,6 +749,8 @@ export default function PoolTab({
             concept: sayPoolFee(charged.payment?.concept || `Derecho a pileta invitado · ${charged.guestName || 'invitado'}`),
             kind: 'pileta',
             cardFinancing: guestDraft.cardFinancing || null,
+            paymentPlanLabel: guestDraft.cardFinancing?.planLabel || null,
+            paymentPlanSnapshot: guestDraft.cardFinancing?.paymentPlanSnapshot || null,
           },
           onSendMessage,
           kind: 'pileta',

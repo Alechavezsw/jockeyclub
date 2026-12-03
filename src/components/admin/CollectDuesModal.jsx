@@ -47,7 +47,7 @@ import {
 } from '../../domain/members/memberPayments';
 import { todayISODateAR } from '../../lib/arDate';
 import { billingAccountMember, memberNumberOf } from '../../domain/members/households';
-import { activePaymentPlans } from '../../domain/system/paymentPlans';
+import { activePaymentPlans, paymentPlanIsInterestFree } from '../../domain/system/paymentPlans';
 import { computePosFinancing } from '../../domain/members/posFinancing';
 import { signedDuesReceiptUrl, uploadDuesReceipt } from '../../data/storage';
 import { fileFromStoredReceipt, parseDuesReceipt } from '../../data/parseDuesReceipt';
@@ -2047,7 +2047,8 @@ export default function CollectDuesModal({
                     {plans.map((plan) => (
                       <option key={plan.id} value={plan.id}>
                         {plan.label}
-                        {plan.installments > 1 ? ` · ${plan.installments} cuotas` : ''}
+                        {plan.installments > 1 && !/cuotas/i.test(plan.label) ? ` · ${plan.installments} cuotas` : ''}
+                        {paymentPlanIsInterestFree(plan) && !/sin inter[eé]s/i.test(plan.label) ? ' · sin interés' : ''}
                       </option>
                     ))}
                   </select>
@@ -2066,7 +2067,12 @@ export default function CollectDuesModal({
                   {' '}(no la cambia el operador de caja).
                 </p>
               ) : null}
-              {selectedPlan?.allowOperatorOverride && (selectedPlan.installments || 1) > 1 ? (
+              {paymentPlanIsInterestFree(selectedPlan) ? (
+                <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                  Sin interés. El cupón es el importe de este cobro.
+                </p>
+              ) : null}
+              {selectedPlan?.allowOperatorOverride && (selectedPlan.installments || 1) > 1 && !paymentPlanIsInterestFree(selectedPlan) ? (
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '0.5rem' }}>
                   <label className="form-group" style={{ margin: 0 }}>
                     <span className="form-label">% financiación</span>
@@ -2278,7 +2284,7 @@ export default function CollectDuesModal({
                           : null;
                         return (
                           <>
-                            {mixPlan?.allowOperatorOverride && (mixPlan.installments || 1) > 1 ? (
+                            {mixPlan?.allowOperatorOverride && (mixPlan.installments || 1) > 1 && !paymentPlanIsInterestFree(mixPlan) ? (
                               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
                                 <label className="form-group" style={{ margin: 0 }}>
                                   <span className="form-label">% financ.</span>

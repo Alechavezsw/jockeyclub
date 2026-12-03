@@ -13,6 +13,7 @@ import {
   canEditPaymentPlanFinancing,
   findPaymentPlan,
   normalizePaymentPlan,
+  paymentPlanIsInterestFree,
   paymentPlanIsValidOn,
   paymentPlanSnapshot,
 } from '../system/paymentPlans';
@@ -151,7 +152,7 @@ export function computePosFinancing({
     throw err;
   }
 
-  if (installments <= 1) {
+  if (installments <= 1 || (normalized && paymentPlanIsInterestFree(normalized))) {
     financingAmount = 0;
   } else if (fixedRaw != null) {
     appliedFixed = money(fixedRaw);
@@ -197,6 +198,7 @@ export function computePosFinancing({
     planId: normalized?.id || null,
     planLabel: normalized?.label || null,
     cardBrand: normalized?.cardBrand || null,
+    interestFree: normalized ? paymentPlanIsInterestFree(normalized) : false,
   };
 }
 
@@ -257,6 +259,7 @@ export function buildCardFinancingMeta(computed, extras = {}) {
         financingMode: computed.mode,
         financingPercent: computed.percent,
         financingFixed: computed.fixedAmount,
+        interestFree: computed.interestFree === true,
       })
       : null),
   };
