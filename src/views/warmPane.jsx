@@ -1,4 +1,4 @@
-import { Suspense, useRef } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 
 const PANE_FALLBACK = (
   <article className="glass-card fade-in" style={{ padding: '1.25rem' }}>
@@ -50,20 +50,21 @@ function samePaneProps(prev, next) {
   return true;
 }
 
-/** La pantalla que se deja sigue montada. No se redibuja si los datos son los mismos. */
+/** La pantalla que se deja sigue montada. El clic solo cambia el menú; el módulo pesado entra después. */
 export function WarmPane({ on, children }) {
   const frozen = useRef(null);
-  // El elemento guardado es el último dibujo. Si los datos no cambiaron, no se vuelve a armar.
-  // eslint-disable-next-line react-hooks/refs -- se lee y se escribe el último elemento a propósito
-  if (on && (!frozen.current || !samePaneNode(frozen.current, children))) {
+  const [paint, setPaint] = useState(0);
+  useEffect(() => {
+    if (!on) return undefined;
+    if (frozen.current && samePaneNode(frozen.current, children)) return undefined;
     frozen.current = children;
-  }
-  // eslint-disable-next-line react-hooks/refs
-  if (!frozen.current) return null;
+    setPaint((n) => n + 1);
+    return undefined;
+  }, [on, children]);
+  if (!frozen.current || paint === 0) return on ? PANE_FALLBACK : null;
   return (
     <div hidden={!on}>
       <Suspense fallback={PANE_FALLBACK}>
-        {/* eslint-disable-next-line react-hooks/refs */}
         {frozen.current}
       </Suspense>
     </div>

@@ -147,6 +147,7 @@ function opsAlert(id, severity, title, body, tab) {
  * 3) comunicaciones | caja+cuotas+portería | padrón
  */
 export default function AdminDashboardTab({
+  active = true,
   userRole,
   userName = '',
   permittedTabs,
@@ -197,15 +198,15 @@ export default function AdminDashboardTab({
   const showOpsBooks = isSuperAdmin(userRole);
   const [heavyMoney, setHeavyMoney] = useState(false);
   useEffect(() => {
-    if (!showOpsBooks || !hasAccounting) return undefined;
+    if (!active || !showOpsBooks || !hasAccounting || heavyMoney) return undefined;
     const arm = () => setHeavyMoney(true);
     if (typeof window.requestIdleCallback === 'function') {
-      const id = window.requestIdleCallback(arm, { timeout: 1200 });
+      const id = window.requestIdleCallback(arm, { timeout: 700 });
       return () => window.cancelIdleCallback(id);
     }
-    const id = window.setTimeout(arm, 500);
+    const id = window.setTimeout(arm, 400);
     return () => window.clearTimeout(id);
-  }, [hasAccounting, showOpsBooks]);
+  }, [active, hasAccounting, showOpsBooks, heavyMoney]);
   const lilaCut = useSnapshotSeed(
     showOpsBooks && hasAccounting ? (heavyMoney ? LILA_MONEY_SNAPSHOTS : LILA_MONEY_LIGHT) : NO_SNAPSHOTS,
     () => {
@@ -230,7 +231,7 @@ export default function AdminDashboardTab({
     },
   );
   const lilaMoney = useMemo(() => {
-    if (!showOpsBooks) return null;
+    if (!showOpsBooks || !heavyMoney) return null;
     return composeClubFinance({
       lila: lilaCut,
       members,
@@ -239,7 +240,7 @@ export default function AdminDashboardTab({
       feePeriods,
       today: todayKey,
     }) || lilaCut;
-  }, [showOpsBooks, lilaCut, members, journalEntries, chartOfAccounts, feePeriods, todayKey]);
+  }, [showOpsBooks, heavyMoney, lilaCut, members, journalEntries, chartOfAccounts, feePeriods, todayKey]);
   const hasMembers = permittedTabs.includes('members');
 
   const bookings = useMemo(() => buildBookingsSnapshot(reservations), [reservations]);
@@ -290,14 +291,14 @@ export default function AdminDashboardTab({
 
   const deferredMembers = useDeferredValue(members);
   const accountCut = useMemo(
-    () => (showOpsBooks ? summarizeCurrentAccountCut(deferredMembers) : { asOf: null }),
-    [showOpsBooks, deferredMembers],
+    () => (showOpsBooks && heavyMoney ? summarizeCurrentAccountCut(deferredMembers) : { asOf: null }),
+    [showOpsBooks, heavyMoney, deferredMembers],
   );
   const household = useMemo(
-    () => (showOpsBooks
+    () => (showOpsBooks && heavyMoney
       ? buildPadronHouseholdStats(deferredMembers, { tierCatalog })
       : { titularesActivos: 0, gruposFamiliares: 0, integrantesActivos: 0, byTier: [] }),
-    [showOpsBooks, deferredMembers, tierCatalog]
+    [showOpsBooks, heavyMoney, deferredMembers, tierCatalog]
   );
   const padronTop = useMemo(() => {
     const top = household.byTier.slice(0, 5);
@@ -329,7 +330,7 @@ export default function AdminDashboardTab({
     [seededMoves, seededRecent, accessinCashMovements],
   );
   const finance = useMemo(
-    () => (showOpsBooks
+    () => (showOpsBooks && heavyMoney
       ? buildOpsFinanceSnapshot({
         members: deferredMembers,
         journalEntries,
@@ -337,11 +338,11 @@ export default function AdminDashboardTab({
         getAccountBalance,
       })
       : { debtTotal: 0, debtors: 0, journalExpenseMonth: 0, todayIncomes: [], recentIncomes: [] }),
-    [showOpsBooks, deferredMembers, journalEntries, chartOfAccounts, getAccountBalance]
+    [showOpsBooks, heavyMoney, deferredMembers, journalEntries, chartOfAccounts, getAccountBalance]
   );
 
   const duesBoard = useMemo(() => {
-    if (!showOpsBooks) return null;
+    if (!showOpsBooks || !heavyMoney) return null;
     const summarySnapshot = monthlyBalanceSummarySeed().ACCESSIN_MONTHLY_BALANCE_SUMMARY_SNAPSHOT;
     const lilaMonth = duesCollectionFromMonthlySummary({
       snapshot: summarySnapshot,
@@ -402,7 +403,7 @@ export default function AdminDashboardTab({
       reservas: stacked.reservas,
       porteria: stacked.porteria,
     };
-  }, [showOpsBooks, membersLoading, feePeriods, monthKey, deferredMembers, tierCatalog, cashMoves, todayKey, journalEntries, chartOfAccounts]);
+  }, [showOpsBooks, heavyMoney, membersLoading, feePeriods, monthKey, deferredMembers, tierCatalog, cashMoves, todayKey, journalEntries, chartOfAccounts]);
   const liveCollectionRate = duesBoard?.rate ?? 0;
   const standingCaption = duesBoard
     ? `${formatCurrency(duesBoard.recaudado)} de ${formatCurrency(duesBoard.liquidated)} liquidado (cuota)`
@@ -472,8 +473,8 @@ export default function AdminDashboardTab({
   }, [poolMonthRows, todayKey, todayIncomes]);
 
   const overdueTop = useMemo(
-    () => (showOpsBooks ? getOverdueMembers(deferredMembers).slice(0, 5) : []),
-    [showOpsBooks, deferredMembers],
+    () => (showOpsBooks && heavyMoney ? getOverdueMembers(deferredMembers).slice(0, 5) : []),
+    [showOpsBooks, heavyMoney, deferredMembers],
   );
 
   const [offRoster, setOffRoster] = useState(null);

@@ -320,10 +320,30 @@ export default function CuotasPanel({
     setCollectOpen(true);
   };
   const overdueCount = useMemo(() => {
-    if (!padronReady) return null;
-    if (needOverdueList) return overdueMembers.length;
-    return countOverdueMembers(deferredMembers);
-  }, [padronReady, needOverdueList, overdueMembers, deferredMembers]);
+    if (!padronReady || !needOverdueList) return null;
+    return overdueMembers.length;
+  }, [padronReady, needOverdueList, overdueMembers]);
+  const [idleOverdueCount, setIdleOverdueCount] = useState(null);
+  useEffect(() => {
+    if (!padronReady || needOverdueList) return undefined;
+    let cancel = false;
+    const run = () => {
+      if (!cancel) setIdleOverdueCount(countOverdueMembers(deferredMembers));
+    };
+    let idleId = 0;
+    let timerId = 0;
+    if (typeof window.requestIdleCallback === 'function') {
+      idleId = window.requestIdleCallback(run, { timeout: 280 });
+    } else {
+      timerId = window.setTimeout(run, 1);
+    }
+    return () => {
+      cancel = true;
+      if (idleId && typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(idleId);
+      if (timerId) window.clearTimeout(timerId);
+    };
+  }, [padronReady, needOverdueList, deferredMembers]);
+  const shownOverdueCount = needOverdueList ? overdueCount : idleOverdueCount;
   const periodAmounts = useMemo(() => {
     const ctx = membersReady ? { members: deferredMembers, tierCatalog } : {};
     return new Map(
@@ -1875,7 +1895,9 @@ export default function CuotasPanel({
                   ? (padronCompleting
                     ? `Completando padrón… ${progressLoaded.toLocaleString('es-AR')} / ${progressTotal.toLocaleString('es-AR')}`
                     : 'Cargando padrón…')
-                  : `${Number(overdueCount || 0).toLocaleString('es-AR')} socios`,
+                  : (shownOverdueCount == null
+                    ? 'Contando…'
+                    : `${Number(shownOverdueCount).toLocaleString('es-AR')} socios`),
                 tone: 'warn',
               },
               {
