@@ -657,41 +657,23 @@ export default function MemberProfilePanel({
   );
 
   const commitFamilyMemberBaja = async (person, payload) => {
-    const prepared = prepareFamilyMemberForBaja(person);
     const presentedOn = payload.presentedOn || todayISODateAR();
-    const nextMeta = buildLifecycleMeta(collectMemberMeta(prepared), {
-      action: 'delete',
-      reasonId: payload.reasonId,
-      reasonLabel: payload.reasonLabel || lifecycleReasonLabel('delete', payload.reasonId),
-      detail: payload.detail,
-      actorName,
-      actorId,
-      actorEmail: user?.email || '',
-      presentedOn,
-      amount: payload.amount,
-    });
-    const nextStatus = nextMeta.pendingBaja ? 'active' : 'inactive';
-    const next = {
-      ...prepared,
-      status: nextStatus,
-      meta: nextMeta,
-      bajaMotivo: nextMeta.bajaMotivo,
-      bajaFecha: nextMeta.bajaFecha,
-      bajaPresentada: nextMeta.bajaPresentada,
-      bajaMonto: nextMeta.bajaMonto,
-      bajaDetail: nextMeta.bajaDetail,
-      bajaKind: nextMeta.bajaKind,
-      bajaActorId: nextMeta.bajaActorId,
-      bajaActorName: nextMeta.bajaActorName,
-      bajaActorEmail: nextMeta.bajaActorEmail,
-      bajaRegistradaAt: nextMeta.bajaRegistradaAt,
-      pendingBaja: nextMeta.pendingBaja,
-    };
-
-    let savedMember = next;
-    if (isSupabaseConfigured && typeof repos.setMemberLifecycle === 'function') {
-      const saved = await repos.setMemberLifecycle(next, {
-        status: nextStatus,
+    const savedMember = isSupabaseConfigured && typeof repos.commitMemberBaja === 'function'
+      ? await repos.commitMemberBaja(person, {
+        reasonId: payload.reasonId,
+        reasonLabel: payload.reasonLabel || lifecycleReasonLabel('delete', payload.reasonId),
+        detail: payload.detail,
+        actorName,
+        actorId,
+        actorEmail: user?.email || '',
+        presentedOn,
+        amount: payload.amount,
+      })
+      : null;
+    if (!savedMember) {
+      if (typeof updateMember !== 'function') return person;
+      const prepared = prepareFamilyMemberForBaja(person);
+      const nextMeta = buildLifecycleMeta(collectMemberMeta(prepared), {
         action: 'delete',
         reasonId: payload.reasonId,
         reasonLabel: payload.reasonLabel || lifecycleReasonLabel('delete', payload.reasonId),
@@ -702,15 +684,16 @@ export default function MemberProfilePanel({
         presentedOn,
         amount: payload.amount,
       });
-      savedMember = saved || next;
-      // La RPC de estado puede no cortar el hogar: forzamos el vínculo vacío.
-      if (familyPrincipalOf(savedMember) && typeof updateMember === 'function') {
-        savedMember = await updateMember(prepareFamilyMemberForBaja(savedMember)) || prepareFamilyMemberForBaja(savedMember);
-      }
-    } else if (typeof updateMember === 'function') {
-      savedMember = await updateMember(next) || next;
+      const next = {
+        ...prepared,
+        status: nextMeta.pendingBaja ? 'active' : 'inactive',
+        meta: nextMeta,
+        bajaMotivo: nextMeta.bajaMotivo,
+        bajaFecha: nextMeta.bajaFecha,
+        pendingBaja: nextMeta.pendingBaja,
+      };
+      return updateMember(next) || next;
     }
-
     if (typeof setMembers === 'function' && savedMember) {
       const id = memberNumberOf(savedMember);
       setMembers((prev) => (prev || []).map((row) => (

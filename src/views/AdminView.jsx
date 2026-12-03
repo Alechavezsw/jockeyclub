@@ -4,7 +4,7 @@ import {
   Users, Calendar, DollarSign, Activity, ShieldAlert,
   BookOpen, Book, ClipboardList, MessageSquare, Phone, Wallet, PieChart,
   FileSpreadsheet, Radio, Database, BellRing, PartyPopper, Trophy, Store, DoorOpen, QrCode, Newspaper, CreditCard,
-  LayoutDashboard, ChevronRight, Briefcase, Headset, Settings, SlidersHorizontal, Building2, Waves, GraduationCap, Sparkles, TicketCheck, Banknote, Smartphone, BadgePercent, BarChart3, CircleDot, NotebookTabs, Menu, X, Sun, Search,
+  LayoutDashboard, ChevronRight, Briefcase, Headset, Settings, SlidersHorizontal, Building2, Waves, GraduationCap, Sparkles, TicketCheck, Banknote, Smartphone, BadgePercent, BarChart3, CircleDot, NotebookTabs, Menu, X, Sun, Search, UserMinus,
 } from 'lucide-react';
 import { DEFAULT_POOL_SETTINGS } from '../domain/pool/poolAccess';
 import { DEFAULT_CHART_OF_ACCOUNTS, resolveAccountId } from '../domain/accounting/chartOfAccounts';
@@ -58,6 +58,7 @@ const MembersWithAppPanel = lazy(() => import('../components/admin/MembersWithAp
 const AmetMembersPanel = lazy(() => import('../components/admin/AmetMembersPanel'));
 const TenisMembersPanel = lazy(() => import('../components/admin/TenisMembersPanel'));
 const MembersStatsPanel = lazy(() => import('../components/admin/MembersStatsPanel'));
+const BajasLicenciasPage = lazy(() => import('../components/admin/BajasLicenciasPage'));
 const MemberProfilePanel = lazy(() => import('../components/admin/MemberProfilePanel'));
 const StaffProfilePanel = lazy(() => import('../components/admin/StaffProfilePanel'));
 const BookingsTab = lazy(() => import('../components/admin/BookingsTab'));
@@ -122,6 +123,7 @@ const TAB_PREFETCH = {
   members_amet: () => import('../components/admin/AmetMembersPanel'),
   members_tenis: () => import('../components/admin/TenisMembersPanel'),
   members_stats: () => import('../components/admin/MembersStatsPanel'),
+  members_bajas: () => import('../components/admin/BajasLicenciasPage'),
   settings: () => import('../components/admin/SystemSettingsTab'),
   settings_bookings: () => import('../components/admin/ClubFacilitiesPanel'),
   settings_colonia: () => import('../components/admin/ColoniaTab'),
@@ -293,6 +295,7 @@ export default function AdminView({
       || (routeTab === 'members_amet' && permittedTabs.includes('members'))
       || (routeTab === 'members_tenis' && permittedTabs.includes('members'))
       || (routeTab === 'members_stats' && permittedTabs.includes('members'))
+      || (routeTab === 'members_bajas' && permittedTabs.includes('members'))
       || (routeTab === 'pool_gate' && permittedTabs.includes('pool'))
       || (routeTab === 'pool_day' && permittedTabs.includes('pool'))
       || (routeTab === 'pool_stats' && permittedTabs.includes('pool'))
@@ -706,6 +709,7 @@ export default function AdminView({
             label: 'Socios',
             children: [
               { key: 'members_search', icon: Search, label: 'Buscar' },
+              { key: 'members_bajas', icon: UserMinus, label: 'Bajas y licencias' },
               { key: 'members_app', icon: Smartphone, label: 'Socios con app' },
               { key: 'members_amet', icon: BadgePercent, label: 'AMET' },
               { key: 'members_tenis', icon: CircleDot, label: 'Tenis' },
@@ -834,7 +838,7 @@ export default function AdminView({
             const children = tab.children.filter((child) => {
               if (child.key === 'pool_gate' || child.key === 'pool_day' || child.key === 'pool_stats') return permittedTabs.includes('pool');
               if (child.key === 'gate_porter_books') return permittedTabs.includes('gate_income');
-              if (child.key === 'members_search' || child.key === 'members_app' || child.key === 'members_amet' || child.key === 'members_tenis' || child.key === 'members_stats') {
+              if (child.key === 'members_search' || child.key === 'members_app' || child.key === 'members_amet' || child.key === 'members_tenis' || child.key === 'members_stats' || child.key === 'members_bajas') {
                 return permittedTabs.includes('members');
               }
               if (child.key === 'settings_bookings' || child.key === 'settings_colonia') {
@@ -1375,7 +1379,7 @@ export default function AdminView({
       <div className="admin-main">
       <div className="page-stage">
       {/* Cabecera solo fuera del Inicio (el dashboard ya trae su propia intro) */}
-      {screenTab !== 'dashboard' && screenTab !== 'events' && screenTab !== 'accounting' && screenTab !== 'books' && screenTab !== 'informes' && screenTab !== 'caja' && screenTab !== 'operation' && screenTab !== 'jev' && screenTab !== 'messaging' && screenTab !== 'members_search' && screenTab !== 'members_app' && screenTab !== 'members_amet' && screenTab !== 'members_tenis' && screenTab !== 'members_stats' && screenTab !== 'colonia' && screenTab !== 'settings_bookings' && screenTab !== 'settings_colonia' && screenTab !== 'gate_porter_books' && (
+      {screenTab !== 'dashboard' && screenTab !== 'events' && screenTab !== 'accounting' && screenTab !== 'books' && screenTab !== 'informes' && screenTab !== 'caja' && screenTab !== 'operation' && screenTab !== 'jev' && screenTab !== 'messaging' && screenTab !== 'members_search' && screenTab !== 'members_app' && screenTab !== 'members_amet' && screenTab !== 'members_tenis' && screenTab !== 'members_stats' && screenTab !== 'members_bajas' && screenTab !== 'colonia' && screenTab !== 'settings_bookings' && screenTab !== 'settings_colonia' && screenTab !== 'gate_porter_books' && (
         <div className="page-header" style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}>
           <div>
             <h1 className="page-title">{panelMeta.title}</h1>
@@ -1657,6 +1661,13 @@ export default function AdminView({
           membersLoading={membersLoading}
           entryLogs={entryLogs}
           formatCurrency={formatCurrency}
+        />
+      </WarmPane>
+
+      <WarmPane on={screenTab === 'members_bajas'}>
+        <BajasLicenciasPage
+          canEdit={manageMembers}
+          setMembers={manageMembers ? setMembers : null}
         />
       </WarmPane>
 

@@ -1823,6 +1823,30 @@ export default function MembersTab({
   };
 
   const commitLifecycle = async (member, action, payload) => {
+    if (action === 'delete' && isSupabaseConfigured && typeof repos.commitMemberBaja === 'function') {
+      const savedMember = await repos.commitMemberBaja(member, {
+        reasonId: payload.reasonId,
+        reasonLabel: payload.reasonLabel || lifecycleReasonLabel('delete', payload.reasonId),
+        detail: payload.detail,
+        actorName,
+        actorId,
+        actorEmail,
+        presentedOn: payload.presentedOn,
+        amount: payload.amount,
+      });
+      if (typeof setMembers === 'function' && savedMember) {
+        setMembers((prev) => (prev || []).map((row) => (
+          String(row.memberId) === String(savedMember.memberId) ? { ...row, ...savedMember } : row
+        )));
+      }
+      setActionFlash(
+        savedMember?.pendingBaja
+          ? `Baja el ${savedMember.bajaFecha}: ${member.name}. El mes en curso se cobra.`
+          : `Baja registrada: ${member.name}`,
+      );
+      setTimeout(() => setActionFlash(''), 3200);
+      return savedMember;
+    }
     const baseMember = action === 'delete' ? prepareFamilyMemberForBaja(member) : member;
     const nextMeta = buildLifecycleMeta(collectMemberMeta(baseMember), {
       action,

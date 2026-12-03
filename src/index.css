@@ -4439,7 +4439,8 @@ select.form-input,
   font-size: 0.82rem;
 }
 
-.inactive-members .membership-moves-list {
+.inactive-members .membership-moves-list,
+.bajas-desk .membership-moves-list {
   max-height: 28rem;
 }
 
@@ -4519,6 +4520,34 @@ button.membership-moves-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.membership-moves-chip.is-app {
+  background: color-mix(in srgb, #1f7a4d 16%, transparent);
+  color: #146b3a;
+}
+
+.bajas-desk .amet-desk__icon {
+  color: #c23b3b;
+  background: color-mix(in srgb, #c23b3b 14%, transparent);
+  border-color: color-mix(in srgb, #c23b3b 28%, var(--border-glass));
+}
+
+.bajas-desk .amet-desk__title {
+  color: var(--text-primary);
+}
+
+.bajas-desk .membership-moves-tabs button b {
+  margin-left: 0.35rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.bajas-desk__pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
 }
 
 .membership-moves-link {

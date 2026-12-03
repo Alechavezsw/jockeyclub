@@ -1,11 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { FileDown, FileSpreadsheet } from 'lucide-react';
 import FoldableSection from './FoldableSection';
-import { livePadronBajas, membershipMovesSeed, summarizeBajas, uniqueBajas } from '../../domain/members/membershipMoves';
+import { combineMembershipBajas, membershipMovesSeed, summarizeBajas } from '../../domain/members/membershipMoves';
 import { exportBajasLicenciasExcel, exportBajasLicenciasPdf } from '../../domain/members/exportBajasLicencias';
+import { listAppRegisteredBajas } from '../../data/repos/members.js';
 import { useSnapshotSeed } from '../../hooks/useSnapshots';
 import { formatInstantAR } from '../../lib/arDate';
+import { isSupabaseConfigured } from '../../lib/supabase';
 
 function formatAr(iso) {
   if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso || '—';
@@ -32,6 +34,20 @@ export default function MembershipMovesSection({ members = [], embedded = false 
   const [view, setView] = useState('bajas');
   const [kind, setKind] = useState(null);
   const [exporting, setExporting] = useState('');
+  const [appBajas, setAppBajas] = useState([]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured) return undefined;
+    let cancelled = false;
+    listAppRegisteredBajas()
+      .then((rows) => {
+        if (!cancelled) setAppBajas(rows || []);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const {
     SOCIETAS_MEMBERSHIP_ALTAS: societasAltas,
@@ -39,8 +55,8 @@ export default function MembershipMovesSection({ members = [], embedded = false 
     SOCIETAS_MEMBERSHIP_MOVES_SNAPSHOT: snap,
   } = useSnapshotSeed(['societasMembershipMoves'], membershipMovesSeed);
   const bajas = useMemo(
-    () => uniqueBajas([...SOCIETAS_MEMBERSHIP_BAJAS, ...livePadronBajas(members)]),
-    [SOCIETAS_MEMBERSHIP_BAJAS, members],
+    () => combineMembershipBajas(SOCIETAS_MEMBERSHIP_BAJAS, members, appBajas),
+    [SOCIETAS_MEMBERSHIP_BAJAS, members, appBajas],
   );
   // Socios dados de alta en la app (ej. solicitudes públicas aprobadas) después
   // del último sync de Societas: todavía no llegaron al importador.
@@ -174,6 +190,9 @@ export default function MembershipMovesSection({ members = [], embedded = false 
                 </span>
               </div>
               <div className="membership-moves-right">
+                {view === 'bajas' && row.fromApp ? (
+                  <span className="membership-moves-chip is-app">App</span>
+                ) : null}
                 <span className="membership-moves-chip" style={{ '--move-color': color }}>
                   {view === 'altas' ? (row.movimiento || row.motivo || 'Alta') : row.kindLabel}
                 </span>
