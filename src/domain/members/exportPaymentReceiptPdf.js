@@ -10,6 +10,7 @@ import { CLUB_BANK_ACCOUNTS, MERCADO_PAGO } from './clubBanks';
 import { paymentIsTennisAbonoOnly } from './dues';
 import { getTierDisplayName } from './tiers';
 import { duesMonthLabel, duesMonthsPhrase } from './duesImputations';
+import { displayPeriodLabel } from '../payments/paymentPeriodFacts';
 
 export function isTennisAbonoPayment(payment) {
   return paymentIsTennisAbonoOnly(payment);
@@ -48,7 +49,7 @@ function periodLabelFromDueOn(dueOn) {
 
 /** Período cubierto por el cobro (meses marcados o texto guardado). */
 export function paymentPeriodLabel(payment) {
-  const stored = String(payment?.period || '').trim();
+  const stored = displayPeriodLabel(payment?.period || payment?.periodLabel || '');
   if (stored) return stored;
   const dueOns = Array.isArray(payment?.periodDueOns) ? payment.periodDueOns.filter(Boolean) : [];
   return duesMonthsPhrase(dueOns) || '—';
