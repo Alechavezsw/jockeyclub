@@ -907,14 +907,14 @@
   .income-pulse-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 190;
+    z-index: 1300;
     border: 0;
     background: rgba(6, 12, 9, 0.62);
   }
 
   .income-pulse-sheet {
     position: fixed;
-    z-index: 191;
+    z-index: 1301;
     left: 0;
     right: 0;
     bottom: 0;
