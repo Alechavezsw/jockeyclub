@@ -16,6 +16,7 @@ import { useMemberDuesStanding } from '../hooks/useMemberDuesStanding';
 import { CLUB_BANK_ACCOUNTS } from '../domain/members/clubBanks';
 import { advanceSocialPeriodChoices, collectionPeriodChoices, duesAmountForMember, duesDueDayForMember, isDuesExemptMember, quotaHeadline } from '../domain/members/dues';
 import { duesChargeConcept, duesMonthLabel, duesMonthsPhrase } from '../domain/members/duesImputations';
+import { duesMonthBreakdown } from '../domain/accounting/appMonthlyDebts';
 import { accountPaymentPlan, duesPaymentSchedule } from '../domain/members/memberPayments';
 import { money } from '../domain/money';
 import { todayISODateAR } from '../lib/arDate';
@@ -139,15 +140,18 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
   const debtMonthsLabel = duesMonthsPhrase(
     (summary.debtMonths || []).map((row) => row.dueOn),
   );
+  const debtBreakdown = duesMonthBreakdown(summary.debtMonths, formatCurrency).join(' · ');
   const debtHint = !duesExempt && !alDia && !standingPending
     ? [
-      debtMonthsLabel || null,
-      chargeDue
-        ? `${dueVerb} el ${formatDate(chargeDue)} · ${formatCurrency(debtAmount)}`
-        : `${formatCurrency(debtAmount)}`,
-      surcharge > 0
-        ? `(capital ${formatCurrency(quotaDue)} + recargo ${formatCurrency(surcharge)})`
-        : null,
+      debtBreakdown || debtMonthsLabel || null,
+      debtBreakdown
+        ? null
+        : (chargeDue
+          ? `${dueVerb} el ${formatDate(chargeDue)} · ${formatCurrency(debtAmount)}`
+          : `${formatCurrency(debtAmount)}`),
+      debtBreakdown || !(surcharge > 0)
+        ? null
+        : `(capital ${formatCurrency(quotaDue)} + recargo ${formatCurrency(surcharge)})`,
       Number(summary.unallocated) > 0
         ? `sin imputar ${formatCurrency(summary.unallocated)}`
         : null,
@@ -411,7 +415,7 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
                 ? (payable > 0
                   ? `Podés abonar ${formatCurrency(payable)} de la cuota ya abierta.`
                   : `No hay cuota abierta para pagar. Próximo vencimiento de cuenta ${formatDate(summary.nextAccountDue || summary.nextDue)}. Podés adelantar uno o varios meses.`)
-                : `${lateLabel ? `${lateLabel}. ` : ''}Saldo a abonar: ${formatCurrency(payable)}${surcharge > 0 ? ` (cuota ${formatCurrency(quotaDue)} + recargo ${formatCurrency(surcharge)})` : ''}. ${dueDayLabel.charAt(0).toUpperCase()}${dueDayLabel.slice(1)}.`}
+                : `${lateLabel ? `${lateLabel}. ` : ''}${debtBreakdown || `Saldo a abonar: ${formatCurrency(payable)}${surcharge > 0 ? ` (cuota ${formatCurrency(quotaDue)} + recargo ${formatCurrency(surcharge)})` : ''}`}. ${dueDayLabel.charAt(0).toUpperCase()}${dueDayLabel.slice(1)}.`}
         </p>
         {!duesExempt ? (
           <>

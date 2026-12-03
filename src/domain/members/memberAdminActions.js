@@ -90,6 +90,7 @@ export function buildLifecycleMeta(prevMeta = {}, {
   actorEmail = '',
   presentedOn = '',
   amount,
+  duesQuote = null,
 } = {}) {
   const now = new Date().toISOString();
   const entry = {
@@ -102,6 +103,7 @@ export function buildLifecycleMeta(prevMeta = {}, {
     actorId: actorId || null,
     actorName: actorName || null,
     actorEmail: actorEmail || null,
+    duesQuote: Array.isArray(duesQuote) ? duesQuote : null,
   };
   const history = Array.isArray(prevMeta.lifecycleHistory)
     ? [...prevMeta.lifecycleHistory, entry].slice(-40)
@@ -156,6 +158,16 @@ export function buildLifecycleMeta(prevMeta = {}, {
       next.reactivateMonto = money(amount);
       entry.amount = next.reactivateMonto;
     }
+    if (Array.isArray(entry.duesQuote) && entry.duesQuote.length) {
+      next.reactivateCuotas = entry.duesQuote.map((row) => ({
+        dueOn: String(row.dueOn || '').slice(0, 10),
+        label: String(row.label || '').trim(),
+        capital: money(row.capital),
+        surcharge: money(row.surcharge),
+        payable: money(row.payable),
+      }));
+      entry.duesQuote = next.reactivateCuotas;
+    }
     entry.presentedOn = fecha;
   }
   return next;
@@ -201,11 +213,11 @@ export function collectMemberMeta(member = {}) {
   const keys = [
     'source', 'importedAt', 'autorizacion', 'anioNacimiento', 'vencimientoAutorizacion',
     'bloodType', 'healthInsurance', 'emergencyClinic', 'prismaId', 'prismaTipoDebito',
-    'prismaSuspectBloodType', 'familyPrincipalNumber', 'familyGroupName', 'relationship', 'cuotaCategories',
+    'prismaSuspectBloodType', 'familyPrincipalNumber', 'familyGroupName', 'familyGroupCorrection', 'relationship', 'cuotaCategories',
     'cuotaMissing', 'pendingBaja', 'bajaFecha', 'bajaPresentada', 'bajaMonto', 'bajaKind', 'bajaMotivo', 'bajaDetail',
     'bajaActorId', 'bajaActorName', 'bajaActorEmail', 'bajaRegistradaAt', 'socioActivoRaw',
     'reactivateMotivo', 'reactivateKind', 'reactivateDetail', 'reactivateFecha', 'reactivateAt',
-    'reactivateActorId', 'reactivateActorName', 'reactivateActorEmail', 'reactivateRegistradaAt', 'reactivateMonto',
+    'reactivateActorId', 'reactivateActorName', 'reactivateActorEmail', 'reactivateRegistradaAt', 'reactivateMonto', 'reactivateCuotas',
     'joinedAtFallback', 'fechaAltaRaw', 'joinTime', 'lifecycleHistory', 'lastLifecycle',
     'verifiedTenureYears', 'verifiedTenureAsOf', 'verifiedTenureSource',
     'tenureOriginalJoinDatePendingReview', 'duesCoveredThrough', 'duesCoveredThroughSource',

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import PoolTab from './PoolTab';
 
 vi.mock('../../context/AuthContext', () => ({
@@ -43,7 +44,7 @@ const household = [
 const formatCurrency = (n) => `$ ${Number(n).toLocaleString('es-AR')}`;
 
 function checkbox(name) {
-  return screen.getByRole('checkbox', { name: `Cobrar canon de ${name}` });
+  return screen.getByRole('checkbox', { name: `Cobrar derecho a pileta de ${name}` });
 }
 
 afterEach(() => {
@@ -53,13 +54,15 @@ afterEach(() => {
 describe('grupo familiar de pileta', () => {
   it('deja marcar a cualquier adulto aunque el tope automático ya esté lleno', () => {
     render(
-      <PoolTab
-        members={household}
-        formatCurrency={formatCurrency}
-        dayCashOpen
-        poolAccesses={[]}
-        paymentPlans={[]}
-      />,
+      <MemoryRouter>
+        <PoolTab
+          members={household}
+          formatCurrency={formatCurrency}
+          dayCashOpen
+          poolAccesses={[]}
+          paymentPlans={[]}
+        />
+      </MemoryRouter>,
     );
 
     fireEvent.change(screen.getByRole('textbox', { name: 'Buscar socio de pileta' }), {

@@ -5,7 +5,7 @@
  */
 
 import { money } from '../money.js';
-import { duesMonthLabel } from './duesImputations.js';
+import { duesMonthKeepsFlatCapital, duesMonthLabel } from './duesImputations.js';
 import { isFamilyDependent } from './households.js';
 import { DUES_LATE_RATE, DUES_LATE_TIER_IDS } from './tiers.js';
 import { frozenPeriodByDueOn } from './frozenDuesAgreement.js';
@@ -700,7 +700,7 @@ export function collectionChoicesFromFeeLedger(member, paidOn = new Date(), {
       partial = true;
       needsReview = false;
     }
-    if (needsReview || tennisScope) surcharge = 0;
+    if (needsReview || tennisScope || duesMonthKeepsFlatCapital(dueOn)) surcharge = 0;
     else if (alreadyCharged > EPS) surcharge = alreadyCharged;
     else if (storedOpen && partial && overdue && allowsLate && storedOpen.late > EPS) {
       surcharge = money(Math.min(storedOpen.late, capital) * DUES_LATE_RATE);

@@ -33,9 +33,30 @@ import { duesNoticeCalendar, duesNoticeStagesForDay } from '../members/duesNotic
 import { isFamilyDependent, memberNumberOf } from '../members/households';
 import { getTierDisplayName } from '../members/tiers';
 import { activeFrozenAgreement } from '../members/frozenDuesAgreement';
+import { activeDuesPeriodAdjustments } from '../members/duesPeriodAdjustments';
 
 const MAX_MONTHS = 36;
 const EPS = 0.009;
+
+function dropRemovedMonths(member, months) {
+  const removed = new Set(
+    activeDuesPeriodAdjustments(member)
+      .filter((row) => row.action === 'remove')
+      .map((row) => String(row.dueOn || '').slice(0, 7))
+      .filter(Boolean),
+  );
+  if (!removed.size || !Array.isArray(months)) return { months: months || [], moved: 0 };
+  const kept = [];
+  let moved = 0;
+  for (const row of months) {
+    if (removed.has(String(row?.dueOn || '').slice(0, 7))) {
+      moved += (Number(row.capital) || 0) + (Number(row.interest) || 0);
+    } else {
+      kept.push(row);
+    }
+  }
+  return { months: kept, moved: money(moved) };
+}
 
 const MONTHS_ES = [
   'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
@@ -271,13 +292,14 @@ function exceptionalFrozenBreakdown(member, { remaining, today, todayIso }) {
   const frozenCapital = money(months.reduce((sum, row) => sum + row.capital, 0));
   const excess = money(Math.max(0, remaining - frozenCapital));
   const extra = allocateAfterFrozen(member, agreement, excess, { today, todayIso });
-  const all = [...months, ...extra.months];
+  const dropped = dropRemovedMonths(member, [...months, ...extra.months]);
+  const all = dropped.months;
   let accumulated = 0;
   for (const row of all) {
     accumulated += (Number(row.capital) || 0) + (Number(row.interest) || 0);
     row.accumulated = money(accumulated);
   }
-  return { months: all, unallocated: extra.unallocated, frozenHistorical: true };
+  return { months: all, unallocated: money(extra.unallocated + dropped.moved), frozenHistorical: true };
 }
 
 function allocateMonths(member, { remaining, firstUnpaid, lastPaymentDate, todayIso, today }) {
@@ -384,14 +406,14 @@ export function appMonthlyDebtForMember(member, { today = new Date(), entries = 
   if (Array.isArray(member?.feeLedgerLines) && member.feeLedgerLines.length) {
     const choices = collectionPeriodChoices(member, today, { chargeScope: 'social' });
     const held = unreconciledHistoricalBalance(member);
-    const months = choices.map((row) => ({
+    const months = dropRemovedMonths(member, choices.map((row) => ({
       dueOn: row.dueOn,
       label: row.label,
       capital: money(row.capital),
       interest: money(row.surcharge),
       total: money(row.payable),
       kind: row.kind,
-    }));
+    }))).months;
     const capital = money(months.reduce((sum, row) => sum + row.capital, 0));
     const interest = money(months.reduce((sum, row) => sum + row.interest, 0));
     const cal = duesNoticeCalendar(duesDueDayForMember(member));
@@ -436,13 +458,16 @@ export function appMonthlyDebtForMember(member, { today = new Date(), entries = 
   if (remaining <= EPS) return null;
 
   const joinFee = allocateJoinFee(member, remaining);
-  const { months, unallocated } = joinFee || allocateMonths(member, {
+  const allocated = joinFee || allocateMonths(member, {
     remaining,
     firstUnpaid,
     lastPaymentDate: member.lastPaymentDate,
     todayIso,
     today,
   });
+  const dropped = dropRemovedMonths(member, allocated.months);
+  const months = dropped.months;
+  const unallocated = money((Number(allocated.unallocated) || 0) + dropped.moved);
 
   const capital = months.reduce((sum, row) => sum + (Number(row.capital) || 0), 0);
   const interest = months.reduce((sum, row) => sum + (Number(row.interest) || 0), 0);
@@ -600,6 +625,23 @@ export function memberDuesStandingSummary(member, { today = new Date(), entries 
 }
 
 /** Monto a mostrar: total con intereses, saldo a favor, o etiqueta Al día / exento. */
+/** Cada mes con su importe: «Octubre de 2026 · $ 77.000». Sale de los meses ya hidratados. */
+export function duesMonthBreakdown(months, formatCurrency) {
+  if (typeof formatCurrency !== 'function') return [];
+  const lines = [];
+  for (const row of months || []) {
+    const label = String(row?.label || '').trim() || duesMonthLabel(row?.dueOn);
+    const amount = money(
+      row?.total != null && row.total !== ''
+        ? Number(row.total)
+        : (Number(row?.capital) || 0) + (Number(row?.interest ?? row?.surcharge) || 0),
+    );
+    if (!label || !(amount > 0.009)) continue;
+    lines.push(`${label} · ${formatCurrency(amount)}`);
+  }
+  return lines;
+}
+
 export function duesStandingDisplayAmount(summary, formatCurrency) {
   if (!summary) return 'Al día';
   if (summary.kind === 'credit' && Number(summary.credit) > 0.01) {
@@ -618,6 +660,12 @@ export function duesStandingDisplayHint(summary, formatCurrency, { compact = fal
     return compact ? 'A favor' : (summary.hint || 'Se descuenta en el próximo cobro');
   }
   if (summary.clear) return summary.hint || '';
+  const breakdown = duesMonthBreakdown(summary.months, formatCurrency);
+  if (!compact && breakdown.length) {
+    const extra = [];
+    if (Number(summary.unallocated) > 0) extra.push(`sin imputar ${formatCurrency(summary.unallocated)}`);
+    return [...breakdown, ...extra].join(' · ');
+  }
   const parts = [];
   const monthsBehind = Number(summary.monthsBehind) || (summary.months || []).length || 0;
   if (compact) {

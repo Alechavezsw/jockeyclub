@@ -11,6 +11,7 @@ import { useMemberDuesStanding } from '../hooks/useMemberDuesStanding';
 import { findTier } from '../domain/members/tiers';
 import { isColoniaGuestMember, isPoolGuestMember, quotaHeadline } from '../domain/members/dues';
 import { duesMonthsPhrase } from '../domain/members/duesImputations';
+import { duesMonthBreakdown } from '../domain/accounting/appMonthlyDebts';
 import {
   familyPrincipalOf,
   householdMemberAsAdherent,
@@ -257,6 +258,7 @@ export default function DashboardView({
   const duesMonthsLabel = duesMonthsPhrase(
     (duesStanding?.debtMonths || []).map((row) => row.dueOn),
   );
+  const duesBreakdown = duesMonthBreakdown(duesStanding?.debtMonths, formatCurrency).join('. ');
   const duesValue = coloniaGuest
     ? 'Colonia'
     : poolGuest
@@ -935,7 +937,7 @@ export default function DashboardView({
           <span>
             <ShieldAlert size={16} style={{ verticalAlign: -3, marginRight: 6 }} />
             {membersCanViewCurrentAccounts
-              ? `${duesAvailabilityNotice(duesMonthsLabel, duesDueDay)} ${formatCurrency(duesPayable)}${Number(duesStanding?.surcharge) > 0 ? ` (capital ${formatCurrency(duesStanding.quota || (duesPayable - Number(duesStanding.surcharge)))} + recargo ${formatCurrency(duesStanding.surcharge)})` : ''}.`
+              ? `${duesAvailabilityNotice(duesMonthsLabel, duesDueDay)} ${duesBreakdown || formatCurrency(duesPayable)}.`
               : 'Hay un pendiente de cuota. Regularizalo en administración.'}
           </span>
           {membersCanViewCurrentAccounts && canOperateAccount ? (

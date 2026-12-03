@@ -48,6 +48,7 @@ export function useMemberDuesStanding(member) {
   const [remoteFicha, setRemoteFicha] = useState(null);
   const [remoteLedger, setRemoteLedger] = useState([]);
   const [frozenAgreement, setFrozenAgreement] = useState(null);
+  const [remoteAdjustments, setRemoteAdjustments] = useState(null);
   const [persisted, setPersisted] = useState(null);
   const [loading, setLoading] = useState(false);
   const syncedFor = useRef('');
@@ -63,6 +64,7 @@ export function useMemberDuesStanding(member) {
     setRemoteFicha(null);
     setRemoteLedger([]);
     setFrozenAgreement(null);
+    setRemoteAdjustments(null);
     setPersisted(null);
     setLoading(false);
   }
@@ -89,7 +91,7 @@ export function useMemberDuesStanding(member) {
       try {
         const dbId = knownId || await repos.findMemberDbIdByNumber(number);
         if (!alive) return;
-        const [rows, ficha, ledgerLines, agreement] = await Promise.all([
+        const [rows, ficha, ledgerLines, agreement, adjustments] = await Promise.all([
           dbId ? repos.listMemberPayments(dbId) : Promise.resolve([]),
           dbId ? repos.getMember(dbId, { withPayments: false }) : Promise.resolve(null),
           number && typeof repos.listFeeLedgerLinesByMemberNumber === 'function'
@@ -98,12 +100,16 @@ export function useMemberDuesStanding(member) {
           dbId && typeof repos.listFrozenDuesAgreement === 'function'
             ? repos.listFrozenDuesAgreement(dbId).catch(() => null)
             : Promise.resolve(null),
+          dbId && typeof repos.listDuesPeriodAdjustments === 'function'
+            ? repos.listDuesPeriodAdjustments(dbId).catch(() => [])
+            : Promise.resolve([]),
         ]);
         if (!alive) return;
         if (rows.length) setRemoteHistory(rows);
         if (ficha) setRemoteFicha(ficha);
         if (ledgerLines?.length) setRemoteLedger(ledgerLines);
         setFrozenAgreement(agreement || null);
+        setRemoteAdjustments(adjustments || []);
       } catch {
         /* se conserva lo que ya se ve */
       } finally {
@@ -142,10 +148,13 @@ export function useMemberDuesStanding(member) {
     const withLedgerBase = remoteLedger.length
       ? { ...withAgreement, feeLedgerLines: remoteLedger }
       : withAgreement;
-    const accessinHistory = accessinHistoryForMember(withLedgerBase);
-    const withLedger = accessinHistory.length && withLedgerBase.accessinHistory !== accessinHistory
-      ? { ...withLedgerBase, accessinHistory }
+    const withAdjustments = Array.isArray(remoteAdjustments)
+      ? { ...withLedgerBase, duesPeriodAdjustments: remoteAdjustments }
       : withLedgerBase;
+    const accessinHistory = accessinHistoryForMember(withAdjustments);
+    const withLedger = accessinHistory.length && withAdjustments.accessinHistory !== accessinHistory
+      ? { ...withAdjustments, accessinHistory }
+      : withAdjustments;
     if (isDuesExemptMember(withLedger)) {
       return {
         ...withLedger,
@@ -168,7 +177,7 @@ export function useMemberDuesStanding(member) {
       };
     }
     return withLedger;
-  }, [member, remoteHistory, persisted, remoteFicha, remoteLedger, frozenAgreement]);
+  }, [member, remoteHistory, persisted, remoteFicha, remoteLedger, frozenAgreement, remoteAdjustments]);
 
   const history = useMemo(
     () => getMemberPaymentHistory(memberForHistory, {

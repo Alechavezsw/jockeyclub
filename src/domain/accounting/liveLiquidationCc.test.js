@@ -53,7 +53,7 @@ describe('cta cte viva', () => {
     expect(october.items[0].liquidation).toBe(70000);
     expect(october.items[0].surcharge).toBe(7000);
     expect(october.items[0].previousBalance).toBe(70000);
-    expect(october.items[0].interests).toBe(7000);
+    expect(october.items[0].interests).toBe(0);
     expect(filterLiquidationCc(october.items, { onlyLiquidation: true })).toHaveLength(1);
   });
 

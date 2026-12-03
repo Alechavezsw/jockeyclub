@@ -85,12 +85,12 @@ describe('detalle de un movimiento de caja', () => {
     expect(detail.surplus).toBe(0);
   });
 
-  it('separa la cuota de septiembre y el recargo del 10 %', () => {
+  it('septiembre queda en capital: el 10 % no corre antes de octubre', () => {
     const detail = buildCashPaymentDetail({
       ...macro,
       id: 'acm-603166',
       accessinId: 603166,
-      // Septiembre familiar: $ 70.000 de capital + 10 % de mora.
+      // Septiembre familiar: $ 70.000 de capital, sin el 10 %.
       amount: 77000,
       memberNumber: '10676',
       description: '10676',
@@ -109,17 +109,9 @@ describe('detalle de un movimiento de caja', () => {
         amount: 70000,
         cancelled: 70000,
       },
-      {
-        id: 'recargo-2026-09',
-        date: '2026-09-10',
-        type: 'Recargo de Cuota (10.00 %)',
-        description: 'Septiembre del 2026',
-        amount: 7000,
-        cancelled: 7000,
-      },
     ]);
     expect(detail.paymentTotal).toBe(77000);
-    expect(detail.surplus).toBe(0);
+    expect(detail.surplus).toBe(7000);
   });
 
   it('arma WhatsApp al celular y mail al correo del socio', () => {
@@ -229,7 +221,7 @@ describe('liquidado / recaudado de tesorería', () => {
       members,
       movements: [
         { accessinId: 1, date: '2026-10-15', amount: 77000, memberNumber: '10567', movementType: 'income' },
-        // Septiembre ($ 70.000) pagado el 1/10: cuota atrasada + 10 % de mora.
+        // Septiembre ($ 70.000) pagado el 1/10: capital, sin el 10 %. Los $ 7.000 de más no entran.
         { accessinId: 2, date: '2026-10-01', amount: 77000, memberNumber: '10676', movementType: 'income' },
         { accessinId: 3, date: '2026-10-02', amount: 22000, typeLabel: 'RENDICION PORTERIA', movementType: 'income' },
         { accessinId: 4, date: '2026-10-03', amount: 150000, typeLabel: 'Reserva salón', movementType: 'income' },
@@ -242,10 +234,10 @@ describe('liquidado / recaudado de tesorería', () => {
       cuotaMes: 70000,
       atrasadas: 70000,
       posteriores: 70000,
-      recargos: 14000,
+      recargos: 7000,
       reservas: 150000,
       porteria: 30000,
-      recaudado: 374000,
+      recaudado: 367000,
     });
   });
 
@@ -277,13 +269,12 @@ describe('liquidado / recaudado de tesorería', () => {
     };
     expect(feeImputationLines(movement, member).map((line) => String(line.date).slice(0, 7))).toEqual([
       '2026-02',
-      '2026-02',
     ]);
     expect(splitMonthDuesCollection({
       monthKey: '2026-03',
       members: [member],
       movements: [movement],
-    })).toMatchObject({ cuotaMes: 0, atrasadas: 70000, recargos: 7000 });
+    })).toMatchObject({ cuotaMes: 0, atrasadas: 70000, recargos: 0 });
     expect(splitMonthDuesCollection({
       monthKey: '2026-02',
       members: [member],

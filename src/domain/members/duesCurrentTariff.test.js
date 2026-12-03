@@ -212,15 +212,17 @@ describe('cuota a tarifa vigente, por mes', () => {
       '2026-10-10',
       '2026-11-10',
     ]);
-    expect(choices.every((row) => row.capital === 70000 && row.surcharge === 7000 && row.payable === 77000)).toBe(true);
+    expect(choices.every((row) => row.capital === 70000)).toBe(true);
+    expect(choices.filter((row) => row.dueOn < '2026-10-01').every((row) => row.surcharge === 0 && row.payable === 70000)).toBe(true);
+    expect(choices.filter((row) => row.dueOn >= '2026-10-01').every((row) => row.surcharge === 7000 && row.payable === 77000)).toBe(true);
     expect(choices.filter((row) => row.fromAccessinHistory).map((row) => row.dueOn)).toEqual([
       '2026-08-10',
       '2026-09-10',
     ]);
     expect(choices.find((row) => row.dueOn === '2026-08-10').originalCapital).toBe(60000);
     const payable = choices.reduce((sum, row) => sum + row.payable, 0);
-    expect(payable).toBe(308000);
-    expect(payable - member.outstandingBalance).toBe(33000);
+    expect(payable).toBe(294000);
+    expect(payable - member.outstandingBalance).toBe(19000);
     const held = unreconciledHistoricalBalance(member, TODAY);
     expect(held.explained).toBe(135000);
     expect(held.amount).toBe(0);
@@ -229,11 +231,11 @@ describe('cuota a tarifa vigente, por mes', () => {
     expect(member.outstandingBalance).toBe(before);
     const preview = collectionPreview(member, TODAY, { chargeScope: 'social' });
     expect(preview.quota).toBe(280000);
-    expect(preview.surcharge).toBe(28000);
-    expect(preview.cash).toBe(308000);
+    expect(preview.surcharge).toBe(14000);
+    expect(preview.cash).toBe(294000);
     const debt = appMonthlyDebtForMember(member, { today: TODAY });
     expect(debt.months.map((row) => row.dueOn)).toEqual(choices.map((row) => row.dueOn));
-    expect(debt.totalDebt).toBe(308000);
+    expect(debt.totalDebt).toBe(294000);
     expect(debt.unallocated).toBe(0);
     expect(debt.reconciliationHold).toBe(false);
   });
@@ -298,11 +300,12 @@ describe('cuota a tarifa vigente, por mes', () => {
       tariffOf: () => 70000,
     });
     expect(choices).toHaveLength(4);
-    expect(choices.every((row) => row.payable === 77000)).toBe(true);
+    expect(choices.filter((row) => row.dueOn < '2026-10-01').every((row) => row.payable === 70000)).toBe(true);
+    expect(choices.filter((row) => row.dueOn >= '2026-10-01').every((row) => row.payable === 77000)).toBe(true);
     const payable = choices.reduce((sum, row) => sum + row.payable, 0);
-    expect(payable).toBe(308000);
+    expect(payable).toBe(294000);
     expect(member.outstandingBalance).toBe(275000);
-    expect(payable - member.outstandingBalance).toBe(33000);
+    expect(payable - member.outstandingBalance).toBe(19000);
   });
 
   it('10697: octubre y noviembre a $77.000, sin duplicar el recargo ya anotado', () => {
@@ -437,10 +440,10 @@ describe('cuota a tarifa vigente, por mes', () => {
 
   it('10632 cobra los cuatro meses y la diferencia de $33.000 no frena el cobro', () => {
     const member = silvia(SILVIA_HISTORY);
-    const gate = duesCollectionGate(member, { amount: 308000, paidOn: TODAY });
+    const gate = duesCollectionGate(member, { amount: 294000, paidOn: TODAY });
     expect(gate.blocked).toBe(false);
     expect(gate.difference).toBe(0);
-    expect(gate.theoretical).toBe(308000);
+    expect(gate.theoretical).toBe(294000);
     expect(gate.recordedBalance).toBe(275000);
     expect(member.outstandingBalance).toBe(275000);
   });

@@ -86,7 +86,7 @@ describe('appMonthlyDebts', () => {
     expect(row.unallocated).toBe(0);
     expect(row.totalDebt).toBe(70000);
     const standing = memberDuesStandingSummary(member, { today });
-    expect(duesStandingDisplayHint(standing, (n) => `$${n}`)).toBe('Primera cuota social');
+    expect(duesStandingDisplayHint(standing, (n) => `$${n}`)).toBe('Primera cuota social · $70000');
     expect(duesStandingDisplayAmount(standing, (n) => `$${n}`)).toBe('$70000');
   });
 
@@ -104,7 +104,7 @@ describe('appMonthlyDebts', () => {
       familiar({ joinDate: '2026-10-04' }),
       { today: TODAY },
     );
-    expect(duesStandingDisplayHint(standing, (n) => `$${n}`)).toBe('Octubre de 2026 · capital $70000 + recargo $7000');
+    expect(duesStandingDisplayHint(standing, (n) => `$${n}`)).toBe('Octubre de 2026 · $77000');
     expect(standing.totalDebt).toBe(77000);
   });
 
@@ -199,13 +199,13 @@ describe('appMonthlyDebts', () => {
     const sep = row.months.find((m) => m.periodKey === '2026-09');
     const oct = row.months.find((m) => m.periodKey === '2026-10');
     const jul = row.months.find((m) => m.periodKey === '2026-07');
-    expect(sep).toMatchObject({ capital: 70000, interest: 7000 });
+    expect(sep).toMatchObject({ capital: 70000, interest: 0 });
     expect(oct).toMatchObject({ capital: 70000, interest: 7000 });
-    expect(jul).toMatchObject({ capital: 70000, interest: 7000 });
+    expect(jul).toMatchObject({ capital: 70000, interest: 0 });
     expect(row.capital).toBe(490000);
-    expect(row.interest).toBe(49000);
+    expect(row.interest).toBe(7000);
     expect(row.unallocated).toBe(10000);
-    expect(row.totalDebt).toBe(549000);
+    expect(row.totalDebt).toBe(507000);
     expect(row.standing).toBe('En mora');
   });
 
@@ -223,7 +223,7 @@ describe('appMonthlyDebts', () => {
     expect(row.months.find((m) => m.periodKey === '2026-11')).toMatchObject({ capital: 70000, interest: 7000 });
     expect(row.unallocated).toBe(26000);
     expect(row.capital).toBe(350000);
-    expect(row.interest).toBe(35000);
+    expect(row.interest).toBe(14000);
   });
 
   it('si ya pagó este mes, el saldo previo se parte hacia atrás con mora de cada mes vencido', () => {
@@ -236,10 +236,10 @@ describe('appMonthlyDebts', () => {
       { today: TODAY },
     );
     expect(row.months.map((m) => m.periodKey)).toEqual(['2026-08', '2026-09']);
-    expect(row.months[0]).toMatchObject({ capital: 70000, interest: 7000 });
-    expect(row.months[1]).toMatchObject({ capital: 70000, interest: 7000 });
+    expect(row.months[0]).toMatchObject({ capital: 70000, interest: 0 });
+    expect(row.months[1]).toMatchObject({ capital: 70000, interest: 0 });
     expect(row.unallocated).toBe(0);
-    expect(row.totalDebt).toBe(154000);
+    expect(row.totalDebt).toBe(140000);
     expect(row.standing).toBe('Con saldo');
   });
 
@@ -380,9 +380,11 @@ describe('appMonthlyDebts', () => {
     expect(standing.clear).toBe(false);
     expect(standing.months).toHaveLength(11);
     expect(standing.capital).toBe(902000);
-    expect(standing.interest).toBe(77000);
-    expect(standing.totalDebt).toBe(979000);
-    expect(standing.months.every((row) => row.capital === 82000 && row.interest === 7000)).toBe(true);
+    expect(standing.interest).toBe(14000);
+    expect(standing.totalDebt).toBe(916000);
+    expect(standing.months.every((row) => row.capital === 82000)).toBe(true);
+    expect(standing.months.filter((row) => row.periodKey >= '2026-10').every((row) => row.interest === 7000)).toBe(true);
+    expect(standing.months.filter((row) => row.periodKey < '2026-10').every((row) => row.interest === 0)).toBe(true);
   });
 
   it('incluye baja con deuda previa y arma el listado filtrable por mes', () => {

@@ -644,6 +644,7 @@ export function MemberReactivateModal({
   const [hits, setHits] = useState([]);
   const [searching, setSearching] = useState(false);
   const [selected, setSelected] = useState(null);
+  const [priced, setPriced] = useState(null);
   const [reasonId, setReasonId] = useState('');
   const [presentedOn, setPresentedOn] = useState(() => todayISODateAR());
   const [detail, setDetail] = useState('');
@@ -657,6 +658,7 @@ export function MemberReactivateModal({
     setHits([]);
     setSearching(false);
     setSelected(initialMember || null);
+    setPriced(initialMember || null);
     setReasonId('');
     setPresentedOn(todayISODateAR());
     setDetail('');
@@ -707,6 +709,26 @@ export function MemberReactivateModal({
     };
   }, [open, query, members]);
 
+  useEffect(() => {
+    if (!open || !selected?.memberId || !isSupabaseConfigured) {
+      setPriced(selected);
+      return undefined;
+    }
+    let cancelled = false;
+    setPriced(selected);
+    repos.listFeeLedgerLinesByMemberNumber(selected.memberId)
+      .then((lines) => {
+        if (cancelled || !lines?.length) return;
+        setPriced((current) => (
+          current?.memberId === selected.memberId
+            ? { ...current, feeLedgerLines: lines }
+            : current
+        ));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [open, selected]);
+
   if (!open) return null;
 
   const reason = REACTIVATE_OPTIONS.find((opt) => opt.id === reasonId) || null;
@@ -718,8 +740,23 @@ export function MemberReactivateModal({
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(saldo);
-  const owedChoices = selected ? collectionPeriodChoices(selected, new Date()) : [];
-  const owedMonthsLabel = duesMonthsPhrase(owedChoices.map((row) => row.dueOn));
+  const quoteMember = priced || selected;
+  const owedChoices = quoteMember ? collectionPeriodChoices(quoteMember, new Date(), { chargeScope: 'social' }) : [];
+  const owedTotal = owedChoices.reduce((sum, row) => sum + (Number(row.payable) || 0), 0);
+  const owedMonthsLabel = owedChoices.map((row) => {
+    const label = row.label || duesMonthLabel(row.dueOn);
+    const amount = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 0 }).format(row.payable || 0);
+    return row.surcharge > 0.01
+      ? `${label} · ${amount}`
+      : `${label} · ${amount}`;
+  }).join('\n');
+  const duesQuote = owedChoices.map((row) => ({
+    dueOn: String(row.dueOn).slice(0, 10),
+    label: row.label || duesMonthLabel(row.dueOn),
+    capital: money(row.capital),
+    surcharge: money(row.surcharge),
+    payable: money(row.payable),
+  }));
   const bajaPrevia = String(selected?.bajaMotivo || selected?.meta?.bajaMotivo || '').trim();
 
   const confirm = async () => {
@@ -754,8 +791,9 @@ export function MemberReactivateModal({
         reasonLabel: reason.label,
         detail: note,
         presentedOn: fecha,
-        amount: saldo,
+        amount: owedTotal > 0.01 ? owedTotal : saldo,
         owedMonthsLabel,
+        duesQuote,
       });
     } catch (err) {
       setError(err?.message || 'No se pudo registrar la reactivación.');
@@ -897,12 +935,14 @@ export function MemberReactivateModal({
           />
         </label>
         <label className="form-group" style={{ display: 'block' }}>
-          <span className="form-label">Monto del saldo</span>
+          <span className="form-label">A cobrar ahora</span>
           <input
             className="form-input"
             type="text"
-            value={selected ? saldoLabel : ''}
-            placeholder="Se toma del saldo del socio"
+            value={selected
+              ? new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 0 }).format(owedTotal)
+              : ''}
+            placeholder="Sale de las cuotas abiertas"
             readOnly
             aria-readonly="true"
             tabIndex={-1}
@@ -910,15 +950,15 @@ export function MemberReactivateModal({
         </label>
       </div>
       <label className="form-group" style={{ display: 'block', marginBottom: '0.55rem' }}>
-        <span className="form-label">Meses que debe</span>
+        <span className="form-label">Cuotas abiertas</span>
         <textarea
           className="form-input"
-          rows={2}
+          rows={Math.min(6, Math.max(2, owedChoices.length || 2))}
           value={
             !selected
               ? ''
               : owedMonthsLabel
-                || (saldo > 0.01 ? 'Hay saldo, pero sin meses liquidables aún.' : 'Sin deuda de cuotas.')
+                || (saldo > 0.01 ? 'Hay saldo de ficha, sin meses liquidables.' : 'Sin deuda de cuotas. La cuenta no se toca.')
           }
           placeholder="Se calculan al elegir el socio"
           readOnly
@@ -940,7 +980,7 @@ export function MemberReactivateModal({
         </button>
       </div>
       <p style={{ margin: '-0.35rem 0 0.85rem', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-        El saldo y los meses no se editan. Al confirmar también baja el certificado con esos meses. Quedan el usuario, la fecha y la hora. La baja anterior no se borra.
+        Quien está al día no entra acá y su cuenta no se toca. Cada cuota se muestra con su importe. Al confirmar quedan el usuario, la fecha, la hora y ese desglose. La baja anterior no se borra.
       </p>
 
       <label className="form-group" style={{ display: 'block', marginBottom: '0.85rem' }}>

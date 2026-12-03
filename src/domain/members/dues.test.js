@@ -960,7 +960,7 @@ describe('tarifa desde octubre 2026', () => {
       tier: 'socio_familiar',
       cuotaCategories: ['SOCIO FAMILIAR', 'ABONO TENIS'],
       adherents: [],
-    }, { paidOn: afterDue, dueOn: '2026-09-10', on: '2026-09-10' })).toBe(89000);
+    }, { paidOn: afterDue, dueOn: '2026-09-10', on: '2026-09-10' })).toBe(82000);
   });
 
   it('familiar + tenis $12.000: 11 meses = $979.000 sin abrir diciembre de más', () => {
@@ -979,14 +979,16 @@ describe('tarifa desde octubre 2026', () => {
     };
     const choices = collectionPeriodChoices(member, today);
     expect(choices).toHaveLength(11);
-    expect(choices.every((row) => row.capital === 82000 && row.surcharge === 7000 && row.payable === 89000)).toBe(true);
+    expect(choices.every((row) => row.capital === 82000)).toBe(true);
+    expect(choices.filter((row) => row.dueOn < '2026-10-01').every((row) => row.surcharge === 0 && row.payable === 82000)).toBe(true);
+    expect(choices.filter((row) => row.dueOn >= '2026-10-01').every((row) => row.surcharge === 7000 && row.payable === 89000)).toBe(true);
     expect(choices[0].dueOn).toBe('2026-01-10');
     expect(choices[choices.length - 1].dueOn).toBe('2026-11-10');
     expect(choices.some((row) => String(row.dueOn).startsWith('2025-12'))).toBe(false);
     const preview = collectionPreview(member, today);
     expect(preview.quota).toBe(902000);
-    expect(preview.surcharge).toBe(77000);
-    expect(preview.cash).toBe(979000);
+    expect(preview.surcharge).toBe(14000);
+    expect(preview.cash).toBe(916000);
   });
 
   it('el individual es 40.000 en septiembre, en noviembre y en cualquier mes', () => {
@@ -1436,15 +1438,15 @@ describe('collectionPeriodChoices vs saldo de ficha', () => {
     const today = new Date(2026, 10, 9, 12, 0, 0);
     const choices = collectionPeriodChoices(member, today);
     expect(choices.map((row) => ({ dueOn: row.dueOn, capital: row.capital, surcharge: row.surcharge }))).toEqual([
-      { dueOn: '2026-09-10', capital: 70000, surcharge: 7000 },
+      { dueOn: '2026-09-10', capital: 70000, surcharge: 0 },
       { dueOn: '2026-10-10', capital: 70000, surcharge: 7000 },
     ]);
     expect(choices.some((row) => row.dueOn === '2026-11-10')).toBe(false);
     expect(choices.some((row) => row.dueOn === '2026-12-10')).toBe(false);
     const preview = collectionPreview(member, today);
     expect(preview.quota).toBe(140000);
-    expect(preview.surcharge).toBe(14000);
-    expect(preview.cash).toBe(154000);
+    expect(preview.surcharge).toBe(7000);
+    expect(preview.cash).toBe(147000);
   });
 
   it('en noviembre, con noviembre pago, no se cobra diciembre: sale en la liquidación', () => {
@@ -1540,8 +1542,8 @@ describe('collectionPeriodChoices vs saldo de ficha', () => {
     expect(capital).toBe(280000);
     const august = choices.find((row) => row.dueOn === '2026-08-10');
     const september = choices.find((row) => row.dueOn === '2026-09-10');
-    expect(august).toMatchObject({ capital: 70000, surcharge: 7000, payable: 77000 });
-    expect(september).toMatchObject({ capital: 70000, surcharge: 7000, payable: 77000 });
+    expect(august).toMatchObject({ capital: 70000, surcharge: 0, payable: 70000 });
+    expect(september).toMatchObject({ capital: 70000, surcharge: 0, payable: 70000 });
   });
 
   it('sin nextDue y con una cuota de saldo, el 10 de noviembre ofrece noviembre sin recargo', () => {
@@ -1610,14 +1612,14 @@ describe('collectionPeriodChoices vs saldo de ficha', () => {
       surcharge: row.surcharge,
       kind: row.kind,
     }))).toEqual([
-      { dueOn: '2026-09-10', capital: 40000, surcharge: 4000, kind: 'overdue' },
+      { dueOn: '2026-09-10', capital: 40000, surcharge: 0, kind: 'overdue' },
       { dueOn: '2026-10-10', capital: 40000, surcharge: 4000, kind: 'overdue' },
       { dueOn: '2026-11-10', capital: 40000, surcharge: 0, kind: 'upcoming' },
     ]);
     const preview = collectionPreview(member, today);
     expect(preview.quota).toBe(120000);
-    expect(preview.surcharge).toBe(8000);
-    expect(preview.cash).toBe(128000);
+    expect(preview.surcharge).toBe(4000);
+    expect(preview.cash).toBe(124000);
   });
 
   it('capital con un mes a tarifa vieja no inventa agosto ni baja septiembre', () => {
@@ -1643,7 +1645,7 @@ describe('collectionPeriodChoices vs saldo de ficha', () => {
       surcharge: row.surcharge,
       kind: row.kind,
     }))).toEqual([
-      { dueOn: '2026-09-10', capital: 40000, surcharge: 4000, kind: 'overdue' },
+      { dueOn: '2026-09-10', capital: 40000, surcharge: 0, kind: 'overdue' },
       { dueOn: '2026-10-10', capital: 40000, surcharge: 4000, kind: 'overdue' },
       { dueOn: '2026-11-10', capital: 40000, surcharge: 0, kind: 'upcoming' },
     ]);
@@ -1700,12 +1702,14 @@ describe('collectionPeriodChoices vs saldo de ficha', () => {
       '2026-10-10',
       '2026-11-10',
     ]);
-    expect(choices.every((row) => row.capital === 70000 && row.surcharge === 7000 && row.payable === 77000)).toBe(true);
+    expect(choices.every((row) => row.capital === 70000)).toBe(true);
+    expect(choices.filter((row) => row.dueOn < '2026-10-01').every((row) => row.surcharge === 0 && row.payable === 70000)).toBe(true);
+    expect(choices.filter((row) => row.dueOn >= '2026-10-01').every((row) => row.surcharge === 7000 && row.payable === 77000)).toBe(true);
     expect(choices.some((row) => row.dueOn.startsWith('2026-05'))).toBe(false);
     const preview = collectionPreview(member, today);
     expect(preview.quota).toBe(420000);
-    expect(preview.surcharge).toBe(42000);
-    expect(preview.cash).toBe(462000);
+    expect(preview.surcharge).toBe(14000);
+    expect(preview.cash).toBe(434000);
 
     const other = collectionPeriodChoices({
       ...member,
@@ -1717,10 +1721,10 @@ describe('collectionPeriodChoices vs saldo de ficha', () => {
       nextDueDate: '2026-07-10',
     }, today);
     const july = other.find((row) => row.dueOn === '2026-07-10');
-    expect(july).toMatchObject({ capital: 70000, surcharge: 7000, payable: 77000 });
+    expect(july).toMatchObject({ capital: 70000, surcharge: 0, payable: 70000 });
   });
 
-  it('junio, julio y deudas anteriores del familiar salen a $ 70.000 ($ 77.000 con mora)', () => {
+  it('junio, julio y deudas anteriores del familiar salen a $ 70.000 aunque estén vencidas', () => {
     setRuntimeTierCatalog([
       { id: 'socio_familiar', name: 'SOCIO FAMILIAR', monthlyDues: 70000, sortOrder: 1 },
     ]);
@@ -1738,8 +1742,8 @@ describe('collectionPeriodChoices vs saldo de ficha', () => {
     const choices = collectionPeriodChoices(member, today);
     const june = choices.find((row) => row.dueOn === '2026-06-10');
     const july = choices.find((row) => row.dueOn === '2026-07-10');
-    expect(june).toMatchObject({ capital: 70000, surcharge: 7000, payable: 77000 });
-    expect(july).toMatchObject({ capital: 70000, surcharge: 7000, payable: 77000 });
+    expect(june).toMatchObject({ capital: 70000, surcharge: 0, payable: 70000 });
+    expect(july).toMatchObject({ capital: 70000, surcharge: 0, payable: 70000 });
     expect(duesAmountForMember(member, new Date('2026-06-10T12:00:00'))).toBe(70000);
     expect(duesAmountForMember(member, new Date('2026-07-10T12:00:00'))).toBe(70000);
     expect(duesAmountForMember(member, new Date('2026-05-10T12:00:00'))).toBe(70000);
@@ -1761,7 +1765,8 @@ describe('collectionPeriodChoices vs saldo de ficha', () => {
     };
     const choices = collectionPeriodChoices(member, today);
     expect(choices.every((row) => row.capital === 70000)).toBe(true);
-    expect(choices.every((row) => row.surcharge === 7000 && row.payable === 77000)).toBe(true);
+    expect(choices.filter((row) => row.dueOn < '2026-10-01').every((row) => row.surcharge === 0 && row.payable === 70000)).toBe(true);
+    expect(choices.filter((row) => row.dueOn >= '2026-10-01').every((row) => row.surcharge === 7000 && row.payable === 77000)).toBe(true);
     expect(choices.some((row) => row.capital === 26000)).toBe(false);
     const november = choices.find((row) => row.dueOn === '2026-11-10');
     if (november) {
