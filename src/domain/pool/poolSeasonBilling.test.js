@@ -109,6 +109,33 @@ describe('quoteHouseholdPoolSeason', () => {
     expect(quote.total).toBe(360000);
   });
 
+  it('comisión y su grupo familiar no pagan canon de pileta', () => {
+    const comision = { ...titular, memberId: '200', tier: 'comision', cuotaCategories: ['COMISION'] };
+    const familiar = { ...adulto, memberId: '201', familyPrincipalNumber: '200' };
+    const quote = quoteHouseholdPoolSeason(familiar, {
+      today: '2026-12-15',
+      settings,
+      members: [comision, familiar],
+    });
+    expect(quote.total).toBe(0);
+    expect(quote.people.every((row) => row.amount === 0)).toBe(true);
+    expect(quote.people.every((row) => /comisión/i.test(row.reason))).toBe(true);
+    expect(householdCanonSelectable(quote.people[0], { freeUnderAgeYears: 4 })).toBe(false);
+    expect(chosenCanonAmount(quote.people[0], { selected: true, fee: 90000, freeUnderAgeYears: 4 })).toBe(0);
+    const alone = quotePersonPoolSeason(comision, {
+      today: '2026-12-15',
+      settings,
+      members: [comision],
+    });
+    expect(alone.amount).toBe(0);
+    const solo = quotePersonPoolSeason(
+      { memberId: '10202', name: 'Humberto Benito Coria', tier: 'comision', cuotaCategories: ['COMISION'] },
+      { today: '2026-12-15', settings, members: [] },
+    );
+    expect(solo.amount).toBe(0);
+    expect(solo.reason).toMatch(/comisión/i);
+  });
+
   it('si ya pagó la temporada, el importe a cobrar es 0', () => {
     const accesses = [{
       kind: 'member',
