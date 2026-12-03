@@ -10,6 +10,7 @@ import { CLUB_BANK_ACCOUNTS, MERCADO_PAGO } from './clubBanks';
 import { paymentIsTennisAbonoOnly } from './dues';
 import { getTierDisplayName } from './tiers';
 import { duesMonthLabel, duesMonthsPhrase } from './duesImputations';
+import { paymentPlanIsInterestFree } from '../system/paymentPlans';
 
 export function isTennisAbonoPayment(payment) {
   return paymentIsTennisAbonoOnly(payment);
@@ -274,6 +275,50 @@ const METHOD = {
   mixto: 'Pago mixto',
 };
 
+function cardPlanOf(source) {
+  const fin = source?.cardFinancing && typeof source.cardFinancing === 'object' ? source.cardFinancing : null;
+  const snap = source?.paymentPlanSnapshot && typeof source.paymentPlanSnapshot === 'object'
+    ? source.paymentPlanSnapshot
+    : (fin?.paymentPlanSnapshot && typeof fin.paymentPlanSnapshot === 'object' ? fin.paymentPlanSnapshot : null);
+  const label = String(fin?.planLabel || source?.paymentPlanLabel || snap?.label || '').trim();
+  const installments = Math.max(0, Math.round(Number(fin?.installments || snap?.installments) || 0));
+  const financing = Number(fin?.financingAmount) || 0;
+  const interestFree = paymentPlanIsInterestFree(snap)
+    || paymentPlanIsInterestFree(fin)
+    || (installments > 1 && financing <= 0.01 && /sin inter[eé]s/i.test(label));
+  return { fin, label, installments, financing, interestFree };
+}
+
+/** Plan de tarjeta para el boleto: nombre, cuotas y si es sin interés o con recargo. */
+export function receiptCardPlanRows(payment) {
+  const card = cardPlanOf(payment);
+  if (!card.label && !(card.financing > 0.01) && card.installments <= 1) return [];
+  const rows = [];
+  if (card.label) rows.push(['PLAN', card.label]);
+  if (card.installments > 1) rows.push(['CUOTAS TARJETA', String(card.installments)]);
+  if (card.interestFree) rows.push(['INTERÉS', 'Sin interés']);
+  const fin = card.fin;
+  if (fin && card.financing > 0.01) {
+    rows.push(['CAPITAL POS', formatCurrency(fin.baseAmount != null ? fin.baseAmount : payment?.amount)]);
+    rows.push(['FINANCIACIÓN TARJETA', formatCurrency(fin.financingAmount)]);
+    rows.push(['TOTAL CUPÓN', formatCurrency(
+      fin.voucherTotal != null
+        ? fin.voucherTotal
+        : (Number(fin.baseAmount) || 0) + Number(fin.financingAmount),
+    )]);
+    if (fin.authReference) rows.push(['REF. POS', String(fin.authReference)]);
+    rows.push([
+      'MODALIDAD',
+      fin.mode === 'club_keeps' ? 'A · club percibe financiación' : 'B · emisor retiene',
+    ]);
+  } else if (!card.interestFree) {
+    const voucher = Number(payment?.voucherAmount ?? payment?.receiptParse?.amount);
+    const paid = Number(payment?.amount) || 0;
+    if (voucher > paid + 0.01) rows.push(['CUPÓN POS / DATA', formatCurrency(voucher)]);
+  }
+  return rows;
+}
+
 /** Referencia visible en el recibo: plan / cupón, no nombre de archivo adjunto. */
 function receiptSplitReference(row) {
   const plan = String(row?.paymentPlanLabel || '').trim();
@@ -501,12 +546,13 @@ async function buildPaymentReceiptDoc({ member, payment, kind = 'recibo' }) {
           ? `${row.label} · ${row.reference}`
           : row.label;
         const fin = row.cardFinancing;
+        const card = cardPlanOf(row);
         const voucherNote = row.voucherAmount > 0
           ? ` · cupón ${formatCurrency(row.voucherAmount)}`
           : '';
         const finNote = Number(fin?.financingAmount) > 0.01
           ? ` · financ. ${formatCurrency(fin.financingAmount)}`
-          : '';
+          : (card.interestFree ? ' · sin interés' : '');
         return [
           splits.length === 2
             ? (index === 0 ? 'MEDIO 1' : 'MEDIO 2')
@@ -525,32 +571,7 @@ async function buildPaymentReceiptDoc({ member, payment, kind = 'recibo' }) {
     ...(creditLeftover > 0.01
       ? [['SALDO A FAVOR / ADELANTO', formatCurrency(creditLeftover)]]
       : []),
-    ...(() => {
-      if (splits.length >= 2) return [];
-      const fin = payment?.cardFinancing;
-      if (fin && Number(fin.financingAmount) > 0.01) {
-        const rows = [
-          ['CAPITAL POS', formatCurrency(fin.baseAmount != null ? fin.baseAmount : payment?.amount)],
-          ['FINANCIACIÓN TARJETA', formatCurrency(fin.financingAmount)],
-          ['TOTAL CUPÓN', formatCurrency(fin.voucherTotal != null ? fin.voucherTotal : (Number(fin.baseAmount) || 0) + Number(fin.financingAmount))],
-        ];
-        if (fin.installments > 1) {
-          rows.push(['CUOTAS TARJETA', String(fin.installments)]);
-        }
-        if (fin.authReference) {
-          rows.push(['REF. POS', String(fin.authReference)]);
-        }
-        rows.push([
-          'MODALIDAD',
-          fin.mode === 'club_keeps' ? 'A · club percibe financiación' : 'B · emisor retiene',
-        ]);
-        return rows;
-      }
-      const voucher = Number(payment?.voucherAmount ?? payment?.receiptParse?.amount);
-      const paid = Number(payment?.amount) || 0;
-      if (!(voucher > paid + 0.01)) return [];
-      return [['CUPÓN POS / DATA', formatCurrency(voucher)]];
-    })(),
+    ...(splits.length >= 2 ? [] : receiptCardPlanRows(payment)),
   ];
   infoRows.forEach(([label, value]) => {
     doc.setFont('helvetica', 'bold');

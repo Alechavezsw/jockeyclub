@@ -1744,6 +1744,10 @@ export default function ColoniaTab({
         scope: enrollScope,
         payStatus: ready.status,
         method: enrollPayMethod,
+        cardPlanLabel: enrollPos?.meta?.planLabel || '',
+        cardInstallments: enrollPos?.meta?.installments || 0,
+        cardInterestFree: enrollPos?.quote?.interestFree === true,
+        cardFinancingAmount: enrollPos?.meta?.financingAmount || 0,
       });
       const scopeNote = enrollScope === 'inscripcion'
         ? 'Inscripción cobrada'
@@ -1796,6 +1800,10 @@ export default function ColoniaTab({
         : (memberNumberOf(titular) || student.memberNumber || ''),
       method: enrollHold.method,
       paymentStatus: enrollHold.payStatus === 'confirmed' ? 'confirmed' : 'pending',
+      cardPlanLabel: enrollHold.cardPlanLabel,
+      cardInstallments: enrollHold.cardInstallments,
+      cardInterestFree: enrollHold.cardInterestFree,
+      cardFinancingAmount: enrollHold.cardFinancingAmount,
     });
     setBusy(true);
     try {

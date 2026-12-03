@@ -40,16 +40,49 @@ export const DEFAULT_PAYMENT_PLANS = [
   },
   {
     id: 'data-3',
-    label: 'DATA 3 cuotas',
+    label: 'DATA 3 cuotas sin interés',
     cardBrand: 'DATA',
     installments: 3,
     active: true,
-    notes: 'POSNET / DATA: modalidad provisional issuer_keeps hasta verificar acuerdo.',
+    notes: 'Sin interés.',
     acquirer: 'DATA',
     financingMode: FINANCING_MODE_ISSUER,
-    financingPercent: null,
-    financingFixed: null,
-    allowOperatorOverride: true,
+    financingPercent: 0,
+    financingFixed: 0,
+    allowOperatorOverride: false,
+    interestFree: true,
+    validFrom: null,
+    validTo: null,
+  },
+  {
+    id: 'macro-3',
+    label: 'Macro 3 cuotas sin interés',
+    cardBrand: 'Macro',
+    installments: 3,
+    active: true,
+    notes: 'Sin interés.',
+    acquirer: 'Macro',
+    financingMode: FINANCING_MODE_ISSUER,
+    financingPercent: 0,
+    financingFixed: 0,
+    allowOperatorOverride: false,
+    interestFree: true,
+    validFrom: null,
+    validTo: null,
+  },
+  {
+    id: 'macro-6',
+    label: 'Macro 6 cuotas sin interés',
+    cardBrand: 'Macro',
+    installments: 6,
+    active: true,
+    notes: 'Sin interés.',
+    acquirer: 'Macro',
+    financingMode: FINANCING_MODE_ISSUER,
+    financingPercent: 0,
+    financingFixed: 0,
+    allowOperatorOverride: false,
+    interestFree: true,
     validFrom: null,
     validTo: null,
   },
@@ -144,6 +177,7 @@ export function normalizePaymentPlan(row = {}, index = 0) {
     financingPercent: nullableNumber(row.financingPercent),
     financingFixed: nullableNumber(row.financingFixed),
     allowOperatorOverride: row.allowOperatorOverride === true,
+    interestFree: row.interestFree === true,
     validFrom: isoDay(row.validFrom),
     validTo: isoDay(row.validTo),
   };
@@ -162,6 +196,7 @@ export function paymentPlanSnapshot(plan) {
     financingMode: normalized.financingMode,
     financingPercent: normalized.financingPercent,
     financingFixed: normalized.financingFixed,
+    interestFree: normalized.interestFree === true,
   };
 }
 
@@ -197,6 +232,21 @@ export function ensureOfficialPaymentPlans(raw) {
       byId.set(def.id, def);
       return;
     }
+    if (def.interestFree) {
+      byId.set(def.id, {
+        ...cur,
+        label: def.label,
+        notes: def.notes,
+        cardBrand: def.cardBrand,
+        acquirer: def.acquirer,
+        installments: def.installments,
+        financingPercent: 0,
+        financingFixed: 0,
+        allowOperatorOverride: false,
+        interestFree: true,
+      });
+      return;
+    }
     // Catálogo viejo sin el flag: recupera el override oficial sin pisar un false guardado a propósito.
     const stored = rawById.get(def.id);
     if (
@@ -209,6 +259,19 @@ export function ensureOfficialPaymentPlans(raw) {
     }
   });
   return [...byId.values()];
+}
+
+/** DATA 3 y Macro (3 y 6) no llevan interés, aunque el catálogo guardado deje cargar uno. */
+export function paymentPlanIsInterestFree(plan) {
+  if (!plan) return false;
+  if (plan.interestFree === true) return true;
+  const installments = Math.max(1, Math.round(Number(plan.installments) || 1));
+  if (installments <= 1) return false;
+  return plan.allowOperatorOverride !== true
+    && plan.financingPercent != null
+    && plan.financingFixed != null
+    && Number(plan.financingPercent) === 0
+    && Number(plan.financingFixed) === 0;
 }
 
 export function paymentPlanIsValidOn(plan, dayISO) {

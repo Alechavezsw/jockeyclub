@@ -74,6 +74,10 @@ export function buildColoniaEnrollmentReceipt({
   method = 'efectivo',
   paymentStatus = 'confirmed',
   when = new Date(),
+  cardPlanLabel = '',
+  cardInstallments = 0,
+  cardInterestFree = false,
+  cardFinancingAmount = 0,
 } = {}) {
   const month = coloniaReceiptMonthLabel(planKey, when);
   const promo = coloniaPlanIsPromo(planKey);
@@ -136,6 +140,10 @@ export function buildColoniaEnrollmentReceipt({
     promoLabel: promo ? `Sí · ${planLabel}` : 'No',
     method: coloniaMethodLabel(method),
     methodKey: method,
+    cardPlanLabel: String(cardPlanLabel || '').trim(),
+    cardInstallments: Math.max(0, Math.round(Number(cardInstallments) || 0)),
+    cardInterestFree: cardInterestFree === true,
+    cardFinancingAmount: Math.round(Number(cardFinancingAmount) || 0),
     paymentStatus,
     paymentLabel: paymentStatus === 'confirmed' ? 'Acreditado' : 'Pendiente de confirmar',
     lines,
@@ -284,6 +292,13 @@ export async function downloadColoniaEnrollmentReceipt(receipt) {
     ['Promoción', receipt.promoLabel],
     ['Plan', receipt.planLabel],
     ['Método de pago', receipt.method],
+    ...(receipt.cardPlanLabel ? [['Plan tarjeta', receipt.cardPlanLabel]] : []),
+    ...(receipt.cardInstallments > 1 ? [['Cuotas tarjeta', String(receipt.cardInstallments)]] : []),
+    ...(receipt.cardInterestFree
+      ? [['Interés', 'Sin interés']]
+      : (receipt.cardFinancingAmount > 0
+        ? [['Recargo tarjeta', money(receipt.cardFinancingAmount)]]
+        : [])),
     ['Estado del pago', receipt.paymentLabel],
     ['Importe', money(receipt.total)],
   ];
