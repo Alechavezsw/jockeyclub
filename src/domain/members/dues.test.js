@@ -14,6 +14,7 @@ import {
   quotaHeadline,
   isVitalicioMember,
   isDuesExemptMember,
+  householdHasCommissionMember,
   isCommissionMember,
   dbMemberIsDuesExempt,
   toWhatsAppPhone,
@@ -657,6 +658,15 @@ describe('dues classification', () => {
     expect(isCommissionMember({ tier: 'comision', cuotaCategories: ['COMISION'] })).toBe(true);
     expect(isCommissionMember({ tier: 'socio_familiar', cuotaCategories: ['COMISION'] })).toBe(true);
     expect(isCommissionMember({ tier: 'socio_familiar' })).toBe(false);
+  });
+
+  it('el grupo de un miembro de comisión se reconoce entero', () => {
+    const comision = { memberId: '6529', tier: 'comision', cuotaCategories: ['COMISION'], familyPrincipalNumber: '6529' };
+    const familiar = { memberId: '7256', tier: 'grupo_familiar_familiar', familyPrincipalNumber: '6529' };
+    const ajeno = { memberId: '10', tier: 'socio_familiar', familyPrincipalNumber: '10' };
+    expect(householdHasCommissionMember(familiar, [comision, familiar, ajeno])).toBe(true);
+    expect(householdHasCommissionMember(comision, [comision, familiar])).toBe(true);
+    expect(householdHasCommissionMember(ajeno, [comision, familiar, ajeno])).toBe(false);
   });
 
   it('comisión y presidente no figuran en mora de cuota', () => {

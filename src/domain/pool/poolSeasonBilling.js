@@ -10,6 +10,7 @@ import {
   listHouseholdIntegrantes,
   memberNumberOf,
 } from '../members/households';
+import { householdHasCommissionMember, isCommissionMember } from '../members/dues';
 import { poolSeasonCanonDateCounts, poolSeasonWindow } from './poolSeason';
 
 /** Defaults locales para no importar poolAccess (evita ciclo). */
@@ -118,6 +119,10 @@ export function quoteHouseholdPoolSeason(member, {
     return 0;
   });
 
+  const commissionHome = householdHasCommissionMember(
+    household.find((person) => !isFamilyDependent(person)) || member,
+    household,
+  );
   let payingSlots = 0;
   const people = ranked.map((person) => {
     const id = memberNumberOf(person) || String(person.memberId || '');
@@ -127,7 +132,11 @@ export function quoteHouseholdPoolSeason(member, {
     let reason = 'paga temporada';
     let pays = true;
 
-    if (age != null && age < freeUnder) {
+    if (commissionHome || isCommissionMember(person)) {
+      amount = 0;
+      pays = false;
+      reason = 'Comisión · sin canon de pileta';
+    } else if (age != null && age < freeUnder) {
       amount = 0;
       pays = false;
       reason = `Menor de ${freeUnder} años · sin cargo`;
@@ -202,6 +211,7 @@ export function householdCanonSelectable(personQuote, {
   if (payBlocked || duesBlocked) return false;
   if (!personQuote) return false;
   if (personQuote.alreadyPaid) return false;
+  if (/comisi[oó]n/i.test(String(personQuote.reason || ''))) return false;
   if (/^Menor de/i.test(String(personQuote.reason || ''))) return false;
   const age = personQuote.age;
   const freeUnder = Math.max(0, Number(freeUnderAgeYears) || 0);
@@ -248,12 +258,14 @@ export function quotePersonPoolSeason(member, opts = {}) {
   const quote = quoteHouseholdPoolSeason(member, opts);
   const id = memberNumberOf(member) || String(member?.memberId || '');
   const row = quote.people.find((p) => String(p.memberId) === String(id));
-  return row || {
+  if (row) return row;
+  const waived = isCommissionMember(member) || householdHasCommissionMember(member, opts.members);
+  return {
     memberId: id,
     name: member?.name || '',
-    amount: billingCfg(opts.settings).memberSeasonFee,
-    pays: true,
-    reason: 'paga temporada',
+    amount: waived ? 0 : billingCfg(opts.settings).memberSeasonFee,
+    pays: !waived,
+    reason: waived ? 'Comisión · sin canon de pileta' : 'paga temporada',
     alreadyPaid: false,
   };
 }

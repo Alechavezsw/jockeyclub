@@ -387,9 +387,12 @@ export function poolSearchFlags(snap, dues, formatMoney) {
     flags.push({ tone: 'bad', label: 'En mora · no paga pileta' });
   } else {
     const seasonOk = Boolean(snap?.seasonPaid || snap?.paidToday);
+    const commissionWaived = !seasonOk
+      && (Number(snap?.seasonAmountDue) || 0) <= 0
+      && /comisi[oó]n/i.test(String(snap?.seasonReason || ''));
     flags.push({
-      tone: seasonOk ? 'ok' : 'bad',
-      label: seasonOk ? 'Temporada abonada' : 'Temporada impaga',
+      tone: seasonOk || commissionWaived ? 'ok' : 'bad',
+      label: seasonOk ? 'Temporada abonada' : (commissionWaived ? 'Sin canon · comisión' : 'Temporada impaga'),
     });
   }
   flags.push({

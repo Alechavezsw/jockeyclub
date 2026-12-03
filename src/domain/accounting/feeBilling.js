@@ -2,6 +2,7 @@ import {
   duesAmountForTier,
   duesChargeSlicesForMember,
   duesDueDayForMember,
+  householdHasCommissionMember,
   isMemberBillingActive,
   memberCoveredDueOns,
   memberJoinMonthKey,
@@ -428,6 +429,7 @@ export function buildFeePeriodCharges(members = [], period, today = new Date(), 
   const rules = resolveDiscountRules(discountRules);
   return billed.flatMap((member) => {
     if (!member || !isMemberBillingActive(member, today) || !isTitularMember(member)) return [];
+    const commissionHome = householdHasCommissionMember(member, members);
     // Vitalicio / fundador / comisión: duesChargeSlicesForMember solo devuelve abono tenis.
     // Caso particular: meta.duesFreeThrough (AAAA-MM) deja ese mes y los anteriores sin cargo.
     // El resto del padrón no lo tiene. El mes siguiente se liquida normal.
@@ -452,6 +454,7 @@ export function buildFeePeriodCharges(members = [], period, today = new Date(), 
       || adminFull
       || (/^\d{4}-\d{2}$/.test(coveredThrough) && periodKey <= coveredThrough);
     return duesChargeSlicesForMember(member, periodDate, { rules })
+      .filter((slice) => !commissionHome || isAddOnDuesTierId(slice.tierId))
       .filter((slice) => !skipSocial || isAddOnDuesTierId(slice.tierId))
       .map((slice) => {
         const prepaid = socialAlreadyPaid && !isAddOnDuesTierId(slice.tierId);
