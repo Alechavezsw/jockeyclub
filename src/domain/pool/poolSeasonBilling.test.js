@@ -147,6 +147,49 @@ describe('quoteHouseholdPoolSeason', () => {
     expect(chosenCanonAmount(marked, { selected: true, fee: 90000, freeUnderAgeYears: 4 })).toBe(0);
   });
 
+  it('una ficha exenta de canon no paga y el resto del grupo sí', () => {
+    const celina = {
+      memberId: '10733',
+      name: 'Celina Bustelo',
+      tier: 'socio_familiar',
+      birthDate: '1982-03-08',
+      status: 'active',
+      poolCanonExempt: true,
+    };
+    const hija = {
+      memberId: '3478',
+      name: 'Josefina',
+      familyPrincipalNumber: '10733',
+      birthDate: '2014-01-01',
+      poolCanonExempt: true,
+    };
+    const padre = {
+      memberId: '4350',
+      name: 'Cesar',
+      familyPrincipalNumber: '10733',
+      birthDate: '1980-04-04',
+    };
+    const quote = quoteHouseholdPoolSeason(celina, {
+      today: '2026-12-15',
+      settings,
+      members: [celina, hija, padre],
+    });
+    const byId = Object.fromEntries(quote.people.map((row) => [row.memberId, row]));
+    expect(byId['10733'].amount).toBe(0);
+    expect(byId['3478'].amount).toBe(0);
+    expect(byId['4350'].amount).toBe(90000);
+    expect(byId['3478'].reason).toMatch(/sin canon/i);
+    expect(householdCanonSelectable(byId['3478'], { freeUnderAgeYears: 4 })).toBe(false);
+    const alone = quotePersonPoolSeason({
+      memberId: '100920',
+      name: 'Laura Montero',
+      tier: 'socio_familiar',
+      poolCanonExempt: true,
+    }, { today: '2026-12-15', settings, members: [] });
+    expect(alone.amount).toBe(0);
+    expect(alone.reason).toMatch(/sin canon/i);
+  });
+
   it('si ya pagó la temporada, el importe a cobrar es 0', () => {
     const accesses = [{
       kind: 'member',
