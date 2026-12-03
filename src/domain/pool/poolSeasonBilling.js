@@ -13,6 +13,14 @@ import {
 import { householdHasCommissionMember, isCommissionMember } from '../members/dues';
 import { poolSeasonCanonDateCounts, poolSeasonWindow } from './poolSeason';
 
+/** Ficha marcada para no cobrar el derecho a pileta. No exime la cuota social. */
+export function poolCanonExemptMember(member) {
+  const raw = member?.poolCanonExempt ?? member?.meta?.poolCanonExempt;
+  return raw === true || raw === 'true' || raw === 't' || raw === '1';
+}
+
+export const POOL_CANON_EXEMPT_REASON = 'Exento · sin canon de pileta';
+
 /** Defaults locales para no importar poolAccess (evita ciclo). */
 const BILLING_DEFAULTS = {
   memberSeasonFee: 90000,
@@ -136,6 +144,10 @@ export function quoteHouseholdPoolSeason(member, {
       amount = 0;
       pays = false;
       reason = 'Comisión · sin canon de pileta';
+    } else if (poolCanonExemptMember(person)) {
+      amount = 0;
+      pays = false;
+      reason = POOL_CANON_EXEMPT_REASON;
     } else if (age != null && age < freeUnder) {
       amount = 0;
       pays = false;
@@ -211,7 +223,7 @@ export function householdCanonSelectable(personQuote, {
   if (payBlocked || duesBlocked) return false;
   if (!personQuote) return false;
   if (personQuote.alreadyPaid) return false;
-  if (/comisi[oó]n/i.test(String(personQuote.reason || ''))) return false;
+  if (/sin canon/i.test(String(personQuote.reason || ''))) return false;
   if (/^Menor de/i.test(String(personQuote.reason || ''))) return false;
   const age = personQuote.age;
   const freeUnder = Math.max(0, Number(freeUnderAgeYears) || 0);
@@ -259,13 +271,17 @@ export function quotePersonPoolSeason(member, opts = {}) {
   const id = memberNumberOf(member) || String(member?.memberId || '');
   const row = quote.people.find((p) => String(p.memberId) === String(id));
   if (row) return row;
-  const waived = isCommissionMember(member) || householdHasCommissionMember(member, opts.members);
+  const commission = isCommissionMember(member) || householdHasCommissionMember(member, opts.members);
+  const exempt = poolCanonExemptMember(member);
+  const waived = commission || exempt;
   return {
     memberId: id,
     name: member?.name || '',
     amount: waived ? 0 : billingCfg(opts.settings).memberSeasonFee,
     pays: !waived,
-    reason: waived ? 'Comisión · sin canon de pileta' : 'paga temporada',
+    reason: commission
+      ? 'Comisión · sin canon de pileta'
+      : (exempt ? POOL_CANON_EXEMPT_REASON : 'paga temporada'),
     alreadyPaid: false,
   };
 }

@@ -66,6 +66,7 @@ const MEMBERS_LIST_SELECT = [
   'birth_date',
   'baja_fecha:meta->>bajaFecha',
   'pending_baja:meta->>pendingBaja',
+  'pool_canon_exempt:meta->>poolCanonExempt',
   'pool_medical_expires:meta->>poolMedicalExpiresAt',
   'pool_medical_talon:meta->>poolMedicalTalonario',
   'pool_medical_uploaded:meta->>poolMedicalUploadedAt',
@@ -163,6 +164,10 @@ function listRowToMember(row) {
   const commissionMark = row.commission_household ?? row.commissionHousehold ?? row.meta?.commissionHousehold;
   if (commissionMark === true || commissionMark === 'true' || commissionMark === 't' || commissionMark === '1') {
     member.commissionHousehold = true;
+  }
+  const canonMark = row.pool_canon_exempt ?? row.poolCanonExempt ?? row.meta?.poolCanonExempt;
+  if (canonMark === true || canonMark === 'true' || canonMark === 't' || canonMark === '1') {
+    member.poolCanonExempt = true;
   }
   if (row.years_active != null) member.yearsActive = Number(row.years_active) || 0;
   const verified = row.verified_tenure_years ?? row.verifiedTenureYears;
@@ -628,6 +633,7 @@ const MEMBERS_GATE_SELECT = [
   'family_principal:meta->>familyPrincipalNumber',
   'cuota_categories:meta->cuotaCategories',
   'commission_household:meta->>commissionHousehold',
+  'pool_canon_exempt:meta->>poolCanonExempt',
   'baja_fecha:meta->>bajaFecha',
   'pending_baja:meta->>pendingBaja',
   'pool_medical_expires:meta->>poolMedicalExpiresAt',

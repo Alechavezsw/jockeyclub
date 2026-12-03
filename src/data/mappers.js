@@ -13,6 +13,11 @@ function commissionHouseholdFromRow(row, meta = {}) {
   return raw === true || raw === 'true' || raw === 't' || raw === '1' ? true : undefined;
 }
 
+function poolCanonExemptFromRow(row, meta = {}) {
+  const raw = meta.poolCanonExempt ?? row?.pool_canon_exempt ?? row?.poolCanonExempt;
+  return raw === true || raw === 'true' || raw === 't' || raw === '1' ? true : undefined;
+}
+
 export function adherentFromRow(row) {
   if (!row) return null;
   const meta = row.meta && typeof row.meta === 'object' ? row.meta : {};
@@ -97,6 +102,7 @@ export function memberFromRow(row, payments = []) {
     familyPrincipalNumber: meta.familyPrincipalNumber || row.family_principal || row.familyPrincipalNumber || undefined,
     cuotaCategories: meta.cuotaCategories || row.cuota_categories || row.cuotaCategories || undefined,
     commissionHousehold: commissionHouseholdFromRow(row, meta),
+    poolCanonExempt: poolCanonExemptFromRow(row, meta),
     yearsActive: row.years_active || 0,
     nextDueDate: pinDuesDueDate(row.next_due_date, {
       cuotaCategories: meta.cuotaCategories,

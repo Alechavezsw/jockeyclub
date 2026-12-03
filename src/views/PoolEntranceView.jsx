@@ -13,6 +13,7 @@ import {
   mergePoolSearchHits,
   poolEntranceVerdict,
   poolCanonWaived,
+  poolCanonWaiverLabel,
   guestDayAccessesForHost,
 } from '../domain/pool/poolAccess';
 import { todayISODateAR } from '../lib/arDate';
@@ -387,7 +388,7 @@ export default function PoolEntranceView({
               {eval_.seasonPaid || eval_.paidToday
                 ? `Temporada abonada${eval_.seasonReason ? ` · ${eval_.seasonReason}` : ''}`
                 : poolCanonWaived(eval_)
-                  ? 'Sin canon · comisión'
+                  ? poolCanonWaiverLabel(eval_)
                   : `Pendiente · ${formatCurrency(eval_.seasonAmountDue ?? settings.memberSeasonFee)}`}
             </PoolFact>
             <PoolFact ok={Boolean(eval_.medical?.ok)} bad={!eval_.medical?.ok} label="Apto médico">

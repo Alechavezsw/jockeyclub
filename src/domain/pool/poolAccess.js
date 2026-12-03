@@ -387,12 +387,10 @@ export function poolSearchFlags(snap, dues, formatMoney) {
     flags.push({ tone: 'bad', label: 'En mora · no paga pileta' });
   } else {
     const seasonOk = Boolean(snap?.seasonPaid || snap?.paidToday);
-    const commissionWaived = !seasonOk
-      && (Number(snap?.seasonAmountDue) || 0) <= 0
-      && /comisi[oó]n/i.test(String(snap?.seasonReason || ''));
+    const canonWaived = poolCanonWaived(snap);
     flags.push({
-      tone: seasonOk || commissionWaived ? 'ok' : 'bad',
-      label: seasonOk ? 'Temporada abonada' : (commissionWaived ? 'Sin canon · comisión' : 'Temporada impaga'),
+      tone: seasonOk || canonWaived ? 'ok' : 'bad',
+      label: seasonOk ? 'Temporada abonada' : (canonWaived ? poolCanonWaiverLabel(snap) : 'Temporada impaga'),
     });
   }
   flags.push({
@@ -672,7 +670,12 @@ export function memberPoolHistory(accesses = [], memberId) {
 
 export function poolCanonWaived(eval_ = {}) {
   return (Number(eval_?.seasonAmountDue) || 0) <= 0
-    && /comisi[oó]n/i.test(String(eval_?.seasonReason || ''));
+    && /sin canon/i.test(String(eval_?.seasonReason || ''));
+}
+
+export function poolCanonWaiverLabel(eval_ = {}) {
+  if (/comisi[oó]n/i.test(String(eval_?.seasonReason || ''))) return 'Sin canon · comisión';
+  return 'Sin canon';
 }
 
 export function poolEntranceVerdict(member, eval_ = {}, dues = 0) {
@@ -693,7 +696,7 @@ export function poolEntranceVerdict(member, eval_ = {}, dues = 0) {
       status: 'granted',
       title: 'PUEDE INGRESAR',
       detail: canonWaived
-        ? 'Sin canon de pileta · comisión'
+        ? poolCanonWaiverLabel(eval_)
         : eval_.seasonPaid
           ? 'Temporada abonada · apto médico vigente'
           : 'Canon pago · apto médico vigente',
@@ -703,7 +706,7 @@ export function poolEntranceVerdict(member, eval_ = {}, dues = 0) {
   const blockers = eval_.blockers || [];
   const first = blockers[0]
     || (canonWaived
-      ? 'Sin canon de pileta · comisión'
+      ? poolCanonWaiverLabel(eval_)
       : (!(eval_.paidToday || eval_.seasonPaid) ? 'No abonó el canon de temporada de pileta.' : 'No puede ingresar.'));
   return {
     status: 'denied',
