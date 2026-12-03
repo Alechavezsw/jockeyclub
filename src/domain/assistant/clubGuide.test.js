@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { matchManualLessons } from './appManual';
 import {
   answerFromBrief,
   buildJevBrief,
@@ -27,6 +28,36 @@ describe('clubGuide', () => {
     expect(matchGuideTopics('portal del socio reserva')[0].id).toBe('portal-socio');
     expect(teachFromQuery('cómo publico una novedad')).toMatch(/Revista|Novedades/);
     expect(matchGuideTopics('configuración del sistema sede')[0].id).toBe('configuracion');
+  });
+
+  it('ordena cada módulo por el término propio y no por una palabra genérica', () => {
+    expect(matchGuideTopics('concesiones')[0].id).toBe('concesiones');
+    expect(matchGuideTopics('canon de la concesión')[0].id).toBe('concesiones');
+    expect(matchGuideTopics('pileta')[0].id).toBe('pileta');
+    expect(matchGuideTopics('canon de pileta')[0].id).toBe('pileta');
+    expect(matchGuideTopics('tenis')[0].id).toBe('reservas');
+    expect(matchGuideTopics('cuotas sociales')[0].id).toBe('cuotas');
+    expect(matchGuideTopics('reservas')[0].id).toBe('reservas');
+    expect(matchGuideTopics('contabilidad')[0].id).toBe('contabilidad');
+    expect(matchGuideTopics('caja')[0].id).toBe('caja');
+    expect(matchGuideTopics('socios')[0].id).toBe('socios');
+
+    const mercado = matchGuideTopics('mercado pago').slice(0, 2).map((topic) => topic.id);
+    expect(mercado).toEqual(expect.arrayContaining(['configuracion', 'otros-ingresos']));
+    expect(mercado).not.toContain('ingresos-pileta');
+    expect(matchManualLessons('mercado pago')[0].id).toBe('mercado-pago');
+    expect(matchManualLessons('colonia de verano')[0].id).toBe('colonia');
+    expect(matchGuideTopics('colonia de verano').some((topic) => topic.id === 'pileta')).toBe(false);
+
+    const canon = matchGuideTopics('canon');
+    const top = canon[0].hits;
+    const tied = canon.filter((topic) => topic.hits === top).map((topic) => topic.id);
+    expect(tied).toEqual(expect.arrayContaining(['pileta', 'concesiones']));
+
+    expect(matchGuideTopics('pilleta')[0].id).toBe('pileta');
+    expect(matchGuideTopics('concesioens')[0].id).toBe('concesiones');
+    expect(matchGuideTopics('contavilidad')[0].id).toBe('contabilidad');
+    expect(matchGuideTopics('rezervas')[0].id).toBe('reservas');
   });
 
   it('si piden el manual, abre el oficio y no un recuento', () => {

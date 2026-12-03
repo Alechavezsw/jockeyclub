@@ -291,21 +291,97 @@ function prettyDay(iso) {
   }));
 }
 
-function topicWords(topic) {
-  return fold(`${topic.title} ${topic.keywords}`).split(/\s+/).filter(Boolean);
+/** Palabras que aparecen en casi cualquier consulta y no identifican un módulo. */
+const GUIDE_GENERIC = new Set([
+  'de', 'del', 'club', 'las', 'los', 'una', 'uno', 'por', 'con', 'que',
+  'para', 'como', 'donde', 'esta', 'este', 'hay', 'mas', 'sus', 'son',
+  'el', 'la', 'en', 'al', 'se', 'es', 'su', 'lo', 'le',
+]);
+
+function wordsOf(value) {
+  return fold(value).split(/\s+/).filter(Boolean);
+}
+
+/** Una edición (sustitución, alta, baja o letras vecinas invertidas). No compara palabras cortas. */
+function withinOneEdit(left, right) {
+  if (left === right) return true;
+  if (left.length < 6 || right.length < 6) return false;
+  const gap = left.length - right.length;
+  if (Math.abs(gap) > 1) return false;
+  if (gap === 0) {
+    const diffs = [];
+    for (let index = 0; index < left.length; index += 1) {
+      if (left[index] !== right[index]) diffs.push(index);
+      if (diffs.length > 2) return false;
+    }
+    if (diffs.length === 1) return true;
+    return diffs.length === 2
+      && diffs[1] === diffs[0] + 1
+      && left[diffs[0]] === right[diffs[1]]
+      && left[diffs[1]] === right[diffs[0]];
+  }
+  const shorter = gap < 0 ? left : right;
+  const longer = gap < 0 ? right : left;
+  let shortIndex = 0;
+  let longIndex = 0;
+  let skipped = false;
+  while (shortIndex < shorter.length && longIndex < longer.length) {
+    if (shorter[shortIndex] === longer[longIndex]) {
+      shortIndex += 1;
+      longIndex += 1;
+    } else if (skipped) {
+      return false;
+    } else {
+      skipped = true;
+      longIndex += 1;
+    }
+  }
+  return true;
+}
+
+/**
+ * Coincidencia de una palabra de la consulta con una del módulo.
+ * Un prefijo solo vale si la parte corta tiene al menos 4 letras: «de» no es «del»
+ * y «concesiones» no hereda un término de dos letras.
+ */
+function tokenWordScore(token, word) {
+  if (!word || GUIDE_GENERIC.has(word) || GUIDE_GENERIC.has(token)) return 0;
+  if (token === word) return 5;
+  const shorter = token.length <= word.length ? token : word;
+  const longer = token.length <= word.length ? word : token;
+  if (shorter.length >= 4 && longer.startsWith(shorter) && longer.length - shorter.length <= 3) return 3;
+  if (withinOneEdit(token, word)) return 2;
+  return 0;
+}
+
+function topicRank(topic, tokens) {
+  const titleWords = wordsOf(topic.title);
+  const keywordWords = wordsOf(topic.keywords);
+  let score = 0;
+  for (const token of tokens) {
+    if (GUIDE_GENERIC.has(token) || token.length < 3) continue;
+    let titleBest = 0;
+    for (const word of titleWords) titleBest = Math.max(titleBest, tokenWordScore(token, word));
+    let keywordBest = 0;
+    for (const word of keywordWords) keywordBest = Math.max(keywordBest, tokenWordScore(token, word));
+    if (!titleBest && !keywordBest) continue;
+    score += Math.max(titleBest ? titleBest + 2 : 0, keywordBest);
+    if (titleBest && keywordBest) score += 1;
+    if (fold(topic.title) === token) score += 3;
+  }
+  if (titleWords.length === 1) {
+    const only = titleWords[0];
+    const named = tokens.some((token) => tokenWordScore(token, only) >= 2);
+    if (named) score += 3;
+  }
+  return score;
 }
 
 export function matchGuideTopics(query = '') {
-  const tokens = fold(query).split(/\s+/).filter((token) => token.length >= 3);
-  if (!tokens.length) return [];
+  const tokens = wordsOf(query);
+  if (!tokens.some((token) => token.length >= 3 && !GUIDE_GENERIC.has(token))) return [];
   return ALL_GUIDE_TOPICS
-    .map((topic) => {
-      const words = topicWords(topic);
-      const hits = tokens.filter((token) => (
-        words.some((word) => word === token || word.startsWith(token) || token.startsWith(word))
-      )).length;
-      return { ...topic, hits };
-    })
+    .map((topic) => ({ ...topic, hits: topicRank(topic, tokens) }))
     .filter((topic) => topic.hits > 0)
     .toSorted((a, b) => b.hits - a.hits || (a.focus ? 1 : 0) - (b.focus ? 1 : 0));
 }
