@@ -26,6 +26,7 @@ import {
   ROLE_PANEL_META,
 } from '../domain/auth/roles';
 import { keepPageAtTop, preventButtonScroll } from '../lib/scrollPage';
+import { WarmPane } from './warmPane.jsx';
 import { HelpSlot } from '../components/ui/ActionHelp';
 import { countOverdueMembers, getUpcomingDuesMembers } from '../domain/members/dues';
 import { groupOpenAppPaymentRequests } from '../domain/members/appPaymentRequests';
@@ -91,24 +92,6 @@ const TAB_FALLBACK = (
     <p className="ops-muted" style={{ margin: 0 }}>Cargando módulo…</p>
   </article>
 );
-
-/** La pantalla que se deja sigue montada, pero no se vuelve a dibujar hasta que se abre de nuevo. */
-function WarmPane({ on, children }) {
-  const frozen = useRef(null);
-  // El elemento guardado es el último dibujo de esa pantalla. No dispara otro render.
-  // eslint-disable-next-line react-hooks/refs -- se lee y se escribe el último elemento a propósito
-  if (on) frozen.current = children;
-  // eslint-disable-next-line react-hooks/refs
-  if (!frozen.current) return null;
-  return (
-    <div hidden={!on}>
-      <Suspense fallback={TAB_FALLBACK}>
-        {/* eslint-disable-next-line react-hooks/refs */}
-        {on ? children : frozen.current}
-      </Suspense>
-    </div>
-  );
-}
 
 /** Prefetch de pestañas pesadas al pasar el mouse por el rail. */
 const TAB_PREFETCH = {
@@ -580,6 +563,32 @@ export default function AdminView({
     const load = TAB_PREFETCH[tabKey];
     if (load) void load();
   };
+
+  useEffect(() => {
+    const keys = ['members_search', 'dues', 'caja', 'dashboard', 'messaging', 'access'];
+    let index = 0;
+    let idleId = 0;
+    let timerId = 0;
+    const step = () => {
+      if (index >= keys.length) return;
+      prefetchTab(keys[index]);
+      index += 1;
+      if (typeof window.requestIdleCallback === 'function') {
+        idleId = window.requestIdleCallback(step, { timeout: 1800 });
+      } else {
+        timerId = window.setTimeout(step, 400);
+      }
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      idleId = window.requestIdleCallback(step, { timeout: 2200 });
+    } else {
+      timerId = window.setTimeout(step, 800);
+    }
+    return () => {
+      if (idleId && typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(idleId);
+      if (timerId) window.clearTimeout(timerId);
+    };
+  }, []);
 
   const [, startNav] = useTransition();
   const skipHighlightSync = useRef(false);
