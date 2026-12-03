@@ -3957,6 +3957,36 @@ select.form-input,
   gap: 0.4rem;
 }
 
+.member-lookup-padron {
+  appearance: none;
+  margin-top: 0.45rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.82rem;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+  cursor: pointer;
+}
+
+.member-lookup-balance {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  font-size: 0.92rem;
+}
+
+.member-lookup-balance.is-debt {
+  color: var(--danger-accent);
+}
+
+.member-lookup-balance.is-ok {
+  color: var(--text-muted);
+  font-weight: 650;
+}
+
 .member-lookup-status .spin {
   animation: cuotas-busy-spin 0.85s linear infinite;
 }

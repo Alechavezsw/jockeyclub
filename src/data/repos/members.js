@@ -341,6 +341,22 @@ async function withMemberCard(member) {
   return { ...member, cardNumber: data.card_number };
 }
 
+/**
+ * Titulares AMET, sin bajar el padrón entero.
+ * El escritorio filtra titular / cuota en memoria: acá solo recortamos a las fichas AMET.
+ */
+export async function listAmetDeskMembers() {
+  const { data, error } = await applyMemberScope(
+    sb().from('members').select(MEMBERS_LIST_SELECT),
+    'active',
+  )
+    .or('tier.ilike.%amet%,meta->>cuotaCategories.ilike.%amet%')
+    .order('full_name')
+    .limit(300);
+  throwOnError(error, 'No se pudo cargar AMET');
+  return (data || []).map(listRowToMember).filter(Boolean);
+}
+
 export async function listMembers({ onBatch, scope = 'active' } = {}) {
   const key = scope === 'inactive' ? 'inactive' : 'active';
   if (scope === 'all') {
@@ -477,15 +493,20 @@ async function downloadMembersListPaged({ onBatch, scope = 'active' } = {}) {
     }
   };
 
-  // Primera página + count en el mismo viaje → UI a los ~1k sin HEAD aparte.
-  const firstPack = await fetchPageRaw(0, { withCount: true });
+  // La primera página no espera el conteo: pinta en cuanto llegan las filas.
+  // El conteo corre en paralelo y solo arma el resto de las páginas.
+  const countPromise = countMembers(scope === 'inactive' ? 'inactive' : 'active').catch(() => 0);
+  const firstPack = await fetchPageRaw(0);
   absorb(firstPack.rows);
-  if (firstPack.count) knownTotal = firstPack.count;
   report(false, { firstPage: true });
+  if (firstPack.count) knownTotal = firstPack.count;
   if ((firstPack.rows || []).length < MEMBERS_PAGE_SIZE) {
     report(true);
     return mapped;
   }
+
+  const exactCount = Number(await countPromise) || 0;
+  if (exactCount > knownTotal) knownTotal = exactCount;
 
   const totalForPages = knownTotal || (mapped.length + MEMBERS_PAGE_SIZE * 20);
   const remainingStarts = [];
@@ -537,10 +558,33 @@ async function fetchMembersFirstPage(scope = 'active') {
 }
 
 /**
- * RPC DEFINER (un viaje) + primer página PostgREST si el RPC tarda,
- * para que el panel sea usable en ~160ms aunque el JSON grande demore.
+ * Padrón activo: por páginas, directo.
+ * El RPC se corta en 1000 filas y, con ~4.700 activos, ese resultado se
+ * descartaba y se volvía a bajar todo. Las páginas ya son el padrón completo
+ * (misma lista que ve la búsqueda en memoria). El RPC queda para inactivos,
+ * que entran en un viaje y traen el motivo de baja.
+ */
+async function downloadActiveMembersList({ onBatch, scope = 'active' } = {}) {
+  const paged = await downloadMembersListPaged({ onBatch, scope });
+  const withCards = await overlayMemberCardNumbers(paged);
+  if (withCards !== paged) {
+    onBatch?.(withCards, {
+      loaded: withCards.length,
+      total: withCards.length,
+      done: true,
+    });
+  }
+  return withCards;
+}
+
+/**
+ * Inactivos: RPC (un viaje) y, si PostgREST lo corta en 1000, las páginas.
  */
 async function downloadMembersList({ onBatch, scope = 'active' } = {}) {
+  if (scope !== 'inactive') {
+    return downloadActiveMembersList({ onBatch, scope });
+  }
+
   let rpcDone = false;
   let earlyPainted = false;
 
@@ -579,8 +623,6 @@ async function downloadMembersList({ onBatch, scope = 'active' } = {}) {
   try {
     const rows = await rpcPromise;
     await earlyPromise;
-    // PostgREST corta el RPC en el tope de página (1000). Con ~4.700 activos
-    // ese corte dejaba afuera fichas reales: la bandeja decía «Sin ficha automática».
     if ((rows || []).length === MEMBERS_PAGE_SIZE) {
       try {
         const paged = await downloadMembersListPaged({ onBatch, scope });
