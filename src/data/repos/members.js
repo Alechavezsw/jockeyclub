@@ -1,8 +1,13 @@
 import * as M from '../mappers';
 import { unwrap, throwOnError } from '../errors';
-import { collectMemberMeta, buildLifecycleMeta, splitMemberName } from '../../domain/members/memberAdminActions';
+import { collectMemberMeta, buildLifecycleMeta, bajaEffectiveOn, splitMemberName } from '../../domain/members/memberAdminActions';
 import { dbMemberIsDuesExempt } from '../../domain/members/dues';
-import { allocateNextMemberNumber } from '../../domain/members/households';
+import {
+  allocateNextMemberNumber,
+  familyPrincipalOf,
+  isFamilyDependent,
+  prepareFamilyMemberForBaja,
+} from '../../domain/members/households';
 import {
   INACTIVE_MEMBER_OPERATION_ERROR,
   VISIBILITY_SCOPES,
@@ -339,6 +344,50 @@ async function withMemberCard(member) {
     .maybeSingle();
   if (error || !data?.card_number) return member;
   return { ...member, cardNumber: data.card_number };
+}
+
+const APP_BAJA_SELECT = [
+  'id',
+  'member_number',
+  'full_name',
+  'document_number',
+  'status',
+  'baja_motivo:meta->>bajaMotivo',
+  'baja_presentada:meta->>bajaPresentada',
+  'baja_fecha:meta->>bajaFecha',
+  'pending_baja:meta->>pendingBaja',
+  'baja_actor:meta->>bajaActorName',
+  'baja_registrada:meta->>bajaRegistradaAt',
+  'reactivate_registrada:meta->>reactivateRegistradaAt',
+].join(', ');
+
+/**
+ * Bajas que la app ya registró en la ficha (bajaRegistradaAt).
+ * Incluye pendientes y vigentes, sin bajar el padrón entero.
+ * La reactivación posterior se descarta en livePadronBajas.
+ */
+export async function listAppRegisteredBajas() {
+  const { data, error } = await sb()
+    .from('members')
+    .select(APP_BAJA_SELECT)
+    .not('meta->>bajaRegistradaAt', 'is', null)
+    .order('member_number')
+    .limit(1000);
+  throwOnError(error, 'No se pudieron cargar las bajas de la app');
+  return (data || []).map((row) => ({
+    id: row.id,
+    memberId: row.member_number,
+    name: row.full_name || '',
+    documentNumber: row.document_number || '',
+    status: row.status,
+    bajaMotivo: row.baja_motivo || '',
+    bajaPresentada: row.baja_presentada || '',
+    bajaFecha: row.baja_fecha ? String(row.baja_fecha).slice(0, 10) : '',
+    pendingBaja: row.pending_baja === true || row.pending_baja === 'true' || row.pending_baja === 't',
+    bajaActorName: row.baja_actor || '',
+    bajaRegistradaAt: row.baja_registrada || '',
+    reactivateRegistradaAt: row.reactivate_registrada || '',
+  }));
 }
 
 /**
@@ -1437,6 +1486,8 @@ export async function setMemberLifecycle(member, {
     sb().from('members').select('*, member_adherents(*)').eq('id', memberId).single()
   );
   const saved = M.memberFromRow(full);
+  invalidateMembersListCache();
+  invalidateMemberSearchCache();
   await audit(`member.${action}`, 'members', saved.id || member.id, {
     member_number: saved.memberId || member.memberId,
     status,
@@ -1456,6 +1507,61 @@ export async function setMemberLifecycle(member, {
     baja_fecha: saved.bajaFecha || null,
     baja_monto: saved.bajaMonto ?? null,
   });
+  return saved;
+}
+
+/**
+ * Baja de una ficha: estado, motivo, fecha y auditoría en la base.
+ * Un integrante sale del hogar. El padrón, la búsqueda, la puerta, la cuota
+ * y la pileta leen ese mismo estado.
+ */
+export async function commitMemberBaja(member, {
+  reasonId,
+  reasonLabel,
+  detail = '',
+  actorName = '',
+  actorId = '',
+  actorEmail = '',
+  presentedOn = '',
+  amount,
+} = {}) {
+  if (!member?.id || !isUuid(member.id)) throw new Error('Socio inválido');
+  const current = await unwrap(
+    sb().from('members').select('*, member_adherents(*)').eq('id', member.id).single(),
+    'No se pudo leer la ficha para registrar la baja',
+  );
+  const source = M.memberFromRow(current);
+  const dependent = isFamilyDependent(source);
+  const prepared = prepareFamilyMemberForBaja(source);
+  const presented = String(presentedOn || '').slice(0, 10);
+  const effective = bajaEffectiveOn(presented);
+  const pending = Boolean(effective && presented && effective > presented);
+  let saved = await setMemberLifecycle(prepared, {
+    status: pending ? 'active' : 'inactive',
+    action: 'delete',
+    reasonId,
+    reasonLabel,
+    detail,
+    actorName,
+    actorId,
+    actorEmail,
+    presentedOn: presented,
+    amount,
+  });
+  if (dependent && familyPrincipalOf(saved)) {
+    const cleared = prepareFamilyMemberForBaja(saved);
+    const meta = collectMemberMeta(cleared);
+    delete meta.familyPrincipalNumber;
+    delete meta.familyGroupName;
+    await saveMemberMeta(saved.id, meta);
+    const again = await unwrap(
+      sb().from('members').select('*, member_adherents(*)').eq('id', saved.id).single(),
+      'No se pudo leer la ficha después de la baja',
+    );
+    saved = M.memberFromRow(again);
+    invalidateMembersListCache();
+    invalidateMemberSearchCache();
+  }
   return saved;
 }
 

@@ -97,14 +97,29 @@ export function summarizeBajas(rows = []) {
     .filter((k) => k.count > 0);
 }
 
+function memberFlag(member, key) {
+  const raw = member?.[key] ?? member?.meta?.[key];
+  return raw === true || raw === 'true' || raw === 't' || raw === '1';
+}
+
+/** La reactivación posterior deja la baja vieja en la ficha, pero ya no es la baja vigente. */
+function bajaSuperseded(member) {
+  const registered = String(member?.bajaRegistradaAt || member?.meta?.bajaRegistradaAt || '');
+  const reactivated = String(member?.reactivateRegistradaAt || member?.meta?.reactivateRegistradaAt || '');
+  if (!registered || !reactivated || reactivated <= registered) return false;
+  const status = String(member?.status || '').toLowerCase();
+  return status === 'active' && !memberFlag(member, 'pendingBaja');
+}
+
 /** Bajas cargadas en la ficha, para sumarlas al listado de Societas. */
 export function livePadronBajas(members = []) {
   return (members || []).flatMap((member) => {
     const motivo = String(member?.bajaMotivo || member?.meta?.bajaMotivo || '').trim();
-    if (!motivo) return [];
-    const pending = member?.pendingBaja === true || member?.meta?.pendingBaja === true;
+    if (!motivo || bajaSuperseded(member)) return [];
+    const pending = memberFlag(member, 'pendingBaja');
     const presented = member?.bajaPresentada || member?.meta?.bajaPresentada;
     if (String(member?.status || '').toLowerCase() !== 'inactive' && !pending && !presented) return [];
+    const registeredAt = member?.bajaRegistradaAt || member?.meta?.bajaRegistradaAt || '';
     return [{
       memberId: member.memberId,
       name: member.name,
@@ -113,9 +128,19 @@ export function livePadronBajas(members = []) {
       motivo,
       effectiveOn: String(member?.bajaFecha || member?.meta?.bajaFecha || '').slice(0, 10),
       actorName: member?.bajaActorName || member?.meta?.bajaActorName || member?.meta?.lastLifecycle?.actorName || '',
-      registeredAt: member?.bajaRegistradaAt || member?.meta?.bajaRegistradaAt || member?.meta?.lastLifecycle?.registeredAt || '',
+      registeredAt: registeredAt || member?.meta?.lastLifecycle?.registeredAt || '',
+      fromApp: Boolean(String(registeredAt).trim()),
     }];
   });
+}
+
+/** Planilla de Societas más las bajas que ya registró la app. */
+export function combineMembershipBajas(societasBajas = [], members = [], appMembers = []) {
+  return uniqueBajas([
+    ...livePadronBajas(appMembers),
+    ...(societasBajas || []),
+    ...livePadronBajas(members),
+  ]);
 }
 
 export const BAJA_LICENCIA_HEADERS = [
@@ -153,7 +178,7 @@ export function bajaLicenciaTableRows(rows = []) {
     bajaListDate(row.date),
     bajaListDate(row.effectiveOn),
     row.motivo || '',
-    row.kindLabel || '',
+    row.fromApp ? `App · ${row.kindLabel || ''}` : (row.kindLabel || ''),
     row.actorName || '',
   ]);
 }

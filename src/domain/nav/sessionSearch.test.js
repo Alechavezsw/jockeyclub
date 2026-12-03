@@ -37,6 +37,11 @@ describe('searchSession', () => {
     expect(rows.some((row) => row.path === '/panel/members_search')).toBe(true);
   });
 
+  it('encuentra bajas y licencias bajo Socios', () => {
+    const rows = searchSession({ query: 'bajas licencias', tabs, accountingTabs });
+    expect(rows.some((row) => row.path === '/panel/members_bajas')).toBe(true);
+  });
+
   it('encuentra el escritorio Tenis bajo Socios', () => {
     const rows = searchSession({ query: 'tenis abono', tabs, accountingTabs });
     expect(rows.some((row) => row.path === '/panel/members_tenis')).toBe(true);
