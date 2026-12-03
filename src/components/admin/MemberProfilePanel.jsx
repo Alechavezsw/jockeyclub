@@ -70,7 +70,9 @@ import {
   allocateNextMemberNumber,
   applyMemberListRefresh,
   attachHouseholdToMembers,
+  assignHouseholdPrincipal,
   correctedFamilyLink,
+  groupNameWithNumber,
   detachMemberFromFamilyGroup,
   familyPrincipalOf,
   householdAccountHint,
@@ -433,6 +435,11 @@ export default function MemberProfilePanel({
   const [groupBajaBusy, setGroupBajaBusy] = useState(false);
   const [groupBajaError, setGroupBajaError] = useState('');
   const [groupBajaMsg, setGroupBajaMsg] = useState('');
+  const [titularidad, setTitularidad] = useState(null);
+  const [titularidadBusy, setTitularidadBusy] = useState(false);
+  const [titularidadMsg, setTitularidadMsg] = useState('');
+  const [titularidadHits, setTitularidadHits] = useState([]);
+  const [titularidadSearch, setTitularidadSearch] = useState(false);
   const [householdPayments, setHouseholdPayments] = useState([]);
   const [householdExtras, setHouseholdExtras] = useState([]);
   const [householdReady, setHouseholdReady] = useState(false);
@@ -601,6 +608,41 @@ export default function MemberProfilePanel({
     })();
     return () => { cancelled = true; };
   }, [member?.id, householdEpoch]);
+
+  const titularidadQuery = titularidad?.query || '';
+  useEffect(() => {
+    if (!titularidad || titularidad.step === 'menu') {
+      setTitularidadHits([]);
+      setTitularidadSearch(false);
+      return undefined;
+    }
+    const raw = String(titularidadQuery || '').trim();
+    const digits = raw.replace(/\D/g, '');
+    const enough = raw.length >= 2 || digits.length >= 2;
+    if (!enough || !isSupabaseConfigured || typeof repos.searchMembersDirectory !== 'function') {
+      setTitularidadHits([]);
+      setTitularidadSearch(false);
+      return undefined;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setTitularidadSearch(true);
+      repos.searchMembersDirectory(raw, { limit: 8 })
+        .then((rows) => {
+          if (!cancelled) setTitularidadHits(rows || []);
+        })
+        .catch(() => {
+          if (!cancelled) setTitularidadHits([]);
+        })
+        .finally(() => {
+          if (!cancelled) setTitularidadSearch(false);
+        });
+    }, 280);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [titularidad, titularidadQuery]);
 
   const householdPrincipal = familyPrincipalOf(member) || memberNumberOf(member);
 
@@ -800,6 +842,75 @@ export default function MemberProfilePanel({
         regularidadEnd: false,
       },
     });
+  };
+
+  const openTitularidad = () => {
+    setTitularidadMsg('');
+    setTitularidad({ step: 'menu', query: '', host: null, reason: '' });
+  };
+
+  const saveTitularidad = async () => {
+    if (!updateMember || titularidadBusy || !titularidad || titularidad.step === 'menu') return;
+    const reason = String(titularidad.reason || '').trim();
+    if (reason.length < 8) {
+      setTitularidadMsg('Falta el motivo (mínimo 8 caracteres).');
+      return;
+    }
+    if (!titularidad.host) {
+      setTitularidadMsg('Elegí un socio de la lista. La búsqueda sale de la base.');
+      return;
+    }
+    const actorName = user?.fullName || user?.name || 'Administración';
+    setTitularidadBusy(true);
+    setTitularidadMsg('');
+    try {
+      const number = memberNumberOf(titularidad.host);
+      const fresh = typeof repos.getMemberByNumber === 'function'
+        ? await repos.getMemberByNumber(number).catch(() => null)
+        : null;
+      const target = fresh || titularidad.host;
+      if (titularidad.step === 'numero') {
+        const groupName = groupNameWithNumber(
+          member.familyGroupName || familyGroup.titular?.familyGroupName,
+          number,
+          target.name,
+        );
+        const people = [];
+        const seen = new Set();
+        for (const row of [...(householdExtras || []), target]) {
+          const id = memberNumberOf(row);
+          if (!id || seen.has(id)) continue;
+          seen.add(id);
+          people.push(row);
+        }
+        for (const person of people) {
+          const next = assignHouseholdPrincipal(person, {
+            principalNumber: number,
+            groupName,
+            reason,
+            actorName,
+          });
+          if (next !== person) await updateMember(next);
+        }
+      } else {
+        if ((familyRows || []).some((row) => memberNumberOf(row) === number)) {
+          throw new Error('Esa persona ya está en este grupo.');
+        }
+        const next = correctedFamilyLink(target, {
+          principalNumber: householdPrincipal,
+          groupName: member.familyGroupName || familyGroup.titular?.familyGroupName || `Grupo ${householdPrincipal}`,
+          reason,
+          actorName,
+        });
+        await updateMember(next);
+      }
+      setTitularidad(null);
+      setHouseholdEpoch((n) => n + 1);
+    } catch (err) {
+      setTitularidadMsg(err?.message || 'No se pudo cambiar la titularidad.');
+    } finally {
+      setTitularidadBusy(false);
+    }
   };
 
   const persistNewFamilyMember = async (form) => {
@@ -1670,6 +1781,9 @@ export default function MemberProfilePanel({
                   </button>
                 </>
               ) : null}
+              <button type="button" className="btn btn-secondary btn-sm" onClick={openTitularidad}>
+                Cambio de titularidad
+              </button>
               <button type="button" className="btn btn-primary btn-sm" onClick={openAddFamily}>
                 <Plus size={14} /> Agregar
               </button>
@@ -2207,6 +2321,9 @@ export default function MemberProfilePanel({
                       </button>
                     </>
                   ) : null}
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={openTitularidad}>
+                    Cambio de titularidad
+                  </button>
                   <button type="button" className="btn btn-primary btn-sm" onClick={openAddFamily}>
                     <Plus size={14} /> Agregar integrante
                   </button>
@@ -3418,6 +3535,138 @@ export default function MemberProfilePanel({
               ) : null}
             </div>
           </form>
+        </ModalDialog>
+      ) : null}
+
+      {titularidad ? (
+        <ModalDialog
+          onClose={() => {
+            if (titularidadBusy) return;
+            setTitularidad(null);
+            setTitularidadMsg('');
+          }}
+          labelledBy="titularidad-title"
+          contentClassName="modal-content glass-panel"
+          contentStyle={{
+            width: '92%',
+            maxWidth: 520,
+            background: 'var(--bg-secondary)',
+            border: '1px solid var(--border-glass)',
+            padding: '1.25rem',
+          }}
+        >
+          <h4 id="titularidad-title" className="serif-font" style={{ marginTop: 0 }}>Cambio de titularidad</h4>
+          {titularidad.step === 'menu' ? (
+            <div style={{ display: 'grid', gap: '0.45rem' }}>
+              <p style={{ marginTop: 0, color: 'var(--text-secondary)', fontSize: '0.88rem' }}>
+                El saldo de cada ficha no se mueve.
+              </p>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setTitularidad((curr) => (curr ? { ...curr, step: 'numero', query: '', host: null, reason: '' } : curr))}
+              >
+                Cambiar el número del grupo
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setTitularidad((curr) => (curr ? { ...curr, step: 'sumar', query: '', host: null, reason: '' } : curr))}
+              >
+                Sumar un socio de otro grupo
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  setTitularidad(null);
+                  openAddFamily();
+                }}
+              >
+                Agregar integrante nuevo
+              </button>
+            </div>
+          ) : (
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                void saveTitularidad();
+              }}
+            >
+              <p style={{ marginTop: 0, color: 'var(--text-secondary)', fontSize: '0.88rem' }}>
+                {titularidad.step === 'numero'
+                  ? 'El grupo pasa a este número. Quien ya está acá sigue en el grupo.'
+                  : 'Esa persona sale de su grupo actual y entra en este. El saldo no se mueve.'}
+              </p>
+              <label className="form-group" style={{ display: 'block' }}>
+                <span className="form-label">Buscar en la base</span>
+                <input
+                  className="form-input"
+                  value={titularidad.query}
+                  onChange={(ev) => setTitularidad((curr) => (curr ? { ...curr, query: ev.target.value, host: null } : curr))}
+                  placeholder="Número o apellido"
+                  autoComplete="off"
+                  disabled={titularidadBusy}
+                />
+              </label>
+              {titularidad.host ? (
+                <p style={{ margin: '0 0 0.75rem', fontSize: '0.86rem' }}>
+                  Elegido: <b>{titularidad.host.name || 'Socio'}</b>
+                  {' · Nº '}
+                  {memberNumberOf(titularidad.host)}
+                </p>
+              ) : null}
+              {titularidadSearch ? (
+                <p style={{ margin: '0 0 0.75rem', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Buscando en la base…</p>
+              ) : null}
+              {!titularidad.host && titularidadHits.length ? (
+                <ul style={{ listStyle: 'none', margin: '0 0 0.75rem', padding: 0, display: 'grid', gap: '0.35rem', maxHeight: 180, overflow: 'auto' }}>
+                  {titularidadHits.map((hit) => {
+                    const hitNumber = memberNumberOf(hit);
+                    return (
+                      <li key={hit.id || hitNumber}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          style={{ width: '100%', justifyContent: 'space-between' }}
+                          disabled={titularidadBusy}
+                          onClick={() => setTitularidad((curr) => (curr ? { ...curr, query: hitNumber, host: hit } : curr))}
+                        >
+                          <span>{hit.name || 'Socio'}</span>
+                          <b>Nº {hitNumber}</b>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : null}
+              <label className="form-group" style={{ display: 'block' }}>
+                <span className="form-label">Motivo</span>
+                <textarea
+                  className="form-input"
+                  rows={2}
+                  value={titularidad.reason}
+                  onChange={(ev) => setTitularidad((curr) => (curr ? { ...curr, reason: ev.target.value } : curr))}
+                  placeholder="Al menos 8 caracteres. Queda en la ficha."
+                  disabled={titularidadBusy}
+                />
+              </label>
+              <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={titularidadBusy}
+                  onClick={() => setTitularidad((curr) => (curr ? { ...curr, step: 'menu', query: '', host: null, reason: '' } : curr))}
+                >
+                  Volver
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={titularidadBusy || !updateMember}>
+                  {titularidadBusy ? 'Guardando…' : 'Guardar'}
+                </button>
+              </div>
+              {titularidadMsg ? <p className="conc-error" role="alert">{titularidadMsg}</p> : null}
+            </form>
+          )}
         </ModalDialog>
       ) : null}
 

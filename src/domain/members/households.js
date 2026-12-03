@@ -337,6 +337,61 @@ export function correctedFamilyLink(member, {
   };
 }
 
+/** El nombre del grupo cambia de número y conserva el apellido que ya tenía. */
+export function groupNameWithNumber(currentName, number, surname = '') {
+  const n = String(number || '').replace(/\D/g, '');
+  const current = String(currentName || '').trim();
+  if (!n) return current;
+  if (/^\d+\s*-/.test(current)) return current.replace(/^\d+/, n);
+  const last = String(surname || '').trim().split(/\s+/).filter(Boolean).pop() || '';
+  if (current && !/^\d+$/.test(current)) return `${n} - ${last || current}`;
+  return last ? `${n} - ${last}` : `Grupo ${n}`;
+}
+
+/**
+ * Pasa la ficha al número de grupo indicado.
+ * Si la persona es el nuevo titular, el número del grupo es el suyo.
+ * No toca el saldo.
+ */
+export function assignHouseholdPrincipal(member, {
+  principalNumber,
+  groupName = '',
+  reason = '',
+  actorName = '',
+  at = '',
+} = {}) {
+  const next = String(principalNumber || '').replace(/\D/g, '');
+  const why = String(reason || '').trim();
+  if (!next) throw new Error('Falta el número del grupo.');
+  if (why.length < 8) throw new Error('Falta el motivo de la corrección (mínimo 8 caracteres).');
+  const self = String(memberNumberOf(member) || '');
+  const previous = String(familyPrincipalOf(member) || self || '');
+  const name = String(groupName || '').trim() || member?.familyGroupName || `Grupo ${next}`;
+  const samePrincipal = previous.replace(/^0+/, '') === next.replace(/^0+/, '');
+  const sameName = String(member?.familyGroupName || '') === name;
+  if (samePrincipal && sameName) return member;
+  const stamp = at || new Date().toISOString();
+  const meta = {
+    ...(member?.meta && typeof member.meta === 'object' ? member.meta : {}),
+    familyPrincipalNumber: next,
+    familyGroupName: name,
+    familyGroupCorrection: {
+      at: stamp,
+      from: previous || null,
+      to: next,
+      reason: why,
+      by: String(actorName || '').trim(),
+    },
+  };
+  return {
+    ...member,
+    familyPrincipalNumber: next,
+    familyGroupName: name,
+    outstandingBalance: member?.outstandingBalance,
+    meta,
+  };
+}
+
 /** Integrante cargado bajo otro socio titular. */
 export function isFamilyDependent(member) {
   const principal = familyPrincipalOf(member);
