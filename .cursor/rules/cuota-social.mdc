@@ -37,7 +37,8 @@ Aplica a **todos** los socios que abonan, no a un caso puntual:
 - Nunca MD, mail ni WhatsApp de cuota
 - Nunca Mercado Pago de cuota ni suscripción
 - Nunca cobro de cuota social en caja / portal
-- Usar `isDuesExemptMember` / `member_is_dues_exempt` / `member_id_is_dues_exempt`
+- En la entrada de pileta y en el QR de ingreso no figuran con deuda de cuota ni con canon pendiente. El padrón de la puerta trae categoría y grupo; la marca `commissionHousehold` alcanza aunque el titular no esté en la lista
+- Usar `isDuesExemptMember` / `householdHasCommissionMember` / `member_is_dues_exempt` / `member_id_is_dues_exempt`
 
 **Sí pagan abono tenis** si tienen `ABONO TENIS` (ellos o un integrante del hogar, a la cuenta del titular): $ 12.000 / mes, sin 10 %, cobro aparte (`chargeScope: abono_tenis` / Socios → Tenis). La liquidación imputa solo el add-on (`addOnOnly`); el saldo de ficha puede ser deuda de tenis.
 

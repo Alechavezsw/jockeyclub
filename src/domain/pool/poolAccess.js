@@ -670,6 +670,11 @@ export function memberPoolHistory(accesses = [], memberId) {
       || String(b.enabledAt || '').localeCompare(String(a.enabledAt || '')));
 }
 
+export function poolCanonWaived(eval_ = {}) {
+  return (Number(eval_?.seasonAmountDue) || 0) <= 0
+    && /comisi[oó]n/i.test(String(eval_?.seasonReason || ''));
+}
+
 export function poolEntranceVerdict(member, eval_ = {}, dues = 0) {
   if (!member) {
     return { status: 'idle', title: 'Buscá un socio', detail: 'Nombre, DNI o número de socio.' };
@@ -677,18 +682,29 @@ export function poolEntranceVerdict(member, eval_ = {}, dues = 0) {
   if (eval_.alreadyIn) {
     return { status: 'granted', title: 'ASISTIÓ', detail: 'Anotado en ingresos de hoy' };
   }
-  if (isOperationalMember(member) && eval_.medical?.ok && (eval_.paidToday || eval_.seasonPaid)) {
+  const canonWaived = poolCanonWaived(eval_);
+  if (
+    isOperationalMember(member)
+    && eval_.medical?.ok
+    && !(eval_.blockers || []).length
+    && (eval_.paidToday || eval_.seasonPaid || canonWaived)
+  ) {
     return {
       status: 'granted',
       title: 'PUEDE INGRESAR',
-      detail: eval_.seasonPaid
-        ? 'Temporada abonada · apto médico vigente'
-        : 'Canon pago · apto médico vigente',
+      detail: canonWaived
+        ? 'Sin canon de pileta · comisión'
+        : eval_.seasonPaid
+          ? 'Temporada abonada · apto médico vigente'
+          : 'Canon pago · apto médico vigente',
+      duesOwed: Number(dues) || 0,
     };
   }
   const blockers = eval_.blockers || [];
   const first = blockers[0]
-    || (!(eval_.paidToday || eval_.seasonPaid) ? 'No abonó el canon de temporada de pileta.' : 'No puede ingresar.');
+    || (canonWaived
+      ? 'Sin canon de pileta · comisión'
+      : (!(eval_.paidToday || eval_.seasonPaid) ? 'No abonó el canon de temporada de pileta.' : 'No puede ingresar.'));
   return {
     status: 'denied',
     title: 'NO INGRESA',

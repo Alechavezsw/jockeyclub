@@ -413,17 +413,24 @@ export function isVitalicioMember(member) {
   return /vitalicio/i.test(String(member?.tier || ''));
 }
 
+function commissionHouseholdMarked(member) {
+  const raw = member?.commissionHousehold ?? member?.meta?.commissionHousehold;
+  return raw === true || raw === 'true' || raw === 't' || raw === '1';
+}
+
 /**
  * El hogar de un miembro de comisión: el titular o un integrante tiene categoría comisión.
- * Sin la lista del padrón, solo se reconoce al propio miembro.
+ * La marca en la ficha alcanza sola (la puerta no siempre trae al titular).
+ * Sin la lista del padrón, solo se reconoce al propio miembro o a esa marca.
  */
 export function householdHasCommissionMember(member, members = []) {
   if (!member) return false;
+  if (commissionHouseholdMarked(member)) return true;
   const list = Array.isArray(members) ? members : [];
   const self = memberNumberOf(member);
   const principal = familyPrincipalOf(member) || self;
   const sameHome = (row) => {
-    if (!row || !isCommissionMember(row)) return false;
+    if (!row || (!isCommissionMember(row) && !commissionHouseholdMarked(row))) return false;
     const rowSelf = memberNumberOf(row);
     const rowPrincipal = familyPrincipalOf(row) || rowSelf;
     if (!principal) return row === member;
