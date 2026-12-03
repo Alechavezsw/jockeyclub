@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, startTransition } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo, startTransition } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { keepPageAtTop } from './lib/scrollPage';
 import Navbar from './components/Navbar';
@@ -274,7 +274,7 @@ function ClubPortal() {
                 ? 'concessions'
                 : 'dashboard';
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     keepPageAtTop();
   }, [location.pathname]);
 

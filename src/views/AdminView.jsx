@@ -1,4 +1,4 @@
-import { lazy, Suspense, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from 'react';
+import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Users, Calendar, DollarSign, Activity, ShieldAlert,
@@ -397,24 +397,26 @@ export default function AdminView({
       cancelled = true;
     };
   }, []);
-  const feeChargedNumbers = useMemo(() => {
-    if (!needClubReviewSeeds) return [];
-    const now = new Date();
-    const key = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-    const accounts = feeAccountDetailsForPeriod(key, feeDetailsSeed?.ACCESSIN_FEE_ACCOUNT_DETAILS || []);
-    const ids = new Set();
-    for (const account of accounts) {
-      for (const line of account.lines || []) {
-        const number = String(line.memberNumber || '').replace(/\D/g, '');
-        if (number) ids.add(number);
-      }
-    }
-    return [...ids];
-  }, [needClubReviewSeeds, feeDetailsSeed]);
   const deferredMembers = useDeferredValue(members);
-  const clubReview = useMemo(() => {
-    if (!needClubReviewSeeds) return null;
-    return buildClubReview({
+  const [clubReview, setClubReview] = useState(null);
+  const [clubFinance, setClubFinance] = useState(null);
+  useEffect(() => {
+    if (!needClubReviewSeeds) return undefined;
+    let cancel = false;
+    const run = () => {
+      if (cancel) return;
+      const now = new Date();
+      const periodKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+      const chargedAccounts = feeAccountDetailsForPeriod(periodKey, feeDetailsSeed?.ACCESSIN_FEE_ACCOUNT_DETAILS || []);
+      const chargedIds = new Set();
+      for (const account of chargedAccounts) {
+        for (const line of account.lines || []) {
+          const number = String(line.memberNumber || '').replace(/\D/g, '');
+          if (number) chargedIds.add(number);
+        }
+      }
+      const feeChargedNumbers = [...chargedIds];
+      const review = buildClubReview({
     members: deferredMembers,
     journalEntries,
     chartOfAccounts,
@@ -445,7 +447,33 @@ export default function AdminView({
     feeChargedNumbers,
     accountLedgers: { loaded: ledgerCount },
     loading: membersLoading && !(members || []).length,
-  });
+      });
+      const finance = composeClubFinance({
+        lila: lilaMetrics.money,
+        lilaCards: lilaMetrics.cards || {},
+        members: deferredMembers,
+        journalEntries,
+        chartOfAccounts,
+        feePeriods: erp.feePeriods || [],
+        today: todayISODateAR(),
+      });
+      if (!cancel) {
+        setClubReview(review);
+        setClubFinance(finance);
+      }
+    };
+    let idleId = 0;
+    let timerId = 0;
+    if (typeof window.requestIdleCallback === 'function') {
+      idleId = window.requestIdleCallback(run, { timeout: 320 });
+    } else {
+      timerId = window.setTimeout(run, 1);
+    }
+    return () => {
+      cancel = true;
+      if (idleId && typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(idleId);
+      if (timerId) window.clearTimeout(timerId);
+    };
   }, [
     needClubReviewSeeds,
     deferredMembers,
@@ -471,9 +499,11 @@ export default function AdminView({
     membershipApplications,
     claims,
     messages,
-    feeChargedNumbers,
+    feeDetailsSeed,
     ledgerCount,
     membersLoading,
+    lilaMetrics.money,
+    lilaMetrics.cards,
   ]);
   const panelMeta = ROLE_PANEL_META[userRole] || ROLE_PANEL_META.admin;
   const [openGroups, setOpenGroups] = useState(() => new Set());
@@ -686,7 +716,7 @@ export default function AdminView({
     goToTab(tabKey);
   };
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     keepPageAtTop();
   }, [screenTab]);
 
@@ -1052,18 +1082,6 @@ export default function AdminView({
   } = headlineMoney;
   const journalUtilidad = totalIngresos - totalGastos;
   const lilaCards = needClubReviewSeeds ? (lilaMetrics.cards || {}) : {};
-  const clubFinance = useMemo(() => {
-    if (!needClubReviewSeeds) return null;
-    return composeClubFinance({
-      lila: lilaMetrics.money,
-      lilaCards,
-      members: deferredMembers,
-      journalEntries,
-      chartOfAccounts,
-      feePeriods: erp.feePeriods || [],
-      today: todayISODateAR(),
-    });
-  }, [needClubReviewSeeds, lilaMetrics.money, lilaCards, deferredMembers, journalEntries, chartOfAccounts, erp.feePeriods]);
   const lilaMoney = clubFinance || (needClubReviewSeeds ? lilaMetrics.money : null);
   const hasLilaMonth = Boolean(lilaCards.totalIncome || lilaCards.totalExpenses || lilaMoney?.income);
   const totalActivos = lilaMoney?.cash || lilaCards.closingCash || journalCash;
@@ -1083,14 +1101,32 @@ export default function AdminView({
   const pendingBookingsCount = reservations.filter(res => res.status === 'pending').length;
 
   const duesStatsReady = activeTab === 'dashboard' && (deferredMembers?.length || 0) > 0;
-  const overdueMembersCount = useMemo(
-    () => (duesStatsReady ? countOverdueMembers(deferredMembers) : 0),
-    [duesStatsReady, deferredMembers],
-  );
-  const upcomingDuesCount = useMemo(
-    () => (duesStatsReady ? getUpcomingDuesMembers(deferredMembers).length : 0),
-    [duesStatsReady, deferredMembers],
-  );
+  const [duesPulse, setDuesPulse] = useState({ overdue: 0, upcoming: 0 });
+  useEffect(() => {
+    if (!duesStatsReady) return undefined;
+    let cancel = false;
+    const run = () => {
+      if (cancel) return;
+      setDuesPulse({
+        overdue: countOverdueMembers(deferredMembers),
+        upcoming: getUpcomingDuesMembers(deferredMembers).length,
+      });
+    };
+    let idleId = 0;
+    let timerId = 0;
+    if (typeof window.requestIdleCallback === 'function') {
+      idleId = window.requestIdleCallback(run, { timeout: 280 });
+    } else {
+      timerId = window.setTimeout(run, 1);
+    }
+    return () => {
+      cancel = true;
+      if (idleId && typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(idleId);
+      if (timerId) window.clearTimeout(timerId);
+    };
+  }, [duesStatsReady, deferredMembers]);
+  const overdueMembersCount = duesStatsReady ? duesPulse.overdue : 0;
+  const upcomingDuesCount = duesStatsReady ? duesPulse.upcoming : 0;
   const totalOutstanding = useMemo(
     () => liveTitulares.reduce(
       (sum, member) => sum + Math.max(0, Number(member.outstandingBalance) || 0),
@@ -1418,6 +1454,7 @@ export default function AdminView({
 
       <WarmPane on={screenTab === 'dashboard'}>
         <AdminDashboardTab
+          active={screenTab === 'dashboard'}
           userRole={userRole}
           userName={user?.fullName || ROLE_LABELS[userRole] || ''}
           permittedTabs={permittedTabs}
