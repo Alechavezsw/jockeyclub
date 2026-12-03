@@ -134,6 +134,17 @@ describe('quoteHouseholdPoolSeason', () => {
     );
     expect(solo.amount).toBe(0);
     expect(solo.reason).toMatch(/comisión/i);
+    const marked = quotePersonPoolSeason({
+      memberId: '3616',
+      name: 'Martina',
+      tier: 'grupo_familiar_familiar',
+      familyPrincipalNumber: '9910',
+      birthDate: '1990-01-01',
+      commissionHousehold: true,
+    }, { today: '2026-12-15', settings, members: [] });
+    expect(marked.amount).toBe(0);
+    expect(marked.reason).toMatch(/comisión/i);
+    expect(chosenCanonAmount(marked, { selected: true, fee: 90000, freeUnderAgeYears: 4 })).toBe(0);
   });
 
   it('si ya pagó la temporada, el importe a cobrar es 0', () => {

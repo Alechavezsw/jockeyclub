@@ -52,12 +52,12 @@ import { todayISODateAR } from '../../lib/arDate';
 import MercadoPagoCheckout from '../MercadoPagoCheckout';
 import ModalDialog from '../ModalDialog';
 import CollectMethodForm from '../CollectMethodForm';
-import { isDuesExemptMember } from '../../domain/members/dues';
+import { householdHasCommissionMember, isDuesExemptMember } from '../../domain/members/dues';
 
 const POOL_REPORT_PAGE = 10;
 
-function poolDuesOwed(member) {
-  if (!member || isDuesExemptMember(member)) return 0;
+function poolDuesOwed(member, members = []) {
+  if (!member || isDuesExemptMember(member) || householdHasCommissionMember(member, members)) return 0;
   return Number(member.outstandingBalance) || 0;
 }
 
@@ -202,7 +202,7 @@ export default function PoolTab({
     return searchPoolMembers(members, query, { limit: 8 }).map((member) => ({
       member,
       snap: evaluatePoolAccess(member, { accesses: poolAccesses, today, settings, members }),
-      dues: poolDuesOwed(member),
+      dues: poolDuesOwed(member, members),
     }));
   }, [members, query, poolAccesses, today, settings]);
 
@@ -305,7 +305,7 @@ export default function PoolTab({
     () => (selected ? memberPoolHistory(poolAccesses, selected.memberId).slice(0, 12) : []),
     [poolAccesses, selected],
   );
-  const selectedDues = poolDuesOwed(selected);
+  const selectedDues = poolDuesOwed(selected, roster);
   const householdPrincipal = selected
     ? (familyPrincipalOf(selected) || memberNumberOf(selected) || '')
     : '';

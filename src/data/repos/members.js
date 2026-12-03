@@ -160,6 +160,10 @@ function listRowToMember(row) {
     recordScope: 'list',
   };
   if (cats) member.cuotaCategories = cats;
+  const commissionMark = row.commission_household ?? row.commissionHousehold ?? row.meta?.commissionHousehold;
+  if (commissionMark === true || commissionMark === 'true' || commissionMark === 't' || commissionMark === '1') {
+    member.commissionHousehold = true;
+  }
   if (row.years_active != null) member.yearsActive = Number(row.years_active) || 0;
   const verified = row.verified_tenure_years ?? row.verifiedTenureYears;
   if (verified != null && verified !== '') member.verifiedTenureYears = Number(verified);
@@ -611,15 +615,19 @@ function escapeIlike(value) {
     .slice(0, 80);
 }
 
-/** Columnas mínimas para la puerta: sin meta ni foto (eso se hidrata al elegir). */
+/** Padrón corto de la puerta: sin foto. Trae categoría, grupo y marca de comisión para no mostrar deuda. */
 const MEMBERS_GATE_SELECT = [
   'id',
   'member_number',
   'full_name',
   'document_number',
+  'tier',
   'status',
   'outstanding_balance',
   'profile_id',
+  'family_principal:meta->>familyPrincipalNumber',
+  'cuota_categories:meta->cuotaCategories',
+  'commission_household:meta->>commissionHousehold',
   'baja_fecha:meta->>bajaFecha',
   'pending_baja:meta->>pendingBaja',
   'pool_medical_expires:meta->>poolMedicalExpiresAt',

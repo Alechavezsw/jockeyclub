@@ -4,6 +4,7 @@ import {
   duesAmountForMember,
   duesDueDayForMember,
   duesOpenPeriodsOf,
+  householdHasCommissionMember,
   isDuesExemptMember,
   pinDuesDueDate,
   socialDuesStoredBalance,
@@ -67,8 +68,12 @@ function priorOpenMonth(member, today) {
  * Solo el mes en curso (vencido o no) → false: la puerta deja pasar.
  * Si hay períodos abiertos, esos mandan sobre un nextDueDate viejo.
  */
+function commissionHomeSkipsDues(member, members = []) {
+  return householdHasCommissionMember(member, members);
+}
+
 export function hasPriorMonthDuesDebt(member, today = new Date()) {
-  if (!member || isDuesExemptMember(member)) return false;
+  if (!member || isDuesExemptMember(member) || commissionHomeSkipsDues(member)) return false;
   const when = asDay(today);
   const stored = socialDuesStoredBalance(member);
   if (stored <= 0.01) return false;
@@ -101,7 +106,12 @@ export function hasPriorMonthDuesDebt(member, today = new Date()) {
  */
 export function accessDuesDebt(member, members = [], { today = new Date() } = {}) {
   const holder = accountHolderOf(member, members);
-  if (!holder || isDuesExemptMember(holder)) {
+  if (
+    !holder
+    || isDuesExemptMember(holder)
+    || commissionHomeSkipsDues(member, members)
+    || commissionHomeSkipsDues(holder, members)
+  ) {
     return {
       holder,
       owed: 0,
@@ -215,7 +225,7 @@ function paidThisMonth(member, today) {
  * el socio no cubrió la cuota de este mes. El día de vencimiento todavía puede pagar al día.
  */
 export function isCurrentMonthDuesUnpaid(member, today = new Date()) {
-  if (isDuesExemptMember(member)) return false;
+  if (isDuesExemptMember(member) || commissionHomeSkipsDues(member)) return false;
   const when = asDay(today);
   if (when.getDate() <= duesDueDayForMember(member)) return false;
   if (duesAmountForMember(member, when) <= 0) return false;
@@ -244,6 +254,9 @@ export function seasonDuesGate(member, {
     return { blocked: false, inSeason: false, mora: false, reason: '' };
   }
   const holder = accountHolderOf(member, members);
+  if (commissionHomeSkipsDues(member, members) || commissionHomeSkipsDues(holder, members)) {
+    return { blocked: false, inSeason: true, mora: false, reason: '' };
+  }
   const unpaid = isCurrentMonthDuesUnpaid(holder, today);
   if (!unpaid) {
     return { blocked: false, inSeason: true, mora: false, reason: '' };
@@ -266,7 +279,9 @@ export function isPiletaMora(member, { today = new Date(), settings = {}, member
   if (!member) return false;
   if (settings?.seasonBlocksUnpaidDues === false) return false;
   const holder = accountHolderOf(member, members);
-  if (isDuesExemptMember(holder)) return false;
+  if (isDuesExemptMember(holder) || commissionHomeSkipsDues(member, members) || commissionHomeSkipsDues(holder, members)) {
+    return false;
+  }
   const when = asDay(today);
   const stored = socialDuesStoredBalance(holder);
   if (stored <= 0) return isCurrentMonthDuesUnpaid(holder, today);
