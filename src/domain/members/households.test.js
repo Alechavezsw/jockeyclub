@@ -450,5 +450,13 @@ describe('households', () => {
     expect(next.familyPrincipalNumber).toBe('100300');
     expect(next.familyGroupName).toBe('100300 - Fernandez');
     expect(next.outstandingBalance).toBe(140000);
+    expect(next.meta.familyGroupHistory).toHaveLength(1);
+    const again = assignHouseholdPrincipal(next, {
+      principalNumber: '100301',
+      groupName: '100301 - Fernandez',
+      reason: 'Otro cambio de titularidad',
+    });
+    expect(again.meta.familyGroupHistory).toHaveLength(2);
+    expect(again.outstandingBalance).toBe(140000);
   });
 });

@@ -11,6 +11,7 @@ import MemberColoniaPanel from './MemberColoniaPanel';
 import { coloniaBadgeForHouseholdMember } from '../../domain/colonia/coloniaPortal';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { repos } from '../../data/bootstrap';
+import { audit } from '../../data/repos/shared';
 import VirtualCard from '../VirtualCard';
 import GuestPassPanel from '../GuestPassPanel';
 import CollectDuesModal from './CollectDuesModal';
@@ -674,6 +675,23 @@ export default function MemberProfilePanel({
     ]);
   }, [householdReady, householdExtras.length, familyGroup.titular, familyGroup.members]);
 
+  const familyMoves = useMemo(() => {
+    const rows = [];
+    for (const person of householdExtras || []) {
+      const list = person?.meta?.familyGroupHistory;
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        rows.push({
+          ...item,
+          who: person?.name || memberNumberOf(person) || 'Socio',
+        });
+      }
+    }
+    return rows
+      .sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')))
+      .slice(0, 6);
+  }, [householdExtras]);
+
   const groupBajaMembers = useMemo(
     () => householdMembersForGroupBaja(householdExtras),
     [householdExtras],
@@ -844,6 +862,22 @@ export default function MemberProfilePanel({
     });
   };
 
+  const traceFamilyMove = async (person, next) => {
+    const entry = next?.meta?.familyGroupCorrection;
+    if (!entry) return;
+    await audit('family_group_move', 'members', person?.id || next?.id || null, {
+      memberNumber: memberNumberOf(person) || entry.memberNumber || null,
+      name: person?.name || null,
+      kind: entry.kind || null,
+      from: entry.from,
+      to: entry.to,
+      reason: entry.reason,
+      by: entry.by,
+      at: entry.at,
+      groupName: next?.familyGroupName || null,
+    });
+  };
+
   const openTitularidad = () => {
     setTitularidadMsg('');
     setTitularidad({ step: 'menu', query: '', host: null, reason: '' });
@@ -890,7 +924,10 @@ export default function MemberProfilePanel({
             reason,
             actorName,
           });
-          if (next !== person) await updateMember(next);
+          if (next !== person) {
+            await updateMember(next);
+            await traceFamilyMove(person, next);
+          }
         }
       } else {
         if ((familyRows || []).some((row) => memberNumberOf(row) === number)) {
@@ -903,6 +940,7 @@ export default function MemberProfilePanel({
           actorName,
         });
         await updateMember(next);
+        await traceFamilyMove(target, next);
       }
       setTitularidad(null);
       setHouseholdEpoch((n) => n + 1);
@@ -1790,6 +1828,16 @@ export default function MemberProfilePanel({
             </div>
           ) : null}
         </div>
+        {!selfService && familyMoves.length ? (
+          <ul className="mp-family-trace" aria-label="Movimientos del grupo">
+            {familyMoves.map((move) => (
+              <li key={`${move.at}-${move.memberNumber}-${move.to}`}>
+                {move.who}: del {move.from || '—'} al {move.to}. {move.reason}
+                {move.by ? ` · ${move.by}` : ''}
+              </li>
+            ))}
+          </ul>
+        ) : null}
         {groupBajaMsg ? (
           <p className="member-action-flash" role="status">{groupBajaMsg}</p>
         ) : null}
@@ -3383,6 +3431,7 @@ export default function MemberProfilePanel({
                   actorName: user?.fullName || user?.name || 'Administración',
                 });
                 await updateMember(next);
+                await traceFamilyMove(familyFix.source, next);
                 setFamilyFix(null);
               } catch (err) {
                 setFamilyFixMsg(err?.message || 'No se pudo corregir el grupo.');
@@ -3595,8 +3644,8 @@ export default function MemberProfilePanel({
             >
               <p style={{ marginTop: 0, color: 'var(--text-secondary)', fontSize: '0.88rem' }}>
                 {titularidad.step === 'numero'
-                  ? 'El grupo pasa a este número. Quien ya está acá sigue en el grupo.'
-                  : 'Esa persona sale de su grupo actual y entra en este. El saldo no se mueve.'}
+                  ? 'El grupo pasa a este número en toda la app: cuota, alquiler y portal. El saldo de cada ficha no se mueve.'
+                  : 'Esa persona sale de su grupo y entra en este, en toda la app. El saldo no se mueve.'}
               </p>
               <label className="form-group" style={{ display: 'block' }}>
                 <span className="form-label">Buscar en la base</span>

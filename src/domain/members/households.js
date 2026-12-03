@@ -297,9 +297,46 @@ export function allocateNextMemberNumber(members = []) {
   return String(next);
 }
 
+function rememberFamilyMove(member, {
+  next,
+  groupName = '',
+  reason = '',
+  actorName = '',
+  at = '',
+  kind = 'mover',
+} = {}) {
+  const previous = String(familyPrincipalOf(member) || memberNumberOf(member) || '');
+  const name = String(groupName || '').trim() || member?.familyGroupName || `Grupo ${next}`;
+  const stamp = at || new Date().toISOString();
+  const entry = {
+    at: stamp,
+    from: previous || null,
+    to: next,
+    reason: String(reason || '').trim(),
+    by: String(actorName || '').trim(),
+    kind,
+    memberNumber: memberNumberOf(member) || null,
+  };
+  const prior = Array.isArray(member?.meta?.familyGroupHistory) ? member.meta.familyGroupHistory : [];
+  const meta = {
+    ...(member?.meta && typeof member.meta === 'object' ? member.meta : {}),
+    familyPrincipalNumber: next,
+    familyGroupName: name,
+    familyGroupCorrection: entry,
+    familyGroupHistory: [...prior, entry].slice(-40),
+  };
+  return {
+    ...member,
+    familyPrincipalNumber: next,
+    familyGroupName: name,
+    outstandingBalance: member?.outstandingBalance,
+    meta,
+  };
+}
+
 /**
  * Corrige el titular del grupo. No toca saldo, cuotas ni cobros.
- * El motivo queda en la ficha para la trazabilidad.
+ * El motivo queda en la ficha y se suma al historial.
  */
 export function correctedFamilyLink(member, {
   principalNumber,
@@ -315,26 +352,14 @@ export function correctedFamilyLink(member, {
   const previous = String(familyPrincipalOf(member) || memberNumberOf(member) || '');
   const same = previous.replace(/^0+/, '') === next.replace(/^0+/, '');
   if (previous && same) throw new Error('Ese ya es el titular del grupo.');
-  const stamp = at || new Date().toISOString();
-  const meta = {
-    ...(member?.meta && typeof member.meta === 'object' ? member.meta : {}),
-    familyPrincipalNumber: next,
-    familyGroupName: String(groupName || '').trim() || member?.familyGroupName || `Grupo ${next}`,
-    familyGroupCorrection: {
-      at: stamp,
-      from: previous || null,
-      to: next,
-      reason: why,
-      by: String(actorName || '').trim(),
-    },
-  };
-  return {
-    ...member,
-    familyPrincipalNumber: next,
-    familyGroupName: meta.familyGroupName,
-    outstandingBalance: member?.outstandingBalance,
-    meta,
-  };
+  return rememberFamilyMove(member, {
+    next,
+    groupName,
+    reason: why,
+    actorName,
+    at,
+    kind: 'corregir',
+  });
 }
 
 /** El nombre del grupo cambia de número y conserva el apellido que ya tenía. */
@@ -370,26 +395,14 @@ export function assignHouseholdPrincipal(member, {
   const samePrincipal = previous.replace(/^0+/, '') === next.replace(/^0+/, '');
   const sameName = String(member?.familyGroupName || '') === name;
   if (samePrincipal && sameName) return member;
-  const stamp = at || new Date().toISOString();
-  const meta = {
-    ...(member?.meta && typeof member.meta === 'object' ? member.meta : {}),
-    familyPrincipalNumber: next,
-    familyGroupName: name,
-    familyGroupCorrection: {
-      at: stamp,
-      from: previous || null,
-      to: next,
-      reason: why,
-      by: String(actorName || '').trim(),
-    },
-  };
-  return {
-    ...member,
-    familyPrincipalNumber: next,
-    familyGroupName: name,
-    outstandingBalance: member?.outstandingBalance,
-    meta,
-  };
+  return rememberFamilyMove(member, {
+    next,
+    groupName: name,
+    reason: why,
+    actorName,
+    at,
+    kind: self.replace(/^0+/, '') === next.replace(/^0+/, '') ? 'titular' : 'grupo',
+  });
 }
 
 /** Integrante cargado bajo otro socio titular. */
