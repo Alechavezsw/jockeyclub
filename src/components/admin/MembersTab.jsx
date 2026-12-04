@@ -1428,7 +1428,7 @@ export default function MembersTab({
   );
   const reviewDirectory = Array.isArray(padronReview)
     ? padronReview
-    : (activePanel === 'revision' ? members : null);
+    : (membersPanel === 'revision' ? members : null);
   const householdIntegrityIssues = useMemo(
     () => (Array.isArray(padronReview) ? scanPadronHouseholdIssues(padronReview) : []),
     [padronReview],
@@ -1438,7 +1438,7 @@ export default function MembersTab({
     : (Array.isArray(padronReview) ? householdIntegrityIssues.length : null);
 
   useEffect(() => {
-    if (activePanel !== 'revision' || !isSupabaseConfigured || padronReview) return undefined;
+    if (membersPanel !== 'revision' || !isSupabaseConfigured || padronReview) return undefined;
     let cancelled = false;
     repos.listMembers({ scope: 'all' })
       .then((rows) => {
@@ -1450,7 +1450,7 @@ export default function MembersTab({
     return () => {
       cancelled = true;
     };
-  }, [activePanel, padronReview]);
+  }, [membersPanel, padronReview]);
 
   const filteredFamilies = useMemo(() => {
     const q = searchQuery.trim();
