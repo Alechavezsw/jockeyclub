@@ -34621,13 +34621,6 @@ button.debit-moves-row:disabled {
   background: #14382c;
   color: #fff8ea;
 }
-.colonia-total-why {
-  flex: 1 0 100%;
-  margin: 0;
-  padding-left: 1.1rem;
-  color: #ffd7c8;
-  font-size: 0.82rem;
-}
 .colonia-total span { display: block; font-size: 0.75rem; color: #d7c48a; }
 .colonia-total strong { font-size: 1.35rem; letter-spacing: -0.03em; }
 @media (max-width: 720px) {
