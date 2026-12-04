@@ -168,6 +168,12 @@ function DeskPager({ page, pages, from, to, total, onPage, label }) {
   );
 }
 
+function memberCanCollectDues(member) {
+  if (!member || isFamilyDependent(member) || isDuesExemptMember(member)) return false;
+  const standing = memberDuesStandingSummary(member);
+  return !standing.clear && Number(standing.totalDebt) > 0.009;
+}
+
 function AppDeskBoards({
   members,
   messages,
@@ -178,6 +184,7 @@ function AppDeskBoards({
   formatCurrency,
   tierCatalog,
   onOpen,
+  onCollect,
 }) {
   const [pages, setPages] = useState({ socios: 0, pagos: 0, reservas: 0, gestiones: 0 });
   const turn = (key, page) => setPages((prev) => ({ ...prev, [key]: page }));
@@ -276,13 +283,15 @@ function AppDeskBoards({
                 <th>Categoría</th>
                 <th>Contacto</th>
                 <th>Cuenta</th>
+                <th />
               </tr>
             </thead>
             <tbody>
               {socios.rows.length === 0 ? (
-                <tr><td colSpan={5}>Ningún socio con app en este filtro.</td></tr>
+                <tr><td colSpan={6}>Ningún socio con app en este filtro.</td></tr>
               ) : socios.rows.map((member) => {
                 const standing = memberDuesStandingSummary(member);
+                const canCollect = memberCanCollectDues(member);
                 return (
                   <tr key={member.memberId || member.id}>
                     <td>
@@ -297,6 +306,13 @@ function AppDeskBoards({
                       {standing.clear
                         ? (standing.kind === 'clear' ? 'Al día' : '—')
                         : duesStandingDisplayAmount(standing, formatCurrency)}
+                    </td>
+                    <td>
+                      {canCollect ? (
+                        <button type="button" className="btn btn-primary btn-sm" onClick={() => onCollect(member)}>
+                          Cobrar
+                        </button>
+                      ) : null}
                     </td>
                   </tr>
                 );
@@ -536,7 +552,7 @@ export default function MembersWithAppPanel({
 
   const filteredWithApp = useMemo(() => {
     if (listFilter === 'debt') {
-      return withApp.filter((m) => !memberDuesStandingSummary(m).clear);
+      return withApp.filter((m) => memberCanCollectDues(m));
     }
     if (listFilter === 'clear') {
       return withApp.filter((m) => memberDuesStandingSummary(m).clear);
@@ -746,10 +762,7 @@ export default function MembersWithAppPanel({
   }, [selectedId, setMembers, updateMember]);
 
   const stats = useMemo(() => {
-    const debt = withApp.filter((m) => {
-      const standing = memberDuesStandingSummary(m);
-      return !standing.clear;
-    }).length;
+    const debt = withApp.filter((m) => memberCanCollectDues(m)).length;
     return {
       total: withApp.length,
       debt,
@@ -1259,7 +1272,9 @@ export default function MembersWithAppPanel({
               className={`members-app-desk__filter${listFilter === opt.id ? ' is-on' : ''}`}
               aria-pressed={listFilter === opt.id}
               onClick={() => {
-                setListFilter((prev) => (prev === opt.id && opt.id !== 'all' ? 'all' : opt.id));
+                const turningOff = listFilter === opt.id && opt.id !== 'all';
+                setListFilter(turningOff ? 'all' : opt.id);
+                if (!turningOff && opt.id === 'debt') clearPick();
               }}
             >
               <strong>{opt.value}</strong>
@@ -1364,6 +1379,7 @@ export default function MembersWithAppPanel({
               formatCurrency={formatCurrency}
               tierCatalog={tierCatalog}
               onOpen={(member) => pickMember(member)}
+              onCollect={(member) => openCollect(member, null)}
             />
           ) : (
               <>

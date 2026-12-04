@@ -416,6 +416,8 @@ export function appMonthlyDebtForMember(member, { today = new Date(), entries = 
     }))).months;
     const capital = money(months.reduce((sum, row) => sum + row.capital, 0));
     const interest = money(months.reduce((sum, row) => sum + row.interest, 0));
+    const totalDebt = money(capital + interest);
+    if (totalDebt <= EPS) return null;
     const cal = duesNoticeCalendar(duesDueDayForMember(member));
     return {
       memberNumber,
@@ -430,7 +432,7 @@ export function appMonthlyDebtForMember(member, { today = new Date(), entries = 
       monthsBehind: months.length,
       dueDay: cal.dueDay,
       moraDay: cal.moraDay,
-      totalDebt: money(capital + interest),
+      totalDebt,
       capital,
       interest,
       unallocated: held.amount,
