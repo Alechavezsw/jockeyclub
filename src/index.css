@@ -31845,6 +31845,17 @@ button.debit-moves-row:disabled {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger-accent) 40%, transparent);
 }
 
+.members-app-desk__filter.is-requests {
+  border-color: color-mix(in srgb, var(--primary-gold) 55%, var(--border-glass));
+  background: color-mix(in srgb, var(--primary-gold) 22%, var(--bg-primary));
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.members-app-desk__filter.is-requests.is-on {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary-gold) 45%, transparent);
+}
+
 .members-app-desk__filter-badge {
   min-width: 1.2rem;
   height: 1.2rem;

@@ -39,12 +39,21 @@ import {
   rankMemberSearchHit,
 } from '../../domain/members/households';
 import { getTierDisplayName, splitTierDisplayName, tierChipVars } from '../../domain/members/tiers';
-import { portalLoginFromEmail } from '../../domain/auth/credentials';
+import { portalIdentityConflict } from '../../domain/auth/identityConflict';
+import {
+  isClubPlaceholderEmail,
+  portalAccessEmailCandidates,
+  portalLoginFromEmail,
+} from '../../domain/auth/credentials';
 import {
   accessInviteMailError,
   buildAccessInvite,
+  markAccessApproved,
+  matchMemberForAccessRequest,
   portalLoginUrl,
+  splitAccessRequestInbox,
 } from '../../domain/members/selfService';
+import MemberRequestsSection from './MemberRequestsSection';
 import {
   appMonthlyDebtForMember,
   duesStandingDisplayAmount,
@@ -181,6 +190,8 @@ export default function MembersWithAppPanel({
   claims = [],
   messages = [],
   setMessages,
+  portalAccessRequests = [],
+  setPortalAccessRequests,
 }) {
   const { user } = useAuth();
   const actorName = user?.name || user?.email || 'Administración';
@@ -228,6 +239,22 @@ export default function MembersWithAppPanel({
     () => listOpenAppPaymentRequests(inboxMessages),
     [inboxMessages],
   );
+
+  const accessOpenCount = useMemo(
+    () => splitAccessRequestInbox(portalAccessRequests).open.length,
+    [portalAccessRequests],
+  );
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || typeof setPortalAccessRequests !== 'function') return undefined;
+    let cancelled = false;
+    repos.listPortalAccessRequests()
+      .then((rows) => {
+        if (!cancelled && Array.isArray(rows)) setPortalAccessRequests(rows);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [setPortalAccessRequests]);
 
   const incomingGrouped = useMemo(
     () => groupOpenAppPaymentRequests(inboxMessages),
@@ -710,41 +737,35 @@ export default function MembersWithAppPanel({
     setCredsTarget(member);
   };
 
-  const savePortalAccess = async (creds) => {
-    if (!credsTarget) throw new Error('No hay socio seleccionado.');
-    const email = String(creds.email || credsTarget.email || '').trim().toLowerCase();
-    const username = String(creds.username || portalLoginFromEmail(email).username || email);
+  const provisionPortalAccess = async (member, creds) => {
+    const email = String(creds.email || member?.email || '').trim().toLowerCase();
+    const username = String(creds.username || portalLoginFromEmail(email)?.username || email);
     const password = String(creds.password || '');
+    if (!member) throw new Error('No hay socio seleccionado.');
     if (!email.includes('@') || password.length < 6) {
       throw new Error('El email del socio y una contraseña (mín. 6) son obligatorios.');
     }
     const ready = { username, password, email };
-
-    if (credsResult?.creds?.email === email && credsResult?.creds?.password === password) {
-      return credsResult.creds;
-    }
-
-    let profileId = credsTarget.profileId || credsTarget.profile_id || null;
+    let profileId = member.profileId || member.profile_id || null;
     if (isSupabaseConfigured) {
-      const byEmail = await repos.portalProfileIdForLogin(email, credsTarget.id);
+      const byEmail = await repos.portalProfileIdForLogin(email, member.id);
       if (byEmail) profileId = byEmail;
     }
-
     if (isSupabaseConfigured && profileId) {
       await repos.resetPortalUserPassword(profileId, password, email, {
-        memberId: credsTarget.id,
+        memberId: member.id,
         actorName,
         username,
       });
       let saved;
       try {
-        saved = await repos.linkMemberPortalAccess(credsTarget, profileId, ready, actorName);
+        saved = await repos.linkMemberPortalAccess(member, profileId, ready, actorName);
       } catch {
         saved = {
-          ...credsTarget,
+          ...member,
           profileId,
           meta: {
-            ...collectMemberMeta(credsTarget),
+            ...collectMemberMeta(member),
             portalUsername: username,
             portalProvisionedAt: new Date().toISOString(),
             portalProvisionedBy: actorName || null,
@@ -754,7 +775,7 @@ export default function MembersWithAppPanel({
       putMemberInList(saved);
     } else if (isSupabaseConfigured) {
       const { member: saved, creds: out } = await repos.provisionMemberPortalAccess(
-        credsTarget,
+        member,
         ready,
         { actorName },
       );
@@ -763,22 +784,101 @@ export default function MembersWithAppPanel({
       ready.email = out?.email || email;
       ready.password = out?.password || password;
     } else {
-      const next = {
-        ...credsTarget,
-        email: credsTarget.email || email,
+      putMemberInList({
+        ...member,
+        email: member.email || email,
         meta: {
-          ...collectMemberMeta(credsTarget),
+          ...collectMemberMeta(member),
           portalUsername: username,
           portalProvisionedAt: new Date().toISOString(),
           portalProvisionedBy: actorName || null,
         },
-      };
-      putMemberInList(next);
+      });
     }
+    return ready;
+  };
+
+  const savePortalAccess = async (creds) => {
+    if (!credsTarget) throw new Error('No hay socio seleccionado.');
+    const email = String(creds.email || credsTarget.email || '').trim().toLowerCase();
+    if (credsResult?.creds?.email === email && credsResult?.creds?.password === creds.password) {
+      return credsResult.creds;
+    }
+    const ready = await provisionPortalAccess(credsTarget, creds);
     setCredsResult({ creds: ready });
     setFlash(`Acceso listo · ${credsTarget.name}`);
     window.setTimeout(() => setFlash(''), 3200);
     return ready;
+  };
+
+  const deliverAccessFromRequest = async (kind, item, existingMember = null, onReady) => {
+    if (kind !== 'acceso') {
+      throw new Error('Asociarse no entrega acceso acá: hay que completar los requisitos de ingreso.');
+    }
+    let member = existingMember || matchMemberForAccessRequest(members, item);
+    if (!member && isSupabaseConfigured) {
+      member = await repos.resolveMemberForApplication(item);
+    }
+    if (!member) throw new Error('No hay ficha para vincular. Revisá DNI o Nº de socio.');
+    const dniConflict = portalIdentityConflict({
+      memberNumber: member.memberId,
+      memberDocument: member.documentNumber,
+      accountDocument: item.documentNumber,
+    });
+    if (dniConflict) throw new Error(dniConflict);
+    const requested = String(item.email || '').trim().toLowerCase();
+    const stored = String(member.email || '').trim().toLowerCase();
+    if (requested && requested !== stored && !isClubPlaceholderEmail(requested) && isSupabaseConfigured && member.id) {
+      const email = await repos.setMemberPortalEmail(member.id, requested);
+      member = { ...member, email };
+      putMemberInList(member);
+    }
+    const login = portalAccessEmailCandidates(item.email, member.email)
+      .map((email) => portalLoginFromEmail(email))
+      .find(Boolean);
+    if (!login) throw new Error('Falta el email del socio para crear el acceso.');
+    const creds = await provisionPortalAccess(member, login);
+    const approved = markAccessApproved(item, member);
+    if (typeof setPortalAccessRequests === 'function') {
+      const saved = isSupabaseConfigured
+        ? await repos.upsertPortalAccessRequest(approved)
+        : approved;
+      setPortalAccessRequests((prev) => (prev || []).map((row) => (row.id === saved.id ? saved : row)));
+    }
+    const invite = buildAccessInvite({
+      name: member.name || item.fullName,
+      phone: item.phone || member.phone,
+      contactEmail: item.email || member.email,
+      creds,
+      portalUrl: portalLoginUrl(),
+    });
+    if (typeof onReady === 'function') onReady(invite);
+    const to = invite.contactEmail;
+    if (to && isSupabaseConfigured) {
+      try {
+        await repos.sendAccessInviteEmail({
+          to,
+          name: member.name || item.fullName,
+          username: creds.username,
+          loginEmail: creds.email,
+          password: creds.password,
+          portalUrl: invite.portalUrl,
+          logoUrl: `${portalLoginUrl()}logo-jockey-club.png`,
+        });
+        invite.emailSent = true;
+        invite.emailTo = to;
+      } catch (err) {
+        invite.emailSent = false;
+        const mailError = accessInviteMailError(err?.message);
+        if (mailError) invite.emailError = mailError;
+      }
+    } else if (!to) {
+      invite.emailSent = false;
+      invite.emailError = 'Falta el email de contacto para enviar el acceso.';
+    }
+    setFlash(`Acceso listo · ${member.name || item.fullName}`);
+    window.setTimeout(() => setFlash(''), 3200);
+    return invite;
   };
 
   const handleCredentialsGenerate = async (creds) => {
@@ -1031,6 +1131,20 @@ export default function MembersWithAppPanel({
               <span>{opt.label}</span>
             </button>
           ))}
+          <button
+            type="button"
+            className={`members-app-desk__filter is-requests${listFilter === 'access' ? ' is-on' : ''}`}
+            aria-pressed={listFilter === 'access'}
+            aria-label={`solicitudes para sumarse a la app, ${accessOpenCount}`}
+            title="Pedidos del formulario para entrar a la app"
+            onClick={() => {
+              setListFilter((prev) => (prev === 'access' ? 'all' : 'access'));
+              clearPick();
+            }}
+          >
+            <span className="members-app-desk__filter-badge">{accessOpenCount}</span>
+            <span>solicitudes de app</span>
+          </button>
         </div>
       </header>
 
@@ -1189,6 +1303,20 @@ export default function MembersWithAppPanel({
         </>
       ) : null}
 
+      {listFilter === 'access' ? (
+        <MemberRequestsSection
+          embedded
+          scope="acceso"
+          members={members}
+          portalAccessRequests={portalAccessRequests}
+          setPortalAccessRequests={setPortalAccessRequests}
+          onOpenAccessCredentials={(member) => openCredentials(member)}
+          onDeliverAccess={deliverAccessFromRequest}
+        />
+      ) : null}
+
+      {listFilter === 'access' ? null : (
+      <>
       <div className="members-app-desk__search-wrap">
         <label className="members-app-desk__search">
           <Search size={16} aria-hidden="true" />
@@ -1464,6 +1592,8 @@ export default function MembersWithAppPanel({
               </>
           )}
         </article>
+      )}
+      </>
       )}
 
       {collectMember ? (

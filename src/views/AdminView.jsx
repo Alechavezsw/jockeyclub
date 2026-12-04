@@ -1662,6 +1662,8 @@ export default function AdminView({
           claims={claims}
           messages={messages}
           setMessages={setMessages}
+          portalAccessRequests={portalAccessRequests}
+          setPortalAccessRequests={setPortalAccessRequests}
         />
       </WarmPane>
 
