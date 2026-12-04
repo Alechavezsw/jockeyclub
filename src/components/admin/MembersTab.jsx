@@ -618,7 +618,7 @@ function MemberAltaForm({ formError, onCancel, onSubmit, tiers, tierCatalog, dis
               <div className="form-group" style={{ marginBottom: 0 }}>
                 <label className="form-label">Categoría club *</label>
                 <select className="form-input" value={form.tier} onChange={(e) => updateForm('tier', e.target.value)}>
-                  {tiers.map((t) => (
+                  {tiers.filter((t) => !String(t.id).startsWith('interes_por_transaccion')).map((t) => (
                     <option key={t.id} value={t.id}>{getTierOptionLabel(t)}</option>
                   ))}
                 </select>
@@ -806,6 +806,9 @@ function MemberAltaForm({ formError, onCancel, onSubmit, tiers, tierCatalog, dis
                 </h5>
                 <p>
                   Adherentes del titular (cónyuge, hijos, etc.). No es obligatorio para dar el alta; también se pueden sumar después.
+                  {householdIntegranteTierFor(form.tier) === 'grupo_familiar_amet' ? (
+                    <> En AMET el integrante queda en Grupo familiar (AMET) y no paga cuota.</>
+                  ) : null}
                   {joinFee > 0 ? (
                     <> La cuota del grupo es una sola, del titular, de <strong>{formatCurrency(joinFee)}</strong>, y se cobra antes de registrar.</>
                   ) : null}
@@ -1690,6 +1693,18 @@ export default function MembersTab({
       familyCount: (registered.adherents || []).length,
       member: registered,
     });
+    if (isSupabaseConfigured && (registered.adherents || []).some((row) => row?.name) && typeof repos.persistAltaHousehold === 'function') {
+      repos.persistAltaHousehold(registered).then((rows) => {
+        if (!rows?.length || typeof setMembers !== 'function') return;
+        setMembers((prev) => {
+          const ids = new Set((prev || []).map((item) => item.memberId));
+          const extra = rows.filter((row) => row?.memberId && !ids.has(row.memberId));
+          return extra.length ? [...extra, ...(prev || [])] : prev;
+        });
+      }).catch((err) => {
+        setFormError(err?.message || 'El titular quedó. No se pudieron crear las fichas del grupo familiar.');
+      });
+    }
     setAltaPayDraft(null);
     altaPayDraftRef.current = null;
     resetAltaNotice();

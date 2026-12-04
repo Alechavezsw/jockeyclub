@@ -17,7 +17,7 @@ import {
   memberSearchPlan,
   operationalListFilter,
 } from '../../domain/members/operationalVisibility';
-import { resolveStoredMemberTier } from '../../domain/members/tiers';
+import { householdIntegranteTierFor, resolveStoredMemberTier } from '../../domain/members/tiers';
 import { todayAR } from '../../lib/arDate';
 import { isSupabaseConfigured, supabase } from '../../lib/supabase';
 import { isUuid, sb, fetchAllRows, fetchAllRowsParallel, audit } from './shared.js';
@@ -1492,6 +1492,41 @@ export async function upsertMember(member) {
     sb().from('members').select('*, member_adherents(*)').eq('id', saved.id).single()
   );
   return withMemberCard(M.memberFromRow(full));
+}
+
+/** Integrantes del alta: ficha propia, categoría del grupo (AMET queda en GRUPO FAMILIAR AMET) y sin cuota. */
+export async function persistAltaHousehold(titular) {
+  const people = (titular?.adherents || []).filter((row) => row?.name && !row.memberId && !row.fromPadron);
+  const principal = String(titular?.memberId || '').trim();
+  if (!people.length || !principal) return [];
+  const tier = householdIntegranteTierFor(titular.tier);
+  const groupName = titular.familyGroupName || `Grupo ${principal}`;
+  const saved = [];
+  for (const person of people) {
+    const memberId = await nextClubMemberNumber();
+    const row = await upsertMember({
+      name: String(person.name || '').trim(),
+      memberId,
+      documentType: 'DNI',
+      documentNumber: person.documentNumber || '',
+      birthDate: person.birthDate || null,
+      photo: person.photo || '',
+      tier,
+      relationship: person.relationship || 'Grupo familiar',
+      status: 'active',
+      joinDate: titular.joinDate || todayAR(),
+      disciplines: person.disciplines || [],
+      familyPrincipalNumber: principal,
+      familyGroupName: groupName,
+      address: titular.address || '',
+      city: titular.city || '',
+      province: titular.province || '',
+      postalCode: titular.postalCode || '',
+      paymentMethod: titular.paymentMethod || '',
+    });
+    saved.push(row);
+  }
+  return saved;
 }
 
 /**

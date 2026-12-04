@@ -64,6 +64,7 @@ import {
   getTierDisplayName,
   householdIntegranteTierFor,
   isHouseholdIntegranteTierId,
+  titularTierCarriesFamilyGroup,
   tierBadgeStyle,
 } from '../../domain/members/tiers';
 import { DISCIPLINE_OPTIONS, getDisciplineOptions, normalizeLabel } from '../../domain/sports/disciplines';
@@ -741,6 +742,9 @@ export default function MemberProfilePanel({
     () => householdIntegranteTierFor(familyGroup.titular?.tier || member?.tier),
     [familyGroup.titular?.tier, member?.tier],
   );
+  const lockedFamilyTier = titularTierCarriesFamilyGroup(familyGroup.titular?.tier || member?.tier)
+    ? defaultFamilyTier
+    : '';
 
   const commitFamilyMemberBaja = async (person, payload) => {
     const presentedOn = payload.presentedOn || todayISODateAR();
@@ -997,6 +1001,10 @@ export default function MemberProfilePanel({
     const principalNum = Number.parseInt(principalId, 10);
     const familyPrincipalNumber = Number.isFinite(principalNum) ? principalNum : principalId;
     const withCerts = applyRegularidadForm({}, form);
+    const hostTier = host?.tier || member?.tier;
+    const tier = titularTierCarriesFamilyGroup(hostTier)
+      ? householdIntegranteTierFor(hostTier)
+      : (form.tier || defaultFamilyTier);
     const newMember = {
       name: String(form.name || '').trim(),
       memberId,
@@ -1009,7 +1017,7 @@ export default function MemberProfilePanel({
       city: host?.city || member?.city || '',
       province: host?.province || member?.province || '',
       postalCode: host?.postalCode || member?.postalCode || '',
-      tier: form.tier || defaultFamilyTier,
+      tier,
       disciplines: form.disciplines || [],
       photo: form.photo || '',
       relationship: form.relationship || 'Grupo familiar',
@@ -3344,15 +3352,30 @@ export default function MemberProfilePanel({
             </div>
             <div className="mp-edit-field">
               <label className="form-label">Categoría</label>
-              <select
-                className="form-input"
-                value={familyEdit.form.tier}
-                onChange={(ev) => setFamilyEdit((curr) => curr ? { ...curr, form: { ...curr.form, tier: ev.target.value } } : curr)}
-              >
-                {tiers.map((t) => (
-                  <option key={t.id} value={t.id}>{t.name}</option>
-                ))}
-              </select>
+              {lockedFamilyTier ? (
+                <input
+                  className="form-input"
+                  readOnly
+                  tabIndex={-1}
+                  aria-readonly="true"
+                  value={getTierDisplayName(lockedFamilyTier, tierCatalog)}
+                />
+              ) : (
+                <select
+                  className="form-input"
+                  value={familyEdit.form.tier}
+                  onChange={(ev) => setFamilyEdit((curr) => curr ? { ...curr, form: { ...curr.form, tier: ev.target.value } } : curr)}
+                >
+                  {tiers.filter((t) => !String(t.id).startsWith('interes_por_transaccion')).map((t) => (
+                    <option key={t.id} value={t.id}>{t.name}</option>
+                  ))}
+                </select>
+              )}
+              {lockedFamilyTier === 'grupo_familiar_amet' ? (
+                <p style={{ margin: '0.35rem 0 0', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                  Grupo familiar AMET. No paga cuota: la cuota es la del titular.
+                </p>
+              ) : null}
             </div>
             <div className="mp-edit-field" style={{ gridColumn: '1 / -1' }}>
               <span className="form-label">Certificado de regularidad {String(todayISODateAR()).slice(0, 4)}</span>
