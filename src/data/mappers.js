@@ -243,7 +243,8 @@ export function paymentFromRow(row) {
     // Ajustes administrativos por período que cubre el cobro (los escribe el servidor).
     periodAdjustments: Array.isArray(meta.periodAdjustments) ? meta.periodAdjustments : [],
     chargeScope: meta.chargeScope || null,
-    quota: meta.quota != null ? Number(meta.quota) : undefined,
+    socialAmount: meta.socialAmount != null ? Number(meta.socialAmount) : undefined,
+    tennisAmount: meta.tennisAmount != null ? Number(meta.tennisAmount) : undefined,
     surcharge: meta.surcharge != null ? Number(meta.surcharge) : undefined,
     discount: meta.discount != null ? Number(meta.discount) : 0,
     discountDetail: meta.discountDetail || null,

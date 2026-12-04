@@ -165,6 +165,36 @@ export function duesTennisAbonoAmountForAccount(member, on = new Date()) {
   return total;
 }
 
+/**
+ * Un cobro del mes que junta la cuota social y el abono de tenis.
+ * Devuelve los dos importes, o null si es solo cuota o solo tenis.
+ */
+export function socialAndTennisReceiptParts(payment, member) {
+  if (!payment || paymentIsTennisAbonoOnly(payment)) return null;
+  const storedSocial = Number(payment.socialAmount ?? payment.meta?.socialAmount);
+  const storedTennis = Number(payment.tennisAmount ?? payment.meta?.tennisAmount);
+  if (storedSocial > 0.009 && storedTennis > 0.009) {
+    return { social: money(storedSocial), tennis: money(storedTennis) };
+  }
+  if (!member) return null;
+  const when = payment.paidAt || payment.date || new Date();
+  const dueOn = Array.isArray(payment.periodDueOns) && payment.periodDueOns.length === 1
+    ? payment.periodDueOns[0]
+    : when;
+  const tennis = duesTennisAbonoAmountForAccount(member, dueOn);
+  if (!(tennis > 0.009)) return null;
+  const discount = Number(payment.discount) > 0.009 ? Number(payment.discount) : 0;
+  const gross = money((Number(payment.amount) || 0) + discount);
+  const social = money(gross - tennis);
+  if (!(social > 0.009)) return null;
+  const monthSocial = duesAmountForMember(member, dueOn, { chargeScope: 'social' });
+  if (!(monthSocial > 0.009)) return null;
+  const withLate = money(monthSocial * 1.1);
+  const close = (left, right) => Math.abs(left - right) < 1;
+  if (!close(social, monthSocial) && !close(social, withLate)) return null;
+  return { social, tennis };
+}
+
 /** Línea Lila «interés por transacción 2,5 %» (tarifa AMET, no mora). */
 export function isAmetInterestTierId(id) {
   const key = String(id || '').trim().toLowerCase();

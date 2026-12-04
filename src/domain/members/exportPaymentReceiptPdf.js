@@ -7,7 +7,7 @@ import {
   loadClubLogoDataUrl,
 } from '../reports/pdfBrand';
 import { CLUB_BANK_ACCOUNTS, MERCADO_PAGO } from './clubBanks';
-import { paymentIsTennisAbonoOnly } from './dues';
+import { paymentIsTennisAbonoOnly, socialAndTennisReceiptParts } from './dues';
 import { getTierDisplayName } from './tiers';
 import { duesMonthLabel, duesMonthsPhrase } from './duesImputations';
 import { paymentPlanIsInterestFree } from '../system/paymentPlans';
@@ -17,7 +17,26 @@ export function isTennisAbonoPayment(payment) {
 }
 
 export function receiptDuesKindLabel(payment) {
+  if (paymentCoversSocialAndTennis(payment)) return 'Cuota y tenis';
   return paymentIsTennisAbonoOnly(payment) ? 'Abono tenis' : 'Cuota social';
+}
+
+/** El cobro junta la cuota social y el abono de tenis del mismo mes. */
+export function paymentCoversSocialAndTennis(payment) {
+  const concept = String(payment?.concept || '');
+  if (/cuota/i.test(concept) && /tenis/i.test(concept)) return true;
+  const social = Number(payment?.socialAmount ?? payment?.meta?.socialAmount);
+  const tennis = Number(payment?.tennisAmount ?? payment?.meta?.tennisAmount);
+  return social > 0.009 && tennis > 0.009;
+}
+
+function socialAndTennisAmounts(payment, member) {
+  const parts = socialAndTennisReceiptParts(payment, member);
+  if (parts) return parts;
+  const social = Number(payment?.socialAmount ?? payment?.meta?.socialAmount);
+  const tennis = Number(payment?.tennisAmount ?? payment?.meta?.tennisAmount);
+  if (social > 0.009 && tennis > 0.009) return { social, tennis };
+  return null;
 }
 
 function formatCurrency(amount) {
@@ -97,6 +116,13 @@ export function receiptChargeLines(payment) {
   // Un solo mes marcado: una línea con el total (el adelanto no abre otra fila).
   if (selectedDueOns.length === 1) {
     const dueOn = selectedDueOns[0];
+  const split = socialAndTennisAmounts(payment);
+    if (split) {
+      return [
+        { dueOn, detail: duesPaymentDescription(dueOn), payable: split.social },
+        { dueOn, detail: duesPaymentDescription(dueOn, { tennis: true }), payable: split.tennis },
+      ];
+    }
     const total = imputations.reduce((sum, row) => (
       sum + (Number(row.capital) || 0) + (Number(row.surcharge) || 0)
     ), 0);
@@ -106,7 +132,10 @@ export function receiptChargeLines(payment) {
     if (amount > 0.01) {
       return [{
         dueOn,
-        detail: duesPaymentDescription(dueOn, { tennis }),
+        detail: duesPaymentDescription(dueOn, {
+          tennis,
+          both: paymentCoversSocialAndTennis(payment),
+        }),
         payable: amount,
       }];
     }
@@ -130,9 +159,9 @@ export function receiptChargeLines(payment) {
     .filter((row) => row.payable > 0.01);
 }
 
-/** Descripción corta: «Pago de cuota social Noviembre 2026» o «Pago de abono tenis …». */
-export function duesPaymentDescription(dueOnOrLabel, { tennis = false } = {}) {
-  const noun = tennis ? 'abono tenis' : 'cuota social';
+/** Descripción corta: «Pago de cuota social Noviembre 2026», «Pago de abono tenis …» o las dos. */
+export function duesPaymentDescription(dueOnOrLabel, { tennis = false, both = false } = {}) {
+  const noun = both ? 'cuota social y abono tenis' : (tennis ? 'abono tenis' : 'cuota social');
   const raw = String(dueOnOrLabel || '').trim();
   const fromDue = /^\d{4}-\d{2}-\d{2}/.test(raw) ? periodLabelFromDueOn(raw) : '';
   const label = fromDue || raw;
@@ -205,7 +234,10 @@ export function paymentCorrespondsTo(payment, { isBooking = false } = {}) {
   const toAccountLabel = (text) => String(text || '').replace(/^Pago de (cuota social|abono tenis)/i, 'Pago a cuenta');
   // Meses marcados en el cobro: el recibo nombra esos, no un adelanto a diciembre.
   if (selectedDueOns.length === 1) {
-    const one = duesPaymentDescription(selectedDueOns[0], { tennis });
+    const one = duesPaymentDescription(selectedDueOns[0], {
+      tennis,
+      both: paymentCoversSocialAndTennis(payment),
+    });
     return onAccount ? toAccountLabel(one) : one;
   }
   if (selectedDueOns.length > 1) {
@@ -461,8 +493,22 @@ export function accountLabel(payment) {
   return null;
 }
 
+function stampReceiptPayment(payment, member) {
+  const parts = socialAndTennisReceiptParts(payment, member);
+  if (!parts) return payment;
+  const concept = String(payment?.concept || '');
+  const named = /cuota/i.test(concept) && /tenis/i.test(concept);
+  return {
+    ...payment,
+    socialAmount: parts.social,
+    tennisAmount: parts.tennis,
+    concept: named ? concept : `Cuota social y abono tenis · ${concept || 'el mes'}`.replace(/\s+/g, ' ').trim(),
+  };
+}
+
 /** Arma el PDF del recibo (compartido por descarga y envío por mensajería). */
-async function buildPaymentReceiptDoc({ member, payment, kind = 'recibo' }) {
+async function buildPaymentReceiptDoc({ member, payment: sourcePayment, kind = 'recibo' }) {
+  const payment = stampReceiptPayment(sourcePayment, member);
   if (!payment) throw new Error('Pago no encontrado.');
   const isBoleto = kind === 'boleto';
   const docLabel = isBoleto ? 'Boleto de pago' : 'Recibo de pago';
@@ -504,8 +550,8 @@ async function buildPaymentReceiptDoc({ member, payment, kind = 'recibo' }) {
   });
   let pillX = 14 + (methodPill.width || 0) + (methodPill.width ? 4 : 0);
   let pillH = methodPill.height || 0;
-  if (!isBooking && paymentIsTennisAbonoOnly(payment)) {
-    const kindPill = drawLabelPastilla(doc, 'Abono tenis', {
+  if (!isBooking && paymentCoversSocialAndTennis(payment)) {
+    const kindPill = drawLabelPastilla(doc, 'Cuota y tenis', {
       x: pillX,
       y,
       fill: [255, 255, 255],

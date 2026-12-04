@@ -17,6 +17,7 @@ import {
   assertRequestedDuesPeriodsCollectable,
   assertAdvanceMonthsInOrder,
   paymentIsTennisAbonoOnly,
+  socialAndTennisReceiptParts,
   socialDuesStoredBalance,
 } from './dues';
 import { billingAccountMember, isFamilyDependent } from './households';
@@ -1859,13 +1860,24 @@ export function recordDuesCollection(member, {
     balanceRemaining,
     ...(creditAfter > 0.01 ? { creditLeftover: creditAfter } : {}),
   };
+  const bothParts = socialAndTennisReceiptParts(paymentWithBalance, account);
+  if (bothParts) {
+    paymentWithBalance.socialAmount = bothParts.social;
+    paymentWithBalance.tennisAmount = bothParts.tennis;
+    const concept = String(paymentWithBalance.concept || '');
+    if (!(/cuota/i.test(concept) && /tenis/i.test(concept))) {
+      paymentWithBalance.concept = `Cuota social y abono tenis · ${concept}`.replace(/\s+/g, ' ').trim();
+    }
+  }
   memberNext.paymentHistory = [
     paymentWithBalance,
     ...(memberNext.paymentHistory || []).filter((row) => row.id !== payment.id),
   ];
 
   const discountNote = concession.discount > 0 ? ` · Descuento ${concession.detail}` : '';
-  const cobroLabel = resolvedMethod === 'a_cuenta' ? 'Cobro a cuenta' : 'Cobro cuota social';
+  const cobroLabel = bothParts
+    ? 'Cobro cuota social y abono tenis'
+    : (resolvedMethod === 'a_cuenta' ? 'Cobro a cuenta' : 'Cobro cuota social');
   const financingNote = paymentWithBalance.cardFinancing?.financingAmount > 0.009
     ? ` · Financ. ${money(paymentWithBalance.cardFinancing.financingAmount)}`
     : '';
@@ -2581,6 +2593,9 @@ export function cobroPeriods(member, payment) {
     waivedSurcharge: Number(payment.waivedSurcharge) || 0,
     discount: Number(payment.discount) || 0,
     discountDetail: payment.discountDetail || null,
+    ...(Number(payment.socialAmount) > 0.009 && Number(payment.tennisAmount) > 0.009
+      ? { socialAmount: Number(payment.socialAmount), tennisAmount: Number(payment.tennisAmount) }
+      : {}),
     adelanto: payment.adelanto === true,
     importSource: payment.importSource || null,
     ...(tennisOnly ? { chargeScope: 'abono_tenis' } : {}),
