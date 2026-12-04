@@ -1794,7 +1794,8 @@ export default function MemberProfilePanel({
         })}
       </nav>
 
-      {/* Grupo familiar siempre visible: integrantes + tarjeta de cada uno */}
+      {/* En otras pestañas el grupo queda a la vista. En Grupo familiar no se repite. */}
+      {section !== 'familia' ? (
       <section className="mp-family-banner" aria-label="Grupo familiar">
         <div className="mp-family-toolbar">
           <p className="mp-section-lead">
@@ -1978,6 +1979,7 @@ export default function MemberProfilePanel({
           </div>
         )}
       </section>
+      ) : null}
 
       <div className="mp-panel glass-panel">
         {section === 'ficha' && (
