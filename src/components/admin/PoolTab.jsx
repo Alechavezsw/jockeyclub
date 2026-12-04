@@ -27,8 +27,10 @@ import {
   poolMethodLabel,
 } from '../../domain/pool/poolAccess';
 import {
+  allocatePoolMix,
   applyPoolAccountPass,
   chargePoolCanon,
+  poolMixLabel,
   withChargedPoolEntry,
 } from '../../domain/pool/poolCheckout';
 import { verifyPoolCanonCircle } from '../../domain/pool/poolCircle';
@@ -493,9 +495,12 @@ export default function PoolTab({
     }
   };
 
-  const settleCanon = async (person, accesses, { deliver = true, amount } = {}) => {
+  const settleCanon = async (person, accesses, { deliver = true, amount, splits = null } = {}) => {
     const draft = canonDraftRef.current || {};
-    const method = draft.method || payMethod;
+    const slice = Array.isArray(splits) ? splits.filter((row) => Number(row?.amount) > 0.009) : null;
+    const method = slice?.length === 1
+      ? slice[0].method
+      : (slice?.length > 1 ? 'mixto' : (draft.method || payMethod));
     const { entry, accesses: next } = enableMemberPoolAccess({
       member: person,
       accesses,
@@ -515,8 +520,8 @@ export default function PoolTab({
       entry,
       member: person,
       recordPoolCanon,
-      bankId: draft.bankId || payBankId,
-      splits: method === 'mixto' ? draft.splits : null,
+      bankId: slice?.[0]?.bankId || draft.bankId || payBankId,
+      splits: method === 'mixto' ? slice : null,
     });
     const circle = verifyPoolCanonCircle({ entry, charged, method });
     if (!circle.ok) {
@@ -567,6 +572,7 @@ export default function PoolTab({
     try {
       let accesses = poolAccesses;
       const chargedRows = [];
+      const queue = [];
       for (const person of people) {
         const snap = evaluatePoolAccess(person, {
           accesses,
@@ -585,9 +591,25 @@ export default function PoolTab({
           duesBlocked: snap.duesBlocked,
           freeUnderAgeYears: freeUnder,
         })) continue;
+        queue.push({
+          person,
+          amount: chosenCanonAmount(personQuote, {
+            selected: true,
+            fee: canonFee,
+            payBlocked: snap.payBlocked,
+            duesBlocked: snap.duesBlocked,
+            freeUnderAgeYears: freeUnder,
+          }),
+        });
+      }
+      const mix = (draft.method || payMethod) === 'mixto';
+      const slices = mix ? allocatePoolMix(draft.splits, queue.map((row) => row.amount)) : null;
+      for (let index = 0; index < queue.length; index += 1) {
+        const { person, amount } = queue[index];
         const settled = await settleCanon(person, accesses, {
           deliver: false,
-          amount: canonFee,
+          amount,
+          splits: slices ? slices[index] : null,
         });
         accesses = settled.accesses;
         setPoolAccesses(accesses);
@@ -608,8 +630,9 @@ export default function PoolTab({
         receiptNumber: first.receiptNumber,
         amount: total,
         date: today,
-        method: first.method,
-        methodLabel: first.methodLabel,
+        method: mix ? 'mixto' : first.method,
+        methodLabel: mix ? poolMixLabel(draft.splits) : first.methodLabel,
+        paymentSplits: mix ? draft.splits : first.paymentSplits,
         concept: `Derecho a pileta temporada · ${joinNames(names)}`,
         kind: 'pileta',
         cardFinancing: first.cardFinancing || draft.cardFinancing || null,

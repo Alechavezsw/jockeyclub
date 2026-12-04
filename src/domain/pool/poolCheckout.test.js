@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  allocatePoolMix,
   applyPoolAccountPass,
   buildPoolAccountEntries,
   chargePoolCanon,
@@ -104,6 +105,62 @@ describe('chargePoolCanon', () => {
     expect(charged.payment.method).toBe('tarjeta');
     expect(charged.payment.methodLabel).toBe('Pago POS');
     expect(charged.payment.bankJournal).toBe('Tarjetas a cobrar');
+  });
+});
+
+describe('allocatePoolMix', () => {
+  it('reparte el mixto del grupo para que cada derecho cierre con su parte', () => {
+    const slices = allocatePoolMix(
+      [
+        { method: 'efectivo', amount: 100000 },
+        { method: 'transferencia', amount: 80000, bankId: 'macro' },
+      ],
+      [90000, 90000],
+    );
+    expect(slices[0]).toEqual([{ method: 'efectivo', amount: 90000 }]);
+    expect(slices[1]).toEqual([
+      { method: 'efectivo', amount: 10000 },
+      { method: 'transferencia', amount: 80000, bankId: 'macro' },
+    ]);
+  });
+
+  it('rechaza un mixto que no suma el total', () => {
+    expect(() => allocatePoolMix(
+      [{ method: 'efectivo', amount: 40000 }, { method: 'tarjeta', amount: 40000 }],
+      [90000],
+    )).toThrow(/suma del mixto/i);
+  });
+});
+
+describe('chargePoolCanon mixto', () => {
+  it('asienta cada medio y deja el efectivo en caja', async () => {
+    const calls = [];
+    const charged = await chargePoolCanon({
+      entry: { ...entry, payment: { amount: 90000, method: 'mixto' } },
+      member: { id: 'm1', memberId: '100', name: 'Ana Pérez' },
+      splits: [
+        { method: 'efectivo', amount: 40000 },
+        { method: 'debito', amount: 50000, bankId: 'macro' },
+      ],
+      recordPoolCanon: async (payload) => {
+        calls.push(payload);
+        return {
+          journalEntry: { id: `j-${payload.method}` },
+          movement: payload.method === 'efectivo' ? { id: 'cash-mix' } : null,
+        };
+      },
+    });
+    expect(calls.map((row) => [row.method, row.amount])).toEqual([
+      ['efectivo', 40000],
+      ['debito', 50000],
+    ]);
+    expect(calls[1].bankJournal).toBe('Banco Macro');
+    expect(charged.cashMovementId).toBe('cash-mix');
+    expect(charged.payment.methodLabel).toBe('Pago mixto (Efectivo + Débito)');
+    expect(charged.accountEntries[1].paymentMethods).toEqual([
+      { method: 'efectivo', amount: 40000 },
+      { method: 'debito', amount: 50000 },
+    ]);
   });
 });
 

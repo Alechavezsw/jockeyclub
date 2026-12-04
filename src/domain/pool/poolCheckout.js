@@ -6,6 +6,53 @@ import {
 } from '../members/clubBanks';
 import { poolMethodLabel } from './poolAccess';
 
+function roundMoney(value) {
+  return Math.round((Number(value) || 0) * 100) / 100;
+}
+
+/** Reparte el mixto del grupo: cada persona recibe tramos que suman su derecho. */
+export function allocatePoolMix(splits, portions) {
+  const lines = (splits || [])
+    .map((row) => ({
+      ...row,
+      method: row.method === 'pos' || row.method === 'pago pos' ? 'tarjeta' : row.method,
+      amount: roundMoney(row.amount),
+    }))
+    .filter((row) => row.amount > 0.009);
+  const targets = (portions || []).map((value) => roundMoney(value)).filter((value) => value > 0.009);
+  const sumLines = roundMoney(lines.reduce((sum, row) => sum + row.amount, 0));
+  const sumTargets = roundMoney(targets.reduce((sum, value) => sum + value, 0));
+  if (lines.length < 2 || targets.length < 1 || Math.abs(sumLines - sumTargets) > 0.05) {
+    throw new Error('La suma del mixto tiene que ser el total del derecho a pileta.');
+  }
+  const buckets = targets.map(() => []);
+  let index = 0;
+  let left = lines[0].amount;
+  for (let person = 0; person < targets.length; person += 1) {
+    let need = targets[person];
+    while (need > 0.009 && index < lines.length) {
+      const take = roundMoney(Math.min(need, left));
+      if (take > 0.009) {
+        buckets[person].push({ ...lines[index], amount: take });
+        need = roundMoney(need - take);
+        left = roundMoney(left - take);
+      }
+      if (left <= 0.009) {
+        index += 1;
+        left = lines[index]?.amount || 0;
+      }
+    }
+  }
+  return buckets;
+}
+
+export function poolMixLabel(splits) {
+  const parts = (splits || [])
+    .filter((row) => Number(row?.amount) > 0.009)
+    .map((row) => poolMethodLabel(row.method));
+  return parts.length ? `Pago mixto (${parts.join(' + ')})` : 'Pago mixto';
+}
+
 
 export const POOL_MP_PENDING = 'El derecho a pileta de Mercado Pago se acredita cuando confirma el pago.';
 
@@ -16,6 +63,11 @@ export const POOL_MP_PENDING = 'El derecho a pileta de Mercado Pago se acredita 
 export function buildPoolAccountEntries({ entry, member } = {}) {
   const amount = Number(entry?.payment?.amount) || 0;
   const method = entry?.payment?.method || 'efectivo';
+  const tenders = method === 'mixto' && Array.isArray(entry?.payment?.splits) && entry.payment.splits.length
+    ? entry.payment.splits
+      .filter((row) => Number(row?.amount) > 0.009)
+      .map((row) => ({ method: row.method, amount: Number(row.amount) || 0 }))
+    : [{ method, amount }];
   if (amount <= 0 || method === 'asistencia' || method === 'mercadopago') return [];
 
   const memberNumber = String(entry?.memberId || member?.memberId || '').replace(/\D/g, '')
@@ -52,7 +104,7 @@ export function buildPoolAccountEntries({ entry, member } = {}) {
       description: `Pago ${description}`,
       source: 'pool_canon',
       voucher,
-      paymentMethods: [{ method, amount }],
+      paymentMethods: tenders,
     }),
   ];
 }
@@ -96,14 +148,14 @@ export async function chargePoolCanon({ entry, member, recordPoolCanon, bankId =
   if (method === 'mixto') {
     const sum = Math.round(splits.reduce((total, row) => total + Number(row.amount), 0) * 100) / 100;
     if (splits.length < 2 || Math.abs(sum - amount) > 0.05) {
-      throw new Error('Medio de pago inválido para el derecho a pileta.');
+      throw new Error('La suma del mixto tiene que ser el total del derecho a pileta.');
     }
     let journalEntryId = null;
     let cashMovementId = null;
     let bankJournal = null;
     for (const line of splits) {
       const lineMethod = line.method === 'pos' || line.method === 'pago pos' ? 'tarjeta' : line.method;
-      if (!['efectivo', 'transferencia', 'tarjeta'].includes(lineMethod)) {
+      if (!['efectivo', 'transferencia', 'tarjeta', 'debito'].includes(lineMethod)) {
         throw new Error('Medio de pago inválido para el derecho a pileta.');
       }
       const lineBank = journalAccountForPayment(lineMethod, line.bankId || bankId);
@@ -116,7 +168,11 @@ export async function chargePoolCanon({ entry, member, recordPoolCanon, bankId =
         bankJournal: lineBank,
       });
       journalEntryId = journalEntryId || savedLine?.journalEntry?.id || null;
-      cashMovementId = cashMovementId || savedLine?.movement?.id || null;
+      if (lineMethod === 'efectivo' && savedLine?.movement?.id) {
+        cashMovementId = savedLine.movement.id;
+      } else if (!cashMovementId) {
+        cashMovementId = savedLine?.movement?.id || null;
+      }
       if (lineMethod !== 'efectivo') bankJournal = lineBank;
     }
     const chargedMix = {
@@ -127,7 +183,7 @@ export async function chargePoolCanon({ entry, member, recordPoolCanon, bankId =
       payment: {
         ...(entry.payment || {}),
         method: 'mixto',
-        methodLabel: poolMethodLabel('mixto'),
+        methodLabel: poolMixLabel(splits),
         bankJournal,
         splits,
       },
