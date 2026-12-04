@@ -1,43 +1,48 @@
-import { loadXlsx } from '../../lib/office';
-import {
-  ARCHIVE_FOLDER_ID,
-  matchRows,
-  parseDriveFolderHtml,
-  rankArchiveFiles,
-} from '../../../supabase/functions/jev-chat/driveRank.js';
+import { isSupabaseConfigured, supabase } from '../../lib/supabase';
 
-let indexCache = null;
+const LILA_FOLDER_URL = 'https://drive.google.com/drive/folders/1lWxCrO3dfbbi0zEIffJnL729iYhZ9KtZ';
 
-async function folderIndex() {
-  if (indexCache?.length) return indexCache;
-  const response = await fetch(
-    `https://drive.google.com/embeddedfolderview?id=${ARCHIVE_FOLDER_ID}`,
-  );
-  if (!response.ok) throw new Error('No pude abrir la carpeta de LILA.');
-  const files = parseDriveFolderHtml(await response.text());
-  if (!files.length) throw new Error('La carpeta de LILA no devolvió archivos.');
-  indexCache = files;
-  return files;
+export { LILA_FOLDER_URL };
+
+function asTable(filas) {
+  if (!Array.isArray(filas) || !filas.length) return { encabezado: [], filas: [] };
+  if (Array.isArray(filas[0])) return { encabezado: [], filas };
+  const encabezado = [...new Set(filas.flatMap((row) => Object.keys(row || {})))];
+  return {
+    encabezado,
+    filas: filas.map((row) => encabezado.map((key) => String(row?.[key] ?? ''))),
+  };
 }
 
-/** Busca el número en el archivo de LILA. Una sola planilla, las filas de ese socio. */
+/** Lee la carpeta de LILA en el servidor. El navegador no llega a Drive. */
 export async function searchLilaMember({ memberId, name }) {
-  const consulta = [memberId, name, 'saldo grupo familiar'].filter(Boolean).join(' ');
-  const files = await folderIndex();
-  const ranked = rankArchiveFiles(files, consulta);
-  const file = ranked[0];
-  if (!file) {
-    return { archivo: '', encabezado: [], filas: [], total: 0 };
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error('Hay que estar en el club para leer el archivo de LILA.');
   }
-  const response = await fetch(
-    `https://drive.usercontent.google.com/download?id=${encodeURIComponent(file.id)}&export=download&confirm=t`,
-  );
-  if (!response.ok) throw new Error('No pude bajar el archivo de LILA.');
-  const XLSXNS = await loadXlsx();
-  const XLSX = XLSXNS.default?.read ? XLSXNS.default : XLSXNS;
-  const book = XLSX.read(await response.arrayBuffer(), { type: 'array' });
-  const sheet = book.Sheets[book.SheetNames[0]];
-  const grid = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: '', blankrows: false });
-  const found = matchRows(grid.slice(0, 12000), String(memberId || consulta), 12);
-  return { archivo: file.name, ...found };
+  const consulta = [memberId, name, 'saldo grupo familiar'].filter(Boolean).join(' ');
+  const { data, error } = await supabase.functions.invoke('lila-archivo', {
+    body: { consulta },
+  });
+  if (error) {
+    let detail = 'No se pudo leer la carpeta de LILA.';
+    try {
+      const body = typeof error.context?.json === 'function' ? await error.context.json() : null;
+      if (body?.error) detail = body.error;
+    } catch {
+      /* el mensaje genérico alcanza */
+    }
+    if (/failed to fetch|network/i.test(error.message || '')) {
+      detail = 'No se pudo llegar al archivo de LILA. Reintentá en un momento.';
+    }
+    throw new Error(data?.error || detail);
+  }
+  if (data?.error) throw new Error(data.error);
+  const table = asTable(data?.filas);
+  return {
+    archivo: data?.archivo || '',
+    aviso: data?.aviso || '',
+    total: Number(data?.total) || table.filas.length,
+    carpeta: LILA_FOLDER_URL,
+    ...table,
+  };
 }
