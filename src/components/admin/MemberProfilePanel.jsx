@@ -1560,7 +1560,13 @@ export default function MemberProfilePanel({
                 <button
                   type="button"
                   className="btn btn-primary mp-tool mp-tool--dues"
-                  onClick={() => navigate(`/panel/dues?cobrar=1&socio=${encodeURIComponent(profileMemberId)}`)}
+                  onClick={() => {
+                    if (String(member?.status || '').toLowerCase() !== 'active') {
+                      setCollectOpen(true);
+                      return;
+                    }
+                    navigate(`/panel/dues?cobrar=1&socio=${encodeURIComponent(profileMemberId)}`);
+                  }}
                 >
                   <Banknote size={13} aria-hidden="true" /> Cobrar cuota social
                 </button>
@@ -1723,6 +1729,15 @@ export default function MemberProfilePanel({
             {poolPay.label}
             <span>{poolPay.detail}</span>
           </p>
+          {canCollect && hasDebt && !isFamilyDependent(member) && !isDuesExemptMember(member) ? (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm mp-collect-btn"
+              onClick={() => setCollectOpen(true)}
+            >
+              <Banknote size={13} aria-hidden="true" /> Cobrar deuda
+            </button>
+          ) : null}
           {canRegularize && hasDebt ? (
             <button
               type="button"
