@@ -2436,7 +2436,7 @@ export default function MembersTab({
   };
 
   const isSearching = Boolean(searchQuery.trim());
-  const activePanel = isSearching && (membersPanel === 'requests' || membersPanel === 'moves' || membersPanel === 'inactive' || membersPanel === 'tiers')
+  const activePanel = isSearching && (membersPanel === 'requests' || membersPanel === 'moves' || membersPanel === 'tiers')
     ? 'padron'
     : membersPanel;
   const showPadronChrome = PADRON_LIST_PANELS.has(activePanel) || activePanel === 'families';
@@ -2444,7 +2444,7 @@ export default function MembersTab({
 
   useEffect(() => {
     if (!isSearching) return;
-    if (membersPanel === 'families' || membersPanel === 'revision') return;
+    if (membersPanel === 'families' || membersPanel === 'revision' || membersPanel === 'inactive') return;
     if (!PADRON_LIST_PANELS.has(membersPanel)) selectMembersPanel('padron');
   }, [isSearching, membersPanel, selectMembersPanel]);
 
@@ -2847,6 +2847,7 @@ export default function MembersTab({
           members={members}
           openToken={inactiveOpenToken || 1}
           loading={inactiveLoading}
+          externalQuery={searchQuery}
           onRequestLoad={loadInactiveMembers}
           onReactivate={allowPadronWrite && canOperateInactiveReinstatement(user) ? openReactivate : null}
           canSearchInactive={canOperateInactiveReinstatement(user)}

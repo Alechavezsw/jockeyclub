@@ -334,6 +334,16 @@ describe('households', () => {
     expect(finished.map((m) => m.memberId)).toEqual(['10009']);
   });
 
+  it('al terminar el padrón activo no borra las bajas ya cargadas', () => {
+    const loaded = [
+      { memberId: '10009', name: 'Titular', status: 'active' },
+      { memberId: '2232', name: 'Baja', status: 'inactive' },
+    ];
+    const page = [{ memberId: '10009', name: 'Titular', status: 'active' }];
+    const finished = applyMemberListRefresh(loaded, page, { done: true });
+    expect(finished.map((m) => m.memberId)).toEqual(['10009', '2232']);
+  });
+
   it('si el padrón llega mal marcado como ficha, no borra el domicilio', () => {
     const current = {
       memberId: '10009',
