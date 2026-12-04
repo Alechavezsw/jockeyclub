@@ -18,6 +18,7 @@ import {
   canVoidDuesPayment,
   canManageProfiles,
   canManageTeachers,
+  canChangeHouseholdTitularidad,
   canManageMembers,
   canDeliverMemberAccess,
   canCollectDues,
@@ -266,6 +267,18 @@ describe('canEditFeePackAmounts', () => {
     expect(canEditFeePackAmounts([{ roleKey: 'superadmin' }])).toBe(true);
     for (const role of ['admin', 'accountant', 'admin_employee', 'cashier', 'staff']) {
       expect(canEditFeePackAmounts(role)).toBe(false);
+    }
+  });
+});
+
+describe('canChangeHouseholdTitularidad', () => {
+  it('solo administración o superadministrador cambia la titularidad', () => {
+    expect(canChangeHouseholdTitularidad('admin')).toBe(true);
+    expect(canChangeHouseholdTitularidad('superadmin')).toBe(true);
+    expect(canChangeHouseholdTitularidad('ADMIN')).toBe(true);
+    expect(canChangeHouseholdTitularidad({ role: 'member', roles: [{ roleKey: 'superadmin' }] })).toBe(true);
+    for (const role of ['admin_employee', 'accountant', 'cashier', 'tesorero', 'gate_operator', 'pool_operator', 'staff', 'member']) {
+      expect(canChangeHouseholdTitularidad(role)).toBe(false);
     }
   });
 });

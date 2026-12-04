@@ -501,6 +501,11 @@ export function canRemoveDuesSurcharge(roleOrRolesOrProfile) {
   return keys.includes('superadmin');
 }
 
+/** Cambio de titularidad del grupo: administración o superadministrador. */
+export function canChangeHouseholdTitularidad(roleOrRolesOrProfile) {
+  return hasSystemAdminRole(roleOrRolesOrProfile);
+}
+
 /** Editar ficha / padrón: administrador, superadministrador y empleado de administración. */
 export function canManageMembers(roleOrRoles) {
   const keys = collectRoleKeys(roleOrRoles).map((key) => String(key || '').toLowerCase());
