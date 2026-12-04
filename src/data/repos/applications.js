@@ -144,10 +144,14 @@ function foldMemberName(value) {
 
 /** Intenta atar el trámite a una ficha del padrón (id, Nº, DNI o nombre único). */
 async function searchMembersForIdentity(query, limit = 20) {
-  const [live, archived] = await Promise.all([
-    searchMembersDirectory(query, { limit }),
-    searchMembersForReactivate(query, { limit }),
-  ]);
+  const live = await searchMembersDirectory(query, { limit });
+  let archived = [];
+  try {
+    archived = await searchMembersForReactivate(query, { limit });
+  } catch (error) {
+    const denied = String(error?.message || '');
+    if (!/permiso|permission denied|42501/i.test(denied)) throw error;
+  }
   const byId = new Map();
   for (const row of [...(live || []), ...(archived || [])]) {
     const id = String(row?.id || row?.memberId || '');

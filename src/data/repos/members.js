@@ -797,6 +797,9 @@ export function peekMembersDirectory(query, { limit = 20, scope = VISIBILITY_SCO
   return MEMBER_SEARCH_CACHE.get(memberSearchKey(query, cap, scope)) || null;
 }
 
+let memberLookupCooldownUntil = 0;
+let reactivateSearchBlocked = false;
+
 const MEMBER_SEARCH_RPC = {
   [VISIBILITY_SCOPES.operational]: 'search_members_lookup',
   [VISIBILITY_SCOPES.reactivate]: 'search_members_reactivate',
@@ -822,6 +825,19 @@ export async function searchMembersDirectory(query, {
   const cached = MEMBER_SEARCH_CACHE.get(memoKey);
   if (cached) return cached;
 
+  if (visibility === VISIBILITY_SCOPES.reactivate && reactivateSearchBlocked) {
+    throw new MemberSearchError('Sin permiso para buscar socios inactivos.', {
+      code: '42501',
+      scope: visibility,
+    });
+  }
+  if (Date.now() < memberLookupCooldownUntil) {
+    throw new MemberSearchError('Demasiadas búsquedas. Esperá un momento.', {
+      code: '429',
+      scope: visibility,
+    });
+  }
+
   const rpcName = MEMBER_SEARCH_RPC[visibility];
   if (visibility === VISIBILITY_SCOPES.operational ? memberLookupRpcOk : true) {
     const { data, error } = await sb().rpc(rpcName, {
@@ -837,6 +853,17 @@ export async function searchMembersDirectory(query, {
       return mapped;
     }
     if (signal?.aborted || error?.name === 'AbortError') return [];
+    const denied = String(error?.message || '');
+    if (/Demasiadas búsquedas/i.test(denied)) {
+      memberLookupCooldownUntil = Date.now() + 10 * 60 * 1000;
+    }
+    if (visibility === VISIBILITY_SCOPES.reactivate && /permission denied|42501/i.test(denied)) {
+      reactivateSearchBlocked = true;
+      throw new MemberSearchError('Sin permiso para buscar socios inactivos.', {
+        code: '42501',
+        scope: visibility,
+      });
+    }
     const plan = memberSearchPlan(visibility, error);
     if (plan.action === 'throw') {
       throw new MemberSearchError(plan.message, { code: plan.code, scope: visibility });

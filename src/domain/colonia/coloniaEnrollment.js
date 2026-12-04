@@ -22,6 +22,33 @@ export function normalizeDni(value) {
   return digits || null;
 }
 
+/** El grupo se cobra junto solo si todos son la misma condición y el mismo hogar. */
+export function coloniaGroupChargeProblem(pupils = []) {
+  let sawSocio = false;
+  let sawNoSocio = false;
+  const homes = new Set();
+  for (const pupil of pupils) {
+    if (!String(pupil?.fullName || pupil?.full_name || '').trim()) continue;
+    const number = String(pupil.memberNumber || pupil.member_number || '').replace(/\D/g, '');
+    const principal = String(
+      pupil.familyPrincipalNumber || pupil.family_principal || '',
+    ).replace(/\D/g, '');
+    if (number) {
+      sawSocio = true;
+      homes.add(principal || number);
+    } else {
+      sawNoSocio = true;
+    }
+  }
+  if (sawSocio && sawNoSocio) {
+    return 'Hay un socio y un no socio en el mismo grupo. No hay una tarifa para eso. Anotá cada condición por separado.';
+  }
+  if (homes.size > 1) {
+    return 'Estos alumnos no están en el mismo grupo familiar. Anotalos por separado o corregí el grupo antes de cobrar.';
+  }
+  return '';
+}
+
 export function enrollmentIdentityKey({ documentNumber, fullName, birthDate } = {}) {
   const dni = normalizeDni(documentNumber);
   if (dni) return `dni:${dni}`;

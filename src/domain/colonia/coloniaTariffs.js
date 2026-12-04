@@ -144,7 +144,7 @@ export function evaluatePromotionCharge({
   if (kinds.length > 1) {
     errors.push({
       code: 'mixed_member_kinds',
-      message: 'Hay hermanos con distinta condición de socio. Definí una política tarifaria explícita antes de confirmar.',
+      message: 'Hay un socio y un no socio en el mismo grupo. No hay una tarifa para eso. Anotá cada condición por separado.',
     });
   }
 

@@ -61,6 +61,7 @@ import { scanPadronHouseholdIssues } from '../../domain/members/householdIntegri
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { repos } from '../../data/bootstrap';
 import { useAuth } from '../../context/AuthContext';
+import { canOperateInactiveReinstatement } from '../../domain/auth/roles';
 
 function emptyMemberForm() {
   const joinDate = todayISODateAR();
@@ -2834,7 +2835,8 @@ export default function MembersTab({
           openToken={inactiveOpenToken || 1}
           loading={inactiveLoading}
           onRequestLoad={loadInactiveMembers}
-          onReactivate={allowPadronWrite ? openReactivate : null}
+          onReactivate={allowPadronWrite && canOperateInactiveReinstatement(user) ? openReactivate : null}
+          canSearchInactive={canOperateInactiveReinstatement(user)}
         />
       ) : null}
 
