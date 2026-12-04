@@ -21,7 +21,7 @@ import {
 } from '../domain/credentials/accessLog';
 import { todayISODateAR } from '../lib/arDate';
 import { mergePoolSearchHits, mergePoolSettings } from '../domain/pool/poolAccess';
-import { buildGateMemberIndex, queryGateMemberIndex } from '../domain/credentials/gateSearch';
+import { buildGateMemberIndex, memberByCredentialCode, queryGateMemberIndex } from '../domain/credentials/gateSearch';
 import '../styles/accessGate.css';
 import { clubEntryGate } from '../domain/pool/seasonDuesGate';
 import { familyPrincipalOf, isFamilyDependent, memberNumberOf } from '../domain/members/households';
@@ -30,6 +30,7 @@ import { shouldMarkColoniaFromGate } from '../domain/colonia/coloniaGateAttendan
 import { isActiveReservation, reservationDay } from '../domain/reservations/memberBookings';
 import {
   getGuestPassById,
+  getMemberByDocument,
   getMemberByNumber,
   coloniaMarkPresentFromGate,
   searchMembersDirectory,
@@ -476,7 +477,7 @@ export default function AccessControlView({
       return;
     }
 
-    let member = members.find((m) => m.memberId === memberId);
+    let member = memberByCredentialCode(members, memberId);
     let signatureOk = !parsed.signed;
 
     if (parsed.signed) {
@@ -543,10 +544,18 @@ export default function AccessControlView({
 
     if (!member && isSupabaseConfigured) {
       // El padrón en memoria todavía no lo tiene (carga de a poco): se pide solo ese socio.
+      // El carnet físico puede traer el DNI, no el número.
       try {
         member = await getMemberByNumber(memberId);
       } catch {
         /* sin red: queda como no encontrado */
+      }
+      if (!member) {
+        try {
+          member = await getMemberByDocument(memberId);
+        } catch {
+          /* sin red: queda como no encontrado */
+        }
       }
     }
     if (!member) {

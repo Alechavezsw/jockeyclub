@@ -28,7 +28,7 @@ import { PADRON_BAJA_OPTIONS } from '../../domain/members/membershipMoves';
 import { money } from '../../domain/money';
 import { appMonthlyDebtForMember } from '../../domain/accounting/appMonthlyDebts';
 import { downloadDuesDebtPdf } from '../../domain/accounting/exportDuesDebtPdf';
-import { collectionPeriodChoices } from '../../domain/members/dues';
+import { collectionPeriodChoices, reactivateChargeQuote } from '../../domain/members/dues';
 import { duesMonthLabel, duesMonthsPhrase } from '../../domain/members/duesImputations';
 import { todayISODateAR } from '../../lib/arDate';
 import { isSupabaseConfigured } from '../../lib/supabase';
@@ -650,6 +650,7 @@ export function MemberReactivateModal({
   const [searching, setSearching] = useState(false);
   const [selected, setSelected] = useState(null);
   const [priced, setPriced] = useState(null);
+  const [corteDebt, setCorteDebt] = useState(undefined);
   const [reasonId, setReasonId] = useState('');
   const [presentedOn, setPresentedOn] = useState(() => todayISODateAR());
   const [detail, setDetail] = useState('');
@@ -720,10 +721,12 @@ export function MemberReactivateModal({
   useEffect(() => {
     if (!open || !selected?.memberId || !isSupabaseConfigured) {
       setPriced(selected);
+      setCorteDebt(null);
       return undefined;
     }
     let cancelled = false;
     setPriced(selected);
+    setCorteDebt(undefined);
     repos.listFeeLedgerLinesByMemberNumber(selected.memberId)
       .then((lines) => {
         if (cancelled) return;
@@ -733,7 +736,18 @@ export function MemberReactivateModal({
             : current
         ));
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) {
+          setPriced((current) => (
+            current?.memberId === selected.memberId
+              ? { ...current, feeLedgerLines: [] }
+              : current
+          ));
+        }
+      });
+    repos.getLilaDeudaAnterior(selected.memberId)
+      .then((row) => { if (!cancelled) setCorteDebt(row || null); })
+      .catch(() => { if (!cancelled) setCorteDebt(null); });
     return () => { cancelled = true; };
   }, [open, selected]);
 
@@ -750,24 +764,16 @@ export function MemberReactivateModal({
   }).format(saldo);
   const quoteMember = priced || selected;
   const ledgerReady = !isSupabaseConfigured || Array.isArray(quoteMember?.feeLedgerLines);
-  const lilaLines = ledgerReady
-    ? quoteMember.feeLedgerLines
-      .filter((row) => Number(row.pending) > 0.009)
-      .map((row) => {
-        const day = String(row.date || '').slice(0, 10);
-        const pending = money(row.pending);
-        return {
-          dueOn: /^\d{4}-\d{2}-\d{2}$/.test(day) ? `${day.slice(0, 7)}-10` : day,
-          label: `${row.type || 'Cuota'}${row.dateLabel ? ` · ${row.dateLabel}` : (day ? ` · ${day}` : '')}`,
-          capital: pending,
-          surcharge: 0,
-          payable: pending,
-          source: 'lila',
-        };
-      })
-    : null;
-  const owedChoices = lilaLines || [];
-  const owedTotal = owedChoices.reduce((sum, row) => sum + (Number(row.payable) || 0), 0);
+  const corteReady = !isSupabaseConfigured || corteDebt !== undefined;
+  const booksReady = !selected || (ledgerReady && corteReady);
+  const chargeQuote = selected && booksReady
+    ? reactivateChargeQuote(quoteMember, {
+      ledgerLines: quoteMember?.feeLedgerLines || [],
+      corte: corteDebt || null,
+    })
+    : { amount: 0, choices: [], source: 'pending' };
+  const owedChoices = chargeQuote.choices;
+  const owedTotal = chargeQuote.amount;
   const owedMonthsLabel = owedChoices.map((row) => {
     const label = row.label || duesMonthLabel(row.dueOn);
     const amount = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 0 }).format(row.payable || 0);
@@ -801,6 +807,10 @@ export function MemberReactivateModal({
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
       setError('Elegí la fecha de la reactivación.');
+      return;
+    }
+    if (!booksReady) {
+      setError('Todavía se está leyendo la deuda de esta ficha.');
       return;
     }
     if (reason.id === 'otro' && note.length < 4) {
@@ -972,8 +982,9 @@ export function MemberReactivateModal({
       {selected ? (
         <ReactivacionCuenta
           member={selected}
-          propia={owedChoices.length ? owedTotal : saldo}
-          lista={ledgerReady}
+          propia={booksReady ? owedTotal : 0}
+          lista={booksReady}
+          movimientos={booksReady ? (quoteMember?.feeLedgerLines || []) : null}
         />
       ) : null}
       <label className="form-group" style={{ display: 'block', marginBottom: '0.55rem' }}>
@@ -984,7 +995,7 @@ export function MemberReactivateModal({
           value={
             !selected
               ? ''
-              : (!ledgerReady
+              : (!booksReady
                 ? 'Leyendo la deuda de LILA…'
                 : (owedMonthsLabel
                   || (saldo > 0.01 ? `Saldo de esta ficha · ${saldoLabel}` : 'Sin cuotas abiertas en esta ficha.')))
@@ -1060,7 +1071,7 @@ export function MemberReactivateModal({
         </label>
       </div>
       <p style={{ margin: '-0.35rem 0 0.85rem', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-        Al reactivar se cobra la actualización de esta ficha. Si es integrante, la cuota del grupo sigue en la titular. El grupo que queda es el de la ficha. El descuento no cambia el capital: baja lo que se cobra, en cualquier medio, y queda en el recibo.
+        El grupo y la deuda van en tablas aparte. Se cobra el saldo de Connect. Si Connect está en cero, se cobra la deuda del corte. El descuento no cambia el capital.
       </p>
 
       <label className="form-group" style={{ display: 'block', marginBottom: '0.85rem' }}>
@@ -1082,7 +1093,7 @@ export function MemberReactivateModal({
         <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>
           Cancelar
         </button>
-        <button type="button" className="btn btn-emerald" onClick={confirm} disabled={busy || !selected || !reason || !eligible}>
+        <button type="button" className="btn btn-emerald" onClick={confirm} disabled={busy || !selected || !reason || !eligible || !booksReady}>
           {busy ? 'Guardando…' : 'Confirmar reactivación'}
         </button>
       </div>

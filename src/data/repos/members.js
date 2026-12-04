@@ -1173,6 +1173,24 @@ export async function getMemberByNumber(memberNumber, { withPayments = false } =
   return hydrateMemberRow(row, { withPayments });
 }
 
+/** Carnet viejo: el código es el DNI. Si hay uno solo activo, es esa ficha. */
+export async function getMemberByDocument(documentNumber, { withPayments = false } = {}) {
+  const digits = String(documentNumber || '').replace(/\D/g, '');
+  if (!/^\d{4,20}$/.test(digits)) return null;
+  const rows = await unwrap(
+    sb()
+      .from('members')
+      .select('*, member_adherents(*)')
+      .eq('document_number', digits)
+      .limit(5),
+    'No se pudo cargar el socio por documento',
+  );
+  const list = Array.isArray(rows) ? rows : [];
+  const active = list.filter((row) => row?.status === 'active');
+  const pick = active.length === 1 ? active[0] : (list.length === 1 ? list[0] : null);
+  return hydrateMemberRow(pick, { withPayments });
+}
+
 /** Select de hogar: listado + nacimiento/foto para la ficha de familia. */
 const MEMBERS_HOUSEHOLD_SELECT = [
   MEMBERS_LIST_SELECT,

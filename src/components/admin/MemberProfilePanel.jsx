@@ -8,6 +8,8 @@ import {
   Camera, X, Plus, Loader2, UserMinus, Trash2, Baby, FileDown, Waves,
 } from 'lucide-react';
 import MemberColoniaPanel from './MemberColoniaPanel';
+import MemberPaymentPlanSection from './MemberPaymentPlanSection';
+import { planImputationsForDueOns } from '../../domain/members/paymentPlan';
 import { coloniaBadgeForHouseholdMember } from '../../domain/colonia/coloniaPortal';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { repos } from '../../data/bootstrap';
@@ -109,6 +111,7 @@ const SECTIONS = [
   { id: 'docs', label: 'Documentos', icon: FileText, memberOnly: true },
   { id: 'familia', label: 'Grupo familiar', icon: Users },
   { id: 'colonia', label: 'Colonia', icon: Baby },
+  { id: 'plan', label: 'Plan de pagos', icon: CalendarClock },
   { id: 'movimientos', label: 'Movimientos', icon: Wallet },
   { id: 'entradas', label: 'Entradas', icon: DoorOpen },
   { id: 'asistencia', label: 'Asistencia', icon: CalendarDays },
@@ -451,6 +454,8 @@ export default function MemberProfilePanel({
   const [fichaPdfBusy, setFichaPdfBusy] = useState(false);
   const [duesAdjustments, setDuesAdjustments] = useState(null);
   const [duesBooks, setDuesBooks] = useState(null);
+  const [planReload, setPlanReload] = useState(0);
+  const [lilaCorte, setLilaCorte] = useState(null);
   const setMembersRef = useRef(setMembers);
   setMembersRef.current = setMembers;
   const [searchParams, setSearchParams] = useSearchParams();
@@ -474,6 +479,23 @@ export default function MemberProfilePanel({
     const fromCatalog = getDisciplineOptions(disciplineCatalog);
     return fromCatalog.length ? fromCatalog : DISCIPLINE_OPTIONS;
   }, [disciplineCatalog]);
+
+  useEffect(() => {
+    if (selfService || !member?.memberId || !isSupabaseConfigured) {
+      setLilaCorte(null);
+      return undefined;
+    }
+    let cancelled = false;
+    Promise.all([
+      repos.getLilaDeudaAnterior(member.memberId).catch(() => null),
+      repos.getLilaGrupoFamiliar(member.memberId).catch(() => null),
+    ]).then(([deuda, grupo]) => {
+      if (!cancelled) setLilaCorte({ deuda, grupo });
+    }).catch(() => {
+      if (!cancelled) setLilaCorte(null);
+    });
+    return () => { cancelled = true; };
+  }, [selfService, member?.memberId]);
 
   useEffect(() => {
     if (selfService || !member?.id || !isSupabaseConfigured || typeof repos.listDuesPeriodAdjustments !== 'function') {
@@ -1380,6 +1402,14 @@ export default function MemberProfilePanel({
           .then((fresh) => { if (fresh) updateMember?.(fresh); })
           .catch(() => {});
       }
+      if (member?.id && typeof repos.settleMemberPaymentPlan === 'function') {
+        const hits = payload.imputations?.length
+          ? payload.imputations
+          : planImputationsForDueOns(payload.duesPaymentPlan, payload.periodDueOns);
+        repos.settleMemberPaymentPlan(member.id, hits)
+          .then(() => setPlanReload((value) => value + 1))
+          .catch(() => {});
+      }
       setCollectOpen(false);
       setSection('movimientos');
       setCollectFlash('Pago de Mercado Pago acreditado en la cuenta.');
@@ -1406,6 +1436,12 @@ export default function MemberProfilePanel({
         onSendMessage,
         kind: 'cuota',
       });
+    }
+    const payment = saved?.payment || result.payment;
+    if (member?.id && isSupabaseConfigured && typeof repos.settleMemberPaymentPlan === 'function') {
+      repos.settleMemberPaymentPlan(member.id, payment?.imputations || [])
+        .then(() => setPlanReload((value) => value + 1))
+        .catch(() => {});
     }
     setCollectOpen(false);
     setSection('movimientos');
@@ -1483,6 +1519,8 @@ export default function MemberProfilePanel({
   });
   const balance = duesStanding.clear ? 0 : duesStanding.totalDebt;
   const hasDebt = !duesStanding.clear && balance > 0;
+  const debtMonthCount = (duesStanding.months || []).length;
+  const debtMonthCountLabel = debtMonthCount === 1 ? '1 mes' : `${debtMonthCount} meses`;
   const quota = quotaHeadline(member);
   const poolPay = piletaPayAccess(member, { settings: poolSettings, members });
   const tierName = getTierDisplayName(member.tier, tierCatalog);
@@ -1652,60 +1690,17 @@ export default function MemberProfilePanel({
                 : (duesStanding.hint || quota.hint || 'Sin deuda de cuota'))
               : hideCurrentAccount
                 ? 'Consultá el detalle en administración'
-                : (duesStandingDisplayHint(duesStanding, formatCurrency)
-                  || (!dueFact.value
-                    ? 'Pendiente de cobro'
-                    : (dueFact.overdue
-                      ? `Vencida desde ${dueFact.value}`
-                      : (dueFact.label === 'Vence hoy'
-                        ? `Vence hoy · ${dueFact.value}`
-                        : `Próximo vencimiento ${dueFact.value}`))))}
+                : (debtMonthCount
+                  ? debtMonthCountLabel
+                  : (duesStandingDisplayHint(duesStanding, formatCurrency, { compact: true })
+                    || (!dueFact.value
+                      ? 'Pendiente de cobro'
+                      : (dueFact.overdue
+                        ? `Vencida desde ${dueFact.value}`
+                        : (dueFact.label === 'Vence hoy'
+                          ? `Vence hoy · ${dueFact.value}`
+                          : `Próximo vencimiento ${dueFact.value}`)))))}
           </div>
-          {canDropMonth && (duesStanding.months || []).length ? (
-            <ul style={{ listStyle: 'none', margin: '0.55rem 0 0', padding: 0, display: 'grid', gap: '0.3rem' }}>
-              {duesStanding.months.map((row) => (
-                <li key={row.dueOn} style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', alignItems: 'center' }}>
-                  <span>{row.label || row.dueOn}</span>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={async () => {
-                      const label = row.label || row.dueOn;
-                      const reason = window.prompt(`Motivo para borrar ${label} (mínimo 8 caracteres). Queda anotado y sale de toda la app.`);
-                      if (reason == null) return;
-                      if (reason.trim().length < 8) {
-                        setCollectFlash('Falta el motivo (mínimo 8 caracteres).');
-                        window.setTimeout(() => setCollectFlash(''), 4000);
-                        return;
-                      }
-                      try {
-                        await repos.ajustarCuotaPeriodo({
-                          memberDbId: member.id,
-                          dueOn: String(row.dueOn).slice(0, 10),
-                          action: 'remove',
-                          reason: reason.trim(),
-                        });
-                        const rows = await repos.listDuesPeriodAdjustments(member.id);
-                        setDuesAdjustments(rows || []);
-                        if (typeof setMembers === 'function') {
-                          setMembers((prev) => (prev || []).map((row) => (
-                            row.id === member.id ? { ...row, duesPeriodAdjustments: rows || [] } : row
-                          )));
-                        }
-                        setCollectFlash(`${label} borrado. Quedó anotado.`);
-                        window.setTimeout(() => setCollectFlash(''), 4000);
-                      } catch (err) {
-                        setCollectFlash(err?.message || 'No se pudo borrar el mes.');
-                        window.setTimeout(() => setCollectFlash(''), 5000);
-                      }
-                    }}
-                  >
-                    Borrar
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
           {(() => {
             const meta = member?.meta && typeof member.meta === 'object' ? member.meta : {};
             const adminNotes = Object.entries(meta)
@@ -1729,7 +1724,7 @@ export default function MemberProfilePanel({
             {poolPay.label}
             <span>{poolPay.detail}</span>
           </p>
-          {canCollect && hasDebt && !isFamilyDependent(member) && !isDuesExemptMember(member) ? (
+          {canCollect && (hasDebt || Number(lilaCorte?.deuda?.total) > 0.01) && !isFamilyDependent(member) && !isDuesExemptMember(member) ? (
             <button
               type="button"
               className="btn btn-primary btn-sm mp-collect-btn"
@@ -2621,6 +2616,20 @@ export default function MemberProfilePanel({
           </div>
         )}
 
+        {section === 'plan' && (
+          <MemberPaymentPlanSection
+            member={member}
+            ledgerLines={duesBooks?.lines || []}
+            agreement={duesBooks?.agreement || null}
+            corte={lilaCorte?.deuda || null}
+            adjustments={duesAdjustments}
+            formatCurrency={formatCurrency}
+            selfService={selfService}
+            onCollect={() => setCollectOpen(true)}
+            reloadToken={planReload}
+          />
+        )}
+
         {section === 'colonia' && (
           <MemberColoniaPanel member={member} />
         )}
@@ -2991,7 +3000,7 @@ export default function MemberProfilePanel({
 
       {collectOpen ? (
         <CollectDuesModal
-          member={member}
+          member={{ ...member, lilaDeudaCorte: lilaCorte?.deuda || null }}
           members={members}
           formatCurrency={formatCurrency}
           onClose={() => setCollectOpen(false)}

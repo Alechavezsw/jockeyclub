@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { searchPoolMembers } from '../pool/poolAccess';
-import { buildGateMemberIndex, queryGateMemberIndex } from './gateSearch';
+import { buildGateMemberIndex, memberByCredentialCode, queryGateMemberIndex } from './gateSearch';
 
 function socio(partial) {
   return { status: 'active', ...partial };
@@ -23,6 +23,28 @@ function ids(query, limit) {
   const index = buildGateMemberIndex(roster);
   return queryGateMemberIndex(index, query, limit).map((member) => member.memberId);
 }
+
+describe('memberByCredentialCode', () => {
+  it('si el carnet trae el DNI de una ficha activa, encuentra al socio', () => {
+    expect(memberByCredentialCode(roster, '33759532')).toBeNull();
+    const live = [
+      ...roster,
+      socio({ memberId: '8740', name: 'Maria Soledad Sanchez', documentNumber: '33759532' }),
+      socio({ memberId: '10680', name: 'Melisa Liliana Castellino', documentNumber: '29034906' }),
+    ];
+    expect(memberByCredentialCode(live, '33759532')?.memberId).toBe('8740');
+    expect(memberByCredentialCode(live, '29034906')?.memberId).toBe('10680');
+    expect(memberByCredentialCode(live, '8740')?.name).toMatch(/Maria/);
+  });
+
+  it('si el número de socio existe, no lo cambia por un DNI igual', () => {
+    const live = [
+      socio({ memberId: '29034906', name: 'Numero igual al dni', documentNumber: '111' }),
+      socio({ memberId: '10680', name: 'Melisa', documentNumber: '29034906' }),
+    ];
+    expect(memberByCredentialCode(live, '29034906')?.memberId).toBe('29034906');
+  });
+});
 
 describe('buildGateMemberIndex', () => {
   it('arma una fila por socio y guarda DNI y número para el golpe exacto', () => {

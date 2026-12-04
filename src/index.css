@@ -20933,6 +20933,54 @@ a.ops-outline-btn {
   font-size: 1.05rem;
 }
 
+.mp-moves-wrap {
+  margin: 0 0 1.15rem;
+  overflow-x: auto;
+}
+
+.mp-moves {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+}
+
+.mp-moves caption {
+  caption-side: top;
+  text-align: left;
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  padding: 0 0 0.35rem;
+}
+
+.mp-moves th,
+.mp-moves td {
+  padding: 0.38rem 0.45rem;
+  border-bottom: 1px solid var(--border-glass);
+  text-align: left;
+  vertical-align: top;
+}
+
+.mp-moves th {
+  font-size: 0.68rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  font-weight: 650;
+}
+
+.mp-moves .is-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.mp-moves tr.is-open td:last-child {
+  color: var(--warning-accent);
+  font-weight: 650;
+}
+
 .mp-balance {
   min-width: 200px;
   max-width: 260px;
@@ -20988,6 +21036,41 @@ a.ops-outline-btn {
   font-size: 0.78rem;
   color: var(--text-secondary);
   line-height: 1.35;
+}
+
+.mp-balance-months {
+  list-style: none;
+  margin: 0.35rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.15rem;
+  max-height: 9.5rem;
+  overflow: auto;
+}
+
+.mp-balance-month {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  font-size: 0.74rem;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+.mp-balance-month > span {
+  min-width: 0;
+}
+
+.mp-balance-month > b {
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.mp-balance-month .btn {
+  padding: 0.05rem 0.35rem;
+  font-size: 0.68rem;
+  line-height: 1.3;
 }
 
 .mp-balance-pool {
