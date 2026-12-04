@@ -66,25 +66,32 @@ export default function ReactivacionCuenta({ member, propia, lista }) {
     ? (Number(titular.outstandingBalance) || 0)
     : (dependiente ? 0 : (Number(propia) || 0));
   const propiaLista = lista ? money(propia) : '…';
+  const titularActiva = titular?.status === 'active' ? ', que sigue activa' : '';
+  const cuentaHint = dependiente
+    ? `Cuenta de la titular Nº ${principal}${titularActiva}. Esta ficha, al reactivar: ${propiaLista}.`
+    : 'Es la que rige al reactivar';
   const bajaDia = day(grupo?.fechaBaja);
   const nombreGrupo = fichaGroup || String(grupo?.groupName || '').trim();
+  const grupoLinea = nombreGrupo
+    ? [nombreGrupo, principal ? `titular Nº ${principal}` : '', titular?.name || ''].filter(Boolean).join(' · ')
+    : 'Sin grupo en la ficha';
+  const corteHint = corteVacio
+    ? `Al dar la baja${bajaDia ? ` (${bajaDia})` : ''}, el listado le sacó el grupo. Queda el de la ficha.`
+    : (corteDistinto
+      ? `El corte lo tenía con el titular Nº ${corteTitular}. Queda el de la ficha.`
+      : 'Queda el grupo de la ficha.');
+  const deudaHint = deuda?.total > 0.009
+    ? ['Corte 3 nov 2026', deuda.periodos ? `${deuda.periodos} períodos` : '', dependiente ? `titular Nº ${principal}` : ''].filter(Boolean).join(' · ')
+    : 'Sin deuda al corte 3 nov 2026';
 
   return (
     <div style={{ marginBottom: '0.65rem' }}>
       <div className="mp-balance-label">Grupo familiar</div>
       <div className="mp-balance-value" style={{ fontSize: '0.95rem' }}>
-        {pack === undefined
-          ? '…'
-          : (nombreGrupo
-            ? `${nombreGrupo}${principal ? ` · titular Nº ${principal}` : ''}${titular?.name ? ` · ${titular.name}` : ''}`
-            : 'Sin grupo en la ficha')}
+        {pack === undefined ? '…' : grupoLinea}
       </div>
       <div className="mp-balance-hint" style={{ marginBottom: '0.55rem' }}>
-        {corteVacio
-          ? `Al dar la baja${bajaDia ? ` (${bajaDia})` : ''}, el listado le sacó el grupo. Queda el de la ficha.`
-          : (corteDistinto
-            ? `El corte lo tenía con el titular Nº ${corteTitular}. Queda el de la ficha.`
-            : 'Queda el grupo de la ficha.')}
+        {corteHint}
       </div>
 
       <div className="deuda-corte">
@@ -94,9 +101,7 @@ export default function ReactivacionCuenta({ member, propia, lista }) {
             {pack === undefined ? '…' : money(deuda?.total || 0)}
           </div>
           <div className="mp-balance-hint">
-            {deuda?.total > 0.009
-              ? `Corte 3 nov 2026${deuda.periodos ? ` · ${deuda.periodos} períodos` : ''}${dependiente ? ` · titular Nº ${principal}` : ''}`
-              : 'Sin deuda al corte 3 nov 2026'}
+            {deudaHint}
           </div>
         </div>
         <div>
@@ -104,11 +109,7 @@ export default function ReactivacionCuenta({ member, propia, lista }) {
           <div className="mp-balance-value">
             {pack === undefined ? '…' : money(actualizacionTitular)}
           </div>
-          <div className="mp-balance-hint">
-            {dependiente
-              ? `Cuenta de la titular Nº ${principal}${titular?.status === 'active' ? ', que sigue activa' : ''}. Esta ficha, al reactivar: ${propiaLista}.`}
-              : 'Es la que rige al reactivar'}
-          </div>
+          <div className="mp-balance-hint">{cuentaHint}</div>
         </div>
       </div>
     </div>
