@@ -1,0 +1,116 @@
+import { useEffect, useState } from 'react';
+import { repos } from '../../data/bootstrap';
+import { isSupabaseConfigured } from '../../lib/supabase';
+
+const ARS = new Intl.NumberFormat('es-AR', {
+  style: 'currency',
+  currency: 'ARS',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+function digits(value) {
+  return String(value || '').replace(/\D/g, '').replace(/^0+/, '');
+}
+
+function day(value) {
+  const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : '';
+}
+
+function money(value) {
+  return ARS.format(Number(value) || 0);
+}
+
+/**
+ * Una sola cuenta: la del titular. El integrante se reactiva sin llevarse esa cuota.
+ * El grupo que queda es el de la ficha.
+ */
+export default function ReactivacionCuenta({ member, propia, lista }) {
+  const [pack, setPack] = useState(undefined);
+  const memberNumber = digits(member?.memberId);
+  const principal = digits(member?.familyPrincipalNumber || member?.meta?.familyPrincipalNumber) || memberNumber;
+  const fichaGroup = String(member?.familyGroupName || member?.meta?.familyGroupName || '').trim();
+  const dependiente = Boolean(principal && memberNumber && principal !== memberNumber);
+
+  useEffect(() => {
+    if (!memberNumber || !isSupabaseConfigured) {
+      setPack(null);
+      return undefined;
+    }
+    let live = true;
+    setPack(undefined);
+    const deudaPropia = dependiente
+      ? repos.getLilaDeudaAnterior(memberNumber)
+      : Promise.resolve(null);
+    Promise.all([
+      repos.listHouseholdByPrincipal(principal).catch(() => []),
+      repos.getLilaDeudaAnterior(principal).catch(() => null),
+      deudaPropia.catch(() => null),
+      repos.getLilaGrupoFamiliar(memberNumber).catch(() => null),
+    ]).then(([people, deudaTitular, deudaIntegrante, grupo]) => {
+      if (live) setPack({ people: people || [], deudaTitular, deudaIntegrante, grupo });
+    }).catch(() => {
+      if (live) setPack(null);
+    });
+    return () => { live = false; };
+  }, [memberNumber, principal, dependiente]);
+
+  const titular = (pack?.people || []).find((row) => digits(row.memberId) === principal) || null;
+  const grupo = pack?.grupo;
+  const corteVacio = Boolean(grupo) && !digits(grupo.principalNumber) && !String(grupo.groupName || '').trim();
+  const corteTitular = digits(grupo?.principalNumber);
+  const corteDistinto = Boolean(corteTitular) && corteTitular !== principal;
+  const deuda = dependiente ? pack?.deudaTitular : (pack?.deudaTitular || pack?.deudaIntegrante);
+  const actualizacionTitular = titular
+    ? (Number(titular.outstandingBalance) || 0)
+    : (dependiente ? 0 : (Number(propia) || 0));
+  const propiaLista = lista ? money(propia) : '…';
+  const bajaDia = day(grupo?.fechaBaja);
+  const nombreGrupo = fichaGroup || String(grupo?.groupName || '').trim();
+
+  return (
+    <div style={{ marginBottom: '0.65rem' }}>
+      <div className="mp-balance-label">Grupo familiar</div>
+      <div className="mp-balance-value" style={{ fontSize: '0.95rem' }}>
+        {pack === undefined
+          ? '…'
+          : (nombreGrupo
+            ? `${nombreGrupo}${principal ? ` · titular Nº ${principal}` : ''}${titular?.name ? ` · ${titular.name}` : ''}`
+            : 'Sin grupo en la ficha')}
+      </div>
+      <div className="mp-balance-hint" style={{ marginBottom: '0.55rem' }}>
+        {corteVacio
+          ? `Al dar la baja${bajaDia ? ` (${bajaDia})` : ''}, el listado le sacó el grupo. Queda el de la ficha.`
+          : (corteDistinto
+            ? `El corte lo tenía con el titular Nº ${corteTitular}. Queda el de la ficha.`
+            : 'Queda el grupo de la ficha.')}
+      </div>
+
+      <div className="deuda-corte">
+        <div>
+          <div className="mp-balance-label">{dependiente ? 'Deuda anterior del grupo' : 'Deuda anterior'}</div>
+          <div className="mp-balance-value">
+            {pack === undefined ? '…' : money(deuda?.total || 0)}
+          </div>
+          <div className="mp-balance-hint">
+            {deuda?.total > 0.009
+              ? `Corte 3 nov 2026${deuda.periodos ? ` · ${deuda.periodos} períodos` : ''}${dependiente ? ` · titular Nº ${principal}` : ''}`
+              : 'Sin deuda al corte 3 nov 2026'}
+          </div>
+        </div>
+        <div>
+          <div className="mp-balance-label">{dependiente ? 'Actualización del grupo' : 'Actualización'}</div>
+          <div className="mp-balance-value">
+            {pack === undefined ? '…' : money(actualizacionTitular)}
+          </div>
+          <div className="mp-balance-hint">
+            {dependiente
+              ? `Cuenta de la titular Nº ${principal}${titular?.status === 'active' ? ', que sigue activa' : ''}. Esta ficha, al reactivar: ${propiaLista}.`}
+              : 'Es la que rige al reactivar'}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

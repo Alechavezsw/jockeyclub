@@ -33,8 +33,7 @@ import { duesMonthLabel, duesMonthsPhrase } from '../../domain/members/duesImput
 import { todayISODateAR } from '../../lib/arDate';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { repos } from '../../data/bootstrap';
-import DeudaAnterior from './DeudaAnterior';
-import GrupoCorte from './GrupoCorte';
+import ReactivacionCuenta from './ReactivacionCuenta';
 
 function reactivateDebtPdfPayload(member) {
   if (!member) return null;
@@ -971,26 +970,12 @@ export function MemberReactivateModal({
         />
       </label>
       {selected ? (
-        <GrupoCorte
-          memberNumber={selected.memberId}
-          fichaPrincipal={selected.familyPrincipalNumber || selected.meta?.familyPrincipalNumber}
-          fichaGroup={selected.familyGroupName || selected.meta?.familyGroupName}
+        <ReactivacionCuenta
+          member={selected}
+          propia={owedChoices.length ? owedTotal : saldo}
+          lista={ledgerReady}
         />
       ) : null}
-      <div className="deuda-corte" style={{ marginBottom: '0.65rem' }}>
-        <DeudaAnterior memberNumber={selected?.memberId} />
-        <div>
-          <div className="mp-balance-label">Actualización</div>
-          <div className="mp-balance-value">
-            {!selected
-              ? '—'
-              : (!ledgerReady
-                ? '…'
-                : new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 2 }).format(owedChoices.length ? owedTotal : saldo))}
-          </div>
-          <div className="mp-balance-hint">Es la que rige al reactivar</div>
-        </div>
-      </div>
       <label className="form-group" style={{ display: 'block', marginBottom: '0.55rem' }}>
         <span className="form-label">Cuotas abiertas</span>
         <textarea
@@ -1002,7 +987,7 @@ export function MemberReactivateModal({
               : (!ledgerReady
                 ? 'Leyendo la deuda de LILA…'
                 : (owedMonthsLabel
-                  || (saldo > 0.01 ? `Saldo de ficha LILA · ${saldoLabel}` : 'Sin deuda de cuotas en LILA. La cuenta no se toca.')))
+                  || (saldo > 0.01 ? `Saldo de esta ficha · ${saldoLabel}` : 'Sin cuotas abiertas en esta ficha.')))
           }
           placeholder={selected ? 'Leyendo la deuda de LILA…' : 'Se calculan al elegir el socio'}
           readOnly
@@ -1075,7 +1060,7 @@ export function MemberReactivateModal({
         </label>
       </div>
       <p style={{ margin: '-0.35rem 0 0.85rem', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-        La deuda que se cobra es la actualización. El grupo anterior es el del corte y no pisa el de la ficha. El descuento no cambia el capital: baja lo que se cobra, en cualquier medio, y queda en el recibo.
+        Al reactivar se cobra la actualización de esta ficha. Si es integrante, la cuota del grupo sigue en la titular. El grupo que queda es el de la ficha. El descuento no cambia el capital: baja lo que se cobra, en cualquier medio, y queda en el recibo.
       </p>
 
       <label className="form-group" style={{ display: 'block', marginBottom: '0.85rem' }}>

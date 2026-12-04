@@ -18,10 +18,13 @@ export const DUES_METHOD_TILES = [
   { id: 'mercadopago', label: 'MP', icon: QrCode, hint: 'QR de mostrador' },
 ];
 
-const MIX_OPTIONS = MIXED_DUES_METHODS.map((id) => ({
-  id,
-  label: id === 'efectivo' ? 'Efectivo' : id === 'transferencia' ? 'Transferencia' : 'Pago POS',
-}));
+const MIX_OPTIONS = [
+  ...MIXED_DUES_METHODS.map((id) => ({
+    id,
+    label: id === 'efectivo' ? 'Efectivo' : id === 'transferencia' ? 'Transferencia' : 'Pago POS',
+  })),
+  { id: 'debito', label: 'Débito' },
+];
 
 function money(value) {
   return Math.round((Number(value) || 0) * 100) / 100;
@@ -495,7 +498,7 @@ export default function CollectMethodForm({
                   />
                 </label>
               </div>
-              {line.method === 'transferencia' ? (
+              {line.method === 'transferencia' || line.method === 'debito' ? (
                 <label className="form-group" style={{ margin: 0 }}>
                   <span className="form-label">Alias</span>
                   <select
