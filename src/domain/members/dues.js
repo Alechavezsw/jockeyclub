@@ -2424,9 +2424,33 @@ export function lilaReactivatePeriodChoices(member) {
   });
 }
 
+/** Deuda del corte 3 nov, guardada en Connect. Si la ficha ya tiene saldo, manda Connect. */
+export function lilaCorteDebtChoices(member) {
+  const row = member?.lilaDeudaCorte;
+  const total = money(row?.total);
+  const ficha = money(Math.max(0, Number(member?.outstandingBalance) || 0));
+  if (!(total > 0.009) || ficha > 0.01) return null;
+  const capital = money(row.capital > 0.009 ? row.capital : total);
+  const surcharge = money((Number(row.recargos) || 0) + (Number(row.intereses) || 0));
+  const payable = money(Math.max(total, capital + surcharge));
+  return [{
+    dueOn: '2026-11-10',
+    label: 'Deuda al corte 3 de noviembre de 2026',
+    capital,
+    lateBase: capital,
+    surcharge,
+    payable,
+    kind: 'overdue',
+    chargeScope: 'social',
+    source: 'lila-corte',
+  }];
+}
+
 export function collectionPeriodChoices(member, today = new Date(), { chargeScope = 'all' } = {}) {
   const kept = lilaReactivatePeriodChoices(member);
   if (kept && (chargeScope === 'all' || chargeScope === 'social')) return kept;
+  const corte = lilaCorteDebtChoices(member);
+  if (corte && (chargeScope === 'all' || chargeScope === 'social')) return corte;
   const paidOn = startOfDay(today);
   let rows = baseCollectionPeriodChoices(member, today, { chargeScope });
   if (

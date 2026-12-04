@@ -59,7 +59,6 @@ export default function ReactivacionCuenta({ member, propia, lista }) {
 
   const titular = (pack?.people || []).find((row) => digits(row.memberId) === principal) || null;
   const grupo = pack?.grupo;
-  const corteVacio = Boolean(grupo) && !digits(grupo.principalNumber) && !String(grupo.groupName || '').trim();
   const corteTitular = digits(grupo?.principalNumber);
   const corteDistinto = Boolean(corteTitular) && corteTitular !== principal;
   const deuda = dependiente ? pack?.deudaTitular : (pack?.deudaTitular || pack?.deudaIntegrante);
@@ -71,20 +70,20 @@ export default function ReactivacionCuenta({ member, propia, lista }) {
   const propiaLista = lista ? money(propia) : '…';
   const titularActiva = titular?.status === 'active' ? ', que sigue activa' : '';
   const cuentaHint = dependiente
-    ? `Cuenta de la titular Nº ${principal}${titularActiva}. Esta ficha, al reactivar: ${propiaLista}.`
-    : 'Es la que rige al reactivar';
+    ? `Saldo en Connect de la titular Nº ${principal}${titularActiva}. Esta ficha: ${propiaLista}.`
+    : 'Saldo en Connect. Desde el corte se lee de acá.';
   const bajaDia = day(grupo?.fechaBaja);
-  const nombreGrupo = fichaGroup || String(grupo?.groupName || '').trim();
-  const grupoLinea = nombreGrupo
-    ? [nombreGrupo, principal && dependiente ? `titular Nº ${principal}` : '', titular?.name && dependiente ? titular.name : ''].filter(Boolean).join(' · ')
-    : 'Sin grupo';
-  const corteHint = !nombreGrupo && corteVacio
-    ? `La baja${bajaDia ? ` del ${bajaDia}` : ''} no dejó grupo en la ficha ni en el corte.`
-    : (corteVacio
-      ? `Al dar la baja${bajaDia ? ` (${bajaDia})` : ''}, el listado le sacó el grupo. Queda el de la ficha.`
+  const nombreGrupo = fichaGroup;
+  const grupoCorte = [String(grupo?.groupName || '').trim(), corteTitular ? `titular Nº ${corteTitular}` : ''].filter(Boolean).join(' · ');
+  const grupoConnect = [nombreGrupo, dependiente && principal ? `titular Nº ${principal}` : '', dependiente && titular?.name ? titular.name : ''].filter(Boolean).join(' · ');
+  const grupoLinea = grupoCorte || grupoConnect || 'Sin grupo en el corte ni en Connect';
+  const corteHint = grupoCorte && !grupoConnect
+    ? 'Ese grupo está en el corte. Connect todavía no lo tiene en la ficha.'
+    : (!grupoCorte && grupoConnect
+      ? `El corte no dejó grupo${bajaDia ? ` (baja ${bajaDia})` : ''}. En Connect está el de la ficha.`
       : (corteDistinto
-        ? `El corte lo tenía con el titular Nº ${corteTitular}. Queda el de la ficha.`
-        : 'Queda el grupo de la ficha.'));
+        ? `En Connect el titular es Nº ${principal}. Desde el corte, el grupo se lee de Connect.`
+        : 'Desde el corte, el grupo se lee de Connect.'));
   const deudaHint = pack === undefined
     ? '…'
     : (deuda?.total > 0.009
@@ -105,7 +104,7 @@ export default function ReactivacionCuenta({ member, propia, lista }) {
 
       <div className="deuda-corte">
         <div>
-          <div className="mp-balance-label">{dependiente ? 'Deuda anterior del grupo' : 'Deuda anterior'}</div>
+          <div className="mp-balance-label">{dependiente ? 'Deuda del corte, titular' : 'Deuda del corte'}</div>
           <div className="mp-balance-value">
             {pack === undefined ? '…' : money(deuda?.total || 0)}
           </div>
@@ -114,7 +113,7 @@ export default function ReactivacionCuenta({ member, propia, lista }) {
           </div>
         </div>
         <div>
-          <div className="mp-balance-label">{dependiente ? 'Actualización del grupo' : 'Actualización'}</div>
+          <div className="mp-balance-label">{dependiente ? 'Saldo en Connect, titular' : 'Saldo en Connect'}</div>
           <div className="mp-balance-value">
             {pack === undefined ? '…' : money(actualizacionTitular)}
           </div>

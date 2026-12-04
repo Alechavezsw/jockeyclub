@@ -1853,4 +1853,29 @@ describe('collectionPeriodChoices vs saldo de ficha', () => {
     const other = collectionPeriodChoices({ ...member, duesCapitalOnly: false }, today);
     expect(other[0]).toMatchObject({ capital: 70000, surcharge: 7000, payable: 77000 });
   });
+
+  it('si Connect está en cero, la deuda cobrable es la del corte', () => {
+    const choices = collectionPeriodChoices({
+      memberId: '10595',
+      tier: 'socio_familiar',
+      status: 'inactive',
+      outstandingBalance: 0,
+      lilaDeudaCorte: { total: 500000, capital: 480000, recargos: 20000, intereses: 0 },
+    }, new Date('2026-12-04T12:00:00'));
+    expect(choices).toHaveLength(1);
+    expect(choices[0]).toMatchObject({
+      dueOn: '2026-11-10',
+      capital: 480000,
+      payable: 500000,
+      source: 'lila-corte',
+    });
+    const already = collectionPeriodChoices({
+      memberId: '10595',
+      tier: 'socio_familiar',
+      status: 'inactive',
+      outstandingBalance: 70000,
+      lilaDeudaCorte: { total: 500000, capital: 480000, recargos: 20000 },
+    }, new Date('2026-12-04T12:00:00'));
+    expect(already.every((row) => row.source !== 'lila-corte')).toBe(true);
+  });
 });

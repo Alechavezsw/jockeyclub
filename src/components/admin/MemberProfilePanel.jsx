@@ -451,6 +451,7 @@ export default function MemberProfilePanel({
   const [fichaPdfBusy, setFichaPdfBusy] = useState(false);
   const [duesAdjustments, setDuesAdjustments] = useState(null);
   const [duesBooks, setDuesBooks] = useState(null);
+  const [lilaCorte, setLilaCorte] = useState(null);
   const setMembersRef = useRef(setMembers);
   setMembersRef.current = setMembers;
   const [searchParams, setSearchParams] = useSearchParams();
@@ -474,6 +475,23 @@ export default function MemberProfilePanel({
     const fromCatalog = getDisciplineOptions(disciplineCatalog);
     return fromCatalog.length ? fromCatalog : DISCIPLINE_OPTIONS;
   }, [disciplineCatalog]);
+
+  useEffect(() => {
+    if (selfService || !member?.memberId || !isSupabaseConfigured) {
+      setLilaCorte(null);
+      return undefined;
+    }
+    let cancelled = false;
+    Promise.all([
+      repos.getLilaDeudaAnterior(member.memberId).catch(() => null),
+      repos.getLilaGrupoFamiliar(member.memberId).catch(() => null),
+    ]).then(([deuda, grupo]) => {
+      if (!cancelled) setLilaCorte({ deuda, grupo });
+    }).catch(() => {
+      if (!cancelled) setLilaCorte(null);
+    });
+    return () => { cancelled = true; };
+  }, [selfService, member?.memberId]);
 
   useEffect(() => {
     if (selfService || !member?.id || !isSupabaseConfigured || typeof repos.listDuesPeriodAdjustments !== 'function') {
@@ -1729,7 +1747,7 @@ export default function MemberProfilePanel({
             {poolPay.label}
             <span>{poolPay.detail}</span>
           </p>
-          {canCollect && hasDebt && !isFamilyDependent(member) && !isDuesExemptMember(member) ? (
+          {canCollect && (hasDebt || Number(lilaCorte?.deuda?.total) > 0.01) && !isFamilyDependent(member) && !isDuesExemptMember(member) ? (
             <button
               type="button"
               className="btn btn-primary btn-sm mp-collect-btn"
@@ -1737,6 +1755,12 @@ export default function MemberProfilePanel({
             >
               <Banknote size={13} aria-hidden="true" /> Cobrar deuda
             </button>
+          ) : null}
+          {lilaCorte?.grupo?.groupName && !String(member.familyGroupName || member.meta?.familyGroupName || '').trim() ? (
+            <p className="mp-balance-hint">Grupo del corte: {lilaCorte.grupo.groupName}</p>
+          ) : null}
+          {!hasDebt && Number(lilaCorte?.deuda?.total) > 0.01 ? (
+            <p className="mp-balance-hint">Deuda del corte: {formatCurrency(Number(lilaCorte.deuda.total) || 0)}. En Connect el saldo sigue en cero.</p>
           ) : null}
           {canRegularize && hasDebt ? (
             <button
@@ -2991,7 +3015,7 @@ export default function MemberProfilePanel({
 
       {collectOpen ? (
         <CollectDuesModal
-          member={member}
+          member={{ ...member, lilaDeudaCorte: lilaCorte?.deuda || null }}
           members={members}
           formatCurrency={formatCurrency}
           onClose={() => setCollectOpen(false)}
