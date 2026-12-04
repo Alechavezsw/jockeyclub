@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import { Search, X } from 'lucide-react';
 import ModalDialog from '../ModalDialog';
-import { searchLilaMember } from '../../domain/assistant/lilaMemberSearch';
-import { openJevFloat } from './jevFloatBus';
+import { LILA_FOLDER_URL, searchLilaMember } from '../../domain/assistant/lilaMemberSearch';
 
 export default function LilaArchiveModal({ member, onClose }) {
   const [busy, setBusy] = useState(false);
@@ -24,16 +23,6 @@ export default function LilaArchiveModal({ member, onClose }) {
     }
   };
 
-  const askJev = () => {
-    const group = member?.familyGroupName || member?.meta?.familyGroupName || '';
-    openJevFloat([
-      'Buscá bien en el Drive de LILA, corte 3 de noviembre de 2026.',
-      `Socio Nº ${member?.memberId || ''} ${member?.name || ''}.`,
-      group ? `Grupo familiar: ${group}.` : '',
-      'Decime la deuda como estaba en el archivo, el grupo familiar y la baja. No inventes importes.',
-    ].filter(Boolean).join('\n'));
-  };
-
   return (
     <ModalDialog
       onClose={onClose}
@@ -48,6 +37,9 @@ export default function LilaArchiveModal({ member, onClose }) {
           <p style={{ margin: '0.3rem 0 0', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
             Nº {member?.memberId} · {member?.name}
           </p>
+          <a href={LILA_FOLDER_URL} target="_blank" rel="noreferrer" style={{ fontSize: '0.75rem' }}>
+            Carpeta LILA
+          </a>
         </div>
         <button type="button" className="btn btn-secondary btn-sm" onClick={onClose} aria-label="Cerrar">
           <X size={14} />
@@ -55,16 +47,16 @@ export default function LilaArchiveModal({ member, onClose }) {
       </div>
       <div style={{ display: 'flex', gap: 8, marginBottom: '0.75rem' }}>
         <button type="button" className="btn btn-emerald btn-sm" onClick={look} disabled={busy}>
-          <Search size={14} aria-hidden /> {busy ? 'Buscando…' : 'Buscar en el archivo'}
-        </button>
-        <button type="button" className="btn btn-secondary btn-sm" onClick={askJev}>
-          Que JEV busque
+          <Search size={14} aria-hidden /> {busy ? 'Buscando…' : 'Que JEV busque'}
         </button>
       </div>
       {error ? <p className="conc-error" role="alert">{error}</p> : null}
       {found ? (
         <div>
-          <p style={{ margin: '0 0 0.45rem', fontSize: '0.8rem' }}>{found.archivo || 'Sin archivo'}</p>
+          <p style={{ margin: '0 0 0.45rem', fontSize: '0.8rem' }}>{found.archivo || found.aviso || 'Sin archivo'}</p>
+          {found.aviso && found.archivo ? (
+            <p style={{ margin: '0 0 0.45rem', fontSize: '0.75rem', color: 'var(--text-muted)' }}>{found.aviso}</p>
+          ) : null}
           {found.filas?.length ? (
             <div style={{ overflow: 'auto', maxHeight: 280 }}>
               <table className="data-table">
@@ -79,7 +71,7 @@ export default function LilaArchiveModal({ member, onClose }) {
               </table>
             </div>
           ) : (
-            <p style={{ margin: 0, fontSize: '0.82rem' }}>No hay filas de ese número en la primera planilla.</p>
+            <p style={{ margin: 0, fontSize: '0.82rem' }}>{found.aviso || 'No hay filas de ese número en la carpeta.'}</p>
           )}
         </div>
       ) : null}
