@@ -1133,7 +1133,14 @@ export function openPeriodUncoveredCapital(member, dueOn, openCapital, {
   const paid = accumulatedPaymentCapitalTowardDueOn(member, target);
   const alreadyInOpen = paymentCapitalAlreadyInOpenPeriod(row);
   const paidExtra = money(Math.max(0, paid - alreadyInOpen));
-  let rem = money(Math.max(0, cap - paidExtra));
+  const hasOpenField = row?.capitalOpen != null || row?.capital_open != null;
+  const ficha = money(Math.max(0, Number(member?.outstandingBalance) || 0));
+  // El snapshot guarda en `capital` lo que falta. Si el cobro de ese mes es más grande
+  // que ese resto (y la ficha sigue debiendo), el cobro ya está descontado: no se resta otra vez.
+  const remainderAlreadyNet = !hasOpenField
+    && ficha > 0.01
+    && paid > money(cap * 1.1) + 0.01;
+  let rem = remainderAlreadyNet ? cap : money(Math.max(0, cap - paidExtra));
   if (rem <= 0.01) return 0;
 
   const clears = listAdminOperationalClears(member);
@@ -1852,6 +1859,14 @@ export function memberCoveredDueOns(member, { chargeScope = 'all' } = {}) {
   }
   const joinDue = joinMonthDueOn(member);
   if (joinDue && set.has(JOIN_FEE_DUE_ON)) set.add(joinDue);
+  // Un mes con remanente abierto no está pago, aunque un cobro anterior lo nombre.
+  for (const row of duesOpenPeriodsOf(member) || []) {
+    if (row?.voidedAt) continue;
+    const due = asDueOnStamp(row.dueOn || row.due_on);
+    const cap = Number(row.capitalOpen ?? row.capital_open ?? row.capital) || 0;
+    if (!due || !(cap > 0.01)) continue;
+    if (openPeriodUncoveredCapital(member, due, cap, { periodRow: row }) > 0.01) set.delete(due);
+  }
   return set;
 }
 

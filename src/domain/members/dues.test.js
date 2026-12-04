@@ -50,6 +50,8 @@ import {
   listAdminOperationalClears,
   isValidAdminOperationalClear,
   openPeriodUncoveredCapital,
+  shouldBlockCollectingDueOn,
+  assertRequestedDuesPeriodsCollectable,
 } from './dues';
 import { accountPaymentPlan, collectionPreview, payMemberDues } from './memberPayments';
 import { setRuntimeTierCatalog } from './tiers';
@@ -391,6 +393,34 @@ describe('dues classification', () => {
         },
       },
     })).toBe(6363.64);
+  });
+
+  it('el resto de un mes ya cobrado en parte sigue siendo cobrable', () => {
+    const member = {
+      memberId: '100132',
+      tier: 'socio_familiar',
+      status: 'active',
+      outstandingBalance: 12000,
+      unpaidCapital: 12000,
+      nextDueDate: '2026-12-10',
+      duesOpenPeriods: [{ dueOn: '2026-12-10', capital: 12000, lateBase: 0 }],
+      paymentHistory: [{
+        id: 'debito-dic',
+        amount: 70000,
+        status: 'paid',
+        concept: 'Cuota social · Diciembre de 2026 · Débito Visa',
+        chargeScope: 'social',
+        periodDueOns: ['2026-12-10'],
+      }],
+    };
+    expect(openPeriodUncoveredCapital(member, '2026-12-10', 12000)).toBe(12000);
+    expect(shouldBlockCollectingDueOn(member, '2026-12-10')).toBe(false);
+    expect(memberCoveredDueOns(member, { chargeScope: 'social' }).has('2026-12-10')).toBe(false);
+    expect(assertRequestedDuesPeriodsCollectable(
+      member,
+      ['2026-12-10'],
+      [{ dueOn: '2026-12-10', capital: 12000, payable: 12000, kind: 'overdue' }],
+    )).toEqual(['2026-12-10']);
   });
 
   it('capital_open ya neteado no vuelve a descontar el pago imputado', () => {
