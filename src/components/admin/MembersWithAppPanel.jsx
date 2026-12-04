@@ -14,7 +14,6 @@ import {
   DoorOpen,
   ClipboardList,
   Banknote,
-  Inbox,
   Paperclip,
 } from 'lucide-react';
 import { formatShortDate, isDuesExemptMember, toWhatsAppPhone } from '../../domain/members/dues';
@@ -27,7 +26,6 @@ import {
   recordDuesCollection,
 } from '../../domain/members/memberPayments';
 import { deliverPaymentReceipt } from '../../domain/payments/deliverPaymentReceipt';
-import MpReceiptJobsPanel from './MpReceiptJobsPanel';
 import {
   collectMemberMeta,
   memberAppAccess,
@@ -67,21 +65,12 @@ import {
   appPaymentRequestAmountLabel,
   appPaymentRequestBankId,
   appPaymentRequestCollectMethod,
-  appPaymentRequestCollectionLabel,
-  appPaymentRequestKindLabel,
-  appPaymentRequestMemberId,
   appPaymentRequestMethodLabel,
   appPaymentRequestReceipt,
   dedupeOpenAppPaymentRequests,
-  findAppPaymentRequestCollection,
-  groupOpenAppPaymentRequests,
-  isAppPaymentAuto,
-  isAppPaymentBookingRequest,
   isOpenAppPaymentRequest,
-  listOpenAppPaymentRequests,
   parseAppPaymentAmountLabel,
   withAppPaymentHandled,
-  withAppPaymentRead,
 } from '../../domain/members/appPaymentRequests';
 import { appPaymentRequestPeriodDisplay } from '../../domain/members/duesPaymentRequestPeriods';
 import VirtualCard from '../VirtualCard';
@@ -222,9 +211,7 @@ export default function MembersWithAppPanel({
   const [msgBody, setMsgBody] = useState('');
   const [msgBusy, setMsgBusy] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
-  /** messageId → cobro ya imputado (si cuadra con la solicitud). */
-  const [incomingCollectedById, setIncomingCollectedById] = useState({});
-  /** Inbox ops en vivo (pagos entrantes); null = aún no hidrató → usa props. */
+  /** Inbox ops en vivo; null = aún no hidrató → usa props. */
   const [opsInbox, setOpsInbox] = useState(null);
   const incomingDupesHandledRef = useRef(new Set());
 
@@ -234,11 +221,6 @@ export default function MembersWithAppPanel({
   );
 
   const inboxMessages = opsInbox ?? messages;
-
-  const incomingPayments = useMemo(
-    () => listOpenAppPaymentRequests(inboxMessages),
-    [inboxMessages],
-  );
 
   const accessOpenCount = useMemo(
     () => splitAccessRequestInbox(portalAccessRequests).open.length,
@@ -256,63 +238,6 @@ export default function MembersWithAppPanel({
     return () => { cancelled = true; };
   }, [setPortalAccessRequests]);
 
-  const incomingGrouped = useMemo(
-    () => groupOpenAppPaymentRequests(inboxMessages),
-    [inboxMessages],
-  );
-
-  const incomingSignature = useMemo(
-    () => incomingPayments.map((row) => row.id).join('|'),
-    [incomingPayments],
-  );
-
-  useEffect(() => {
-    if (listFilter !== 'incoming' || !incomingPayments.length) {
-      setIncomingCollectedById({});
-      return undefined;
-    }
-    let cancelled = false;
-    const run = async () => {
-      const byNumber = new Map();
-      for (const msg of incomingPayments) {
-        const number = appPaymentRequestMemberId(msg);
-        if (!number) continue;
-        if (!byNumber.has(number)) byNumber.set(number, []);
-        byNumber.get(number).push(msg);
-      }
-
-      const loaded = new Map();
-      await Promise.all([...byNumber.keys()].map(async (number) => {
-        const fromList = (members || []).find((row) => String(row.memberId) === String(number));
-        if (Array.isArray(fromList?.paymentHistory) && fromList.paymentHistory.length) {
-          loaded.set(number, fromList);
-          return;
-        }
-        if (!isSupabaseConfigured) {
-          if (fromList) loaded.set(number, fromList);
-          return;
-        }
-        try {
-          const fresh = await repos.getMemberByNumber(number, { withPayments: true });
-          if (fresh) loaded.set(number, fresh);
-          else if (fromList) loaded.set(number, fromList);
-        } catch {
-          if (fromList) loaded.set(number, fromList);
-        }
-      }));
-      if (cancelled) return;
-
-      const next = {};
-      for (const msg of incomingPayments) {
-        const number = appPaymentRequestMemberId(msg);
-        next[msg.id] = findAppPaymentRequestCollection(msg, loaded.get(number) || null) || null;
-      }
-      setIncomingCollectedById(next);
-    };
-    void run();
-    return () => { cancelled = true; };
-  }, [listFilter, incomingSignature, incomingPayments, members]);
-
   const filteredWithApp = useMemo(() => {
     if (listFilter === 'debt') {
       return withApp.filter((m) => !memberDuesStandingSummary(m).clear);
@@ -320,12 +245,8 @@ export default function MembersWithAppPanel({
     if (listFilter === 'clear') {
       return withApp.filter((m) => memberDuesStandingSummary(m).clear);
     }
-    if (listFilter === 'incoming') {
-      const ids = new Set(incomingPayments.map((row) => appPaymentRequestMemberId(row)).filter(Boolean));
-      return withApp.filter((m) => ids.has(String(m.memberId || '')));
-    }
     return withApp;
-  }, [withApp, listFilter, incomingPayments]);
+  }, [withApp, listFilter]);
 
   const suggestions = useMemo(() => {
     if (selectedId) return [];
@@ -537,11 +458,8 @@ export default function MembersWithAppPanel({
       total: withApp.length,
       debt,
       clear: withApp.length - debt,
-      incoming: incomingGrouped.all.length,
-      incomingDues: incomingGrouped.dues.length,
-      incomingBookings: incomingGrouped.bookings.length,
     };
-  }, [withApp, incomingGrouped]);
+  }, [withApp]);
 
   const markRequestHandled = async (messageId) => {
     if (!messageId) return;
@@ -568,28 +486,7 @@ export default function MembersWithAppPanel({
     }
   };
 
-  const markRequestRead = async (messageId) => {
-    if (!messageId) return;
-    const patchLocal = (prev) => (prev || []).map((row) => (
-      String(row.id) === String(messageId)
-        ? withAppPaymentRead(row)
-        : row
-    ));
-    if (typeof setMessages === 'function') {
-      setMessages(patchLocal);
-    }
-    setOpsInbox((prev) => (prev == null ? prev : patchLocal(prev)));
-    setLiveMessages(patchLocal);
-    if (isSupabaseConfigured) {
-      try {
-        await repos.updateMessage(messageId, { isRead: true });
-      } catch {
-        /* best-effort */
-      }
-    }
-  };
-
-  // Mismo cobro (MP auto + transferencia con el PDF): un solo card y cierra el sobrante.
+  // Mismo cobro (MP auto + transferencia con el PDF): cierra el sobrante.
   useEffect(() => {
     const open = (inboxMessages || []).filter(isOpenAppPaymentRequest);
     const { duplicateIds } = dedupeOpenAppPaymentRequests(open);
@@ -721,7 +618,6 @@ export default function MembersWithAppPanel({
       closeCollect();
       setFlash(`Cobro registrado · ${member.name}${request ? ' · solicitud cerrada' : ''}`);
       setDetailTab('pagos');
-      setListFilter((prev) => (prev === 'incoming' ? 'incoming' : prev));
       window.setTimeout(() => setFlash(''), 3200);
     } catch (err) {
       window.alert(err?.message || 'No se pudo registrar el cobro.');
@@ -1039,48 +935,6 @@ export default function MembersWithAppPanel({
     setQuery('');
   };
 
-  const openIncomingRequest = async (msg) => {
-    const memberId = appPaymentRequestMemberId(msg);
-    const member = (members || []).find((row) => String(row.memberId) === memberId)
-      || withApp.find((row) => String(row.memberId) === memberId);
-    if (!member) {
-      setFlash(memberId
-        ? `Operación de Nº ${memberId}: buscá al socio para continuar.`
-        : 'Operación recibida. Buscá al socio para continuar.');
-      setListFilter('incoming');
-      return;
-    }
-    pickMember(member, { tab: 'mensajes', requestId: msg.id });
-
-    // Mercado Pago: la operación llega, pero el cobro ya corre solo.
-    if (isAppPaymentAuto(msg)) {
-      await markRequestHandled(msg.id);
-      setFlash('Mercado Pago: operación registrada. El cobro se acredita solo; no hace falta imputar.');
-      setDetailTab('pagos');
-      window.setTimeout(() => setFlash(''), 4200);
-      return;
-    }
-
-    if (msg.meta?.kind === 'booking_payment') {
-      setFlash('Es un pago de reserva. Revisá la pestaña Reservas / Mensajes; la cuota se cobra aparte.');
-      window.setTimeout(() => setFlash(''), 4200);
-      return;
-    }
-    if (isFamilyDependent(member)) {
-      const holderId = member.familyPrincipalNumber || member.meta?.familyPrincipalNumber;
-      const holder = (members || []).find((row) => String(row.memberId) === String(holderId || '')) || member;
-      setFlash('La cuota va a la cuenta del titular.');
-      pickMember(holder, { tab: 'mensajes', requestId: msg.id });
-      if (!isDuesExemptMember(holder)) openCollect(holder, msg);
-      return;
-    }
-    if (isDuesExemptMember(member)) {
-      setFlash('Esta categoría no abona cuota. Marcá la solicitud como leída si corresponde.');
-      return;
-    }
-    openCollect(member, msg);
-  };
-
   return (
     <section className="members-app-desk fade-in" aria-labelledby="members-app-title">
       <header className="members-app-desk__head">
@@ -1102,32 +956,17 @@ export default function MembersWithAppPanel({
             { id: 'all', label: 'con app', value: stats.total },
             { id: 'debt', label: 'con deuda', value: stats.debt },
             { id: 'clear', label: 'al día / exentos', value: stats.clear },
-            {
-              id: 'incoming',
-              label: 'pagos entrantes',
-              value: stats.incoming,
-              alert: true,
-            },
           ].map((opt) => (
             <button
               key={opt.id}
               type="button"
-              className={`members-app-desk__filter${listFilter === opt.id ? ' is-on' : ''}${opt.alert ? ' is-incoming' : ''}`}
+              className={`members-app-desk__filter${listFilter === opt.id ? ' is-on' : ''}`}
               aria-pressed={listFilter === opt.id}
-              aria-label={opt.alert ? `pagos entrantes, ${opt.value}` : undefined}
-              title={opt.alert
-                ? `${stats.incomingDues} de cuota · ${stats.incomingBookings} de reserva`
-                : undefined}
               onClick={() => {
                 setListFilter((prev) => (prev === opt.id && opt.id !== 'all' ? 'all' : opt.id));
-                if (opt.id === 'incoming') clearPick();
               }}
             >
-              {opt.alert ? (
-                <span className="members-app-desk__filter-badge">{opt.value}</span>
-              ) : (
-                <strong>{opt.value}</strong>
-              )}
+              <strong>{opt.value}</strong>
               <span>{opt.label}</span>
             </button>
           ))}
@@ -1150,157 +989,6 @@ export default function MembersWithAppPanel({
 
       {flash ? (
         <p className="members-app-desk__flash" role="status">{flash}</p>
-      ) : null}
-
-      {listFilter === 'incoming' ? (
-        <>
-        <MpReceiptJobsPanel />
-        <div className="members-app-desk__incoming" aria-label="Pagos entrantes desde la app">
-          <div className="members-app-desk__incoming-head">
-            <Inbox size={16} aria-hidden="true" />
-            <div>
-              <strong>Pagos entrantes</strong>
-              <p>
-                Entran al momento. Cuota social y reservas van aparte.
-                Mercado Pago queda acreditado hasta que lo cierres.
-                La transferencia queda abierta hasta Imputar.
-              </p>
-            </div>
-          </div>
-          {incomingPayments.length === 0 ? (
-            <EmptyBlock text="No hay pagos entrantes pendientes." />
-          ) : (
-            <>
-              {[
-                {
-                  key: 'dues',
-                  title: 'Cuota social',
-                  hint: 'Transferencia, débito o tarjeta para imputar a la cuenta del titular.',
-                  rows: incomingGrouped.dues,
-                },
-                {
-                  key: 'booking',
-                  title: 'Reservas',
-                  hint: 'Seña o saldo de salón / cancha / pileta. No es mora de cuota.',
-                  rows: incomingGrouped.bookings,
-                },
-              ].map((section) => (
-                <section
-                  key={section.key}
-                  className={`members-app-desk__incoming-section is-${section.key}`}
-                  aria-label={section.title}
-                >
-                  <header className="members-app-desk__incoming-section-head">
-                    <div>
-                      <strong>{section.title}</strong>
-                      <p>{section.hint}</p>
-                    </div>
-                    <span className="members-app-desk__incoming-section-count">
-                      {section.rows.length}
-                    </span>
-                  </header>
-                  {section.rows.length === 0 ? (
-                    <p className="members-app-desk__incoming-empty">Ninguna pendiente.</p>
-                  ) : (
-                    <ul className="members-app-desk__incoming-list">
-                      {section.rows.map((msg) => {
-                        const memberId = appPaymentRequestMemberId(msg);
-                        const member = withApp.find((row) => String(row.memberId) === memberId)
-                          || (members || []).find((row) => String(row.memberId) === memberId);
-                        const amount = appPaymentRequestAmountLabel(msg);
-                        const booking = isAppPaymentBookingRequest(msg);
-                        const period = booking
-                          ? null
-                          : appPaymentRequestPeriodDisplay(msg, member);
-                        const collected = incomingCollectedById[msg.id]
-                          || findAppPaymentRequestCollection(msg, member);
-                        const collectedLabel = collected
-                          ? (auto
-                            ? 'Acreditado por Mercado Pago. No hace falta imputar.'
-                            : appPaymentRequestCollectionLabel(collected))
-                          : '';
-                        const auto = isAppPaymentAuto(msg) || booking;
-                        return (
-                          <li
-                            key={msg.id}
-                            className={`members-app-desk__incoming-card${booking ? ' is-booking' : ' is-dues'}${collected ? ' is-collected' : ''}`}
-                          >
-                            <div className="members-app-desk__incoming-main">
-                              <div className="members-app-desk__incoming-title-row">
-                                <strong>{msg.sender || member?.name || `Socio Nº ${memberId || '—'}`}</strong>
-                                <span className={`members-app-desk__incoming-kind${booking ? ' is-booking' : ' is-dues'}`}>
-                                  {appPaymentRequestKindLabel(msg)}
-                                </span>
-                              </div>
-                              <span>
-                                {memberId ? `Nº ${memberId}` : 'Sin Nº'}
-                                {' · '}
-                                {appPaymentRequestMethodLabel(msg)}
-                                {amount ? ` · ${amount}` : ''}
-                                {period?.periodLabel ? ` · ${period.periodLabel}` : ''}
-                              </span>
-                              {collectedLabel ? (
-                                <p className="members-app-desk__incoming-status" role="status">
-                                  {collectedLabel}
-                                </p>
-                              ) : (
-                                <p>
-                                  {period?.periodDueLabel
-                                    ? `Vencimiento del período: ${period.periodDueLabel}`
-                                    : String(msg.content || '').split('\n').slice(0, 2).join(' · ')}
-                                  {period?.nextAccountDueLabel
-                                    && period.periodDueOns?.[0]
-                                    && period.nextAccountDueLabel
-                                    ? ` · Próximo de cuenta: ${period.nextAccountDueLabel}`
-                                    : ''}
-                                </p>
-                              )}
-                              <RequestAttachment attachment={msg.meta?.attachment} />
-                            </div>
-                            <div className="members-app-desk__incoming-actions">
-                              <span className="members-app-desk__incoming-when">
-                                {formatShortDate(msg.date || String(msg.createdAt || '').slice(0, 10))}
-                              </span>
-                              {collected ? (
-                                <button
-                                  type="button"
-                                  className="members-app-desk__action-btn is-collect"
-                                  onClick={() => void markRequestHandled(msg.id)}
-                                >
-                                  <Check size={14} />
-                                  Cerrar
-                                </button>
-                              ) : (
-                                <>
-                                  <button
-                                    type="button"
-                                    className="members-app-desk__action-btn is-collect"
-                                    onClick={() => void openIncomingRequest(msg)}
-                                  >
-                                    <Check size={14} />
-                                    {auto ? 'Ver' : 'Imputar'}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="members-app-desk__action-btn"
-                                    onClick={() => void markRequestRead(msg.id)}
-                                  >
-                                    Marcar leída
-                                  </button>
-                                </>
-                              )}
-                            </div>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </section>
-              ))}
-            </>
-          )}
-        </div>
-        </>
       ) : null}
 
       {listFilter === 'access' ? (
