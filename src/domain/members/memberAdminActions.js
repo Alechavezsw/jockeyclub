@@ -91,6 +91,8 @@ export function buildLifecycleMeta(prevMeta = {}, {
   presentedOn = '',
   amount,
   duesQuote = null,
+  discount = 0,
+  discountDetail = '',
 } = {}) {
   const now = new Date().toISOString();
   const entry = {
@@ -154,6 +156,14 @@ export function buildLifecycleMeta(prevMeta = {}, {
     next.reactivateActorName = entry.actorName;
     next.reactivateActorEmail = entry.actorEmail;
     next.reactivateRegistradaAt = now;
+    const cut = money(discount);
+    const note = String(discountDetail || '').trim();
+    if (cut > 0.009) {
+      next.reactivateDiscount = cut;
+      next.reactivateDiscountDetail = note || null;
+      entry.discount = cut;
+      entry.discountDetail = note || null;
+    }
     if (amount !== undefined && amount !== null && amount !== '') {
       next.reactivateMonto = money(amount);
       entry.amount = next.reactivateMonto;

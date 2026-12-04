@@ -3,6 +3,7 @@ import { AlertTriangle, ChevronLeft, ChevronRight, Search, Sparkles, User } from
 import {
   HOUSEHOLD_ISSUE_LABELS,
   HOUSEHOLD_REVIEW_PAGE_SIZE,
+  householdIssueAsk,
   householdReviewAsk,
   householdReviewPage,
   scanPadronHouseholdIssues,
@@ -18,6 +19,7 @@ export default function HouseholdIntegrityPanel({
   embedded = false,
   members = [],
   loading = false,
+  refreshing = false,
   error = '',
   complete = false,
   onOpenProfile,
@@ -60,7 +62,7 @@ export default function HouseholdIntegrityPanel({
             onClick={askGemini}
             disabled={loading}
           >
-            <Sparkles size={14} aria-hidden /> Gemini
+            <Sparkles size={14} aria-hidden /> Que JEV busque mejor
           </button>
         </div>
       </header>
@@ -68,9 +70,9 @@ export default function HouseholdIntegrityPanel({
       {loading ? (
         <p className="household-integrity-empty" role="status">
           <Search size={16} aria-hidden />
-          Leyendo el padrón completo, activos e inactivos.
+          Leyendo el padrón.
         </p>
-      ) : error ? (
+      ) : error && !issues.length ? (
         <p className="household-integrity-empty" role="alert">
           <AlertTriangle size={16} aria-hidden />
           {error}
@@ -84,10 +86,16 @@ export default function HouseholdIntegrityPanel({
         </p>
       ) : (
         <>
+          {refreshing ? (
+            <p className="household-integrity-empty" role="status">
+              Sumando las fichas que todavía no estaban en pantalla.
+            </p>
+          ) : null}
           <ul className="household-integrity-list">
             {sheet.rows.map((issue) => {
               const label = HOUSEHOLD_ISSUE_LABELS[issue.code] || issue.code;
               const canOpen = Boolean(onOpenProfile && issue.memberId);
+              const grave = issue.severity === 'error';
               return (
                 <li
                   key={`${issue.code}-${issue.memberId}-${issue.documentNumber || ''}-${issue.principalNumber || ''}`}
@@ -101,6 +109,16 @@ export default function HouseholdIntegrityPanel({
                       <span className="household-integrity-meta">{issue.memberName}</span>
                     ) : null}
                   </div>
+                  <div className="household-integrity-actions">
+                  {grave ? (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => openJevFloat(householdIssueAsk(issue))}
+                    >
+                      <Sparkles size={13} aria-hidden /> Que JEV busque
+                    </button>
+                  ) : null}
                   {canOpen ? (
                     <button
                       type="button"
@@ -110,6 +128,7 @@ export default function HouseholdIntegrityPanel({
                       <User size={13} aria-hidden /> Ficha
                     </button>
                   ) : null}
+                  </div>
                 </li>
               );
             })}

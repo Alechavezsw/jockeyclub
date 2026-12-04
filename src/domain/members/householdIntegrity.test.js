@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   assessHouseholdIntegrity,
+  householdIssueAsk,
   householdReviewAsk,
   householdReviewPage,
   memberFichaGaps,
@@ -244,7 +245,13 @@ describe('householdIntegrity', () => {
     expect(ask).toMatch(/Graves: 3/);
     expect(ask).toMatch(/Avisos: 22/);
     expect(ask).toMatch(/Categoría de integrante sin titular: 3/);
-    expect(ask).toMatch(/Drive/);
+    expect(ask).toMatch(/Buscá mejor/);
+    expect(householdIssueAsk({
+      code: 'integrante_sin_vinculo',
+      memberId: '12087',
+      memberName: 'Luisiana',
+      message: 'Nº 12087 tiene categoría de integrante y no tiene titular.',
+    })).toMatch(/Drive/);
     expect(ask).toMatch(/deuda/);
     expect(ask).toMatch(/baja/);
     expect(householdReviewAsk([])).toMatch(/no hay graves ni avisos/i);

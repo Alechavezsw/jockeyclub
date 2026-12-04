@@ -506,9 +506,9 @@ export function canChangeHouseholdTitularidad(roleOrRolesOrProfile) {
   return hasSystemAdminRole(roleOrRolesOrProfile);
 }
 
-/** Buscar y reincorporar inactivos: administración o superadministrador. */
+/** Buscar y reincorporar inactivos: administración, superadministrador y empleado de administración. */
 export function canOperateInactiveReinstatement(roleOrRolesOrProfile) {
-  return hasSystemAdminRole(roleOrRolesOrProfile);
+  return canManageMembers(roleOrRolesOrProfile);
 }
 
 /** Editar ficha / padrón: administrador, superadministrador y empleado de administración. */

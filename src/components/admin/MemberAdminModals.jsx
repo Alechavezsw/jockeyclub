@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Copy, Eye, EyeOff, FileDown, KeyRound, Mail, RefreshCw, Search, X } from 'lucide-react';
+import { Copy, Eye, EyeOff, FileDown, KeyRound, Mail, RefreshCw, Search, Sparkles, X } from 'lucide-react';
+import LilaArchiveModal from './LilaArchiveModal';
+import { openJevFloat } from './jevFloatBus';
+import { collectionDiscount } from '../../domain/members/memberPayments';
 
 function WhatsAppIcon({ size = 16 }) {
   return (
@@ -651,6 +654,9 @@ export function MemberReactivateModal({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
+  const [discountInput, setDiscountInput] = useState('');
+  const [discountDetail, setDiscountDetail] = useState('');
+  const [lilaOpen, setLilaOpen] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -718,10 +724,10 @@ export function MemberReactivateModal({
     setPriced(selected);
     repos.listFeeLedgerLinesByMemberNumber(selected.memberId)
       .then((lines) => {
-        if (cancelled || !lines?.length) return;
+        if (cancelled) return;
         setPriced((current) => (
           current?.memberId === selected.memberId
-            ? { ...current, feeLedgerLines: lines }
+            ? { ...current, feeLedgerLines: lines || [] }
             : current
         ));
       })
@@ -741,7 +747,24 @@ export function MemberReactivateModal({
     maximumFractionDigits: 2,
   }).format(saldo);
   const quoteMember = priced || selected;
-  const owedChoices = quoteMember ? collectionPeriodChoices(quoteMember, new Date(), { chargeScope: 'social' }) : [];
+  const ledgerReady = !isSupabaseConfigured || Array.isArray(quoteMember?.feeLedgerLines);
+  const lilaLines = ledgerReady
+    ? quoteMember.feeLedgerLines
+      .filter((row) => Number(row.pending) > 0.009)
+      .map((row) => {
+        const day = String(row.date || '').slice(0, 10);
+        const pending = money(row.pending);
+        return {
+          dueOn: /^\d{4}-\d{2}-\d{2}$/.test(day) ? `${day.slice(0, 7)}-10` : day,
+          label: `${row.type || 'Cuota'}${row.dateLabel ? ` · ${row.dateLabel}` : (day ? ` · ${day}` : '')}`,
+          capital: pending,
+          surcharge: 0,
+          payable: pending,
+          source: 'lila',
+        };
+      })
+    : null;
+  const owedChoices = lilaLines || [];
   const owedTotal = owedChoices.reduce((sum, row) => sum + (Number(row.payable) || 0), 0);
   const owedMonthsLabel = owedChoices.map((row) => {
     const label = row.label || duesMonthLabel(row.dueOn);
@@ -785,7 +808,15 @@ export function MemberReactivateModal({
     setBusy(true);
     setError('');
     try {
-      await onConfirm({
+      const discountValue = money(discountInput === '' ? 0 : discountInput);
+    let concession = { discount: 0, detail: '', cash: owedTotal > 0.01 ? owedTotal : saldo };
+    if (discountValue > 0.009) {
+      concession = collectionDiscount(owedTotal > 0.01 ? owedTotal : saldo, {
+        discount: discountValue,
+        detail: discountDetail,
+      });
+    }
+    await onConfirm({
         member: selected,
         reasonId: reason.id,
         reasonLabel: reason.label,
@@ -794,6 +825,8 @@ export function MemberReactivateModal({
         amount: owedTotal > 0.01 ? owedTotal : saldo,
         owedMonthsLabel,
         duesQuote,
+        discount: concession.discount,
+        discountDetail: concession.detail,
       });
     } catch (err) {
       setError(err?.message || 'No se pudo registrar la reactivación.');
@@ -824,6 +857,7 @@ export function MemberReactivateModal({
   };
 
   return (
+    <>
     <ModalDialog
       onClose={busy ? undefined : onClose}
       labelledBy="member-reactivate-title"
@@ -873,6 +907,10 @@ export function MemberReactivateModal({
           {' · Nº '}
           {selected.memberId}
           {selected.documentNumber ? ` · DNI ${selected.documentNumber}` : ''}
+          {` · Grupo LILA: ${selected.familyGroupName || selected.meta?.familyGroupName || 'el de la ficha'}`}
+          {selected.familyPrincipalNumber || selected.meta?.familyPrincipalNumber
+            ? ` · titular Nº ${selected.familyPrincipalNumber || selected.meta?.familyPrincipalNumber}`
+            : ''}
           {bajaPrevia ? ` · Baja: ${bajaPrevia}` : ''}
           {!eligible ? ' · No está de baja' : ''}
         </p>
@@ -957,10 +995,12 @@ export function MemberReactivateModal({
           value={
             !selected
               ? ''
-              : owedMonthsLabel
-                || (saldo > 0.01 ? 'Hay saldo de ficha, sin meses liquidables.' : 'Sin deuda de cuotas. La cuenta no se toca.')
+              : (!ledgerReady
+                ? 'Leyendo la deuda de LILA…'
+                : (owedMonthsLabel
+                  || (saldo > 0.01 ? `Saldo de ficha LILA · ${saldoLabel}` : 'Sin deuda de cuotas en LILA. La cuenta no se toca.')))
           }
-          placeholder="Se calculan al elegir el socio"
+          placeholder={selected ? 'Leyendo la deuda de LILA…' : 'Se calculan al elegir el socio'}
           readOnly
           aria-readonly="true"
           aria-live="polite"
@@ -968,7 +1008,33 @@ export function MemberReactivateModal({
           style={{ resize: 'none' }}
         />
       </label>
-      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '0.85rem' }}>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginBottom: '0.85rem' }}>
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          onClick={() => setLilaOpen(true)}
+          disabled={busy || !selected}
+        >
+          <Search size={14} aria-hidden="true" />
+          Buscar en LILA
+        </button>
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          onClick={() => {
+            const group = selected?.familyGroupName || selected?.meta?.familyGroupName || '';
+            openJevFloat([
+              'Buscá bien en el Drive de LILA, corte 3 de noviembre de 2026.',
+              `Socio Nº ${selected?.memberId || ''} ${selected?.name || ''}.`,
+              group ? `Grupo familiar: ${group}.` : '',
+              'Decime la deuda como estaba en el archivo, el grupo familiar y la baja. No inventes importes.',
+            ].filter(Boolean).join('\n'));
+          }}
+          disabled={busy || !selected}
+        >
+          <Sparkles size={14} aria-hidden="true" />
+          Que JEV busque
+        </button>
         <button
           type="button"
           className="btn btn-secondary btn-sm"
@@ -979,8 +1045,33 @@ export function MemberReactivateModal({
           {pdfBusy ? 'PDF…' : 'Descargar PDF de meses'}
         </button>
       </div>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '0.65rem' }}>
+        <label className="form-group" style={{ display: 'block' }}>
+          <span className="form-label">Descuento</span>
+          <input
+            className="form-input"
+            type="number"
+            min="0"
+            step="1"
+            value={discountInput}
+            onChange={(e) => setDiscountInput(e.target.value)}
+            disabled={busy || !selected}
+            placeholder="0"
+          />
+        </label>
+        <label className="form-group" style={{ display: 'block' }}>
+          <span className="form-label">Por qué se descuenta</span>
+          <input
+            className="form-input"
+            value={discountDetail}
+            onChange={(e) => setDiscountDetail(e.target.value)}
+            disabled={busy || !selected}
+            placeholder="Detalle, si hay descuento"
+          />
+        </label>
+      </div>
       <p style={{ margin: '-0.35rem 0 0.85rem', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-        Quien está al día no entra acá y su cuenta no se toca. Cada cuota se muestra con su importe. Al confirmar quedan el usuario, la fecha, la hora y ese desglose. La baja anterior no se borra.
+        La deuda es la de LILA, con esos importes. El descuento no cambia el capital: baja lo que se cobra, en cualquier medio, y queda en el recibo. El grupo familiar sigue siendo el de la ficha.
       </p>
 
       <label className="form-group" style={{ display: 'block', marginBottom: '0.85rem' }}>
@@ -1007,6 +1098,10 @@ export function MemberReactivateModal({
         </button>
       </div>
     </ModalDialog>
+    {lilaOpen && selected ? (
+      <LilaArchiveModal member={selected} onClose={() => setLilaOpen(false)} />
+    ) : null}
+    </>
   );
 }
 

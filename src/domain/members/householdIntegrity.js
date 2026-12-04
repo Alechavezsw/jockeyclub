@@ -375,6 +375,18 @@ export function householdReviewPage(issues = [], page = 1, size = HOUSEHOLD_REVI
   };
 }
 
+export function householdIssueAsk(issue = {}) {
+  const label = HOUSEHOLD_ISSUE_LABELS[issue.code] || issue.code || 'Vínculo';
+  return [
+    'Buscá mejor este vínculo. No reasignes ni inventes un titular.',
+    `Ficha Nº ${issue.memberId || 'sin número'}${issue.memberName ? ` · ${issue.memberName}` : ''}.`,
+    `La revisión dice: ${label}. ${issue.message || ''}`.trim(),
+    issue.principalNumber ? `Titular anotado: Nº ${issue.principalNumber}.` : '',
+    'Abrí el grupo familiar, la ficha, la deuda y la baja.',
+    'Si el titular no está en el padrón o el vínculo no cierra, buscalo en el Drive del archivo LILA y decime qué encontraste.',
+  ].filter(Boolean).join('\n');
+}
+
 /** Texto para que Gemini analice la revisión completa, no solo la hoja visible. */
 export function householdReviewAsk(issues = []) {
   const summary = summarizeHouseholdIssues(issues);
@@ -393,7 +405,7 @@ export function householdReviewAsk(issues = []) {
     ? `Hay ${issues.length - HOUSEHOLD_REVIEW_PAGE_SIZE} más, del mismo tipo, en las hojas siguientes.`
     : '';
   return [
-    'Analizá la revisión de vínculos y fichas del padrón. No reasignes ni inventes titulares.',
+    'Buscá mejor que esta lista. No reasignes ni inventes titulares.',
     `Graves: ${summary.errors}. Avisos: ${summary.warnings}. Total: ${summary.total}.`,
     types,
     'Primeras de la lista:',

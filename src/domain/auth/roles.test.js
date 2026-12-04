@@ -285,11 +285,12 @@ describe('canChangeHouseholdTitularidad', () => {
 });
 
 describe('canOperateInactiveReinstatement', () => {
-  it('solo administración y superadministrador buscan inactivos', () => {
+  it('administración y empleados de administración buscan inactivos', () => {
     expect(canOperateInactiveReinstatement('superadmin')).toBe(true);
     expect(canOperateInactiveReinstatement('admin')).toBe(true);
+    expect(canOperateInactiveReinstatement('admin_employee')).toBe(true);
     expect(canOperateInactiveReinstatement({ role: 'member', roles: [{ roleKey: 'admin' }] })).toBe(true);
-    for (const role of ['admin_employee', 'accountant', 'cashier', 'gate_operator', 'pool_operator', 'staff', 'member']) {
+    for (const role of ['accountant', 'cashier', 'gate_operator', 'pool_operator', 'staff', 'member']) {
       expect(canOperateInactiveReinstatement(role)).toBe(false);
     }
   });
