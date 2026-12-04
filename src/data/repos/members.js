@@ -606,6 +606,19 @@ async function fetchMembersFirstPage(scope = 'active') {
   return { mapped, total: count || mapped.length };
 }
 
+/** Primera hoja de inactivos, sin bajar el padrón entero. La búsqueda trae el resto. */
+export async function listInactivePreview() {
+  const listSelect = MEMBERS_LIST_SELECT_INACTIVE;
+  const { data, error } = await applyMemberScope(
+    sb().from('members').select(listSelect),
+    'inactive',
+  )
+    .order('full_name')
+    .limit(40);
+  throwOnError(error, 'No se pudieron cargar socios inactivos');
+  return (data || []).map(listRowToMember).filter(Boolean);
+}
+
 /**
  * Padrón activo: por páginas, directo.
  * El RPC se corta en 1000 filas y, con ~4.700 activos, ese resultado se

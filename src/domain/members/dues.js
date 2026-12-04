@@ -2396,7 +2396,37 @@ export function collectionTennisPreview(member, today = new Date(), {
  * Meses a cobrar. Los ajustes administrativos por período (auditados) se aplican al final:
  * corrigen el capital de un mes o lo sacan, sin tocar el saldo de la ficha.
  */
+/** Deuda de reactivación: los importes de LILA, sin recalcular la tarifa de hoy. */
+export function lilaReactivatePeriodChoices(member) {
+  const rows = member?.meta?.reactivateCuotas || member?.reactivateCuotas;
+  if (!Array.isArray(rows) || !rows.length) return null;
+  const paid = memberCoveredDueOns(member, { chargeScope: 'social' });
+  const open = rows.filter((row) => {
+    const due = String(row?.dueOn || '').slice(0, 10);
+    const payable = Number(row?.payable ?? row?.capital) || 0;
+    return /^\d{4}-\d{2}-\d{2}$/.test(due) && !paid.has(due) && payable > 0.009;
+  });
+  if (!open.length) return null;
+  return open.map((row) => {
+    const dueOn = String(row.dueOn).slice(0, 10);
+    const capital = money(row.capital ?? row.payable);
+    return {
+      dueOn,
+      label: String(row.label || '').trim() || duesMonthLabel(dueOn),
+      capital,
+      lateBase: 0,
+      surcharge: 0,
+      payable: capital,
+      kind: 'overdue',
+      chargeScope: 'social',
+      source: 'lila',
+    };
+  });
+}
+
 export function collectionPeriodChoices(member, today = new Date(), { chargeScope = 'all' } = {}) {
+  const kept = lilaReactivatePeriodChoices(member);
+  if (kept && (chargeScope === 'all' || chargeScope === 'social')) return kept;
   const paidOn = startOfDay(today);
   let rows = baseCollectionPeriodChoices(member, today, { chargeScope });
   if (

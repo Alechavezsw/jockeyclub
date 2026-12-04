@@ -1224,7 +1224,7 @@ export default function MembersTab({
   const loadInactiveMembers = useCallback(() => {
     if (inactiveReady || inactiveLoading || !isSupabaseConfigured || typeof setMembers !== 'function') return;
     setInactiveLoading(true);
-    repos.listMembers({ scope: 'inactive' })
+    repos.listInactivePreview()
       .then((rows) => {
         setMembers((prev) => mergeMembersById(prev, rows || []));
         setInactiveReady(true);
@@ -1426,21 +1426,19 @@ export default function MembersTab({
     () => (padronStatsReady ? listFamilyGroups(searchDirectory) : []),
     [padronStatsReady, searchDirectory],
   );
-  const reviewDirectory = isSupabaseConfigured ? padronReview : searchDirectory;
+  const reviewDirectory = Array.isArray(padronReview)
+    ? padronReview
+    : (activePanel === 'revision' ? members : null);
   const householdIntegrityIssues = useMemo(
-    () => (
-      padronStatsReady && Array.isArray(reviewDirectory)
-        ? scanPadronHouseholdIssues(reviewDirectory)
-        : []
-    ),
-    [padronStatsReady, reviewDirectory],
+    () => (Array.isArray(padronReview) ? scanPadronHouseholdIssues(padronReview) : []),
+    [padronReview],
   );
-  const householdIntegrityCount = !padronStatsReady || padronReviewError || !Array.isArray(reviewDirectory)
+  const householdIntegrityCount = padronReviewError
     ? null
-    : householdIntegrityIssues.length;
+    : (Array.isArray(padronReview) ? householdIntegrityIssues.length : null);
 
   useEffect(() => {
-    if (!padronStatsReady || !isSupabaseConfigured) return undefined;
+    if (activePanel !== 'revision' || !isSupabaseConfigured || padronReview) return undefined;
     let cancelled = false;
     repos.listMembers({ scope: 'all' })
       .then((rows) => {
@@ -1452,7 +1450,7 @@ export default function MembersTab({
     return () => {
       cancelled = true;
     };
-  }, [padronStatsReady]);
+  }, [activePanel, padronReview]);
 
   const filteredFamilies = useMemo(() => {
     const q = searchQuery.trim();
@@ -1903,6 +1901,8 @@ export default function MembersTab({
       presentedOn: payload.presentedOn,
       amount: payload.amount,
       duesQuote: payload.duesQuote,
+      discount: payload.discount,
+      discountDetail: payload.discountDetail,
     });
     const nextStatus = action === 'activate'
       ? 'active'
@@ -2766,9 +2766,7 @@ export default function MembersTab({
           {
             id: 'inactive',
             label: 'Inactivos',
-            count: (inactiveReady
-              ? members.filter((m) => (m.status || '') === 'inactive').length
-              : inactiveCount) ?? 0,
+            count: inactiveCount,
             accent: '#7a3048',
           },
           { id: 'tiers', label: 'Categorías', count: tiers.length, accent: 'var(--primary-gold)' },
@@ -3443,7 +3441,8 @@ export default function MembersTab({
         <HouseholdIntegrityPanel
           embedded
           members={Array.isArray(reviewDirectory) ? reviewDirectory : []}
-          loading={isSupabaseConfigured && !padronReview && !padronReviewError}
+          loading={isSupabaseConfigured && !padronReview && !members.length && !padronReviewError}
+          refreshing={isSupabaseConfigured && !padronReview && members.length > 0}
           error={padronReviewError}
           complete={isSupabaseConfigured && Array.isArray(padronReview)}
           onOpenProfile={onOpenProfile}

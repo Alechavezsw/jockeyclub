@@ -766,6 +766,13 @@ export default function CollectDuesModal({
   const amount = isOnAccount ? onAccountAmount : quotedAmount;
   const [discountInput, setDiscountInput] = useState('');
   const [discountDetail, setDiscountDetail] = useState('');
+  useEffect(() => {
+    const cut = Number(account?.meta?.reactivateDiscount || account?.reactivateDiscount);
+    const note = String(account?.meta?.reactivateDiscountDetail || account?.reactivateDiscountDetail || '').trim();
+    if (!(cut > 0.009)) return;
+    setDiscountInput(String(cut));
+    if (note) setDiscountDetail(note);
+  }, [account?.memberId]);
   const discountValue = money(discountInput === '' ? 0 : discountInput);
   const discountBase = isOnAccount ? onAccountAmount : quotedAmount;
   const discountOver = discountValue < 0 || discountValue > discountBase + 0.01;
