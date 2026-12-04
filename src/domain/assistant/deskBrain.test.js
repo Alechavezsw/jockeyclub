@@ -44,7 +44,10 @@ describe('escritorio de Jev', () => {
     expect(edge).toContain('resumen_mes');
     expect(edge).toContain('cierre');
     expect(edge).toContain('propuesta');
-    expect(edge).toContain('colonia');
+    expect(deskRule('grupo')).toMatch(/Drive/);
+    expect(deskRule('grupo')).toMatch(/baja/i);
+    expect(edge).toContain('Si el vínculo, la deuda o la baja no cierran');
+    expect(edge).toContain('deudaDelTitular');
     expect(book).toContain('CÓMO SE USA LA APP');
   });
 

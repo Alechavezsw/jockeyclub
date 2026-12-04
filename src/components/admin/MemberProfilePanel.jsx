@@ -2626,6 +2626,12 @@ export default function MemberProfilePanel({
                       ) : p.removedSurcharge > 0 ? (
                         <div className="mp-list-sub">Recargo borrado{p.surchargeRemovedBy ? ` · ${p.surchargeRemovedBy}` : ''}</div>
                       ) : null}
+                      {Number(p.discount) > 0.009 ? (
+                        <div className="mp-list-sub">
+                          Descuento {formatCurrency(p.discount)}
+                          {p.discountDetail ? ` · ${p.discountDetail}` : ''}
+                        </div>
+                      ) : null}
                       {Number(p.creditApplied) > 0.01 ? (
                         <div className="mp-list-sub">Saldo a favor imputado {formatCurrency(p.creditApplied)}</div>
                       ) : null}

@@ -2543,10 +2543,13 @@ export function advanceSocialPeriodChoices(member, today = new Date(), {
   const paidOn = startOfDay(today);
   const paidSet = memberCoveredDueOns(member, { chargeScope: 'social' });
   const day = duesDueDayForMember(member);
+  // El mes vigente (en Argentina) ya está en curso: no se adelanta aunque falte para el 10.
+  const currentKey = todayAR(paidOn).slice(0, 7);
   const rows = [];
   for (let step = 1; step <= months; step += 1) {
     const cursor = new Date(paidOn.getFullYear(), paidOn.getMonth() + step, 1);
     const dueOn = toISODate(duesDateOnDueDay(cursor.getFullYear(), cursor.getMonth(), day));
+    if (String(dueOn).slice(0, 7) <= currentKey) continue;
     if (socialMonthIsNotAdvance(member, dueOn, paidSet)) continue;
     if (duesPeriodMonthStarted(dueOn, paidOn)) continue;
     const choice = periodChoiceFromDue(member, dueOn, paidOn, 'advance', { chargeScope: 'social' });

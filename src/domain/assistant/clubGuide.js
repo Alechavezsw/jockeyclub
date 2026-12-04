@@ -751,19 +751,20 @@ Portería QR: /acceso · Pileta: /pileta · Entrada pileta: /entrada-pileta · C
 
 /** Cola de Revisión para el prompt / dictamen (prioridad del club). */
 export function reviewQueueForPrompt(items = [], { limit = 2200 } = {}) {
-  const rows = (items || [])
-    .filter((item) => Number(item?.count) > 0 || item?.title)
-    .slice(0, 14)
-    .map((item, index) => {
-      const where = [item.tab, item.focus].filter(Boolean).join('/');
-      const bits = [
-        `${index + 1}. ${item.title || 'Pendiente'}`,
-        item.detail || '',
-        item.why || '',
-        where ? `→ ${where}` : '',
-      ].filter(Boolean);
-      return bits.join(' — ');
-    });
+  const all = (items || []).filter((item) => Number(item?.count) > 0 || item?.title);
+  const links = all.find((item) => item.id === 'household-links');
+  const rest = all.filter((item) => item.id !== 'household-links');
+  const picked = links ? [...rest.slice(0, 13), links] : rest.slice(0, 14);
+  const rows = picked.map((item, index) => {
+    const where = [item.tab, item.focus].filter(Boolean).join('/');
+    const bits = [
+      `${index + 1}. ${item.title || 'Pendiente'}`,
+      item.detail || '',
+      item.why || '',
+      where ? `→ ${where}` : '',
+    ].filter(Boolean);
+    return bits.join(' — ');
+  });
   if (!rows.length) return '';
   let out = 'REVISIÓN PENDIENTE (prioridad del club; usala para priorizar, no inventes ítems):\n';
   for (const row of rows) {

@@ -42,7 +42,7 @@ const TOOLS = [{
     },
     {
       name: "grupo",
-      description: "Titular e integrantes del grupo familiar de ese número.",
+      description: "Grupo familiar de ese número: titular, integrantes, saldo de cada ficha y si está de baja. La deuda de hoy es el saldo. Si el vínculo, la deuda o la baja no cierran, seguí con archivo.",
       parameters: {
         type: "object",
         properties: { numero: { type: "string" } },
@@ -129,7 +129,7 @@ const TOOLS = [{
     },
     {
       name: "archivo",
-      description: "Archivo histórico de LILA en Drive, corte 3 de noviembre de 2026. Usalo para lo viejo: saldos al corte, cobranzas de enero a ese día, liquidaciones exportadas, proveedores, cheques, SIAP, portería y reservas anteriores a la app. No lo uses para el saldo de hoy, un cobro de esta app ni una reserva de hoy: eso es la base. Pasá número de socio, nombre o tema. Para ver los archivos, consulta «qué hay en el archivo».",
+      description: "Drive histórico de LILA, corte 3 de noviembre de 2026. Usalo para lo viejo y cuando haya duda: grupo familiar que no cierra, deuda que no coincide, baja sin fecha o sin motivo. También saldos al corte, cobranzas de enero a ese día, liquidaciones, proveedores, cheques, SIAP, portería y reservas anteriores a la app. No reemplaza el saldo de hoy ni un cobro de esta app: eso es la ficha. Pasá número de socio, nombre o tema.",
       parameters: {
         type: "object",
         properties: { consulta: { type: "string" } },
@@ -177,7 +177,7 @@ async function memberByNumber(db: StaffClient, numero: string) {
   if (!n) return { error: "Falta el número de socio." };
   const { data, error } = await db
     .from("members")
-    .select("id, member_number, full_name, status, tier, outstanding_balance, next_due_date, email, phone")
+    .select("id, member_number, full_name, status, tier, outstanding_balance, next_due_date, email, phone, meta")
     .eq("member_number", n)
     .maybeSingle();
   if (error) return { error: "No pude abrir esa ficha." };
@@ -217,6 +217,7 @@ async function ficha(db: StaffClient, numero: string) {
     telefono: member.phone || null,
     adelantado: prepaid.data?.prepaid || [],
     exentoDeCuota: /vitalicio|fundador|comisi/i.test(`${member.tier || ""} ${member.status || ""}`),
+    baja: bajaDe(member),
     cuotasAbiertas: (openRows.data || []).map((row) => ({
       vence: row.due_on,
       capital: money(row.capital),
@@ -231,20 +232,48 @@ async function ficha(db: StaffClient, numero: string) {
   };
 }
 
+function bajaDe(row: { status?: string; meta?: unknown } | null | undefined) {
+  const meta = row?.meta && typeof row.meta === "object" ? row.meta as Record<string, unknown> : {};
+  const fecha = meta.bajaFecha || meta.baja_fecha || null;
+  const registrada = meta.bajaRegistradaAt || null;
+  const motivo = clip(meta.bajaMotivo || meta.motivoBaja || "", 80) || null;
+  const deBaja = String(row?.status || "") === "inactive" || Boolean(fecha || registrada || motivo);
+  if (!deBaja) return null;
+  return { fecha, registrada, motivo };
+}
+
 async function grupo(db: StaffClient, numero: string) {
   const n = digits(numero);
   if (!n) return { error: "Falta el número del titular." };
   const { data, error } = await db.rpc("list_household_members", { p_principal: n });
   if (error) return { error: "No pude leer el grupo familiar." };
   const rows = Array.isArray(data) ? data : [];
+  const numbers = [...new Set(rows.map((row) => String(row.member_number || "")).filter(Boolean))];
+  if (!numbers.includes(n)) numbers.push(n);
+  const fichas = numbers.length
+    ? await db.from("members")
+      .select("member_number, status, outstanding_balance, meta")
+      .in("member_number", numbers)
+    : { data: [], error: null };
+  if (fichas.error) return { error: "Leí el grupo, pero no pude leer la deuda ni la baja." };
+  const byNumber = new Map((fichas.data || []).map((row) => [String(row.member_number), row]));
+  const titular = byNumber.get(n);
   return {
     titular: n,
-    integrantes: rows.slice(0, 12).map((row) => ({
-      numero: row.member_number,
-      nombre: row.full_name || row.name,
-      categoria: row.tier || row.category || null,
-      vinculo: row.relationship || row.parentesco || row.role || null,
-    })),
+    deudaDelTitular: money(titular?.outstanding_balance),
+    bajaDelTitular: bajaDe(titular),
+    integrantes: rows.slice(0, 16).map((row) => {
+      const extra = byNumber.get(String(row.member_number || ""));
+      return {
+        numero: row.member_number,
+        nombre: row.full_name || row.name,
+        categoria: row.tier || row.category || null,
+        vinculo: row.relationship || row.parentesco || row.role || null,
+        estado: extra?.status || row.status || null,
+        saldo: money(extra?.outstanding_balance),
+        baja: bajaDe(extra),
+      };
+    }),
   };
 }
 
@@ -930,7 +959,9 @@ Vivo (herramienta vivo): el resto de la app, ahora. Portería, pileta, colonia, 
 Si piden el resumen del día o del mes, llamá a vivo con resumen_dia o resumen_mes. Si el resultado trae cierre, decí ese texto. No cambies las cifras ni listes socios.
 Si buscar_socio devuelve más de un socio, preguntá el número y no abras la ficha.
 Si pide que abras, muestres o lo lleves a una pantalla, llamá a hacer y decí en voz alta qué abriste. Si hacer devuelve propuesta.texto, decila tal cual: el cobro queda armado y lo confirma la persona. Si dice el medio (efectivo, transferencia, tarjeta, Mercado Pago o débito), pasalo en medio. Si pregunta cómo o por qué, explicá y no llames a hacer.
-Archivo (herramienta archivo): el Drive histórico de LILA, corte 3 de noviembre de 2026. Cómo estaba algo ese día, cobranzas viejas, proveedores, cheques, SIAP. Si preguntan cuánto debe ahora, la ficha manda. Si preguntan qué pasó hoy, vivo manda.
+Cuando revises un grupo familiar, una deuda o una baja, llamá a grupo y a ficha. El grupo trae integrantes, el saldo de cada uno y si está de baja. La deuda de hoy es ese saldo. La baja es el estado inactivo más la fecha y el motivo de la ficha.
+Si el vínculo, la deuda o la baja no cierran, o hay una duda, llamá a archivo con el número o el nombre antes de contestar.
+Archivo (herramienta archivo): el Drive histórico de LILA, corte 3 de noviembre de 2026. Sirve para la duda y para lo viejo: cómo estaba el grupo, una deuda al corte, una baja anterior, cobranzas viejas, proveedores, cheques, SIAP. No reemplaza el saldo ni la baja que ya están en la ficha de hoy. Si preguntan qué pasó hoy, vivo manda.
 Si preguntan cómo se hace, en qué pantalla, la regla de la cuota, la mora, el adelanto, el grupo, la reserva, la colonia o la pileta: respondé con el libro. No hace falta una herramienta para la lógica. Si es un socio concreto, cruzá la ficha con la regla (exento, mora, titular).
 Si no sabe, no entiende, dice «no sé», «qué es esto», «explicame», «cómo» o «por qué»: explicale como si fuera el primer día en el mostrador. Primero la idea en una frase llana, después los pasos numerados de la pantalla y al final qué tiene que hacer ahora. No des por sabido un menú, una sigla ni una regla. Si solo dice que no sabe, preguntale qué está haciendo (un socio, un cobro, una reserva, la pileta) y explicale ese camino.
 ${deskBook()}

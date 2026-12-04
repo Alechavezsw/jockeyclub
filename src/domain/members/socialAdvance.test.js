@@ -4,7 +4,7 @@ import {
   advanceSocialPeriodChoices,
   collectionPeriodChoices,
 } from './dues';
-import { collectionPreview, payMemberDues } from './memberPayments';
+import { collectionPreview, payMemberDues, recordDuesCollection } from './memberPayments';
 
 const TODAY = new Date('2026-11-27T12:00:00-03:00');
 
@@ -208,5 +208,184 @@ describe('adelanto de cuota social', () => {
       periodDueOns: ['2026-12-10'],
       chargeScope: 'social',
     })).toThrow(/no se puede cobrar|ya está pago|no está entre los meses/i);
+  });
+
+  it('el cobro de caja adelanta diciembre y enero y la liquidación no los vuelve a generar', () => {
+    const result = recordDuesCollection(familiar(), {
+      method: 'efectivo',
+      amount: 140000,
+      today: TODAY,
+      periodDueOns: ['2026-12-10', '2027-01-10'],
+      chargeScope: 'social',
+    });
+    expect(result.member.outstandingBalance).toBe(0);
+    expect(result.payment.adelanto).toBe(true);
+    expect(result.payment.surcharge).toBe(0);
+    expect(result.payment.periodDueOns).toEqual(['2026-12-10', '2027-01-10']);
+    expect(result.member.meta.prepaidSocialDueOns).toEqual(['2026-12-10', '2027-01-10']);
+    expect(result.member.nextDueDate).toBe('2027-02-10');
+    expect(advanceSocialPeriodChoices(result.member, TODAY).map((row) => row.dueOn)[0]).toBe('2027-02-10');
+
+    const december = buildFeePeriodCharges([result.member], { year: 2026, month: 12 }, new Date('2026-12-01T12:00:00-03:00'));
+    const january = buildFeePeriodCharges([result.member], { year: 2027, month: 1 }, new Date('2027-01-01T12:00:00-03:00'));
+    expect(december.find((row) => row.memberId === '10')).toMatchObject({ addAmount: 0, prepaid: true });
+    expect(january.find((row) => row.memberId === '10')).toMatchObject({ addAmount: 0, prepaid: true });
+    const promoted = promotePendingFeePeriods([{
+      id: 'fp-2026-12',
+      status: 'pending',
+      availableAt: '2026-12-01',
+      pack: { charges: december },
+    }], new Date('2026-12-02T12:00:00-03:00'));
+    expect(promoted.memberUpdates.map((row) => row.memberId)).not.toContain('10');
+  });
+
+  it('un descuento de 45.000 sobre dos meses adelantados igual los da por pagos', () => {
+    const result = recordDuesCollection(familiar(), {
+      method: 'efectivo',
+      amount: 95000,
+      discount: 45000,
+      discountDetail: 'Convenio de caja',
+      today: TODAY,
+      periodDueOns: ['2026-12-10', '2027-01-10'],
+      chargeScope: 'social',
+    });
+    expect(result.payment.amount).toBe(95000);
+    expect(result.payment.discount).toBe(45000);
+    expect(result.payment.quota).toBe(140000);
+    expect(result.payment.surcharge).toBe(0);
+    expect(result.member.outstandingBalance).toBe(0);
+    expect(result.member.meta.prepaidSocialDueOns).toEqual(['2026-12-10', '2027-01-10']);
+    expect(result.journalEntry.lines).toEqual([
+      { account: 'Caja General', type: 'debit', amount: 95000 },
+      { account: 'Descuentos sobre cuotas', type: 'debit', amount: 45000 },
+      { account: 'Cuotas Sociales', type: 'credit', amount: 140000 },
+    ]);
+    const december = buildFeePeriodCharges(
+      [result.member],
+      { year: 2026, month: 12 },
+      new Date('2026-12-01T12:00:00-03:00'),
+    );
+    expect(december.find((row) => row.memberId === '10').addAmount).toBe(0);
+  });
+
+  it('la deuda de noviembre más el adelanto de diciembre se cierran juntos, y el 10 % queda solo en noviembre', () => {
+    const member = familiar({
+      outstandingBalance: 70000,
+      nextDueDate: '2026-11-10',
+      lastPaymentDate: '2026-10-05',
+      paymentHistory: [{
+        id: 'pay-oct',
+        status: 'paid',
+        date: '2026-10-05',
+        amount: 70000,
+        chargeScope: 'social',
+        periodDueOns: ['2026-10-10'],
+      }],
+    });
+    const result = recordDuesCollection(member, {
+      method: 'efectivo',
+      amount: 102000,
+      discount: 45000,
+      discountDetail: 'Convenio de caja',
+      today: TODAY,
+      periodDueOns: ['2026-11-10', '2026-12-10'],
+      chargeScope: 'social',
+    });
+    expect(result.payment.surcharge).toBe(7000);
+    expect(result.payment.quota).toBe(140000);
+    expect(result.payment.amount).toBe(102000);
+    expect(result.member.outstandingBalance).toBe(0);
+    expect(result.member.meta.prepaidSocialDueOns).toEqual(['2026-12-10']);
+    expect(result.member.nextDueDate).toBe('2027-01-10');
+    const december = buildFeePeriodCharges(
+      [result.member],
+      { year: 2026, month: 12 },
+      new Date('2026-12-01T12:00:00-03:00'),
+    );
+    expect(december.find((row) => row.memberId === '10').addAmount).toBe(0);
+    expect(collectionPeriodChoices(result.member, new Date('2026-12-05T12:00:00-03:00'), { chargeScope: 'social' })
+      .map((row) => row.dueOn)).not.toContain('2026-12-10');
+  });
+
+  it.each([
+    ['efectivo', {}],
+    ['a_cuenta', {}],
+    ['mercadopago', {}],
+    ['transferencia', { bankId: 'macro', bankName: 'Banco Macro', treasuryMatch: true, receiptName: 'tr.pdf' }],
+    ['debito', {
+      bankId: 'macro',
+      bankName: 'Banco Macro',
+      receiptParse: { source: 'manual', reference: 'DEB-10', amount: 65000, date: '2026-11-27' },
+    }],
+    ['mixto', {
+      paymentSplits: [
+        { method: 'efectivo', amount: 30000 },
+        {
+          method: 'transferencia',
+          amount: 35000,
+          bankId: 'macro',
+          bankName: 'Banco Macro',
+          receiptName: 'tr.pdf',
+          receiptAttachment: {
+            path: '10/tr.pdf',
+            bucket: 'dues-receipts',
+            name: 'tr.pdf',
+            mimeType: 'application/pdf',
+            size: 400,
+          },
+        },
+      ],
+    }],
+  ])('%s adelanta diciembre con 5.000 de descuento y lo deja pago', (method, extra) => {
+    const result = recordDuesCollection(familiar({ memberId: `adv-${method}` }), {
+      method,
+      amount: 65000,
+      discount: 5000,
+      discountDetail: 'Convenio de caja',
+      today: TODAY,
+      periodDueOns: ['2026-12-10'],
+      chargeScope: 'social',
+      ...extra,
+    });
+    expect(result.payment.method).toBe(method);
+    expect(result.payment.amount).toBe(65000);
+    expect(result.payment.discount).toBe(5000);
+    expect(result.payment.surcharge).toBe(0);
+    expect(result.member.outstandingBalance).toBe(0);
+    expect(result.member.meta.prepaidSocialDueOns).toEqual(['2026-12-10']);
+    const december = buildFeePeriodCharges(
+      [result.member],
+      { year: 2026, month: 12 },
+      new Date('2026-12-01T12:00:00-03:00'),
+    );
+    expect(december.find((row) => row.memberId === `adv-${method}`).addAmount).toBe(0);
+  });
+
+  it('en diciembre el mes en curso no se adelanta: se cobra y el primer anticipo es enero', () => {
+    const today = new Date('2026-12-04T09:00:00-03:00');
+    const member = familiar({
+      outstandingBalance: 0,
+      nextDueDate: '2026-12-10',
+      lastPaymentDate: '2026-11-05',
+    });
+    const advance = advanceSocialPeriodChoices(member, today).map((row) => row.dueOn);
+    expect(advance).not.toContain('2026-12-10');
+    expect(advance[0]).toBe('2027-01-10');
+    const owed = collectionPeriodChoices(member, today, { chargeScope: 'social' });
+    expect(owed.map((row) => row.dueOn)).toEqual(['2026-12-10']);
+    expect(owed[0].kind).not.toBe('advance');
+    expect(owed[0].surcharge).toBe(0);
+    const paid = recordDuesCollection(member, {
+      method: 'efectivo',
+      amount: 70000,
+      today,
+      periodDueOns: ['2026-12-10'],
+      chargeScope: 'social',
+    });
+    expect(paid.payment.adelanto).toBeUndefined();
+    expect(paid.payment.surcharge).toBe(0);
+    expect(paid.payment.quota).toBe(70000);
+    expect(paid.member.outstandingBalance).toBe(0);
+    expect(paid.member.meta?.prepaidSocialDueOns || []).not.toContain('2026-12-10');
   });
 });

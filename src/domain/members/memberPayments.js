@@ -1705,26 +1705,32 @@ export function recordDuesCollection(member, {
   }
 
   const choices = collectionPeriodChoices(account, today, { chargeScope });
+  const billable = choicesForCollection(account, today, { chargeScope });
   const hasOverdue = choices.some((row) => row.kind === 'overdue');
   const monthAlreadyOpen = choices.some((row) => duesPeriodMonthStarted(row.dueOn, today));
   const due = Number(account.outstandingBalance) || 0;
   const operationalDue = socialDuesStoredBalance(account);
+  const requestedDueOns = Array.isArray(periodDueOns)
+    ? periodDueOns.map((value) => String(value || '').slice(0, 10)).filter(Boolean)
+    : [];
   // periodDueOns explícitos: validar acá (y otra vez en payMemberDues). Sin sustitución.
-  if (Array.isArray(periodDueOns) && periodDueOns.length) {
-    assertRequestedDuesPeriodsCollectable(account, periodDueOns, choices, { chargeScope });
+  // El adelanto no está en los meses exigibles; sí está en la lista cobrable.
+  if (requestedDueOns.length) {
+    assertRequestedDuesPeriodsCollectable(account, requestedDueOns, billable, { chargeScope });
   }
+  const chargingAdvance = requestedDueOns.some((dueOn) => (
+    billable.some((row) => row.kind === 'advance' && String(row.dueOn).slice(0, 10) === dueOn)
+  ));
   const creditBalance = memberCreditBalance(account);
   if (!(
     operationalDue > 0.01
     || due > 0.01
     || hasOverdue
     || choices.length
+    || chargingAdvance
     || creditBalance > 0.01
   )) {
     throw new Error('No hay cuota pendiente para cobrar.');
-  }
-  if (concession.discount > 0 && !(operationalDue > 0 || due > 0 || hasOverdue)) {
-    throw new Error('El descuento es sobre la cuota adeudada.');
   }
   const collectAmount = concession.discount > 0
     ? concession.gross
@@ -1733,7 +1739,7 @@ export function recordDuesCollection(member, {
     .filter((row) => duesPeriodMonthStarted(row.dueOn, today))
     .map((row) => row.dueOn);
   const zeroBalanceOpenMonth = monthAlreadyOpen && !(operationalDue > 0.01) && !(due > 0);
-  const paid = (operationalDue > 0.01 || due > 0 || hasOverdue || monthAlreadyOpen)
+  const paid = (operationalDue > 0.01 || due > 0 || hasOverdue || monthAlreadyOpen || chargingAdvance)
     ? payMemberDues(account, {
       method: resolvedMethod,
       amount: collectAmount,
