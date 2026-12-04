@@ -213,7 +213,7 @@ export function collectMemberMeta(member = {}) {
   const keys = [
     'source', 'importedAt', 'autorizacion', 'anioNacimiento', 'vencimientoAutorizacion',
     'bloodType', 'healthInsurance', 'emergencyClinic', 'prismaId', 'prismaTipoDebito',
-    'prismaSuspectBloodType', 'familyPrincipalNumber', 'familyGroupName', 'familyGroupCorrection', 'relationship', 'cuotaCategories',
+    'prismaSuspectBloodType', 'familyPrincipalNumber', 'familyGroupName', 'familyGroupCorrection', 'familyGroupHistory', 'relationship', 'cuotaCategories',
     'cuotaMissing', 'pendingBaja', 'bajaFecha', 'bajaPresentada', 'bajaMonto', 'bajaKind', 'bajaMotivo', 'bajaDetail',
     'bajaActorId', 'bajaActorName', 'bajaActorEmail', 'bajaRegistradaAt', 'socioActivoRaw',
     'reactivateMotivo', 'reactivateKind', 'reactivateDetail', 'reactivateFecha', 'reactivateAt',

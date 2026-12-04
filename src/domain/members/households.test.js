@@ -16,7 +16,9 @@ import {
   memberMatchesDirectoryQuery,
   rankMemberSearchHit,
   clearFamilyHouseholdLink,
+  assignHouseholdPrincipal,
   correctedFamilyLink,
+  groupNameWithNumber,
   detachMemberFromFamilyGroup,
   isFamilyGroupVisibleMember,
   prepareFamilyMemberForBaja,
@@ -429,5 +431,32 @@ describe('households', () => {
       to: '2000',
       reason: 'Estaba en el grupo equivocado',
     });
+  });
+
+  it('el número del grupo cambia y el saldo queda en la ficha', () => {
+    expect(groupNameWithNumber('100294 - Fernandez', '88001', 'Perez')).toBe('88001 - Fernandez');
+    const next = assignHouseholdPrincipal({
+      memberId: '100294',
+      name: 'Fernandez',
+      outstandingBalance: 140000,
+      familyPrincipalNumber: '100294',
+      familyGroupName: '100294 - Fernandez',
+    }, {
+      principalNumber: '100300',
+      groupName: '100300 - Fernandez',
+      reason: 'Pasa la titularidad del grupo',
+      actorName: 'Administración',
+    });
+    expect(next.familyPrincipalNumber).toBe('100300');
+    expect(next.familyGroupName).toBe('100300 - Fernandez');
+    expect(next.outstandingBalance).toBe(140000);
+    expect(next.meta.familyGroupHistory).toHaveLength(1);
+    const again = assignHouseholdPrincipal(next, {
+      principalNumber: '100301',
+      groupName: '100301 - Fernandez',
+      reason: 'Otro cambio de titularidad',
+    });
+    expect(again.meta.familyGroupHistory).toHaveLength(2);
+    expect(again.outstandingBalance).toBe(140000);
   });
 });
