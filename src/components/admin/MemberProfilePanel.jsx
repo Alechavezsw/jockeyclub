@@ -445,6 +445,7 @@ export default function MemberProfilePanel({
   const [householdExtras, setHouseholdExtras] = useState([]);
   const [householdReady, setHouseholdReady] = useState(false);
   const [householdEpoch, setHouseholdEpoch] = useState(0);
+  const [groupPrincipal, setGroupPrincipal] = useState({ memberId: '', number: '' });
   const [coloniaEnrollments, setColoniaEnrollments] = useState([]);
   const [fichaPdfBusy, setFichaPdfBusy] = useState(false);
   const [duesAdjustments, setDuesAdjustments] = useState(null);
@@ -546,10 +547,14 @@ export default function MemberProfilePanel({
     return undefined;
   }, [member?.memberId, allowEdit, searchParams, setSearchParams, disciplineOptions]);
 
+  const householdPrincipal = (
+    groupPrincipal.memberId === String(member?.memberId || '') && groupPrincipal.number
+  ) ? groupPrincipal.number : (familyPrincipalOf(member) || memberNumberOf(member));
+
   /** Grupo familiar solo desde Supabase (titular + integrantes). Sin padrón local. */
   useEffect(() => {
     if (!member) return undefined;
-    const principal = familyPrincipalOf(member) || memberNumberOf(member);
+    const principal = householdPrincipal;
     if (!principal) {
       setHouseholdExtras([]);
       setHouseholdReady(true);
@@ -570,7 +575,24 @@ export default function MemberProfilePanel({
         }
         const rows = await repos.listHouseholdByPrincipal(principal);
         if (cancelled) return;
-        const list = Array.isArray(rows) ? rows : [];
+        let list = Array.isArray(rows) ? rows : [];
+        if (list.length && typeof repos.listFamilyGroupMoves === 'function') {
+          try {
+            const moves = await repos.listFamilyGroupMoves(list.map((row) => row.id));
+            const byId = new Map((moves || []).map((row) => [row.id, row.history]));
+            list = list.map((row) => {
+              const history = byId.get(row.id);
+              if (!Array.isArray(history) || !history.length) return row;
+              return {
+                ...row,
+                meta: { ...(row.meta || {}), familyGroupHistory: history },
+              };
+            });
+          } catch {
+            /* el grupo se muestra igual si el historial no llega */
+          }
+        }
+        if (cancelled) return;
         setHouseholdExtras(list);
         const push = setMembersRef.current;
         if (list.length && typeof push === 'function') {
@@ -586,7 +608,7 @@ export default function MemberProfilePanel({
     })();
 
     return () => { cancelled = true; };
-  }, [member?.memberId, householdEpoch]);
+  }, [member?.memberId, householdPrincipal, householdEpoch]);
 
   /** Colonia del hogar (cuenta independiente; no toca outstanding_balance). */
   useEffect(() => {
@@ -645,8 +667,6 @@ export default function MemberProfilePanel({
     };
   }, [titularidad, titularidadQuery]);
 
-  const householdPrincipal = familyPrincipalOf(member) || memberNumberOf(member);
-
   const familyGroup = useMemo(() => {
     const titular = householdExtras.find((row) => memberNumberOf(row) === householdPrincipal)
       || householdExtras.find((row) => !isFamilyDependent(row))
@@ -661,6 +681,11 @@ export default function MemberProfilePanel({
       members: dependents.map((row) => householdMemberAsAdherent(row)),
     };
   }, [householdExtras, householdPrincipal]);
+
+  const shownGroupName = familyGroup.titular?.familyGroupName
+    || householdExtras.find((row) => row.familyGroupName)?.familyGroupName
+    || member?.familyGroupName
+    || '';
 
   const familyRows = useMemo(() => {
     if (!householdReady) return [];
@@ -882,23 +907,32 @@ export default function MemberProfilePanel({
     setTitularidadMsg('');
     try {
       const number = memberNumberOf(titularidad.host);
-      const fresh = typeof repos.getMemberByNumber === 'function'
-        ? await repos.getMemberByNumber(number).catch(() => null)
-        : null;
-      const target = fresh || titularidad.host;
+      const loadPerson = async (person) => {
+        const id = memberNumberOf(person);
+        if (!id || typeof repos.getMemberByNumber !== 'function') return person;
+        const full = await repos.getMemberByNumber(id).catch(() => null);
+        if (!full) {
+          if (isSupabaseConfigured) {
+            throw new Error('No se pudo leer la ficha en la base. No se cambió el grupo.');
+          }
+          return person;
+        }
+        return {
+          ...person,
+          ...full,
+          meta: { ...(person?.meta || {}), ...(full.meta || {}) },
+        };
+      };
+      const target = await loadPerson(titularidad.host);
       if (titularidad.step === 'numero') {
-        const groupName = groupNameWithNumber(
-          member.familyGroupName || familyGroup.titular?.familyGroupName,
-          number,
-          target.name,
-        );
+        const groupName = groupNameWithNumber(shownGroupName, number, target.name);
         const people = [];
         const seen = new Set();
         for (const row of [...(householdExtras || []), target]) {
           const id = memberNumberOf(row);
           if (!id || seen.has(id)) continue;
           seen.add(id);
-          people.push(row);
+          people.push(memberNumberOf(row) === number ? target : await loadPerson(row));
         }
         for (const person of people) {
           const next = assignHouseholdPrincipal(person, {
@@ -912,13 +946,14 @@ export default function MemberProfilePanel({
             await traceFamilyMove(person, next);
           }
         }
+        setGroupPrincipal({ memberId: String(member?.memberId || ''), number });
       } else {
         if ((familyRows || []).some((row) => memberNumberOf(row) === number)) {
           throw new Error('Esa persona ya está en este grupo.');
         }
         const next = correctedFamilyLink(target, {
           principalNumber: householdPrincipal,
-          groupName: member.familyGroupName || familyGroup.titular?.familyGroupName || `Grupo ${householdPrincipal}`,
+          groupName: shownGroupName || `Grupo ${householdPrincipal}`,
           reason,
           actorName,
         });
@@ -1762,9 +1797,7 @@ export default function MemberProfilePanel({
         <div className="mp-family-toolbar">
           <p className="mp-section-lead">
             <Users size={14} aria-hidden />{' '}
-            {member.familyGroupName || familyGroup.titular?.familyGroupName
-              ? `${member.familyGroupName || familyGroup.titular?.familyGroupName} · `
-              : 'Grupo familiar · '}
+            {shownGroupName ? `${shownGroupName} · ` : 'Grupo familiar · '}
             {!householdReady
               ? 'cargando…'
               : `${familyRows.length} integrante${familyRows.length === 1 ? '' : 's'}`}
@@ -2317,9 +2350,7 @@ export default function MemberProfilePanel({
           <div>
             <div className="mp-family-toolbar">
               <p className="mp-section-lead">
-                {member.familyGroupName || familyGroup.titular?.familyGroupName
-                  ? `${member.familyGroupName || familyGroup.titular?.familyGroupName} · `
-                  : ''}
+                {shownGroupName ? `${shownGroupName} · ` : ''}
                 {!householdReady
                   ? 'cargando grupo…'
                   : `${familyRows.length} integrante${familyRows.length === 1 ? '' : 's'}`}

@@ -1217,6 +1217,20 @@ export async function listHouseholdByPrincipal(principalNumber) {
   }
 }
 
+/** Historial de titularidad. El listado del hogar no trae ese arreglo. */
+export async function listFamilyGroupMoves(memberIds = []) {
+  const ids = [...new Set((memberIds || []).filter((id) => isUuid(id)))];
+  if (!ids.length || !supabase) return [];
+  const rows = await unwrap(
+    sb().from('members').select('id, family_group_history:meta->familyGroupHistory').in('id', ids),
+    'No se pudo leer el historial del grupo'
+  );
+  return (rows || []).map((row) => ({
+    id: row.id,
+    history: Array.isArray(row.family_group_history) ? row.family_group_history : [],
+  }));
+}
+
 export async function getMember(memberDbId, { withPayments = false } = {}) {
   if (!isUuid(memberDbId)) return null;
   const row = await unwrap(
