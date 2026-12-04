@@ -199,7 +199,7 @@ export function applyMemberListRefresh(previous = [], incoming = [], { done = fa
     if (row) {
       out.push(mergeMemberRecord(current, row));
       incomingById.delete(id);
-    } else if (!done) {
+    } else if (!done || current?.status === 'inactive' || current?.status === 'suspended') {
       out.push(current);
     }
   }

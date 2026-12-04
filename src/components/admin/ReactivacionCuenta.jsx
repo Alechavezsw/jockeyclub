@@ -45,11 +45,12 @@ export default function ReactivacionCuenta({ member, propia, lista }) {
       : Promise.resolve(null);
     Promise.all([
       repos.listHouseholdByPrincipal(principal).catch(() => []),
+      repos.getMemberByNumber(principal).catch(() => null),
       repos.getLilaDeudaAnterior(principal).catch(() => null),
       deudaPropia.catch(() => null),
       repos.getLilaGrupoFamiliar(memberNumber).catch(() => null),
-    ]).then(([people, deudaTitular, deudaIntegrante, grupo]) => {
-      if (live) setPack({ people: people || [], deudaTitular, deudaIntegrante, grupo });
+    ]).then(([people, ficha, deudaTitular, deudaIntegrante, grupo]) => {
+      if (live) setPack({ people: people || [], ficha, deudaTitular, deudaIntegrante, grupo });
     }).catch(() => {
       if (live) setPack(null);
     });
@@ -62,9 +63,11 @@ export default function ReactivacionCuenta({ member, propia, lista }) {
   const corteTitular = digits(grupo?.principalNumber);
   const corteDistinto = Boolean(corteTitular) && corteTitular !== principal;
   const deuda = dependiente ? pack?.deudaTitular : (pack?.deudaTitular || pack?.deudaIntegrante);
-  const actualizacionTitular = titular
-    ? (Number(titular.outstandingBalance) || 0)
-    : (dependiente ? 0 : (Number(propia) || 0));
+  const saldoFicha = Number(pack?.ficha?.outstandingBalance);
+  const saldoLista = Number(titular?.outstandingBalance);
+  const actualizacionTitular = dependiente
+    ? (Number.isFinite(saldoFicha) ? saldoFicha : (Number.isFinite(saldoLista) ? saldoLista : 0))
+    : Math.max(Number(propia) || 0, Number.isFinite(saldoFicha) ? saldoFicha : 0, Number.isFinite(saldoLista) ? saldoLista : 0);
   const propiaLista = lista ? money(propia) : '…';
   const titularActiva = titular?.status === 'active' ? ', que sigue activa' : '';
   const cuentaHint = dependiente
@@ -73,16 +76,22 @@ export default function ReactivacionCuenta({ member, propia, lista }) {
   const bajaDia = day(grupo?.fechaBaja);
   const nombreGrupo = fichaGroup || String(grupo?.groupName || '').trim();
   const grupoLinea = nombreGrupo
-    ? [nombreGrupo, principal ? `titular Nº ${principal}` : '', titular?.name || ''].filter(Boolean).join(' · ')
-    : 'Sin grupo en la ficha';
-  const corteHint = corteVacio
-    ? `Al dar la baja${bajaDia ? ` (${bajaDia})` : ''}, el listado le sacó el grupo. Queda el de la ficha.`
-    : (corteDistinto
-      ? `El corte lo tenía con el titular Nº ${corteTitular}. Queda el de la ficha.`
-      : 'Queda el grupo de la ficha.');
-  const deudaHint = deuda?.total > 0.009
-    ? ['Corte 3 nov 2026', deuda.periodos ? `${deuda.periodos} períodos` : '', dependiente ? `titular Nº ${principal}` : ''].filter(Boolean).join(' · ')
-    : 'Sin deuda al corte 3 nov 2026';
+    ? [nombreGrupo, principal && dependiente ? `titular Nº ${principal}` : '', titular?.name && dependiente ? titular.name : ''].filter(Boolean).join(' · ')
+    : 'Sin grupo';
+  const corteHint = !nombreGrupo && corteVacio
+    ? `La baja${bajaDia ? ` del ${bajaDia}` : ''} no dejó grupo en la ficha ni en el corte.`
+    : (corteVacio
+      ? `Al dar la baja${bajaDia ? ` (${bajaDia})` : ''}, el listado le sacó el grupo. Queda el de la ficha.`
+      : (corteDistinto
+        ? `El corte lo tenía con el titular Nº ${corteTitular}. Queda el de la ficha.`
+        : 'Queda el grupo de la ficha.'));
+  const deudaHint = pack === undefined
+    ? '…'
+    : (deuda?.total > 0.009
+      ? ['Corte 3 nov 2026', deuda.periodos ? `${deuda.periodos} períodos` : '', dependiente ? `titular Nº ${principal}` : ''].filter(Boolean).join(' · ')
+      : (deuda
+        ? 'Sin deuda al corte 3 nov 2026'
+        : 'Ese número no tiene deuda en el corte'));
 
   return (
     <div style={{ marginBottom: '0.65rem' }}>

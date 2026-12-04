@@ -25,6 +25,7 @@ export default function InactiveMembersSection({
   onRequestLoad,
   onReactivate = null,
   canSearchInactive = false,
+  externalQuery = '',
   embedded = false,
 }) {
   const [query, setQuery] = useState('');
@@ -32,8 +33,10 @@ export default function InactiveMembersSection({
   const [remoteHits, setRemoteHits] = useState([]);
   const [searchError, setSearchError] = useState('');
 
+  const typed = (externalQuery || '').trim() || query.trim();
+
   useEffect(() => {
-    const raw = query.trim();
+    const raw = typed;
     const digits = raw.replace(/\D/g, '');
     const enough = raw.length >= 2 || digits.length >= 3;
     if (!enough || !isSupabaseConfigured || !canSearchInactive) {
@@ -59,14 +62,14 @@ export default function InactiveMembersSection({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [query, canSearchInactive]);
+  }, [typed, canSearchInactive]);
 
   const inactive = useMemo(() => {
     const local = (members || []).filter((member) => (member.status || '') === 'inactive');
     return mergeMembersById(local, remoteHits);
   }, [members, remoteHits]);
   const filtered = useMemo(() => {
-    const raw = query.trim();
+    const raw = typed;
     const remoteIds = new Set(remoteHits.map((hit) => String(hit?.memberId || '')));
     const rows = !raw
       ? inactive
@@ -76,7 +79,7 @@ export default function InactiveMembersSection({
       ));
     return filterOperationalSearchHits(rows, raw)
       .toSorted((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'es'));
-  }, [inactive, query, remoteHits]);
+  }, [inactive, typed, remoteHits]);
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE));
   const safePage = Math.min(page, pages);
   const slice = filtered.slice((safePage - 1) * PAGE, safePage * PAGE);
