@@ -36,7 +36,7 @@ import {
   membershipTenureLabel,
   shouldOfferVitalicio,
 } from '../../domain/members/membership';
-import { canAdjustMemberBalance, canRemoveDuesSurcharge, canVoidDuesPayment, hasSystemAdminRole } from '../../domain/auth/roles';
+import { canAdjustMemberBalance, canChangeHouseholdTitularidad, canRemoveDuesSurcharge, canVoidDuesPayment, hasSystemAdminRole } from '../../domain/auth/roles';
 import { profileEmailDisplay } from '../../domain/messaging/clubMailSearch';
 import { useAuth } from '../../context/AuthContext';
 import { formatDateTimeAR, formatInstantAR, todayISODateAR } from '../../lib/arDate';
@@ -724,6 +724,7 @@ export default function MemberProfilePanel({
 
   const familySource = householdExtras;
   const canEditFamily = !selfService && allowEdit;
+  const canChangeTitularidad = canEditFamily && canChangeHouseholdTitularidad({ roles, role });
   const householdHealth = useMemo(
     () => assessHouseholdIntegrity({
       member,
@@ -887,12 +888,13 @@ export default function MemberProfilePanel({
   };
 
   const openTitularidad = () => {
+    if (!canChangeTitularidad) return;
     setTitularidadMsg('');
     setTitularidad({ step: 'menu', query: '', host: null, reason: '' });
   };
 
   const saveTitularidad = async () => {
-    if (!updateMember || titularidadBusy || !titularidad || titularidad.step === 'menu') return;
+    if (!canChangeTitularidad || !updateMember || titularidadBusy || !titularidad || titularidad.step === 'menu') return;
     const reason = String(titularidad.reason || '').trim();
     if (reason.length < 8) {
       setTitularidadMsg('Falta el motivo (mínimo 8 caracteres).');
@@ -1835,9 +1837,11 @@ export default function MemberProfilePanel({
                   </button>
                 </>
               ) : null}
-              <button type="button" className="btn btn-secondary btn-sm" onClick={openTitularidad}>
-                Cambio de titularidad
-              </button>
+              {canChangeTitularidad ? (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={openTitularidad}>
+                  Cambio de titularidad
+                </button>
+              ) : null}
               <button type="button" className="btn btn-primary btn-sm" onClick={openAddFamily}>
                 <Plus size={14} /> Agregar
               </button>
@@ -2383,9 +2387,11 @@ export default function MemberProfilePanel({
                       </button>
                     </>
                   ) : null}
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={openTitularidad}>
-                    Cambio de titularidad
-                  </button>
+                  {canChangeTitularidad ? (
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={openTitularidad}>
+                      Cambio de titularidad
+                    </button>
+                  ) : null}
                   <button type="button" className="btn btn-primary btn-sm" onClick={openAddFamily}>
                     <Plus size={14} /> Agregar integrante
                   </button>
@@ -3601,7 +3607,7 @@ export default function MemberProfilePanel({
         </ModalDialog>
       ) : null}
 
-      {titularidad ? (
+      {titularidad && canChangeTitularidad ? (
         <ModalDialog
           onClose={() => {
             if (titularidadBusy) return;
