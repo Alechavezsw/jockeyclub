@@ -20,6 +20,7 @@ import {
   sheetKindForBrand,
   summarizeDebitListings,
 } from '../../domain/accounting/debitListings';
+import { groupRegisteredDebitPayments } from '../../domain/accounting/registeredDebitPayments';
 import { exportDebitListingsExcel } from '../../domain/accounting/exportDebitListingsExcel';
 import { parseDebitListingsExcelFile } from '../../domain/accounting/importDebitListingsExcel';
 import {
@@ -172,6 +173,8 @@ export default function DebitMovesPanel({ members = [], setMembers = null }) {
   const [section, setSection] = useState('all');
   const [query, setQuery] = useState('');
   const [rows, setRows] = useState([]);
+  const [payments, setPayments] = useState([]);
+  const [paymentsLoading, setPaymentsLoading] = useState(false);
   const [periodTotals, setPeriodTotals] = useState({ credito: 0, debito: 0 });
   const [periods, setPeriods] = useState(() => debitListingPeriodOptions());
   const [loading, setLoading] = useState(true);
@@ -239,6 +242,26 @@ export default function DebitMovesPanel({ members = [], setMembers = null }) {
     })();
     return () => { cancelled = true; };
   }, [view, year, month, sheetKind]);
+
+  useEffect(() => {
+    if (view !== 'listado') return undefined;
+    let cancelled = false;
+    setPaymentsLoading(true);
+    repos.listRegisteredDebitPayments({ year, month })
+      .then((list) => {
+        if (!cancelled) setPayments(list || []);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setPayments([]);
+          setLoadError(err?.message || 'No se pudieron cargar los pagos de débito.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setPaymentsLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [view, year, month]);
 
   useEffect(() => {
     let cancelled = false;
@@ -321,6 +344,15 @@ export default function DebitMovesPanel({ members = [], setMembers = null }) {
   );
   const groups = useMemo(() => groupDebitListings(filtered), [filtered]);
   const summary = useMemo(() => summarizeDebitListings(filtered), [filtered]);
+  const paymentGroups = useMemo(() => {
+    const q = foldSearch(query);
+    const list = q
+      ? payments.filter((row) => foldSearch(
+        `${row.memberId} ${row.holderName} ${row.receipt} ${row.concept} ${row.sourceFile}`,
+      ).includes(q))
+      : payments;
+    return groupRegisteredDebitPayments(list);
+  }, [payments, query]);
   const brandOptions = useMemo(() => collectDebitBrands(rows), [rows]);
   const draftReady = isDebitListingDraftReady(draft);
   const creditoTotal = sheetKind === 'credito'
@@ -784,6 +816,60 @@ export default function DebitMovesPanel({ members = [], setMembers = null }) {
           {loadError ? <p className="mb-folio-status is-error" role="alert">{loadError}</p> : null}
           {error ? <p className="mb-folio-status is-error" role="alert">{error}</p> : null}
           {status ? <p className="mb-folio-status" style={{ color: 'var(--emerald-accent)' }}>{status}</p> : null}
+          {paymentsLoading ? <p className="mb-folio-meta">Cargando pagos registrados…</p> : null}
+          {!paymentsLoading ? (
+            <div style={{ marginBottom: '1.1rem' }}>
+              <h4 className="serif-font" style={{ margin: '0 0 0.65rem', fontSize: '1.05rem' }}>
+                Pagos registrados
+              </h4>
+              {paymentGroups.map((group) => (
+                <section key={group.id} style={{ marginBottom: '0.85rem' }}>
+                  <p style={{ margin: '0 0 0.35rem', fontSize: '0.86rem' }}>
+                    <strong>{group.label}</strong>
+                    {' · '}
+                    {group.rows.length.toLocaleString('es-AR')}
+                    {group.amount > 0 ? ` · ${formatCurrency(group.amount)}` : ''}
+                  </p>
+                  {group.rows.length === 0 ? (
+                    <p className="mb-folio-meta" style={{ margin: 0 }}>Sin pagos registrados en este mes.</p>
+                  ) : (
+                    <div className="table-responsive debit-listings-table-wrap">
+                      <table className="admin-table cash-lila-table debit-listings-table">
+                        <thead>
+                          <tr>
+                            <th>Fecha</th>
+                            <th>N° socio</th>
+                            <th>Titular</th>
+                            <th>Importe</th>
+                            <th>Recibo</th>
+                            <th>Concepto</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {group.rows.map((row) => (
+                            <tr key={row.id}>
+                              <td>{formatAr(row.paidAt)}</td>
+                              <td>
+                                {row.memberId ? (
+                                  <Link className="mb-folio-link" to={`/panel/members/${encodeURIComponent(row.memberId)}`}>
+                                    {row.memberId}
+                                  </Link>
+                                ) : '—'}
+                              </td>
+                              <td>{row.holderName || '—'}</td>
+                              <td className="tabular-nums" style={{ fontWeight: 700 }}>{formatCurrency(row.amount)}</td>
+                              <td className="tabular-nums">{row.receipt || '—'}</td>
+                              <td>{row.concept || row.sourceFile || '—'}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </section>
+              ))}
+            </div>
+          ) : null}
           {loading ? <p className="mb-folio-meta">Cargando planilla…</p> : null}
 
           {!loading && !loadError ? (
