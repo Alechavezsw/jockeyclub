@@ -1,4 +1,4 @@
-import { lazy, Suspense, useDeferredValue, useEffect, useLayoutEffect, useMemo, useState, useTransition } from 'react';
+import { lazy, Suspense, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Users, Calendar, DollarSign, Activity, ShieldAlert,
@@ -90,7 +90,7 @@ const TAB_FALLBACK = (
   </article>
 );
 
-/** Prefetch de pestañas pesadas al pasar el mouse por el rail. */
+/** La pantalla se carga al elegirla, en un hueco del navegador. No al pasar el mouse. */
 const TAB_PREFETCH = {
   accounting: () => import('../components/AccountingTab'),
   books: () => import('../components/AccountingTab'),
@@ -552,9 +552,17 @@ export default function AdminView({
     }
   }, [activeTab, searchParams, navigate, permittedTabs]);
 
+  const prefetchedTabs = useRef(new Set());
   const prefetchTab = (tabKey) => {
     const load = TAB_PREFETCH[tabKey];
-    if (load) void load();
+    if (!load || prefetchedTabs.current.has(tabKey)) return;
+    prefetchedTabs.current.add(tabKey);
+    const run = () => { void load(); };
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(run, { timeout: 1200 });
+    } else {
+      window.setTimeout(run, 160);
+    }
   };
 
   const [, startNav] = useTransition();
@@ -1207,8 +1215,6 @@ export default function AdminView({
                   type="button"
                   className={`admin-rail-item is-pin${activeTab === 'dashboard' ? ' is-active' : ''}`}
                   onMouseDown={preventButtonScroll}
-                  onMouseEnter={() => prefetchTab('dashboard')}
-                  onFocus={() => prefetchTab('dashboard')}
                   onClick={() => setActiveTab('dashboard')}
                   aria-current={activeTab === 'dashboard' ? 'page' : undefined}
                   title="Inicio"
@@ -1226,8 +1232,6 @@ export default function AdminView({
                   type="button"
                   className={`admin-rail-item is-pin is-ai${activeTab === 'jev' ? ' is-active' : ''}`}
                   onMouseDown={preventButtonScroll}
-                  onMouseEnter={() => prefetchTab('jev')}
-                  onFocus={() => prefetchTab('jev')}
                   onClick={() => setActiveTab('jev')}
                   aria-current={activeTab === 'jev' ? 'page' : undefined}
                   title="IA Jockey"
@@ -1285,8 +1289,6 @@ export default function AdminView({
                           <button
                             type="button"
                             onMouseDown={preventButtonScroll}
-                            onMouseEnter={() => prefetchTab(tab.key)}
-                            onFocus={() => prefetchTab(tab.key)}
                             onClick={() => setActiveTab(tab.key)}
                             className={`admin-rail-item is-sub${tab.key === 'colonia' ? ' is-colonia' : ''}${isActive ? ' is-active' : ''}${childActive ? ' is-parent-active' : ''}`}
                             aria-current={isActive ? 'page' : undefined}
@@ -1313,8 +1315,6 @@ export default function AdminView({
                               <button
                                 type="button"
                                 onMouseDown={preventButtonScroll}
-                                onMouseEnter={() => prefetchTab(child.key)}
-                                onFocus={() => prefetchTab(child.key)}
                                 onClick={() => setActiveTab(child.key)}
                                 className={`admin-rail-item is-sub is-nested${isChildActive ? ' is-active' : ''}`}
                                 aria-current={isChildActive ? 'page' : undefined}
