@@ -32349,6 +32349,95 @@ button.debit-moves-row:disabled {
   font-size: 0.9rem;
 }
 
+.members-app-desk__tables {
+  display: grid;
+  gap: 1rem;
+}
+
+.members-app-desk__table-card {
+  border: 1px solid var(--border-glass);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--bg-primary) 35%, transparent);
+  overflow: hidden;
+}
+
+.members-app-desk__table-card > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0.7rem 0.85rem 0.45rem;
+}
+
+.members-app-desk__table-card h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.members-app-desk__pager-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.members-app-desk__pager-btns button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.7rem;
+  height: 1.7rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-glass);
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.members-app-desk__pager-btns button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.members-app-desk__table-scroll {
+  overflow-x: auto;
+}
+
+.members-app-desk__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+
+.members-app-desk__table th,
+.members-app-desk__table td {
+  text-align: left;
+  padding: 0.48rem 0.7rem;
+  border-top: 1px solid var(--border-glass);
+  vertical-align: middle;
+}
+
+.members-app-desk__table th {
+  color: var(--text-secondary);
+  font-weight: 600;
+  font-size: 0.74rem;
+}
+
+.members-app-desk__table-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+  text-align: left;
+}
+
+.members-app-desk__table-link:hover {
+  color: var(--text-gold);
+}
+
 .members-app-desk__pager.is-compact {
   padding: 0.45rem 0.55rem 0.55rem;
   border-top: 1px solid var(--border-glass);

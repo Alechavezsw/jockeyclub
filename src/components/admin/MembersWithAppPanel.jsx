@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   Smartphone,
@@ -15,6 +15,8 @@ import {
   ClipboardList,
   Banknote,
   Paperclip,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { formatShortDate, isDuesExemptMember, toWhatsAppPhone } from '../../domain/members/dues';
 import { imputationPeriodLabel } from '../../domain/members/duesImputations';
@@ -65,8 +67,10 @@ import {
   appPaymentRequestAmountLabel,
   appPaymentRequestBankId,
   appPaymentRequestCollectMethod,
+  appPaymentRequestMemberId,
   appPaymentRequestMethodLabel,
   appPaymentRequestReceipt,
+  isAppPaymentRequest,
   dedupeOpenAppPaymentRequests,
   isOpenAppPaymentRequest,
   parseAppPaymentAmountLabel,
@@ -128,6 +132,298 @@ function TierChip({ tier, catalog }) {
 
 function EmptyBlock({ text }) {
   return <p className="members-app-desk__empty">{text}</p>;
+}
+
+const DESK_PAGE = 10;
+
+function deskSlice(rows, page) {
+  const total = rows.length;
+  const pages = Math.max(1, Math.ceil(total / DESK_PAGE));
+  const safe = Math.min(Math.max(0, page), pages - 1);
+  const start = safe * DESK_PAGE;
+  return {
+    page: safe,
+    pages,
+    total,
+    from: total ? start + 1 : 0,
+    to: Math.min(start + DESK_PAGE, total),
+    rows: rows.slice(start, start + DESK_PAGE),
+  };
+}
+
+function DeskPager({ page, pages, from, to, total, onPage, label }) {
+  return (
+    <div className="members-app-desk__pager">
+      <span>{total ? `${from}–${to} de ${total}` : '0'}</span>
+      <div className="members-app-desk__pager-btns">
+        <button type="button" aria-label={`Anterior, ${label}`} disabled={page <= 0} onClick={() => onPage(page - 1)}>
+          <ChevronLeft size={16} />
+        </button>
+        <span>{page + 1} / {pages}</span>
+        <button type="button" aria-label={`Siguiente, ${label}`} disabled={page >= pages - 1} onClick={() => onPage(page + 1)}>
+          <ChevronRight size={16} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function AppDeskBoards({
+  members,
+  messages,
+  reservations,
+  claims,
+  entries,
+  query,
+  formatCurrency,
+  tierCatalog,
+  onOpen,
+}) {
+  const [pages, setPages] = useState({ socios: 0, pagos: 0, reservas: 0, gestiones: 0 });
+  const turn = (key, page) => setPages((prev) => ({ ...prev, [key]: page }));
+  const listed = useMemo(() => {
+    const q = String(query || '').trim();
+    const base = members || [];
+    if (q.length < 2 && q.replace(/\D/g, '').length < 3) return base;
+    return base.filter((member) => memberMatchesDirectoryQuery(member, q));
+  }, [members, query]);
+  const ids = useMemo(
+    () => new Set(listed.map((member) => String(member.memberId || '')).filter(Boolean)),
+    [listed],
+  );
+  const byId = useMemo(
+    () => new Map(listed.map((member) => [String(member.memberId || ''), member])),
+    [listed],
+  );
+  const payments = useMemo(() => (
+    (messages || [])
+      .filter(isAppPaymentRequest)
+      .flatMap((msg) => {
+        const memberId = appPaymentRequestMemberId(msg);
+        if (!ids.has(memberId)) return [];
+        const member = byId.get(memberId);
+        const period = appPaymentRequestPeriodDisplay(msg, member);
+        return [{
+          id: msg.id,
+          member,
+          memberId,
+          when: msg.createdAt || msg.date,
+          month: period.periodLabel || '—',
+          amount: appPaymentRequestAmountLabel(msg),
+          method: appPaymentRequestMethodLabel(msg),
+          receipt: appPaymentRequestReceipt(msg),
+          done: msg.meta?.paymentHandled === true,
+        }];
+      })
+      .toSorted((a, b) => String(b.when || '').localeCompare(String(a.when || '')))
+  ), [messages, ids, byId]);
+  const bookings = useMemo(() => (
+    (reservations || [])
+      .filter((row) => ids.has(String(row.memberId || '')))
+      .toSorted((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
+  ), [reservations, ids]);
+  const activity = useMemo(() => {
+    const claimRows = (claims || []).flatMap((row) => {
+      const memberId = String(row.memberId || '');
+      if (!ids.has(memberId)) return [];
+      return [{
+        id: `reclamo-${row.id}`,
+        memberId,
+        kind: 'Reclamo',
+        when: row.date,
+        detail: row.title || row.description || 'Reclamo',
+        status: titleCase(row.status),
+      }];
+    });
+    const entryRows = (entries || []).flatMap((row) => {
+      const memberId = String(row.memberId || '');
+      if (!ids.has(memberId)) return [];
+      return [{
+        id: `ingreso-${row.id}`,
+        memberId,
+        kind: 'Ingreso',
+        when: [row.date, row.time].filter(Boolean).join(' '),
+        detail: row.notes || row.gate || row.role || 'Ingreso',
+        status: row.status === 'granted' ? 'Ingreso OK' : titleCase(row.status || 'Denegado'),
+      }];
+    });
+    return [...claimRows, ...entryRows]
+      .toSorted((a, b) => String(b.when || '').localeCompare(String(a.when || '')));
+  }, [claims, entries, ids]);
+
+  const socios = deskSlice(listed, pages.socios);
+  const pagos = deskSlice(payments, pages.pagos);
+  const reservas = deskSlice(bookings, pages.reservas);
+  const gestiones = deskSlice(activity, pages.gestiones);
+  const openMember = (memberId) => {
+    const member = byId.get(String(memberId || ''));
+    if (member) onOpen(member);
+  };
+
+  return (
+    <div className="members-app-desk__tables">
+      <section className="members-app-desk__table-card" aria-label="Socios con app">
+        <header>
+          <h3>Socios con app</h3>
+          <DeskPager {...socios} label="socios con app" onPage={(page) => turn('socios', page)} />
+        </header>
+        <div className="members-app-desk__table-scroll">
+          <table className="members-app-desk__table">
+            <thead>
+              <tr>
+                <th>Socio</th>
+                <th>Nº</th>
+                <th>Categoría</th>
+                <th>Contacto</th>
+                <th>Cuenta</th>
+              </tr>
+            </thead>
+            <tbody>
+              {socios.rows.length === 0 ? (
+                <tr><td colSpan={5}>Ningún socio con app en este filtro.</td></tr>
+              ) : socios.rows.map((member) => {
+                const standing = memberDuesStandingSummary(member);
+                return (
+                  <tr key={member.memberId || member.id}>
+                    <td>
+                      <button type="button" className="members-app-desk__table-link" onClick={() => onOpen(member)}>
+                        {member.name || 'Socio'}
+                      </button>
+                    </td>
+                    <td>{member.memberId || '—'}</td>
+                    <td><TierChip tier={member.tier} catalog={tierCatalog} /></td>
+                    <td>{member.phone || member.email || '—'}</td>
+                    <td>
+                      {standing.clear
+                        ? (standing.kind === 'clear' ? 'Al día' : '—')
+                        : duesStandingDisplayAmount(standing, formatCurrency)}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="members-app-desk__table-card" aria-label="Pagos por la app">
+        <header>
+          <h3>Pagos por la app</h3>
+          <DeskPager {...pagos} label="pagos por la app" onPage={(page) => turn('pagos', page)} />
+        </header>
+        <div className="members-app-desk__table-scroll">
+          <table className="members-app-desk__table">
+            <thead>
+              <tr>
+                <th>Socio</th>
+                <th>Mes pagado</th>
+                <th>Importe</th>
+                <th>Medio</th>
+                <th>Recibo</th>
+                <th>Estado</th>
+              </tr>
+            </thead>
+            <tbody>
+              {pagos.rows.length === 0 ? (
+                <tr><td colSpan={6}>Nadie avisó un pago desde la app.</td></tr>
+              ) : pagos.rows.map((row) => (
+                <tr key={row.id}>
+                  <td>
+                    <button type="button" className="members-app-desk__table-link" onClick={() => openMember(row.memberId)}>
+                      {row.member?.name || `Nº ${row.memberId || '—'}`}
+                    </button>
+                  </td>
+                  <td>{row.month}</td>
+                  <td>{row.amount || '—'}</td>
+                  <td>{row.method}</td>
+                  <td>{row.receipt ? <RequestAttachment attachment={row.receipt} /> : 'Sin comprobante'}</td>
+                  <td>{row.done ? 'Imputado' : 'Pendiente'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="members-app-desk__table-card" aria-label="Reservas">
+        <header>
+          <h3>Reservas</h3>
+          <DeskPager {...reservas} label="reservas" onPage={(page) => turn('reservas', page)} />
+        </header>
+        <div className="members-app-desk__table-scroll">
+          <table className="members-app-desk__table">
+            <thead>
+              <tr>
+                <th>Socio</th>
+                <th>Fecha</th>
+                <th>Instalación</th>
+                <th>Monto</th>
+                <th>Estado</th>
+              </tr>
+            </thead>
+            <tbody>
+              {reservas.rows.length === 0 ? (
+                <tr><td colSpan={5}>Sin reservas de estos socios.</td></tr>
+              ) : reservas.rows.map((row) => (
+                <tr key={row.id}>
+                  <td>
+                    <button type="button" className="members-app-desk__table-link" onClick={() => openMember(row.memberId)}>
+                      {row.memberName || byId.get(String(row.memberId || ''))?.name || `Nº ${row.memberId || '—'}`}
+                    </button>
+                  </td>
+                  <td>{formatShortDate(row.date)} {row.time || ''}</td>
+                  <td>{row.facilityName || row.facility || 'Instalación'}{row.source === 'app' ? ' · App' : ''}</td>
+                  <td>
+                    {row.amount != null || row.totalPrice != null || row.price != null
+                      ? formatCurrency(row.amount ?? row.totalPrice ?? row.price)
+                      : '—'}
+                  </td>
+                  <td>{row.status === 'confirmed' ? 'Confirmada' : titleCase(row.status)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="members-app-desk__table-card" aria-label="Ingresos y reclamos">
+        <header>
+          <h3>Ingresos y reclamos</h3>
+          <DeskPager {...gestiones} label="ingresos y reclamos" onPage={(page) => turn('gestiones', page)} />
+        </header>
+        <div className="members-app-desk__table-scroll">
+          <table className="members-app-desk__table">
+            <thead>
+              <tr>
+                <th>Socio</th>
+                <th>Cuándo</th>
+                <th>Qué</th>
+                <th>Detalle</th>
+                <th>Estado</th>
+              </tr>
+            </thead>
+            <tbody>
+              {gestiones.rows.length === 0 ? (
+                <tr><td colSpan={5}>Sin ingresos ni reclamos de estos socios.</td></tr>
+              ) : gestiones.rows.map((row) => (
+                <tr key={row.id}>
+                  <td>
+                    <button type="button" className="members-app-desk__table-link" onClick={() => openMember(row.memberId)}>
+                      {byId.get(String(row.memberId || ''))?.name || `Nº ${row.memberId || '—'}`}
+                    </button>
+                  </td>
+                  <td>{formatShortDate(row.when) || row.when || '—'}</td>
+                  <td>{row.kind}</td>
+                  <td>{row.detail}</td>
+                  <td>{row.status || '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
 }
 
 function RequestAttachment({ attachment }) {
@@ -1058,7 +1354,17 @@ export default function MembersWithAppPanel({
       ) : (
         <article className="members-app-desk__detail" aria-live="polite">
           {!selected ? (
-            <EmptyBlock text="Escribí en el buscador para elegir un socio con app." />
+            <AppDeskBoards
+              members={filteredWithApp}
+              messages={inboxMessages}
+              reservations={reservations}
+              claims={claims}
+              entries={entryLogs}
+              query={query}
+              formatCurrency={formatCurrency}
+              tierCatalog={tierCatalog}
+              onOpen={(member) => pickMember(member)}
+            />
           ) : (
               <>
                 <div className="members-app-desk__detail-head">
