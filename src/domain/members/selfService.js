@@ -178,8 +178,6 @@ export function matchMemberForAccessRequest(members = [], request) {
   return hits.length === 1 ? hits[0] : null;
 }
 
-export const ACCESS_REQUEST_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-
 function accessTrailDigits(value) {
   return String(value || '').replace(/\D/g, '');
 }
@@ -200,15 +198,11 @@ export function accessRequestActivityAt(item = {}) {
   return updated > created ? updated : created;
 }
 
-export function accessRequestIsOpen(item, now = Date.now()) {
-  if (!item || item.status !== 'pending') return false;
-  const created = new Date(item.createdAt || 0).getTime();
-  if (!Number.isFinite(created) || created <= 0) return true;
-  return (now - created) < ACCESS_REQUEST_TTL_MS;
+export function accessRequestIsOpen(item) {
+  return Boolean(item) && item.status === 'pending';
 }
 
-export function effectiveAccessStatus(item, now = Date.now()) {
-  if (item?.status === 'pending' && !accessRequestIsOpen(item, now)) return 'done';
+export function effectiveAccessStatus(item) {
   return item?.status || 'pending';
 }
 

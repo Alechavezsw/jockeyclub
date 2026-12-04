@@ -351,7 +351,7 @@ export default function MemberRequestsSection({
       : 'Entregados, contactados o rechazados')
     : view === 'alta'
       ? 'Solo contactar · el ingreso tiene más requisitos (no se da alta ni acceso acá)'
-      : 'Formulario público · se guardan 7 días';
+      : 'Formulario público · el pedido queda hasta que se resuelva';
 
   return (
     <>

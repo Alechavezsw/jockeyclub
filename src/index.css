@@ -32438,6 +32438,14 @@ button.debit-moves-row:disabled {
   color: var(--text-gold);
 }
 
+.members-app-desk__cell-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.28rem;
+}
+
 .members-app-desk__pager.is-compact {
   padding: 0.45rem 0.55rem 0.55rem;
   border-top: 1px solid var(--border-glass);

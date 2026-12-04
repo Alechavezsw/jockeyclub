@@ -186,8 +186,7 @@ function AppDeskBoards({
   onOpen,
   onCollect,
 }) {
-  const [pages, setPages] = useState({ socios: 0, pagos: 0, reservas: 0, gestiones: 0 });
-  const turn = (key, page) => setPages((prev) => ({ ...prev, [key]: page }));
+  const [page, setPage] = useState(0);
   const listed = useMemo(() => {
     const q = String(query || '').trim();
     const base = members || [];
@@ -258,21 +257,43 @@ function AppDeskBoards({
       .toSorted((a, b) => String(b.when || '').localeCompare(String(a.when || '')));
   }, [claims, entries, ids]);
 
-  const socios = deskSlice(listed, pages.socios);
-  const pagos = deskSlice(payments, pages.pagos);
-  const reservas = deskSlice(bookings, pages.reservas);
-  const gestiones = deskSlice(activity, pages.gestiones);
-  const openMember = (memberId) => {
-    const member = byId.get(String(memberId || ''));
-    if (member) onOpen(member);
-  };
+  const paymentsByMember = useMemo(() => {
+    const map = new Map();
+    for (const row of payments) {
+      const list = map.get(row.memberId) || [];
+      list.push(row);
+      map.set(row.memberId, list);
+    }
+    return map;
+  }, [payments]);
+  const bookingsByMember = useMemo(() => {
+    const map = new Map();
+    for (const row of bookings) {
+      const key = String(row.memberId || '');
+      const list = map.get(key) || [];
+      list.push(row);
+      map.set(key, list);
+    }
+    return map;
+  }, [bookings]);
+  const activityByMember = useMemo(() => {
+    const map = new Map();
+    for (const row of activity) {
+      const list = map.get(row.memberId) || [];
+      list.push(row);
+      map.set(row.memberId, list);
+    }
+    return map;
+  }, [activity]);
+
+  const socios = deskSlice(listed, page);
 
   return (
     <div className="members-app-desk__tables">
       <section className="members-app-desk__table-card" aria-label="Socios con app">
         <header>
           <h3>Socios con app</h3>
-          <DeskPager {...socios} label="socios con app" onPage={(page) => turn('socios', page)} />
+          <DeskPager {...socios} label="socios con app" onPage={setPage} />
         </header>
         <div className="members-app-desk__table-scroll">
           <table className="members-app-desk__table">
@@ -283,15 +304,22 @@ function AppDeskBoards({
                 <th>Categoría</th>
                 <th>Contacto</th>
                 <th>Cuenta</th>
+                <th>Pagos por la app</th>
+                <th>Reservas</th>
+                <th>Ingresos y reclamos</th>
                 <th />
               </tr>
             </thead>
             <tbody>
               {socios.rows.length === 0 ? (
-                <tr><td colSpan={6}>Ningún socio con app en este filtro.</td></tr>
+                <tr><td colSpan={9}>Ningún socio con app en este filtro.</td></tr>
               ) : socios.rows.map((member) => {
+                const memberId = String(member.memberId || '');
                 const standing = memberDuesStandingSummary(member);
                 const canCollect = memberCanCollectDues(member);
+                const memberPayments = paymentsByMember.get(memberId) || [];
+                const memberBookings = bookingsByMember.get(memberId) || [];
+                const memberActivity = activityByMember.get(memberId) || [];
                 return (
                   <tr key={member.memberId || member.id}>
                     <td>
@@ -308,6 +336,59 @@ function AppDeskBoards({
                         : duesStandingDisplayAmount(standing, formatCurrency)}
                     </td>
                     <td>
+                      {memberPayments.length === 0 ? '—' : (
+                        <ul className="members-app-desk__cell-list">
+                          {memberPayments.map((row) => (
+                            <li key={row.id}>
+                              {row.month}
+                              {row.amount ? ` · ${row.amount}` : ''}
+                              {` · ${row.method}`}
+                              {' · '}
+                              {row.receipt ? <RequestAttachment attachment={row.receipt} /> : 'Sin comprobante'}
+                              {` · ${row.done ? 'Imputado' : 'Pendiente'}`}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </td>
+                    <td>
+                      {memberBookings.length === 0 ? '—' : (
+                        <ul className="members-app-desk__cell-list">
+                          {memberBookings.map((row) => (
+                            <li key={row.id}>
+                              {formatShortDate(row.date)} {row.time || ''}
+                              {' · '}
+                              {row.facilityName || row.facility || 'Instalación'}
+                              {row.source === 'app' ? ' · App' : ''}
+                              {' · '}
+                              {row.amount != null || row.totalPrice != null || row.price != null
+                                ? formatCurrency(row.amount ?? row.totalPrice ?? row.price)
+                                : '—'}
+                              {' · '}
+                              {row.status === 'confirmed' ? 'Confirmada' : titleCase(row.status)}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </td>
+                    <td>
+                      {memberActivity.length === 0 ? '—' : (
+                        <ul className="members-app-desk__cell-list">
+                          {memberActivity.map((row) => (
+                            <li key={row.id}>
+                              {row.kind}
+                              {' · '}
+                              {formatShortDate(row.when) || row.when || '—'}
+                              {' · '}
+                              {row.detail}
+                              {' · '}
+                              {row.status || '—'}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </td>
+                    <td>
                       {canCollect ? (
                         <button type="button" className="btn btn-primary btn-sm" onClick={() => onCollect(member)}>
                           Cobrar
@@ -317,123 +398,6 @@ function AppDeskBoards({
                   </tr>
                 );
               })}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section className="members-app-desk__table-card" aria-label="Pagos por la app">
-        <header>
-          <h3>Pagos por la app</h3>
-          <DeskPager {...pagos} label="pagos por la app" onPage={(page) => turn('pagos', page)} />
-        </header>
-        <div className="members-app-desk__table-scroll">
-          <table className="members-app-desk__table">
-            <thead>
-              <tr>
-                <th>Socio</th>
-                <th>Mes pagado</th>
-                <th>Importe</th>
-                <th>Medio</th>
-                <th>Recibo</th>
-                <th>Estado</th>
-              </tr>
-            </thead>
-            <tbody>
-              {pagos.rows.length === 0 ? (
-                <tr><td colSpan={6}>Nadie avisó un pago desde la app.</td></tr>
-              ) : pagos.rows.map((row) => (
-                <tr key={row.id}>
-                  <td>
-                    <button type="button" className="members-app-desk__table-link" onClick={() => openMember(row.memberId)}>
-                      {row.member?.name || `Nº ${row.memberId || '—'}`}
-                    </button>
-                  </td>
-                  <td>{row.month}</td>
-                  <td>{row.amount || '—'}</td>
-                  <td>{row.method}</td>
-                  <td>{row.receipt ? <RequestAttachment attachment={row.receipt} /> : 'Sin comprobante'}</td>
-                  <td>{row.done ? 'Imputado' : 'Pendiente'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section className="members-app-desk__table-card" aria-label="Reservas">
-        <header>
-          <h3>Reservas</h3>
-          <DeskPager {...reservas} label="reservas" onPage={(page) => turn('reservas', page)} />
-        </header>
-        <div className="members-app-desk__table-scroll">
-          <table className="members-app-desk__table">
-            <thead>
-              <tr>
-                <th>Socio</th>
-                <th>Fecha</th>
-                <th>Instalación</th>
-                <th>Monto</th>
-                <th>Estado</th>
-              </tr>
-            </thead>
-            <tbody>
-              {reservas.rows.length === 0 ? (
-                <tr><td colSpan={5}>Sin reservas de estos socios.</td></tr>
-              ) : reservas.rows.map((row) => (
-                <tr key={row.id}>
-                  <td>
-                    <button type="button" className="members-app-desk__table-link" onClick={() => openMember(row.memberId)}>
-                      {row.memberName || byId.get(String(row.memberId || ''))?.name || `Nº ${row.memberId || '—'}`}
-                    </button>
-                  </td>
-                  <td>{formatShortDate(row.date)} {row.time || ''}</td>
-                  <td>{row.facilityName || row.facility || 'Instalación'}{row.source === 'app' ? ' · App' : ''}</td>
-                  <td>
-                    {row.amount != null || row.totalPrice != null || row.price != null
-                      ? formatCurrency(row.amount ?? row.totalPrice ?? row.price)
-                      : '—'}
-                  </td>
-                  <td>{row.status === 'confirmed' ? 'Confirmada' : titleCase(row.status)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section className="members-app-desk__table-card" aria-label="Ingresos y reclamos">
-        <header>
-          <h3>Ingresos y reclamos</h3>
-          <DeskPager {...gestiones} label="ingresos y reclamos" onPage={(page) => turn('gestiones', page)} />
-        </header>
-        <div className="members-app-desk__table-scroll">
-          <table className="members-app-desk__table">
-            <thead>
-              <tr>
-                <th>Socio</th>
-                <th>Cuándo</th>
-                <th>Qué</th>
-                <th>Detalle</th>
-                <th>Estado</th>
-              </tr>
-            </thead>
-            <tbody>
-              {gestiones.rows.length === 0 ? (
-                <tr><td colSpan={5}>Sin ingresos ni reclamos de estos socios.</td></tr>
-              ) : gestiones.rows.map((row) => (
-                <tr key={row.id}>
-                  <td>
-                    <button type="button" className="members-app-desk__table-link" onClick={() => openMember(row.memberId)}>
-                      {byId.get(String(row.memberId || ''))?.name || `Nº ${row.memberId || '—'}`}
-                    </button>
-                  </td>
-                  <td>{formatShortDate(row.when) || row.when || '—'}</td>
-                  <td>{row.kind}</td>
-                  <td>{row.detail}</td>
-                  <td>{row.status || '—'}</td>
-                </tr>
-              ))}
             </tbody>
           </table>
         </div>

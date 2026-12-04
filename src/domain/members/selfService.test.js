@@ -157,7 +157,7 @@ describe('selfService', () => {
     expect(accessReasonLabel('forgot_password')).toBe('Olvidé la contraseña');
   });
 
-  it('a la semana el pedido queda listo y no duplica el trazado', () => {
+  it('un pedido pendiente sigue en la bandeja aunque tenga más de una semana', () => {
     const now = Date.parse('2026-10-14T21:24:00.000-03:00');
     const fresh = {
       id: 'a',
@@ -173,7 +173,8 @@ describe('selfService', () => {
       createdAt: '2026-10-06T12:00:00.000-03:00',
     };
     expect(accessRequestIsOpen(fresh, now)).toBe(true);
-    expect(effectiveAccessStatus(stale, now)).toBe('done');
+    expect(accessRequestIsOpen(stale, now)).toBe(true);
+    expect(effectiveAccessStatus(stale, now)).toBe('pending');
     expect(oneAccessRequestTrail([stale, fresh]).map((r) => r.id)).toEqual(['a']);
     const merged = mergeOpenAccessRequest([fresh], {
       memberNumber: '9910',
