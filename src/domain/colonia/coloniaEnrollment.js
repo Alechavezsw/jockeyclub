@@ -22,7 +22,10 @@ export function normalizeDni(value) {
   return digits || null;
 }
 
-export function enrollmentIdentityKey({ documentNumber, fullName, birthDate } = {}) {
+export function enrollmentIdentityKey(student = {}) {
+  const documentNumber = student.documentNumber ?? student.document_number;
+  const fullName = student.fullName ?? student.full_name;
+  const birthDate = student.birthDate ?? student.birth_date;
   const dni = normalizeDni(documentNumber);
   if (dni) return `dni:${dni}`;
   const name = String(fullName || '').trim().toLowerCase().replace(/\s+/g, ' ');
