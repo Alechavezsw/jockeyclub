@@ -1,5 +1,6 @@
 import { unwrap, throwOnError } from '../errors';
 import { debitListingPeriodOptions, maskDebitCard, previousDebitListingPeriod } from '../../domain/accounting/debitListings';
+import { registeredDebitPaymentFromRow } from '../../domain/accounting/registeredDebitPayments';
 import { sb, audit } from './shared.js';
 import { feePeriodClosureFromRow, interestGeneratorFromRow, interestRunFromRow } from './ledgers.js';
 
@@ -468,6 +469,36 @@ export async function sumDebitListingAmounts({ year, month } = {}) {
     credito: Math.round(credito * 100) / 100,
     debito: Math.round(debito * 100) / 100,
   };
+}
+
+/** Cobros de débito ya acreditados en el mes (Visa y Mastercard). */
+export async function listRegisteredDebitPayments({ year, month } = {}) {
+  const y = Number(year);
+  const m = Number(month);
+  if (!y || !m) return [];
+  const start = `${y}-${String(m).padStart(2, '0')}-01`;
+  const nextMonth = m === 12 ? 1 : m + 1;
+  const nextYear = m === 12 ? y + 1 : y;
+  const end = `${nextYear}-${String(nextMonth).padStart(2, '0')}-01`;
+  const pageSize = 1000;
+  const all = [];
+  let from = 0;
+  for (;;) {
+    const { data, error } = await sb()
+      .from('member_payments')
+      .select('id, amount, paid_at, concept, receipt_number, meta, members!member_payments_member_id_fkey(member_number, full_name)')
+      .eq('method', 'debito')
+      .gte('paid_at', start)
+      .lt('paid_at', end)
+      .order('paid_at', { ascending: true })
+      .range(from, from + pageSize - 1);
+    throwOnError(error, 'No se pudieron cargar los pagos de débito');
+    const rows = data || [];
+    all.push(...rows);
+    if (rows.length < pageSize) break;
+    from += pageSize;
+  }
+  return all.map(registeredDebitPaymentFromRow).filter(Boolean);
 }
 
 /** Guarda un cambio de N° tarjeta en el listado (Supabase = fuente de verdad). */
