@@ -21158,6 +21158,20 @@ a.ops-outline-btn {
   color: var(--text-secondary);
 }
 
+.household-integrity-summary button {
+  margin-left: 0.15rem;
+}
+
+.household-integrity-pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.65rem;
+  margin-top: 0.85rem;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
 .household-integrity-list {
   list-style: none;
   margin: 0;

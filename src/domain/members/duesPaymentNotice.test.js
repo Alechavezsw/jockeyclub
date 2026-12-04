@@ -123,8 +123,32 @@ describe('duesPaymentNotice', () => {
       },
     });
     expect(msg.content).toMatch(/Descuento:.*Convenio de caja/);
+    expect(msg.content).toMatch(/Cuota:/);
+    expect(msg.content).toMatch(/Interés:/);
     expect(msg.content).toMatch(/Noviembre de 2026/);
     expect(msg.content).toMatch(/Total:/);
+  });
+
+  it('a cuenta también desglosa cuota, interés y descuento', () => {
+    const msg = duesReceiptMessage({
+      member: { name: 'Dario', memberId: '10896' },
+      payment: {
+        method: 'a_cuenta',
+        concept: 'A cuenta · Noviembre de 2026',
+        quota: 70000,
+        surcharge: 7000,
+        discount: 5000,
+        discountDetail: 'Convenio de caja',
+        amount: 72000,
+        balanceRemaining: 0,
+        date: '2026-11-12',
+        receiptNumber: 'RC-10896',
+      },
+    });
+    expect(msg.content).toMatch(/Cuota:/);
+    expect(msg.content).toMatch(/Interés:/);
+    expect(msg.content).toMatch(/Descuento:.*Convenio de caja/);
+    expect(msg.content).toMatch(/Entregado:/);
   });
 
   it('avisa al socio si no pasó el débito', () => {

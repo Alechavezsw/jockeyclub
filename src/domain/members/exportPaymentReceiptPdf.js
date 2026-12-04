@@ -533,6 +533,18 @@ async function buildPaymentReceiptDoc({ member, payment, kind = 'recibo' }) {
       ? ['ESPACIO', String(payment.facilityName || '—').toUpperCase()]
       : ['PERÍODO', String(paymentPeriodLabel(payment)).toUpperCase()],
     ['CORRESPONDE A', String(corresponds).toUpperCase()],
+    ...(!isBooking && Number(payment.quota) > 0.009
+      ? [['CUOTA', formatCurrency(payment.quota)]]
+      : []),
+    ...(!isBooking && Number(payment.surcharge) > 0.009
+      ? [['INTERÉS', formatCurrency(payment.surcharge)]]
+      : []),
+    ...(!isBooking && Number(payment.discount) > 0.009
+      ? [[
+        'DESCUENTO',
+        `${formatCurrency(payment.discount)}${String(payment.discountDetail || '').trim() ? ` · ${String(payment.discountDetail).trim()}` : ''}`,
+      ]]
+      : []),
     isBooking
       ? ['EVENTO', String(paymentPeriodLabel(payment)).toUpperCase()]
       : ['FECHA', formatLongDateAr(payment.date)],

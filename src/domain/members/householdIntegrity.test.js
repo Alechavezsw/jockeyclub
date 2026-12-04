@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   assessHouseholdIntegrity,
+  householdReviewAsk,
+  householdReviewPage,
   memberFichaGaps,
   scanPadronHouseholdIssues,
   summarizeHouseholdIssues,
@@ -222,5 +224,29 @@ describe('householdIntegrity', () => {
     expect(issues.some((i) => i.code === 'integrante_como_titular' && i.memberId === '10')).toBe(true);
     expect(issues.some((i) => i.code === 'integrante_sin_vinculo' && i.memberId === '12')).toBe(false);
     expect(issues.some((i) => i.memberId === '11' && i.code === 'integrante_sin_vinculo')).toBe(false);
+  });
+
+  it('parte la revisión en hojas de 20 y Gemini recibe graves y avisos', () => {
+    const issues = Array.from({ length: 25 }, (_, index) => ({
+      code: index < 3 ? 'integrante_sin_vinculo' : 'ficha_incomplete',
+      severity: index < 3 ? 'error' : 'warn',
+      message: `Caso ${index + 1}`,
+      memberId: String(1000 + index),
+    }));
+    const first = householdReviewPage(issues, 1);
+    const second = householdReviewPage(issues, 2);
+    expect(first.pages).toBe(2);
+    expect(first.rows).toHaveLength(20);
+    expect(first.rows[0].severity).toBe('error');
+    expect(second.rows).toHaveLength(5);
+    expect(second.page).toBe(2);
+    const ask = householdReviewAsk(issues);
+    expect(ask).toMatch(/Graves: 3/);
+    expect(ask).toMatch(/Avisos: 22/);
+    expect(ask).toMatch(/Categoría de integrante sin titular: 3/);
+    expect(ask).toMatch(/Drive/);
+    expect(ask).toMatch(/deuda/);
+    expect(ask).toMatch(/baja/);
+    expect(householdReviewAsk([])).toMatch(/no hay graves ni avisos/i);
   });
 });

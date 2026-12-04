@@ -1,9 +1,14 @@
-import { AlertTriangle, Search, User } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, ChevronLeft, ChevronRight, Search, Sparkles, User } from 'lucide-react';
 import {
   HOUSEHOLD_ISSUE_LABELS,
+  HOUSEHOLD_REVIEW_PAGE_SIZE,
+  householdReviewAsk,
+  householdReviewPage,
   scanPadronHouseholdIssues,
   summarizeHouseholdIssues,
 } from '../../domain/members/householdIntegrity';
+import { openJevFloat } from './jevFloatBus';
 
 /**
  * Revisión administrativa de vínculos y fichas incompletas.
@@ -17,10 +22,17 @@ export default function HouseholdIntegrityPanel({
   complete = false,
   onOpenProfile,
 }) {
-  const issues = scanPadronHouseholdIssues(members);
+  const issues = useMemo(() => scanPadronHouseholdIssues(members), [members]);
   const summary = summarizeHouseholdIssues(issues);
-  const errors = issues.filter((i) => i.severity === 'error');
-  const warnings = issues.filter((i) => i.severity !== 'error');
+  const [page, setPage] = useState(1);
+  useEffect(() => {
+    setPage(1);
+  }, [summary.total, summary.errors]);
+  const sheet = householdReviewPage(issues, page, HOUSEHOLD_REVIEW_PAGE_SIZE);
+
+  const askGemini = () => {
+    openJevFloat(householdReviewAsk(issues));
+  };
 
   return (
     <section
@@ -42,6 +54,14 @@ export default function HouseholdIntegrityPanel({
           <span><b className="tabular-nums">{summary.errors}</b> graves</span>
           <span><b className="tabular-nums">{summary.warnings}</b> avisos</span>
           <span><b className="tabular-nums">{summary.total}</b> en total</span>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={askGemini}
+            disabled={loading}
+          >
+            <Sparkles size={14} aria-hidden /> Gemini
+          </button>
         </div>
       </header>
 
@@ -63,46 +83,63 @@ export default function HouseholdIntegrityPanel({
             : 'Sin inconsistencias en el padrón de esta sesión.'}
         </p>
       ) : (
-        <div className="household-integrity-lists">
-          {[
-            { title: 'Graves', rows: errors },
-            { title: 'Avisos', rows: warnings },
-          ].filter((block) => block.rows.length).map((block) => (
-            <div key={block.title} className="household-integrity-block">
-              <h4>{block.title}</h4>
-              <ul className="household-integrity-list">
-                {block.rows.map((issue) => {
-                  const label = HOUSEHOLD_ISSUE_LABELS[issue.code] || issue.code;
-                  const canOpen = Boolean(onOpenProfile && issue.memberId);
-                  return (
-                    <li
-                      key={`${issue.code}-${issue.memberId}-${issue.documentNumber || ''}-${issue.principalNumber || ''}`}
-                      className={`household-integrity-item is-${issue.severity || 'warn'}`}
+        <>
+          <ul className="household-integrity-list">
+            {sheet.rows.map((issue) => {
+              const label = HOUSEHOLD_ISSUE_LABELS[issue.code] || issue.code;
+              const canOpen = Boolean(onOpenProfile && issue.memberId);
+              return (
+                <li
+                  key={`${issue.code}-${issue.memberId}-${issue.documentNumber || ''}-${issue.principalNumber || ''}`}
+                  className={`household-integrity-item is-${issue.severity || 'warn'}`}
+                >
+                  <AlertTriangle size={15} aria-hidden />
+                  <div>
+                    <strong>{label}</strong>
+                    <p>{issue.message}</p>
+                    {issue.memberName ? (
+                      <span className="household-integrity-meta">{issue.memberName}</span>
+                    ) : null}
+                  </div>
+                  {canOpen ? (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => onOpenProfile(issue.memberId)}
                     >
-                      <AlertTriangle size={15} aria-hidden />
-                      <div>
-                        <strong>{label}</strong>
-                        <p>{issue.message}</p>
-                        {issue.memberName ? (
-                          <span className="household-integrity-meta">{issue.memberName}</span>
-                        ) : null}
-                      </div>
-                      {canOpen ? (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => onOpenProfile(issue.memberId)}
-                        >
-                          <User size={13} aria-hidden /> Ficha
-                        </button>
-                      ) : null}
-                    </li>
-                  );
-                })}
-              </ul>
+                      <User size={13} aria-hidden /> Ficha
+                    </button>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+          {sheet.pages > 1 ? (
+            <div className="household-integrity-pager">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={sheet.page <= 1}
+                aria-label="Hoja anterior"
+                onClick={() => setPage((current) => Math.max(1, current - 1))}
+              >
+                <ChevronLeft size={16} aria-hidden />
+              </button>
+              <span className="tabular-nums">
+                Hoja {sheet.page} / {sheet.pages}
+              </span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={sheet.page >= sheet.pages}
+                aria-label="Hoja siguiente"
+                onClick={() => setPage((current) => Math.min(sheet.pages, current + 1))}
+              >
+                <ChevronRight size={16} aria-hidden />
+              </button>
             </div>
-          ))}
-        </div>
+          ) : null}
+        </>
       )}
     </section>
   );

@@ -26,8 +26,9 @@ El abono de tenis, si está en la ficha o en el grupo, se cobra igual: $ 12.000 
 Siempre seña del 50 % del precio total, salvo Salón Anhelo: ahí el alquiler es $ 200.000 y se reserva solo si se paga el 100 %. El resto, cuando hay seña, queda pendiente en la cuenta del titular.
 Mercado Pago, transferencia o aviso de pago de reserva: el monto es la seña, salvo que el socio pague el resto a propósito.
 Comisión (presidente o comisión directiva) no paga canon de salones ni Espacio Verde: Anhelo, Bustos, Maurín, Refugio y Espacio Verde a $ 0, sin seña. No aplica a canchas ni pileta. Vitalicio y fundador sí pagan, salvo que también sean comisión.`,
-  grupo: `El grupo familiar vive en la ficha del titular. Se lee titular más integrantes, cada uno con su número real.
-La cuota y el alquiler van a la cuenta del titular. Si el titular está al día, el estado es Al día.
+  grupo: `El grupo familiar vive en la ficha del titular. Se lee titular más integrantes, cada uno con su número real, su saldo y si está de baja.
+La cuota y el alquiler van a la cuenta del titular. Si el titular está al día, el estado es Al día. La deuda de hoy es el saldo de esa ficha.
+La baja es el estado inactivo más la fecha y el motivo. Si el vínculo, la deuda o la baja no cierran, se busca en el Drive del archivo LILA (corte 3 de noviembre de 2026). Ese archivo no reemplaza el saldo de hoy.
 Al agregar un integrante, la categoría sale del titular.`,
   comprobante: `Cuando un cobro queda acreditado a un socio, el comprobante sale solo: PDF al mail real y mensaje en el portal. El cobro no falla si el mail falla.
 No se reenvía el mismo comprobante. El mail no va a casillas inventadas del club.

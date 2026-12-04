@@ -355,6 +355,55 @@ export function summarizeHouseholdIssues(issues = []) {
   return summary;
 }
 
+export const HOUSEHOLD_REVIEW_PAGE_SIZE = 20;
+
+/** Graves primero. La hoja muestra como máximo 20. */
+export function householdReviewPage(issues = [], page = 1, size = HOUSEHOLD_REVIEW_PAGE_SIZE) {
+  const ordered = [...(issues || [])].sort((a, b) => {
+    const rank = (row) => (row?.severity === 'error' ? 0 : 1);
+    return rank(a) - rank(b);
+  });
+  const total = ordered.length;
+  const pages = Math.max(1, Math.ceil(total / size) || 1);
+  const current = Math.min(Math.max(1, Number(page) || 1), pages);
+  const start = (current - 1) * size;
+  return {
+    page: current,
+    pages,
+    total,
+    rows: ordered.slice(start, start + size),
+  };
+}
+
+/** Texto para que Gemini analice la revisión completa, no solo la hoja visible. */
+export function householdReviewAsk(issues = []) {
+  const summary = summarizeHouseholdIssues(issues);
+  if (!summary.total) {
+    return 'Analizá la revisión de vínculos del padrón. En esta lectura no hay graves ni avisos. Revisá igual el grupo familiar, la deuda y la baja si te pasan un número. Si algo no cierra, buscalo en el Drive.';
+  }
+  const types = Object.entries(summary.byCode)
+    .sort((a, b) => b[1] - a[1])
+    .map(([code, count]) => `${HOUSEHOLD_ISSUE_LABELS[code] || code}: ${count}`)
+    .join('\n');
+  const sample = issues.slice(0, HOUSEHOLD_REVIEW_PAGE_SIZE).map((issue) => {
+    const label = HOUSEHOLD_ISSUE_LABELS[issue.code] || issue.code;
+    return `- ${label}. ${issue.message}`;
+  }).join('\n');
+  const rest = issues.length > HOUSEHOLD_REVIEW_PAGE_SIZE
+    ? `Hay ${issues.length - HOUSEHOLD_REVIEW_PAGE_SIZE} más, del mismo tipo, en las hojas siguientes.`
+    : '';
+  return [
+    'Analizá la revisión de vínculos y fichas del padrón. No reasignes ni inventes titulares.',
+    `Graves: ${summary.errors}. Avisos: ${summary.warnings}. Total: ${summary.total}.`,
+    types,
+    'Primeras de la lista:',
+    sample,
+    rest,
+    'Revisá el grupo familiar, la deuda del titular y si hay baja. Si el vínculo, el saldo o la baja no cierran, buscalo en el Drive del archivo LILA antes de cerrar.',
+    'No reasignes ni inventes titulares. Decime el orden para corregir a mano y qué mirar en cada tipo.',
+  ].filter(Boolean).join('\n');
+}
+
 /** Etiquetas cortas para la UI de administración. */
 export const HOUSEHOLD_ISSUE_LABELS = {
   dependent_missing_titular: 'Integrante sin titular',

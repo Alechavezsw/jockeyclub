@@ -145,6 +145,23 @@ describe('clubGuide', () => {
     expect(withReview).toMatch(/REVISIÓN PENDIENTE/);
     expect(withReview.length).toBeLessThanOrEqual(12000);
     expect(openingReviewBriefing({}, items).verdict).toMatch(/2 bloques/);
+    const crowded = Array.from({ length: 16 }, (_, index) => ({
+      id: `item-${index}`,
+      title: `Pendiente ${index}`,
+      detail: 'Detalle',
+      count: 1,
+    }));
+    crowded.push({
+      id: 'household-links',
+      title: '40 vínculos o fichas para revisar',
+      detail: '12 graves y 28 avisos. Integrante sin titular: 12',
+      why: 'Está en Socios → Revisión vínculos.',
+      tab: 'members',
+      focus: 'revision',
+      count: 40,
+    });
+    expect(reviewQueueForPrompt(crowded)).toMatch(/vínculos o fichas para revisar/);
+    expect(reviewQueueForPrompt(crowded)).toMatch(/members\/revision/);
   });
 
   it('el libro local manda; el remoto solo rellena si no hay texto local', () => {

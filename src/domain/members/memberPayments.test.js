@@ -766,6 +766,68 @@ describe('payMemberDues', () => {
     expect(cobroPeriods(member, result.payment).discountDetail).toBe('Convenio de caja');
   });
 
+  it('el descuento baja el dinero en a cuenta y en débito, y cubre el período entero', () => {
+    setRuntimeTierCatalog([
+      { id: 'socio_familiar', name: 'SOCIO FAMILIAR', monthlyDues: 70000, sortOrder: 1 },
+    ]);
+    try {
+      const today = new Date('2026-11-05T15:00:00-03:00');
+      const onAccount = recordDuesCollection({
+        memberId: '10896',
+        name: 'Dario',
+        tier: 'socio_familiar',
+        cuotaCategories: ['SOCIO FAMILIAR'],
+        outstandingBalance: 70000,
+        unpaidCapital: 70000,
+        nextDueDate: '2026-11-10',
+        paymentHistory: [],
+      }, {
+        method: 'a_cuenta',
+        amount: 65000,
+        discount: 5000,
+        discountDetail: 'Convenio de caja',
+        today,
+      });
+      expect(onAccount.payment.amount).toBe(65000);
+      expect(onAccount.payment.discount).toBe(5000);
+      expect(onAccount.payment.discountDetail).toBe('Convenio de caja');
+      expect(onAccount.member.outstandingBalance).toBe(0);
+      expect(onAccount.journalEntry.lines).toEqual(expect.arrayContaining([
+        { account: 'Caja General', type: 'debit', amount: 65000 },
+        { account: 'Descuentos sobre cuotas', type: 'debit', amount: 5000 },
+      ]));
+
+      const debit = recordDuesCollection({
+        memberId: '10901',
+        name: 'Débito',
+        tier: 'socio_familiar',
+        cuotaCategories: ['SOCIO FAMILIAR'],
+        outstandingBalance: 70000,
+        unpaidCapital: 70000,
+        nextDueDate: '2026-11-10',
+        paymentHistory: [],
+      }, {
+        method: 'debito',
+        bankId: 'macro',
+        bankName: 'Banco Macro',
+        amount: 65000,
+        discount: 5000,
+        discountDetail: 'Convenio de caja',
+        today,
+        receiptParse: { source: 'manual', reference: 'DEB-1', amount: 65000, date: '2026-11-05' },
+      });
+      expect(debit.payment.method).toBe('debito');
+      expect(debit.payment.amount).toBe(65000);
+      expect(debit.payment.discount).toBe(5000);
+      expect(debit.payment.surcharge).toBe(0);
+      expect(debit.journalEntry.lines).toEqual(expect.arrayContaining([
+        { account: 'Descuentos sobre cuotas', type: 'debit', amount: 5000 },
+      ]));
+    } finally {
+      setRuntimeTierCatalog(null);
+    }
+  });
+
   it('el 11 de noviembre cobra $ 77.000 (cuota $ 70.000 + recargo $ 7.000) y no diciembre', () => {
     setRuntimeTierCatalog([
       { id: 'socio_familiar', name: 'SOCIO FAMILIAR', monthlyDues: 70000, sortOrder: 1 },

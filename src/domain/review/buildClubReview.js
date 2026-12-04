@@ -14,6 +14,7 @@ import {
 import { memberMoveKey, uniqueBajas } from '../members/membershipMoves';
 import { memberHasPortalAccess } from '../members/memberAdminActions';
 import { familyChildStanding } from '../members/familyStanding';
+import { scanPadronHouseholdIssues, summarizeHouseholdIssues, HOUSEHOLD_ISSUE_LABELS } from '../members/householdIntegrity';
 import { shouldOfferVitalicio } from '../members/membership';
 import { MAILBOX } from '../messaging/messages';
 import { getMedicalStatus, listDayAccesses } from '../pool/poolAccess';
@@ -922,6 +923,30 @@ export function buildClubReview({
     why: 'El grupo no se puede armar.',
     tab: 'members',
     samples: take(noTitular, memberSample),
+  });
+
+  const linkIssues = scanPadronHouseholdIssues(list)
+    .filter((issue) => issue.code !== 'ficha_incomplete');
+  const linkSummary = summarizeHouseholdIssues(linkIssues);
+  const linkTypes = Object.entries(linkSummary.byCode)
+    .sort((a, b) => b[1] - a[1])
+    .map(([code, count]) => `${HOUSEHOLD_ISSUE_LABELS[code] || code}: ${count}`)
+    .join('. ');
+  row(items, {
+    id: 'household-links',
+    tier: 'ficha',
+    count: linkSummary.total,
+    title: linkSummary.total === 1
+      ? '1 vínculo o ficha para revisar'
+      : `${linkSummary.total} vínculos o fichas para revisar`,
+    detail: `${linkSummary.errors} graves y ${linkSummary.warnings} avisos. ${linkTypes}`.trim(),
+    why: 'Está en Socios → Revisión vínculos. No se reasigna solo: se abre la ficha.',
+    tab: 'members',
+    focus: 'revision',
+    samples: linkIssues.slice(0, 20).map((issue) => asSample(
+      `${HOUSEHOLD_ISSUE_LABELS[issue.code] || issue.code} · Nº ${issue.memberId || 'sin número'}`,
+      issue.memberId ? `/panel/members/${encodeURIComponent(issue.memberId)}?editar=1` : '/panel/members',
+    )),
   });
 
   const noDoc = live.filter((member) => docDigits(member).length < 7);

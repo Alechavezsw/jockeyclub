@@ -1162,8 +1162,16 @@ export default function CollectDuesModal({
       return;
     }
     // A cuenta: imputa toda la deuda abierta, del mes más viejo al más nuevo.
+    const advanceDueOns = selectedRows
+      .filter((row) => row.kind === 'advance')
+      .map((row) => String(row.dueOn).slice(0, 10));
     const socialDueOns = isOnAccount
-      ? periodChoices.filter((row) => row.rowScope !== 'tenis' && row.kind !== 'advance').map((row) => String(row.dueOn).slice(0, 10))
+      ? [...new Set([
+        ...periodChoices
+          .filter((row) => row.rowScope !== 'tenis' && row.kind !== 'advance')
+          .map((row) => String(row.dueOn).slice(0, 10)),
+        ...advanceDueOns,
+      ])]
       : selectedSocialDueOns;
     const tennisDueOns = isOnAccount
       ? periodChoices.filter((row) => row.rowScope === 'tenis').map((row) => String(row.dueOn).slice(0, 10))
@@ -1623,7 +1631,7 @@ export default function CollectDuesModal({
           </div>
         ) : null}
 
-        {!tennisOnly && !duesExempt && !isOnAccount && advanceRows.length ? (
+        {!tennisOnly && !duesExempt && advanceRows.length ? (
           <details className="due-advance">
             <summary className="due-advance-summary">
               <i className="due-fold-arrow" aria-hidden="true">
@@ -1634,13 +1642,13 @@ export default function CollectDuesModal({
                 <small>
                   {selectedAdvance.length
                     ? `${duesMonthsPhrase(selectedAdvance.map((row) => row.dueOn))} · ${formatCurrency(selectedAdvanceTotal)}`
-                    : 'Elegí uno o varios meses que todavía no vencieron'}
+                    : 'Elegí uno o varios meses que todavía no empezaron'}
                 </small>
               </span>
             </summary>
             <div className="due-advance-body">
             <p style={{ margin: '0 0 0.55rem', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-              Capital entero, sin el 10 %. En orden: no se puede saltear un mes. En la liquidación de ese mes queda paga.
+              El mes en curso no se adelanta: se cobra con los meses del recibo. Acá van los siguientes, a capital entero y sin el 10 %. En orden: no se puede saltear un mes. En la liquidación de ese mes queda paga.
             </p>
             <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: '0.4rem' }}>
               {advanceRows.map((row, index) => {
@@ -1858,7 +1866,7 @@ export default function CollectDuesModal({
           </div>
         ) : null}
 
-        {!isClear && !isOnAccount && quotedAmount > 0 ? (
+        {!isClear && (discountBase > 0 || quotedAmount > 0) ? (
           <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 160px) minmax(0, 1fr)', gap: '0.55rem', marginBottom: '1rem' }}>
             <label className="form-group" style={{ margin: 0 }}>
               <span className="form-label">Descuento</span>
