@@ -187,6 +187,7 @@ function AppDeskBoards({
   onCollect,
 }) {
   const [page, setPage] = useState(0);
+  const [note, setNote] = useState(null);
   const listed = useMemo(() => {
     const q = String(query || '').trim();
     const base = members || [];
@@ -340,12 +341,22 @@ function AppDeskBoards({
                         <ul className="members-app-desk__cell-list">
                           {memberPayments.map((row) => (
                             <li key={row.id}>
-                              {row.month}
-                              {row.amount ? ` · ${row.amount}` : ''}
-                              {` · ${row.method}`}
-                              {' · '}
-                              {row.receipt ? <RequestAttachment attachment={row.receipt} /> : 'Sin comprobante'}
-                              {` · ${row.done ? 'Imputado' : 'Pendiente'}`}
+                              <button
+                                type="button"
+                                className="members-app-desk__note"
+                                onClick={() => setNote({
+                                  title: row.month || 'Pago por la app',
+                                  lines: [
+                                    ['Mes pagado', row.month],
+                                    ['Importe', row.amount || '—'],
+                                    ['Medio', row.method],
+                                    ['Estado', row.done ? 'Imputado' : 'Pendiente'],
+                                  ],
+                                  receipt: row.receipt,
+                                })}
+                              >
+                                {row.month || 'Pago'}
+                              </button>
                             </li>
                           ))}
                         </ul>
@@ -354,37 +365,59 @@ function AppDeskBoards({
                     <td>
                       {memberBookings.length === 0 ? '—' : (
                         <ul className="members-app-desk__cell-list">
-                          {memberBookings.map((row) => (
-                            <li key={row.id}>
-                              {formatShortDate(row.date)} {row.time || ''}
-                              {' · '}
-                              {row.facilityName || row.facility || 'Instalación'}
-                              {row.source === 'app' ? ' · App' : ''}
-                              {' · '}
-                              {row.amount != null || row.totalPrice != null || row.price != null
-                                ? formatCurrency(row.amount ?? row.totalPrice ?? row.price)
-                                : '—'}
-                              {' · '}
-                              {row.status === 'confirmed' ? 'Confirmada' : titleCase(row.status)}
-                            </li>
-                          ))}
+                          {memberBookings.map((row) => {
+                            const when = `${formatShortDate(row.date)} ${row.time || ''}`.trim();
+                            const place = row.facilityName || row.facility || 'Instalación';
+                            return (
+                              <li key={row.id}>
+                                <button
+                                  type="button"
+                                  className="members-app-desk__note"
+                                  onClick={() => setNote({
+                                    title: place,
+                                    lines: [
+                                      ['Fecha', when || '—'],
+                                      ['Instalación', `${place}${row.source === 'app' ? ' · App' : ''}`],
+                                      ['Monto', row.amount != null || row.totalPrice != null || row.price != null
+                                        ? formatCurrency(row.amount ?? row.totalPrice ?? row.price)
+                                        : '—'],
+                                      ['Estado', row.status === 'confirmed' ? 'Confirmada' : titleCase(row.status)],
+                                      ...(row.guestNames ? [['Invitados', row.guestNames]] : []),
+                                    ],
+                                  })}
+                                >
+                                  {when || place}
+                                </button>
+                              </li>
+                            );
+                          })}
                         </ul>
                       )}
                     </td>
                     <td>
                       {memberActivity.length === 0 ? '—' : (
                         <ul className="members-app-desk__cell-list">
-                          {memberActivity.map((row) => (
-                            <li key={row.id}>
-                              {row.kind}
-                              {' · '}
-                              {formatShortDate(row.when) || row.when || '—'}
-                              {' · '}
-                              {row.detail}
-                              {' · '}
-                              {row.status || '—'}
-                            </li>
-                          ))}
+                          {memberActivity.map((row) => {
+                            const when = formatShortDate(row.when) || row.when || '—';
+                            return (
+                              <li key={row.id}>
+                                <button
+                                  type="button"
+                                  className="members-app-desk__note"
+                                  onClick={() => setNote({
+                                    title: `${row.kind} · ${when}`,
+                                    lines: [
+                                      ['Cuándo', when],
+                                      ['Detalle', row.detail || '—'],
+                                      ['Estado', row.status || '—'],
+                                    ],
+                                  })}
+                                >
+                                  {row.kind} · {when}
+                                </button>
+                              </li>
+                            );
+                          })}
                         </ul>
                       )}
                     </td>
@@ -402,6 +435,38 @@ function AppDeskBoards({
           </table>
         </div>
       </section>
+      {note ? (
+        <ModalDialog
+          onClose={() => setNote(null)}
+          labelledBy="app-desk-note-title"
+          contentClassName="modal-content glass-panel"
+          contentStyle={{
+            width: '92%',
+            maxWidth: 520,
+            background: 'var(--bg-secondary)',
+            border: '1px solid var(--border-glass)',
+            padding: '1.25rem',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginBottom: '0.85rem' }}>
+            <h4 id="app-desk-note-title" className="serif-font" style={{ margin: 0 }}>
+              {note.title}
+            </h4>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setNote(null)} aria-label="Cerrar">
+              <X size={14} />
+            </button>
+          </div>
+          <dl className="members-app-desk__note-body">
+            {note.lines.map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+          {note.receipt ? <RequestAttachment attachment={note.receipt} /> : null}
+        </ModalDialog>
+      ) : null}
     </div>
   );
 }
