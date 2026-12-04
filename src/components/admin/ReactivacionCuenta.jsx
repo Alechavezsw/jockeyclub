@@ -13,20 +13,15 @@ function digits(value) {
   return String(value || '').replace(/\D/g, '').replace(/^0+/, '');
 }
 
-function day(value) {
-  const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
-  return match ? `${match[3]}/${match[2]}/${match[1]}` : '';
-}
-
 function money(value) {
   return ARS.format(Number(value) || 0);
 }
 
 /**
- * Una sola cuenta: la del titular. El integrante se reactiva sin llevarse esa cuota.
- * El grupo que queda es el de la ficha.
+ * Grupo y deuda de esta ficha, cada uno en su tabla.
+ * Si es integrante, la cuenta de la titular va aparte y no se cobra acá.
  */
-export default function ReactivacionCuenta({ member, propia, lista }) {
+export default function ReactivacionCuenta({ member, propia, lista, movimientos = null }) {
   const [pack, setPack] = useState(undefined);
   const memberNumber = digits(member?.memberId);
   const principal = digits(member?.familyPrincipalNumber || member?.meta?.familyPrincipalNumber) || memberNumber;
@@ -60,66 +55,129 @@ export default function ReactivacionCuenta({ member, propia, lista }) {
   const titular = (pack?.people || []).find((row) => digits(row.memberId) === principal) || null;
   const grupo = pack?.grupo;
   const corteTitular = digits(grupo?.principalNumber);
-  const corteDistinto = Boolean(corteTitular) && corteTitular !== principal;
-  const deuda = dependiente ? pack?.deudaTitular : (pack?.deudaTitular || pack?.deudaIntegrante);
-  const saldoFicha = Number(pack?.ficha?.outstandingBalance);
-  const saldoLista = Number(titular?.outstandingBalance);
-  const actualizacionTitular = dependiente
-    ? (Number.isFinite(saldoFicha) ? saldoFicha : (Number.isFinite(saldoLista) ? saldoLista : 0))
-    : Math.max(Number(propia) || 0, Number.isFinite(saldoFicha) ? saldoFicha : 0, Number.isFinite(saldoLista) ? saldoLista : 0);
-  const propiaLista = lista ? money(propia) : '…';
-  const titularActiva = titular?.status === 'active' ? ', que sigue activa' : '';
-  const cuentaHint = dependiente
-    ? `Saldo en Connect de la titular Nº ${principal}${titularActiva}. Esta ficha: ${propiaLista}.`
-    : 'Saldo en Connect. Desde el corte se lee de acá.';
-  const bajaDia = day(grupo?.fechaBaja);
+  const deudaPropia = dependiente ? pack?.deudaIntegrante : pack?.deudaTitular;
+  const saldoPropio = Number(member?.outstandingBalance) || 0;
+  const saldoTitularFicha = Number(pack?.ficha?.outstandingBalance);
+  const saldoTitularLista = Number(titular?.outstandingBalance);
+  const saldoTitular = Number.isFinite(saldoTitularFicha)
+    ? saldoTitularFicha
+    : (Number.isFinite(saldoTitularLista) ? saldoTitularLista : 0);
+  const seCobra = lista ? money(propia) : '…';
   const nombreGrupo = fichaGroup;
   const grupoCorte = [String(grupo?.groupName || '').trim(), corteTitular ? `titular Nº ${corteTitular}` : ''].filter(Boolean).join(' · ');
   const grupoConnect = [nombreGrupo, dependiente && principal ? `titular Nº ${principal}` : '', dependiente && titular?.name ? titular.name : ''].filter(Boolean).join(' · ');
-  const grupoLinea = grupoCorte || grupoConnect || 'Sin grupo en el corte ni en Connect';
-  const corteHint = grupoCorte && !grupoConnect
-    ? 'Ese grupo está en el corte. Connect todavía no lo tiene en la ficha.'
-    : (!grupoCorte && grupoConnect
-      ? `El corte no dejó grupo${bajaDia ? ` (baja ${bajaDia})` : ''}. En Connect está el de la ficha.`
-      : (corteDistinto
-        ? `En Connect el titular es Nº ${principal}. Desde el corte, el grupo se lee de Connect.`
-        : 'Desde el corte, el grupo se lee de Connect.'));
   const deudaHint = pack === undefined
     ? '…'
-    : (deuda?.total > 0.009
-      ? ['Corte 3 nov 2026', deuda.periodos ? `${deuda.periodos} períodos` : '', dependiente ? `titular Nº ${principal}` : ''].filter(Boolean).join(' · ')
-      : (deuda
+    : (deudaPropia?.total > 0.009
+      ? ['Corte 3 nov 2026', deudaPropia.periodos ? `${deudaPropia.periodos} períodos` : ''].filter(Boolean).join(' · ')
+      : (deudaPropia
         ? 'Sin deuda al corte 3 nov 2026'
-        : 'Ese número no tiene deuda en el corte'));
+        : 'Este número no tiene deuda en el corte'));
+  const titularActiva = titular?.status === 'active' ? 'Sigue activa' : 'No está activa';
+  const ledger = Array.isArray(movimientos) ? movimientos : [];
+  const abiertos = ledger.filter((row) => Number(row.pending) > 0.009);
+  const cerrados = ledger.filter((row) => !(Number(row.pending) > 0.009)).slice(-8);
+  const filas = [...abiertos, ...cerrados];
 
   return (
-    <div style={{ marginBottom: '0.65rem' }}>
-      <div className="mp-balance-label">Grupo familiar</div>
-      <div className="mp-balance-value" style={{ fontSize: '0.95rem' }}>
-        {pack === undefined ? '…' : grupoLinea}
-      </div>
-      <div className="mp-balance-hint" style={{ marginBottom: '0.55rem' }}>
-        {corteHint}
-      </div>
-
-      <div className="deuda-corte">
-        <div>
-          <div className="mp-balance-label">{dependiente ? 'Deuda del corte, titular' : 'Deuda del corte'}</div>
-          <div className="mp-balance-value">
-            {pack === undefined ? '…' : money(deuda?.total || 0)}
-          </div>
-          <div className="mp-balance-hint">
-            {deudaHint}
-          </div>
-        </div>
-        <div>
-          <div className="mp-balance-label">{dependiente ? 'Saldo en Connect, titular' : 'Saldo en Connect'}</div>
-          <div className="mp-balance-value">
-            {pack === undefined ? '…' : money(actualizacionTitular)}
-          </div>
-          <div className="mp-balance-hint">{cuentaHint}</div>
-        </div>
-      </div>
+    <div className="mp-moves-wrap" style={{ marginBottom: '0.75rem' }}>
+      <table className="mp-moves">
+        <caption>Grupo</caption>
+        <thead>
+          <tr>
+            <th>Origen</th>
+            <th>Grupo</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th>Corte 3 nov</th>
+            <td>{pack === undefined ? '…' : (grupoCorte || 'Sin grupo')}</td>
+          </tr>
+          <tr>
+            <th>Connect</th>
+            <td>{pack === undefined ? '…' : (grupoConnect || 'Sin grupo en la ficha')}</td>
+          </tr>
+        </tbody>
+      </table>
+      <table className="mp-moves" style={{ marginTop: '0.75rem' }}>
+        <caption>Deuda</caption>
+        <thead>
+          <tr>
+            <th>Origen</th>
+            <th className="is-num">Importe</th>
+            <th>Detalle</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th>Corte 3 nov</th>
+            <td className="is-num">{pack === undefined ? '…' : money(deudaPropia?.total || 0)}</td>
+            <td>{deudaHint}</td>
+          </tr>
+          <tr>
+            <th>Connect</th>
+            <td className="is-num">{money(saldoPropio)}</td>
+            <td>Saldo de esta ficha. Es el que manda si es mayor a cero.</td>
+          </tr>
+          <tr>
+            <th>Se cobra</th>
+            <td className="is-num">{seCobra}</td>
+            <td>{dependiente && !(Number(propia) > 0.01) ? 'En esta ficha no hay cuota. La de la titular no se cobra acá.' : 'Este es el importe de la reactivación.'}</td>
+          </tr>
+        </tbody>
+      </table>
+      {dependiente ? (
+        <table className="mp-moves" style={{ marginTop: '0.75rem' }}>
+          <caption>Cuenta de la titular, no se cobra acá</caption>
+          <thead>
+            <tr>
+              <th>Origen</th>
+              <th className="is-num">Importe</th>
+              <th>Detalle</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th>Corte 3 nov</th>
+              <td className="is-num">{pack === undefined ? '…' : money(pack?.deudaTitular?.total || 0)}</td>
+              <td>{`Titular Nº ${principal}`}</td>
+            </tr>
+            <tr>
+              <th>Connect</th>
+              <td className="is-num">{pack === undefined ? '…' : money(saldoTitular)}</td>
+              <td>{titular?.name ? `${titular.name}. ${titularActiva}.` : titularActiva}</td>
+            </tr>
+          </tbody>
+        </table>
+      ) : null}
+      <table className="mp-moves" style={{ marginTop: '0.75rem' }}>
+        <caption>Movimientos de esta baja</caption>
+        <thead>
+          <tr>
+            <th>Fecha</th>
+            <th>Movimiento</th>
+            <th className="is-num">Importe</th>
+            <th className="is-num">Cobrado</th>
+            <th className="is-num">Pendiente</th>
+          </tr>
+        </thead>
+        <tbody>
+          {!lista ? (
+            <tr><td colSpan={5}>Leyendo los movimientos…</td></tr>
+          ) : filas.length ? filas.map((row) => (
+            <tr key={row.id || `${row.date}-${row.type}-${row.amount}`} className={Number(row.pending) > 0.009 ? 'is-open' : ''}>
+              <td>{row.dateLabel || String(row.date || '').slice(0, 10)}</td>
+              <td>{[row.type, row.description].filter(Boolean).join(' · ') || 'Movimiento'}</td>
+              <td className="is-num">{money(row.amount || 0)}</td>
+              <td className="is-num">{money(row.collected || 0)}</td>
+              <td className="is-num">{money(row.pending || 0)}</td>
+            </tr>
+          )) : (
+            <tr><td colSpan={5}>Esta baja no tiene movimientos de cuota.</td></tr>
+          )}
+        </tbody>
+      </table>
     </div>
   );
 }

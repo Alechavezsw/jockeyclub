@@ -8,6 +8,9 @@ import {
   effectiveRoleForDesk,
   homePathForDesk,
   opsLandingPath,
+  isGateOperator,
+  sessionRecoverDelays,
+  shouldDropSession,
 } from './sessionDesk';
 
 const superadminSocio = {
@@ -81,5 +84,15 @@ describe('session desks', () => {
     expect(opsLandingPath('cashier')).toBe('/panel');
     expect(homePathForDesk(SESSION_DESK.ops, 'gate_operator')).toBe('/acceso');
     expect(homePathForDesk(SESSION_DESK.member)).toBe('/');
+  });
+
+  it('la sesión de portería no se cierra sola', () => {
+    const porter = { role: 'gate_operator', roles: [{ roleKey: 'gate_operator' }] };
+    expect(isGateOperator(porter)).toBe(true);
+    expect(sessionRecoverDelays(porter).length).toBeGreaterThan(sessionRecoverDelays(onlyAdmin).length);
+    expect(shouldDropSession({ gate: true, recovered: false })).toBe(false);
+    expect(shouldDropSession({ gate: true, logoutIntent: true })).toBe(true);
+    expect(shouldDropSession({ gate: false, recovered: false })).toBe(true);
+    expect(isGateOperator(onlyMember)).toBe(false);
   });
 });

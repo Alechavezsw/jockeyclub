@@ -1555,11 +1555,16 @@ export function recordDuesCollection(member, {
   tennisPeriodDueOns = null,
   /** Ajustes administrativos por período (auditados) de la cuenta que paga. */
   duesPeriodAdjustments = null,
+  duesPaymentPlan = null,
 } = {}) {
   if (!member) throw new Error('Socio no encontrado.');
   const billing = billingAccountMember(member, members);
-  const account = billing && Array.isArray(duesPeriodAdjustments)
-    ? { ...billing, duesPeriodAdjustments }
+  const account = billing
+    ? {
+      ...billing,
+      ...(Array.isArray(duesPeriodAdjustments) ? { duesPeriodAdjustments } : {}),
+      ...(duesPaymentPlan ? { duesPaymentPlan } : {}),
+    }
     : billing;
   if (!account) throw new Error('El cobro va a la cuenta del titular. No está en el padrón.');
   const scope = String(chargeScope || '').trim().toLowerCase();

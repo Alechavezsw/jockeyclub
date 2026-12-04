@@ -22,6 +22,7 @@ import { todayAR } from '../../lib/arDate';
 import { money } from '../money';
 import { activeDuesPeriodAdjustments, applyDuesPeriodAdjustments } from './duesPeriodAdjustments';
 import { applyFrozenDuesPeriods } from './frozenDuesAgreement';
+import { applyMemberPaymentPlan } from './paymentPlan';
 import {
   duesMonthLabel,
   firstSocialQuotaLabel,
@@ -2424,6 +2425,55 @@ export function lilaReactivatePeriodChoices(member) {
   });
 }
 
+function ledgerPendingReactivateChoices(lines) {
+  return (lines || []).flatMap((row) => {
+    if (!(Number(row?.pending) > 0.009)) return [];
+    const day = String(row.date || '').slice(0, 10);
+    const dueOn = /^\d{4}-\d{2}-\d{2}$/.test(day) ? `${day.slice(0, 7)}-10` : '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dueOn)) return [];
+    const pending = money(row.pending);
+    return [{
+      dueOn,
+      label: `${row.type || 'Cuota'}${row.dateLabel ? ` · ${row.dateLabel}` : ` · ${day}`}`,
+      capital: pending,
+      surcharge: 0,
+      payable: pending,
+      source: 'lila',
+    }];
+  });
+}
+
+/**
+ * Lo que se cobra al reactivar esta ficha.
+ * El saldo de Connect manda. Si está en cero, no se reabren líneas viejas:
+ * se cobra la deuda del corte de este número, si la hay.
+ * La deuda de la titular no entra en la ficha de un integrante.
+ */
+export function reactivateChargeQuote(member, { ledgerLines = null, corte = null } = {}) {
+  if (!member || isDuesExemptMember(member)) {
+    return { amount: 0, choices: [], source: 'exento' };
+  }
+  const ficha = money(Math.max(0, Number(member.outstandingBalance) || 0));
+  if (ficha > 0.01) {
+    const lines = Array.isArray(ledgerLines) ? ledgerLines : member.feeLedgerLines;
+    const choices = Array.isArray(lines) ? ledgerPendingReactivateChoices(lines) : [];
+    const pendingSum = money(choices.reduce((sum, row) => sum + (Number(row.payable) || 0), 0));
+    if (choices.length && Math.abs(pendingSum - ficha) <= 1) {
+      return { amount: pendingSum, choices, source: 'connect' };
+    }
+    return { amount: ficha, choices: [], source: 'connect' };
+  }
+  const corteChoices = lilaCorteDebtChoices({
+    ...member,
+    outstandingBalance: 0,
+    lilaDeudaCorte: corte || member.lilaDeudaCorte || null,
+  });
+  if (corteChoices) {
+    return { amount: money(corteChoices[0].payable), choices: corteChoices, source: 'corte' };
+  }
+  return { amount: 0, choices: [], source: 'connect' };
+}
+
 /** Deuda del corte 3 nov, guardada en Connect. Si la ficha ya tiene saldo, manda Connect. */
 export function lilaCorteDebtChoices(member) {
   const row = member?.lilaDeudaCorte;
@@ -2447,10 +2497,11 @@ export function lilaCorteDebtChoices(member) {
 }
 
 export function collectionPeriodChoices(member, today = new Date(), { chargeScope = 'all' } = {}) {
+  const withPlan = (rows) => applyMemberPaymentPlan(member, rows);
   const kept = lilaReactivatePeriodChoices(member);
-  if (kept && (chargeScope === 'all' || chargeScope === 'social')) return kept;
+  if (kept && (chargeScope === 'all' || chargeScope === 'social')) return withPlan(kept);
   const corte = lilaCorteDebtChoices(member);
-  if (corte && (chargeScope === 'all' || chargeScope === 'social')) return corte;
+  if (corte && (chargeScope === 'all' || chargeScope === 'social')) return withPlan(corte);
   const paidOn = startOfDay(today);
   let rows = baseCollectionPeriodChoices(member, today, { chargeScope });
   if (
@@ -2464,7 +2515,7 @@ export function collectionPeriodChoices(member, today = new Date(), { chargeScop
       coveredDueOns: memberCoveredDueOns(member, { chargeScope: 'social' }),
     });
   }
-  return applyFrozenDuesPeriods(member, rows, paidOn);
+  return withPlan(applyFrozenDuesPeriods(member, rows, paidOn));
 }
 
 function baseCollectionPeriodChoices(member, today = new Date(), { chargeScope = 'all' } = {}) {

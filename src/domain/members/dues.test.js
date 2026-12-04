@@ -41,6 +41,7 @@ import {
   duesPeriodChargeLines,
   isMemberBillingActive,
   collectionPeriodChoices,
+  reactivateChargeQuote,
   memberDueFact,
   socialDuesStoredBalance,
   hasVerifiedOperationalClearEvidence,
@@ -1877,5 +1878,59 @@ describe('collectionPeriodChoices vs saldo de ficha', () => {
       lilaDeudaCorte: { total: 500000, capital: 480000, recargos: 20000 },
     }, new Date('2026-12-04T12:00:00'));
     expect(already.every((row) => row.source !== 'lila-corte')).toBe(true);
+  });
+
+  it('reactivar cobra el saldo de Connect y no reabre líneas viejas si está en cero', () => {
+    const member = {
+      memberId: '10418',
+      tier: 'socio_familiar',
+      status: 'inactive',
+      outstandingBalance: 0,
+      familyPrincipalNumber: '10418',
+    };
+    const viejas = [{ date: '2026-06-10', pending: 800100.78, type: 'Cuota', dateLabel: '10/06/2026' }];
+    const corte = { total: 800100.78, capital: 800100.78, recargos: 0, intereses: 0 };
+    const quote = reactivateChargeQuote(member, { ledgerLines: viejas, corte });
+    expect(quote.source).toBe('corte');
+    expect(quote.amount).toBe(800100.78);
+    expect(quote.choices).toHaveLength(1);
+    expect(quote.choices[0].label).toBe('Deuda al corte 3 de noviembre de 2026');
+
+    const conSaldo = reactivateChargeQuote({
+      ...member,
+      outstandingBalance: 257000,
+    }, {
+      ledgerLines: [
+        { date: '2026-08-10', pending: 70000, type: 'Cuota', dateLabel: '10/08/2026' },
+        { date: '2026-09-10', pending: 70000, type: 'Cuota', dateLabel: '10/09/2026' },
+        { date: '2026-10-10', pending: 70000, type: 'Cuota', dateLabel: '10/10/2026' },
+        { date: '2026-11-10', pending: 47000, type: 'Cuota', dateLabel: '10/11/2026' },
+      ],
+      corte: { total: 800000, capital: 800000 },
+    });
+    expect(conSaldo.source).toBe('connect');
+    expect(conSaldo.amount).toBe(257000);
+    expect(conSaldo.choices.map((row) => row.payable)).toEqual([70000, 70000, 70000, 47000]);
+
+    const desparejo = reactivateChargeQuote({
+      ...member,
+      outstandingBalance: 257000,
+    }, {
+      ledgerLines: viejas,
+      corte,
+    });
+    expect(desparejo).toEqual({ amount: 257000, choices: [], source: 'connect' });
+
+    const integrante = reactivateChargeQuote({
+      memberId: '2232',
+      tier: 'grupo_familiar_familiar',
+      status: 'inactive',
+      outstandingBalance: 0,
+      familyPrincipalNumber: '8611',
+    }, {
+      ledgerLines: viejas,
+      corte: null,
+    });
+    expect(integrante).toEqual({ amount: 0, choices: [], source: 'connect' });
   });
 });

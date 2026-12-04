@@ -14,6 +14,10 @@ import {
   loadSessionDesk,
   persistSessionDesk,
   resolveSessionDesk,
+  isGateOperator,
+  sessionRecoverDelays,
+  shouldDropSession,
+  GATE_SESSION_REFRESH_MS,
 } from '../domain/auth/sessionDesk';
 
 const AuthContext = createContext(null);
@@ -126,6 +130,8 @@ export function AuthProvider({ children }) {
   /** Solo true cuando el usuario apretó “salir”: un SIGNED_OUT espurio no debe echarlo. */
   const logoutIntentRef = useRef(false);
   const sessionUserIdRef = useRef(null);
+  const gateSessionRef = useRef(false);
+  const gateRecoveringRef = useRef(false);
 
   const applyMappedUser = useCallback((mapped) => {
     if (!mapped) {
@@ -137,6 +143,7 @@ export function AuthProvider({ children }) {
       clearMemberDeviceCache(window.localStorage);
     }
     sessionUserIdRef.current = mapped.id;
+    gateSessionRef.current = isGateOperator(mapped);
     const nextDesk = resolveSessionDesk(mapped, loadSessionDesk());
     setUser(mapped);
     setDesk(nextDesk);
@@ -144,6 +151,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   const clearLocalAuth = useCallback(() => {
+    gateSessionRef.current = false;
     setAuthUser(null);
     setUser(null);
     setDesk(null);
@@ -170,7 +178,8 @@ export function AuthProvider({ children }) {
     }
 
     const recoverSession = async () => {
-      for (let attempt = 0; attempt < 3; attempt += 1) {
+      const delays = sessionRecoverDelays(gateSessionRef.current ? { role: 'gate_operator' } : null);
+      for (let attempt = 0; attempt < delays.length; attempt += 1) {
         if (!mounted) return true;
         try {
           const { data } = await supabase.auth.getSession();
@@ -186,7 +195,7 @@ export function AuthProvider({ children }) {
         } catch {
           /* reintento */
         }
-        await sleep(200 * (attempt + 1));
+        await sleep(delays[attempt]);
       }
       return false;
     };
@@ -202,10 +211,26 @@ export function AuthProvider({ children }) {
           return;
         }
         setTimeout(() => {
-          void recoverSession().then((ok) => {
-            if (!mounted || ok) return;
-            clearLocalAuth();
-          });
+          if (gateSessionRef.current && gateRecoveringRef.current) return;
+          gateRecoveringRef.current = gateSessionRef.current;
+          void (async () => {
+            let ok = await recoverSession();
+            if (!mounted) return;
+            while (!ok && gateSessionRef.current && !logoutIntentRef.current && mounted) {
+              await sleep(15000);
+              if (!mounted || logoutIntentRef.current) return;
+              ok = await recoverSession();
+            }
+            gateRecoveringRef.current = false;
+            if (!mounted) return;
+            if (shouldDropSession({
+              gate: gateSessionRef.current,
+              logoutIntent: logoutIntentRef.current,
+              recovered: ok,
+            })) {
+              clearLocalAuth();
+            }
+          })();
         }, 0);
         return;
       }
@@ -274,6 +299,21 @@ export function AuthProvider({ children }) {
       clearTimeout(watchdog);
     };
   }, [authUser?.id, applyMappedUser]);
+
+  // Portería queda el turno entero. Se renueva el token antes de que venza con la pantalla quieta.
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase || !isGateOperator(user)) return undefined;
+    const refresh = () => { void supabase.auth.refreshSession(); };
+    const timer = window.setInterval(refresh, GATE_SESSION_REFRESH_MS);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [user]);
 
   const login = useCallback(async ({ email, password }) => {
     setAuthError('');

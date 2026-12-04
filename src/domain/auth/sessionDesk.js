@@ -101,6 +101,26 @@ export function effectiveRoleForDesk(user, desk) {
   return user.role || null;
 }
 
+export function isGateOperator(user) {
+  return roleKeysOf(user).includes('gate_operator');
+}
+
+/** La puerta queda horas con la pantalla apagada. Si el token se cae, se reintenta. */
+export function sessionRecoverDelays(user) {
+  if (isGateOperator(user)) return [500, 1200, 2500, 5000, 8000, 12000];
+  return [200, 400, 600];
+}
+
+/** Portería no vuelve al login sola. Solo sale si apretó Salir. */
+export function shouldDropSession({ gate = false, logoutIntent = false, recovered = false } = {}) {
+  if (logoutIntent) return true;
+  if (recovered) return false;
+  if (gate) return false;
+  return true;
+}
+
+export const GATE_SESSION_REFRESH_MS = 4 * 60 * 1000;
+
 /** Primera pantalla del oficio (portero → QR, pileta → entrada). */
 export function opsLandingPath(role) {
   if (role === 'gate_operator') return '/acceso';

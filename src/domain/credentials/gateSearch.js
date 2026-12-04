@@ -66,6 +66,26 @@ export function buildGateMemberIndex(members = []) {
   return { rows, exact };
 }
 
+/**
+ * El carnet físico a veces trae el DNI, no el Nº de socio.
+ * Primero gana el número. Si no está, un solo DNI activo.
+ */
+export function memberByCredentialCode(members, code) {
+  const digits = String(code || '').replace(/\D/g, '');
+  if (!/^\d{4,20}$/.test(digits)) return null;
+  for (const member of members || []) {
+    if (String(member?.memberId || '').replace(/\D/g, '') === digits) return member;
+  }
+  const docs = [];
+  for (const member of members || []) {
+    if (String(member?.documentNumber || '').replace(/\D/g, '') === digits) docs.push(member);
+  }
+  const active = docs.filter((member) => !member?.status || member.status === 'active');
+  if (active.length === 1) return active[0];
+  if (docs.length === 1) return docs[0];
+  return null;
+}
+
 /** Primeros socios que coinciden con DNI, número o apellido. El DNI completo no recorre el padrón. */
 export function queryGateMemberIndex(index, query, limit = 8) {
   if (!index?.rows) return [];

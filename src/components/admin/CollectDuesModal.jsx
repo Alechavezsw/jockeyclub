@@ -408,6 +408,7 @@ export default function CollectDuesModal({
         }
         let agreement = null;
         let agreementFailed = '';
+        let duesPaymentPlan = null;
         const agreementId = full?.id || dbId;
         if (agreementId && typeof repos.listFrozenDuesAgreement === 'function') {
           try {
@@ -416,12 +417,20 @@ export default function CollectDuesModal({
             agreementFailed = err?.message || 'No se pudo leer el acuerdo de deuda histórica.';
           }
         }
+        if (agreementId && typeof repos.listMemberPaymentPlan === 'function') {
+          try {
+            duesPaymentPlan = await repos.listMemberPaymentPlan(agreementId);
+          } catch {
+            duesPaymentPlan = null;
+          }
+        }
         if (!cancelled) setAgreementError(agreementFailed);
         const withBooks = (base) => ({
           ...base,
           ...(ledgerLines.length ? { feeLedgerLines: ledgerLines } : {}),
           ...(settledSocialDueOns.length ? { settledSocialDueOns } : {}),
           ...(agreement ? { frozenDuesAgreement: agreement } : {}),
+          ...(duesPaymentPlan ? { duesPaymentPlan } : {}),
         });
         if (!cancelled && full) {
           setLiveMember(withBooks(full));
@@ -1366,6 +1375,7 @@ export default function CollectDuesModal({
           duesPeriodAdjustments: Array.isArray(account?.duesPeriodAdjustments)
             ? account.duesPeriodAdjustments
             : null,
+          duesPaymentPlan: account?.duesPaymentPlan || null,
           paymentSplits,
           ...scopePayload,
           ...tennisPayload,
@@ -1428,6 +1438,7 @@ export default function CollectDuesModal({
           duesPeriodAdjustments: Array.isArray(account?.duesPeriodAdjustments)
             ? account.duesPeriodAdjustments
             : null,
+          duesPaymentPlan: account?.duesPaymentPlan || null,
           ...tennisPayload,
           paymentPlanId: isCardPosDuesMethod(recordMethod) ? (selectedPlan?.id || null) : null,
           paymentPlanLabel: isCardPosDuesMethod(recordMethod) ? (selectedPlan?.label || null) : null,
@@ -2556,6 +2567,7 @@ export default function CollectDuesModal({
                   periodDueOns: selectedDueOns.length
                     ? selectedDueOns
                     : periodChoices.filter((row) => row.kind !== 'advance').map((row) => String(row.dueOn).slice(0, 10)),
+                  duesPaymentPlan: account?.duesPaymentPlan || null,
                 });
               }}
             />
