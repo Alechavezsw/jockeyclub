@@ -33,9 +33,11 @@ export default function MemberRequestsSection({
   onOpenAccessCredentials,
   onDeliverAccess,
   embedded = false,
+  scope = '',
 }) {
   const [params] = useSearchParams();
-  const openJoinInbox = params.get('solicitudes') === 'alta';
+  const accessOnly = scope === 'acceso';
+  const openJoinInbox = !accessOnly && params.get('solicitudes') === 'alta';
   const [view, setView] = useState(openJoinInbox ? 'alta' : 'acceso');
   const [showClosed, setShowClosed] = useState(false);
   const [busyId, setBusyId] = useState('');
@@ -50,11 +52,13 @@ export default function MemberRequestsSection({
   const joinUrl = publicJoinUrl();
 
   useEffect(() => {
+    if (accessOnly) return undefined;
     if (openJoinInbox) {
       setView('alta');
       setShowClosed(false);
     }
-  }, [openJoinInbox]);
+    return undefined;
+  }, [accessOnly, openJoinInbox]);
 
   useEffect(() => {
     if (!isSupabaseConfigured) return undefined;
@@ -336,9 +340,11 @@ export default function MemberRequestsSection({
   const openTotal = accessInbox.open.length + pendingJoin.length;
   const inboxTitle = showClosed
     ? 'Aprobados'
-    : view === 'acceso'
-      ? 'Piden acceso a la app'
-      : 'Quieren asociarse';
+    : accessOnly
+      ? 'Solicitudes para sumarse a la app'
+      : view === 'acceso'
+        ? 'Piden acceso a la app'
+        : 'Quieren asociarse';
   const inboxHint = showClosed
     ? (view === 'alta'
       ? 'Contactados o rechazados'
@@ -394,6 +400,7 @@ export default function MemberRequestsSection({
             Acceso app
             <b className="tabular-nums">{accessInbox.open.length.toLocaleString('es-AR')}</b>
           </button>
+          {accessOnly ? null : (
           <button
             type="button"
             role="tab"
@@ -404,6 +411,7 @@ export default function MemberRequestsSection({
             Asociarse
             <b className="tabular-nums">{pendingJoin.length.toLocaleString('es-AR')}</b>
           </button>
+          )}
           <button
             type="button"
             role="tab"
