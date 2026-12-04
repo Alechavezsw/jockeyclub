@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Copy, Eye, EyeOff, FileDown, KeyRound, Mail, RefreshCw, Search, Sparkles, X } from 'lucide-react';
-import LilaArchiveModal from './LilaArchiveModal';
+
+const LilaArchiveModal = lazy(() => import('./LilaArchiveModal'));
 import { openJevFloat } from './jevFloatBus';
 import { collectionDiscount } from '../../domain/members/memberPayments';
 
@@ -1099,7 +1100,9 @@ export function MemberReactivateModal({
       </div>
     </ModalDialog>
     {lilaOpen && selected ? (
-      <LilaArchiveModal member={selected} onClose={() => setLilaOpen(false)} />
+      <Suspense fallback={null}>
+        <LilaArchiveModal member={selected} onClose={() => setLilaOpen(false)} />
+      </Suspense>
     ) : null}
     </>
   );

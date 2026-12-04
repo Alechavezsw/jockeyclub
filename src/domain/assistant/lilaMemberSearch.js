@@ -1,12 +1,10 @@
-import * as XLSXNS from 'xlsx';
+import { loadXlsx } from '../../lib/office';
 import {
   ARCHIVE_FOLDER_ID,
   matchRows,
   parseDriveFolderHtml,
   rankArchiveFiles,
 } from '../../../supabase/functions/jev-chat/driveRank.js';
-
-const XLSX = XLSXNS.default?.read ? XLSXNS.default : XLSXNS;
 
 let indexCache = null;
 
@@ -35,6 +33,8 @@ export async function searchLilaMember({ memberId, name }) {
     `https://drive.usercontent.google.com/download?id=${encodeURIComponent(file.id)}&export=download&confirm=t`,
   );
   if (!response.ok) throw new Error('No pude bajar el archivo de LILA.');
+  const XLSXNS = await loadXlsx();
+  const XLSX = XLSXNS.default?.read ? XLSXNS.default : XLSXNS;
   const book = XLSX.read(await response.arrayBuffer(), { type: 'array' });
   const sheet = book.Sheets[book.SheetNames[0]];
   const grid = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: '', blankrows: false });
