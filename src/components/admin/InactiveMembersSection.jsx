@@ -24,6 +24,7 @@ export default function InactiveMembersSection({
   loading = false,
   onRequestLoad,
   onReactivate = null,
+  canSearchInactive = false,
   embedded = false,
 }) {
   const [query, setQuery] = useState('');
@@ -35,7 +36,7 @@ export default function InactiveMembersSection({
     const raw = query.trim();
     const digits = raw.replace(/\D/g, '');
     const enough = raw.length >= 2 || digits.length >= 3;
-    if (!enough || !isSupabaseConfigured) {
+    if (!enough || !isSupabaseConfigured || !canSearchInactive) {
       setRemoteHits([]);
       setSearchError('');
       return undefined;
@@ -58,7 +59,7 @@ export default function InactiveMembersSection({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [query]);
+  }, [query, canSearchInactive]);
 
   const inactive = useMemo(() => {
     const local = (members || []).filter((member) => (member.status || '') === 'inactive');

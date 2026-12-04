@@ -47,7 +47,7 @@ import {
   initialPaymentStatus,
   validateColoniaPaymentInput,
 } from './coloniaPayments';
-import { enrollmentIdentityKey, validateEnrollmentDraft } from './coloniaEnrollment';
+import { coloniaGroupChargeProblem, enrollmentIdentityKey, validateEnrollmentDraft } from './coloniaEnrollment';
 import { validateColoniaAge } from './coloniaAge';
 import { COLONIA_PLAN_KEYS, COLONIA_SEASON_2026_2027, COLONIA_SECTIONS } from './coloniaConstants';
 import { COLONIA_OFFICIAL_TARIFFS_2026_2027, evaluatePromotionCharge, planAmountFor } from './coloniaTariffs';
@@ -706,6 +706,18 @@ describe('administración Colonia — inscripción y cobro', () => {
     });
     expect(again.ok).toBe(false);
     expect(again.errors.some((error) => error.code === 'duplicate_enrollment')).toBe(true);
+    expect(coloniaGroupChargeProblem([
+      { fullName: 'Ana', memberNumber: '101', familyPrincipalNumber: '100' },
+      { fullName: 'Bruno', memberNumber: '102', familyPrincipalNumber: '200' },
+    ])).toMatch(/mismo grupo familiar/);
+    expect(coloniaGroupChargeProblem([
+      { fullName: 'Ana', memberNumber: '101', familyPrincipalNumber: '100' },
+      { fullName: 'Externo' },
+    ])).toMatch(/socio y un no socio/);
+    expect(coloniaGroupChargeProblem([
+      { fullName: 'Ana', memberNumber: '101', familyPrincipalNumber: '100' },
+      { fullName: 'Bruno', memberNumber: '102', familyPrincipalNumber: '100' },
+    ])).toBe('');
     const late = validateEnrollmentDraft({
       student: {
         fullName: 'Ana López',

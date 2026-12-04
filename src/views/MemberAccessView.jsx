@@ -118,7 +118,7 @@ export default function MemberAccessView() {
         .finally(() => {
           if (!cancelled) setShowSearchHint(false);
         });
-    }, 80);
+    }, 450);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);

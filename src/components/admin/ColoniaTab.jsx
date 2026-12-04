@@ -41,7 +41,7 @@ import {
   coloniaMethodLabel,
 } from '../../domain/colonia/coloniaConstants';
 import { ageYearsOn, validateColoniaAge } from '../../domain/colonia/coloniaAge';
-import { validateEnrollmentDraft, enrollmentIdentityKey, coloniaEnrollFailureMessage } from '../../domain/colonia/coloniaEnrollment';
+import { validateEnrollmentDraft, enrollmentIdentityKey, coloniaEnrollFailureMessage, coloniaGroupChargeProblem } from '../../domain/colonia/coloniaEnrollment';
 import {
   COLONIA_OFFICIAL_TARIFFS_2026_2027,
   coloniaSinPromoEach,
@@ -118,6 +118,7 @@ const EMPTY_PUPIL = {
   documentNumber: '',
   birthDate: '',
   memberNumber: '',
+  familyPrincipalNumber: '',
   shirtSize: '',
 };
 
@@ -849,6 +850,11 @@ export default function ColoniaTab({
   if (new Set(identityKeys).size !== identityKeys.length) {
     extraProblems.push({ code: 'dup_kids', message: 'Hay dos hijos con los mismos datos.' });
   }
+  const namedTogether = rosterPreview.filter((row) => row.fullName?.trim());
+  if (namedTogether.length > 1 && !coloniaSinPromoEach(student.memberKind, planKey)) {
+    const groupProblem = coloniaGroupChargeProblem(namedTogether);
+    if (groupProblem) extraProblems.push({ code: 'group_mix', message: groupProblem });
+  }
   const formErrors = [...draftValidation.errors, ...extraProblems];
   const formOk = draftValidation.ok && extraProblems.length === 0;
   const familyFilled = chosenKeys.filter(Boolean).length >= childSlots;
@@ -921,6 +927,9 @@ export default function ColoniaTab({
       documentNumber: row?.documentNumber || row?.document_number || '',
       birthDate: isoBirth(row),
       memberNumber: String(row?.memberId || row?.memberNumber || ''),
+      familyPrincipalNumber: String(
+        row?.familyPrincipalNumber || row?.meta?.familyPrincipalNumber || '',
+      ).replace(/\D/g, ''),
       shirtSize: previous?.shirtSize || '',
     };
   }
