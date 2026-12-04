@@ -20922,6 +20922,17 @@ a.ops-outline-btn {
   color: var(--text-secondary);
 }
 
+.deuda-corte {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.85rem;
+  align-items: start;
+}
+
+.deuda-corte .mp-balance-value {
+  font-size: 1.05rem;
+}
+
 .mp-balance {
   min-width: 200px;
   max-width: 260px;

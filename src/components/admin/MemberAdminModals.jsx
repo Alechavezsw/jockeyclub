@@ -33,6 +33,8 @@ import { duesMonthLabel, duesMonthsPhrase } from '../../domain/members/duesImput
 import { todayISODateAR } from '../../lib/arDate';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { repos } from '../../data/bootstrap';
+import DeudaAnterior from './DeudaAnterior';
+import GrupoCorte from './GrupoCorte';
 
 function reactivateDebtPdfPayload(member) {
   if (!member) return null;
@@ -908,10 +910,6 @@ export function MemberReactivateModal({
           {' · Nº '}
           {selected.memberId}
           {selected.documentNumber ? ` · DNI ${selected.documentNumber}` : ''}
-          {` · Grupo LILA: ${selected.familyGroupName || selected.meta?.familyGroupName || 'el de la ficha'}`}
-          {selected.familyPrincipalNumber || selected.meta?.familyPrincipalNumber
-            ? ` · titular Nº ${selected.familyPrincipalNumber || selected.meta?.familyPrincipalNumber}`
-            : ''}
           {bajaPrevia ? ` · Baja: ${bajaPrevia}` : ''}
           {!eligible ? ' · No está de baja' : ''}
         </p>
@@ -961,32 +959,37 @@ export function MemberReactivateModal({
         {reason ? `Motivo elegido: ${reason.label}. Queda en la ficha y en la auditoría.` : 'Elegí un motivo. Queda en la ficha y en la auditoría.'}
       </p>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '0.65rem' }}>
-        <label className="form-group" style={{ display: 'block' }}>
-          <span className="form-label">Fecha de la reactivación *</span>
-          <input
-            className="form-input"
-            type="date"
-            value={presentedOn}
-            onChange={(e) => setPresentedOn(e.target.value)}
-            disabled={busy}
-            required
-          />
-        </label>
-        <label className="form-group" style={{ display: 'block' }}>
-          <span className="form-label">A cobrar ahora</span>
-          <input
-            className="form-input"
-            type="text"
-            value={selected
-              ? new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 0 }).format(owedTotal)
-              : ''}
-            placeholder="Sale de las cuotas abiertas"
-            readOnly
-            aria-readonly="true"
-            tabIndex={-1}
-          />
-        </label>
+      <label className="form-group" style={{ display: 'block', marginBottom: '0.65rem', maxWidth: '16rem' }}>
+        <span className="form-label">Fecha de la reactivación *</span>
+        <input
+          className="form-input"
+          type="date"
+          value={presentedOn}
+          onChange={(e) => setPresentedOn(e.target.value)}
+          disabled={busy}
+          required
+        />
+      </label>
+      {selected ? (
+        <GrupoCorte
+          memberNumber={selected.memberId}
+          fichaPrincipal={selected.familyPrincipalNumber || selected.meta?.familyPrincipalNumber}
+          fichaGroup={selected.familyGroupName || selected.meta?.familyGroupName}
+        />
+      ) : null}
+      <div className="deuda-corte" style={{ marginBottom: '0.65rem' }}>
+        <DeudaAnterior memberNumber={selected?.memberId} />
+        <div>
+          <div className="mp-balance-label">Actualización</div>
+          <div className="mp-balance-value">
+            {!selected
+              ? '—'
+              : (!ledgerReady
+                ? '…'
+                : new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 2 }).format(owedChoices.length ? owedTotal : saldo))}
+          </div>
+          <div className="mp-balance-hint">Es la que rige al reactivar</div>
+        </div>
       </div>
       <label className="form-group" style={{ display: 'block', marginBottom: '0.55rem' }}>
         <span className="form-label">Cuotas abiertas</span>
@@ -1072,7 +1075,7 @@ export function MemberReactivateModal({
         </label>
       </div>
       <p style={{ margin: '-0.35rem 0 0.85rem', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-        La deuda es la de LILA, con esos importes. El descuento no cambia el capital: baja lo que se cobra, en cualquier medio, y queda en el recibo. El grupo familiar sigue siendo el de la ficha.
+        La deuda que se cobra es la actualización. El grupo anterior es el del corte y no pisa el de la ficha. El descuento no cambia el capital: baja lo que se cobra, en cualquier medio, y queda en el recibo.
       </p>
 
       <label className="form-group" style={{ display: 'block', marginBottom: '0.85rem' }}>
