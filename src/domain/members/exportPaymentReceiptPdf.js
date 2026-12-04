@@ -7,7 +7,7 @@ import {
   loadClubLogoDataUrl,
 } from '../reports/pdfBrand';
 import { CLUB_BANK_ACCOUNTS, MERCADO_PAGO } from './clubBanks';
-import { paymentIsTennisAbonoOnly } from './dues';
+import { paymentIsTennisAbonoOnly, socialAndTennisReceiptParts } from './dues';
 import { getTierDisplayName } from './tiers';
 import { duesMonthLabel, duesMonthsPhrase } from './duesImputations';
 import { paymentPlanIsInterestFree } from '../system/paymentPlans';
@@ -30,7 +30,9 @@ export function paymentCoversSocialAndTennis(payment) {
   return social > 0.009 && tennis > 0.009;
 }
 
-function socialAndTennisAmounts(payment) {
+function socialAndTennisAmounts(payment, member) {
+  const parts = socialAndTennisReceiptParts(payment, member);
+  if (parts) return parts;
   const social = Number(payment?.socialAmount ?? payment?.meta?.socialAmount);
   const tennis = Number(payment?.tennisAmount ?? payment?.meta?.tennisAmount);
   if (social > 0.009 && tennis > 0.009) return { social, tennis };
@@ -114,7 +116,7 @@ export function receiptChargeLines(payment) {
   // Un solo mes marcado: una línea con el total (el adelanto no abre otra fila).
   if (selectedDueOns.length === 1) {
     const dueOn = selectedDueOns[0];
-    const split = socialAndTennisAmounts(payment);
+  const split = socialAndTennisAmounts(payment);
     if (split) {
       return [
         { dueOn, detail: duesPaymentDescription(dueOn), payable: split.social },
@@ -491,8 +493,22 @@ export function accountLabel(payment) {
   return null;
 }
 
+function stampReceiptPayment(payment, member) {
+  const parts = socialAndTennisReceiptParts(payment, member);
+  if (!parts) return payment;
+  const concept = String(payment?.concept || '');
+  const named = /cuota/i.test(concept) && /tenis/i.test(concept);
+  return {
+    ...payment,
+    socialAmount: parts.social,
+    tennisAmount: parts.tennis,
+    concept: named ? concept : `Cuota social y abono tenis · ${concept || 'el mes'}`.replace(/\s+/g, ' ').trim(),
+  };
+}
+
 /** Arma el PDF del recibo (compartido por descarga y envío por mensajería). */
-async function buildPaymentReceiptDoc({ member, payment, kind = 'recibo' }) {
+async function buildPaymentReceiptDoc({ member, payment: sourcePayment, kind = 'recibo' }) {
+  const payment = stampReceiptPayment(sourcePayment, member);
   if (!payment) throw new Error('Pago no encontrado.');
   const isBoleto = kind === 'boleto';
   const docLabel = isBoleto ? 'Boleto de pago' : 'Recibo de pago';

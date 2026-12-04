@@ -13,6 +13,7 @@ import {
   receiptCardPlanRows,
   receiptPaymentSplits,
 } from './exportPaymentReceiptPdf';
+import { socialAndTennisReceiptParts } from './dues';
 
 describe('exportPaymentReceiptPdf helpers', () => {
   it('el canon de pileta se llama derecho a pileta', () => {
@@ -245,6 +246,34 @@ describe('exportPaymentReceiptPdf helpers', () => {
       { dueOn: '2026-12-10', detail: 'Pago de abono tenis Diciembre 2026', payable: 12000 },
     ]);
     expect(receiptDuesKindLabel(payment)).toBe('Cuota y tenis');
+  });
+
+  it('un socio individual con abono, sin importes guardados, también se parte en cuota y tenis', () => {
+    const member = {
+      memberId: '200',
+      name: 'Otro socio',
+      tier: 'socio_individual',
+      status: 'active',
+      cuotaCategories: ['SOCIO INDIVIDUAL', 'ABONO TENIS'],
+    };
+    const payment = {
+      concept: 'Cuota social · Diciembre de 2026',
+      amount: 52000,
+      date: '2026-12-03',
+      periodDueOns: ['2026-12-10'],
+      imputations: [{ dueOn: '2026-12-10', capital: 52000, surcharge: 0 }],
+    };
+    const parts = socialAndTennisReceiptParts(payment, member);
+    expect(parts).toEqual({ social: 40000, tennis: 12000 });
+    expect(receiptChargeLines({
+      ...payment,
+      concept: 'Cuota social y abono tenis · Diciembre de 2026',
+      socialAmount: 40000,
+      tennisAmount: 12000,
+    })).toEqual([
+      { dueOn: '2026-12-10', detail: 'Pago de cuota social Diciembre 2026', payable: 40000 },
+      { dueOn: '2026-12-10', detail: 'Pago de abono tenis Diciembre 2026', payable: 12000 },
+    ]);
   });
 
   it('el boleto nombra el plan, las cuotas y si es sin interés o con recargo', () => {
