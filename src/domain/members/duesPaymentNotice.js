@@ -143,7 +143,11 @@ export function duesReceiptMessage({ member, payment, attachment }) {
     `Hola ${who}, registramos tu pago de ${payment?.concept || (isBooking ? 'reserva' : (onAccount ? 'pago a cuenta' : 'cuota social'))}.`,
     payment?.facilityName ? `Espacio: ${payment.facilityName}` : '',
     payment?.period && isBooking ? `Evento: ${payment.period}` : '',
-    Number.isFinite(quota) && quota > 0 ? moneyLine('Cuota', quota) : '',
+    Number.isFinite(quota) && quota > 0 && !(Number(payment?.socialAmount) > 0.009 && Number(payment?.tennisAmount) > 0.009)
+      ? moneyLine('Cuota', quota)
+      : '',
+    Number(payment?.socialAmount) > 0.009 ? moneyLine('Cuota', payment.socialAmount) : '',
+    Number(payment?.tennisAmount) > 0.009 ? moneyLine('Abono tenis', payment.tennisAmount) : '',
     Number.isFinite(surcharge) && surcharge > 0 ? moneyLine('Interés', surcharge) : '',
     Number.isFinite(creditApplied) && creditApplied > 0.01
       ? moneyLine('Saldo a favor imputado', creditApplied)

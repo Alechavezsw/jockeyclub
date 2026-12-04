@@ -230,6 +230,23 @@ describe('exportPaymentReceiptPdf helpers', () => {
     expect(receiptChargeLines(tennis)[0].detail).toMatch(/^Pago de abono tenis/);
   });
 
+  it('un cobro de cuota y tenis nombra las dos cosas y sus importes', () => {
+    const payment = {
+      concept: 'Cuota social y abono tenis · Diciembre de 2026',
+      amount: 52000,
+      socialAmount: 40000,
+      tennisAmount: 12000,
+      periodDueOns: ['2026-12-10'],
+      imputations: [{ dueOn: '2026-12-10', capital: 52000, surcharge: 0 }],
+    };
+    expect(paymentCorrespondsTo(payment)).toBe('Pago de cuota social y abono tenis Diciembre 2026');
+    expect(receiptChargeLines(payment)).toEqual([
+      { dueOn: '2026-12-10', detail: 'Pago de cuota social Diciembre 2026', payable: 40000 },
+      { dueOn: '2026-12-10', detail: 'Pago de abono tenis Diciembre 2026', payable: 12000 },
+    ]);
+    expect(receiptDuesKindLabel(payment)).toBe('Cuota y tenis');
+  });
+
   it('el boleto nombra el plan, las cuotas y si es sin interés o con recargo', () => {
     expect(receiptCardPlanRows({
       amount: 90000,
