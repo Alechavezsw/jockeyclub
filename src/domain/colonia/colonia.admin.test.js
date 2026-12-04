@@ -706,6 +706,15 @@ describe('administración Colonia — inscripción y cobro', () => {
     });
     expect(again.ok).toBe(false);
     expect(again.errors.some((error) => error.code === 'duplicate_enrollment')).toBe(true);
+    expect(enrollmentIdentityKey({
+      full_name: 'Ana López',
+      document_number: '30.111.222',
+      birth_date: '2016-04-01',
+    })).toBe(enrollmentIdentityKey({
+      fullName: 'Ana López',
+      documentNumber: '30111222',
+      birthDate: '2016-04-01',
+    }));
     const late = validateEnrollmentDraft({
       student: {
         fullName: 'Ana López',
