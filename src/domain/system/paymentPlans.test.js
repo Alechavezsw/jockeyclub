@@ -8,6 +8,7 @@ import {
   findPaymentPlan,
   mergePaymentPlans,
   normalizePaymentPlan,
+  paymentPlanIsInterestFree,
   paymentPlanSnapshot,
 } from './paymentPlans';
 
@@ -38,9 +39,31 @@ describe('paymentPlans', () => {
     expect(findPaymentPlan(plans, 'visa-3')?.label).toBe('Visa 3 cuotas custom');
     expect(findPaymentPlan(plans, 'visa-3')?.allowOperatorOverride).toBe(true);
     expect(findPaymentPlan(plans, 'data-3')?.installments).toBe(3);
+    expect(paymentPlanIsInterestFree(findPaymentPlan(plans, 'data-3'))).toBe(true);
+    expect(findPaymentPlan(plans, 'macro-6')?.installments).toBe(6);
+    expect(paymentPlanIsInterestFree(findPaymentPlan(plans, 'macro-6'))).toBe(true);
     expect(findPaymentPlan(plans, 'visa-12')?.installments).toBe(12);
     expect(findPaymentPlan(plans, 'mastercard-12')?.allowOperatorOverride).toBe(true);
     expect(plans.length).toBeGreaterThanOrEqual(DEFAULT_PAYMENT_PLANS.length);
+  });
+
+  it('DATA 3 y Macro siguen sin interés aunque el catálogo guardado deje cargar recargo', () => {
+    const plans = ensureOfficialPaymentPlans([
+      {
+        id: 'data-3',
+        label: 'DATA 3 cuotas',
+        installments: 3,
+        allowOperatorOverride: true,
+        financingPercent: 15,
+        financingFixed: 4000,
+      },
+    ]);
+    const data = findPaymentPlan(plans, 'data-3');
+    expect(data.allowOperatorOverride).toBe(false);
+    expect(data.financingPercent).toBe(0);
+    expect(paymentPlanIsInterestFree(data)).toBe(true);
+    expect(paymentPlanIsInterestFree(findPaymentPlan(plans, 'macro-3'))).toBe(true);
+    expect(paymentPlanIsInterestFree(findPaymentPlan(plans, 'macro-6'))).toBe(true);
   });
 
   it('no pisa allowOperatorOverride false guardado a propósito', () => {

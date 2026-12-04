@@ -12,6 +12,8 @@ import {
   poolDayStats,
   mergePoolSearchHits,
   poolEntranceVerdict,
+  poolCanonWaived,
+  poolCanonWaiverLabel,
   guestDayAccessesForHost,
 } from '../domain/pool/poolAccess';
 import { todayISODateAR } from '../lib/arDate';
@@ -20,7 +22,7 @@ import { searchMembersDirectory, listMembersGateIndex, getMemberByNumber, attach
 import { poolIngressToAccessLog } from '../domain/credentials/accessLog';
 import { familyPrincipalOf, memberNumberOf } from '../domain/members/households';
 import { listHouseholdByPrincipal } from '../data/repos';
-import { isDuesExemptMember } from '../domain/members/dues';
+import { householdHasCommissionMember, isDuesExemptMember } from '../domain/members/dues';
 
 function PoolFact({ ok, bad, label, children }) {
   return (
@@ -34,8 +36,8 @@ function PoolFact({ ok, bad, label, children }) {
   );
 }
 
-function poolDuesOwed(member) {
-  if (!member || isDuesExemptMember(member)) return 0;
+function poolDuesOwed(member, members = []) {
+  if (!member || isDuesExemptMember(member) || householdHasCommissionMember(member, members)) return 0;
   return Number(member.outstandingBalance) || 0;
 }
 
@@ -153,7 +155,7 @@ export default function PoolEntranceView({
     return () => { cancel = true; };
   }, [householdPrincipal]);
 
-  const dues = poolDuesOwed(selected);
+  const dues = poolDuesOwed(selected, roster);
   const verdict = poolEntranceVerdict(selected, eval_, dues);
   const guests = selected ? guestDayAccessesForHost(poolAccesses, selected.memberId, today) : [];
   const dayStats = poolDayStats(poolAccesses, today);
@@ -163,7 +165,7 @@ export default function PoolEntranceView({
     return mergePoolSearchHits(local, remoteHits, { limit: 8 }).map((member) => ({
       member,
       snap: evaluatePoolAccess(member, { accesses: poolAccesses, today, settings, members: directory }),
-      dues: poolDuesOwed(member),
+      dues: poolDuesOwed(member, directory),
     }));
   }, [directory, remoteHits, query, poolAccesses, today, settings]);
 
@@ -378,10 +380,16 @@ export default function PoolEntranceView({
             <PoolFact ok={dues <= 0} bad={dues > 0} label="Cuota social">
               {dues > 0 ? `No pagó · ${formatCurrency(dues)}` : 'Pagó / al día'}
             </PoolFact>
-            <PoolFact ok={Boolean(eval_.seasonPaid || eval_.paidToday)} bad={!eval_.seasonPaid && !eval_.paidToday} label="Derecho a pileta">
+            <PoolFact
+              ok={Boolean(eval_.seasonPaid || eval_.paidToday || poolCanonWaived(eval_))}
+              bad={!eval_.seasonPaid && !eval_.paidToday && !poolCanonWaived(eval_)}
+              label="Derecho a pileta"
+            >
               {eval_.seasonPaid || eval_.paidToday
                 ? `Temporada abonada${eval_.seasonReason ? ` · ${eval_.seasonReason}` : ''}`
-                : `Pendiente · ${formatCurrency(eval_.seasonAmountDue ?? settings.memberSeasonFee)}`}
+                : poolCanonWaived(eval_)
+                  ? poolCanonWaiverLabel(eval_)
+                  : `Pendiente · ${formatCurrency(eval_.seasonAmountDue ?? settings.memberSeasonFee)}`}
             </PoolFact>
             <PoolFact ok={Boolean(eval_.medical?.ok)} bad={!eval_.medical?.ok} label="Apto médico">
               {eval_.medical?.label || 'Sin revisación'}

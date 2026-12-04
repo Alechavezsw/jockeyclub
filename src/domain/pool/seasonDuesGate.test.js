@@ -258,6 +258,55 @@ describe('clubEntryGate', () => {
       status: 'active',
     }, { today: '2026-10-15' }).blocked).toBe(false);
   });
+
+  it('el familiar de comisión no sale con deuda en el QR aunque falte el titular', () => {
+    const familiar = {
+      memberId: '3616',
+      name: 'Martina Quiroga',
+      status: 'active',
+      tier: 'grupo_familiar_familiar',
+      familyPrincipalNumber: '9910',
+      cuotaCategories: ['GRUPO FAMILIAR (Familiar)'],
+      outstandingBalance: 77000,
+      nextDueDate: '2026-10-10',
+      commissionHousehold: true,
+    };
+    const debt = accessDuesDebt(familiar, [], { today: '2026-12-15' });
+    expect(debt.owed).toBe(0);
+    expect(debt.hasDebt).toBe(false);
+    const gate = clubEntryGate(familiar, { today: '2026-12-15', members: [] });
+    expect(gate.blocked).toBe(false);
+    expect(gate.hasDebt).toBe(false);
+    expect(gate.owed).toBe(0);
+    expect(seasonDuesGate(familiar, { today: '2026-12-15', members: [] }).blocked).toBe(false);
+    expect(piletaPayAccess(familiar, { today: '2026-12-15', members: [] }).mora).toBe(false);
+    expect(hasPriorMonthDuesDebt(familiar, '2026-12-15')).toBe(false);
+    expect(isCurrentMonthDuesUnpaid(familiar, '2026-12-15')).toBe(false);
+  });
+
+  it('el familiar hereda la exención del titular de comisión que sí está en la lista', () => {
+    const titular = {
+      memberId: '9910',
+      tier: 'comision',
+      cuotaCategories: ['COMISION'],
+      status: 'active',
+      familyPrincipalNumber: '9910',
+      outstandingBalance: 70000,
+      nextDueDate: '2026-10-10',
+    };
+    const familiar = {
+      memberId: '3616',
+      tier: 'grupo_familiar_familiar',
+      familyPrincipalNumber: '9910',
+      status: 'active',
+      outstandingBalance: 77000,
+      nextDueDate: '2026-10-10',
+    };
+    const gate = clubEntryGate(familiar, { today: '2026-12-15', members: [titular, familiar] });
+    expect(gate.blocked).toBe(false);
+    expect(gate.owed).toBe(0);
+    expect(gate.hasDebt).toBe(false);
+  });
 });
 
 describe('hasPriorMonthDuesDebt', () => {

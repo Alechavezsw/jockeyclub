@@ -5,7 +5,7 @@ import {
 import { CLUB_BANK_ACCOUNTS } from '../domain/members/clubBanks';
 import { MIXED_DUES_METHODS } from '../domain/members/memberPayments';
 import { buildCardFinancingMeta, computePosFinancing } from '../domain/members/posFinancing';
-import { activePaymentPlans } from '../domain/system/paymentPlans';
+import { activePaymentPlans, paymentPlanIsInterestFree } from '../domain/system/paymentPlans';
 
 /** Misma lista, orden y textos que el cobro de cuota (CollectDuesModal). */
 export const DUES_METHOD_TILES = [
@@ -143,6 +143,9 @@ export default function CollectMethodForm({
           amount: money(row.amount),
           bankId: row.bankId,
           planId: row.planId || plans[0]?.id || '',
+          paymentPlanLabel: row.method === 'tarjeta'
+            ? (plans.find((plan) => plan.id === (row.planId || plans[0]?.id))?.label || null)
+            : null,
         }))
         .filter((row) => row.amount > 0.009);
       splits = lines;
@@ -166,7 +169,7 @@ export default function CollectMethodForm({
       rpcMethod,
       splits,
       confirmPosTotal,
-      cardFinancing: posPreview?.financingAmount > 0.009 ? buildCardFinancingMeta(posPreview) : null,
+      cardFinancing: method === 'tarjeta' && posPreview ? buildCardFinancingMeta(posPreview) : null,
     });
   }, [
     method, bankId, planId, due, onAccountAmount, mixTotal, mixLines,
@@ -339,7 +342,8 @@ export default function CollectMethodForm({
                   {plans.map((plan) => (
                     <option key={plan.id} value={plan.id}>
                       {plan.label}
-                      {plan.installments > 1 ? ` · ${plan.installments} cuotas` : ''}
+                      {plan.installments > 1 && !/cuotas/i.test(plan.label) ? ` · ${plan.installments} cuotas` : ''}
+                      {paymentPlanIsInterestFree(plan) && !/sin inter[eé]s/i.test(plan.label) ? ' · sin interés' : ''}
                     </option>
                   ))}
                 </select>
@@ -358,7 +362,12 @@ export default function CollectMethodForm({
                 {' '}(no la cambia el operador de caja).
               </p>
             ) : null}
-            {selectedPlan?.allowOperatorOverride && (selectedPlan.installments || 1) > 1 ? (
+            {paymentPlanIsInterestFree(selectedPlan) ? (
+              <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                Sin interés. El cupón es el importe de este cobro.
+              </p>
+            ) : null}
+            {selectedPlan?.allowOperatorOverride && (selectedPlan.installments || 1) > 1 && !paymentPlanIsInterestFree(selectedPlan) ? (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '0.5rem' }}>
                 <label className="form-group" style={{ margin: 0 }}>
                   <span className="form-label">% financiación</span>

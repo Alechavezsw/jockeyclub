@@ -1,8 +1,13 @@
 import * as M from '../mappers';
 import { unwrap, throwOnError } from '../errors';
-import { collectMemberMeta, buildLifecycleMeta, splitMemberName } from '../../domain/members/memberAdminActions';
+import { collectMemberMeta, buildLifecycleMeta, bajaEffectiveOn, splitMemberName } from '../../domain/members/memberAdminActions';
 import { dbMemberIsDuesExempt } from '../../domain/members/dues';
-import { allocateNextMemberNumber } from '../../domain/members/households';
+import {
+  allocateNextMemberNumber,
+  familyPrincipalOf,
+  isFamilyDependent,
+  prepareFamilyMemberForBaja,
+} from '../../domain/members/households';
 import {
   INACTIVE_MEMBER_OPERATION_ERROR,
   VISIBILITY_SCOPES,
@@ -66,6 +71,7 @@ const MEMBERS_LIST_SELECT = [
   'birth_date',
   'baja_fecha:meta->>bajaFecha',
   'pending_baja:meta->>pendingBaja',
+  'pool_canon_exempt:meta->>poolCanonExempt',
   'pool_medical_expires:meta->>poolMedicalExpiresAt',
   'pool_medical_talon:meta->>poolMedicalTalonario',
   'pool_medical_uploaded:meta->>poolMedicalUploadedAt',
@@ -160,6 +166,14 @@ function listRowToMember(row) {
     recordScope: 'list',
   };
   if (cats) member.cuotaCategories = cats;
+  const commissionMark = row.commission_household ?? row.commissionHousehold ?? row.meta?.commissionHousehold;
+  if (commissionMark === true || commissionMark === 'true' || commissionMark === 't' || commissionMark === '1') {
+    member.commissionHousehold = true;
+  }
+  const canonMark = row.pool_canon_exempt ?? row.poolCanonExempt ?? row.meta?.poolCanonExempt;
+  if (canonMark === true || canonMark === 'true' || canonMark === 't' || canonMark === '1') {
+    member.poolCanonExempt = true;
+  }
   if (row.years_active != null) member.yearsActive = Number(row.years_active) || 0;
   const verified = row.verified_tenure_years ?? row.verifiedTenureYears;
   if (verified != null && verified !== '') member.verifiedTenureYears = Number(verified);
@@ -332,6 +346,66 @@ async function withMemberCard(member) {
   return { ...member, cardNumber: data.card_number };
 }
 
+const APP_BAJA_SELECT = [
+  'id',
+  'member_number',
+  'full_name',
+  'document_number',
+  'status',
+  'baja_motivo:meta->>bajaMotivo',
+  'baja_presentada:meta->>bajaPresentada',
+  'baja_fecha:meta->>bajaFecha',
+  'pending_baja:meta->>pendingBaja',
+  'baja_actor:meta->>bajaActorName',
+  'baja_registrada:meta->>bajaRegistradaAt',
+  'reactivate_registrada:meta->>reactivateRegistradaAt',
+].join(', ');
+
+/**
+ * Bajas que la app ya registró en la ficha (bajaRegistradaAt).
+ * Incluye pendientes y vigentes, sin bajar el padrón entero.
+ * La reactivación posterior se descarta en livePadronBajas.
+ */
+export async function listAppRegisteredBajas() {
+  const { data, error } = await sb()
+    .from('members')
+    .select(APP_BAJA_SELECT)
+    .not('meta->>bajaRegistradaAt', 'is', null)
+    .order('member_number')
+    .limit(1000);
+  throwOnError(error, 'No se pudieron cargar las bajas de la app');
+  return (data || []).map((row) => ({
+    id: row.id,
+    memberId: row.member_number,
+    name: row.full_name || '',
+    documentNumber: row.document_number || '',
+    status: row.status,
+    bajaMotivo: row.baja_motivo || '',
+    bajaPresentada: row.baja_presentada || '',
+    bajaFecha: row.baja_fecha ? String(row.baja_fecha).slice(0, 10) : '',
+    pendingBaja: row.pending_baja === true || row.pending_baja === 'true' || row.pending_baja === 't',
+    bajaActorName: row.baja_actor || '',
+    bajaRegistradaAt: row.baja_registrada || '',
+    reactivateRegistradaAt: row.reactivate_registrada || '',
+  }));
+}
+
+/**
+ * Titulares AMET, sin bajar el padrón entero.
+ * El escritorio filtra titular / cuota en memoria: acá solo recortamos a las fichas AMET.
+ */
+export async function listAmetDeskMembers() {
+  const { data, error } = await applyMemberScope(
+    sb().from('members').select(MEMBERS_LIST_SELECT),
+    'active',
+  )
+    .or('tier.ilike.%amet%,meta->>cuotaCategories.ilike.%amet%')
+    .order('full_name')
+    .limit(300);
+  throwOnError(error, 'No se pudo cargar AMET');
+  return (data || []).map(listRowToMember).filter(Boolean);
+}
+
 export async function listMembers({ onBatch, scope = 'active' } = {}) {
   const key = scope === 'inactive' ? 'inactive' : 'active';
   if (scope === 'all') {
@@ -468,15 +542,20 @@ async function downloadMembersListPaged({ onBatch, scope = 'active' } = {}) {
     }
   };
 
-  // Primera página + count en el mismo viaje → UI a los ~1k sin HEAD aparte.
-  const firstPack = await fetchPageRaw(0, { withCount: true });
+  // La primera página no espera el conteo: pinta en cuanto llegan las filas.
+  // El conteo corre en paralelo y solo arma el resto de las páginas.
+  const countPromise = countMembers(scope === 'inactive' ? 'inactive' : 'active').catch(() => 0);
+  const firstPack = await fetchPageRaw(0);
   absorb(firstPack.rows);
-  if (firstPack.count) knownTotal = firstPack.count;
   report(false, { firstPage: true });
+  if (firstPack.count) knownTotal = firstPack.count;
   if ((firstPack.rows || []).length < MEMBERS_PAGE_SIZE) {
     report(true);
     return mapped;
   }
+
+  const exactCount = Number(await countPromise) || 0;
+  if (exactCount > knownTotal) knownTotal = exactCount;
 
   const totalForPages = knownTotal || (mapped.length + MEMBERS_PAGE_SIZE * 20);
   const remainingStarts = [];
@@ -528,10 +607,33 @@ async function fetchMembersFirstPage(scope = 'active') {
 }
 
 /**
- * RPC DEFINER (un viaje) + primer página PostgREST si el RPC tarda,
- * para que el panel sea usable en ~160ms aunque el JSON grande demore.
+ * Padrón activo: por páginas, directo.
+ * El RPC se corta en 1000 filas y, con ~4.700 activos, ese resultado se
+ * descartaba y se volvía a bajar todo. Las páginas ya son el padrón completo
+ * (misma lista que ve la búsqueda en memoria). El RPC queda para inactivos,
+ * que entran en un viaje y traen el motivo de baja.
+ */
+async function downloadActiveMembersList({ onBatch, scope = 'active' } = {}) {
+  const paged = await downloadMembersListPaged({ onBatch, scope });
+  const withCards = await overlayMemberCardNumbers(paged);
+  if (withCards !== paged) {
+    onBatch?.(withCards, {
+      loaded: withCards.length,
+      total: withCards.length,
+      done: true,
+    });
+  }
+  return withCards;
+}
+
+/**
+ * Inactivos: RPC (un viaje) y, si PostgREST lo corta en 1000, las páginas.
  */
 async function downloadMembersList({ onBatch, scope = 'active' } = {}) {
+  if (scope !== 'inactive') {
+    return downloadActiveMembersList({ onBatch, scope });
+  }
+
   let rpcDone = false;
   let earlyPainted = false;
 
@@ -570,8 +672,6 @@ async function downloadMembersList({ onBatch, scope = 'active' } = {}) {
   try {
     const rows = await rpcPromise;
     await earlyPromise;
-    // PostgREST corta el RPC en el tope de página (1000). Con ~4.700 activos
-    // ese corte dejaba afuera fichas reales: la bandeja decía «Sin ficha automática».
     if ((rows || []).length === MEMBERS_PAGE_SIZE) {
       try {
         const paged = await downloadMembersListPaged({ onBatch, scope });
@@ -611,15 +711,20 @@ function escapeIlike(value) {
     .slice(0, 80);
 }
 
-/** Columnas mínimas para la puerta: sin meta ni foto (eso se hidrata al elegir). */
+/** Padrón corto de la puerta: sin foto. Trae categoría, grupo y marca de comisión para no mostrar deuda. */
 const MEMBERS_GATE_SELECT = [
   'id',
   'member_number',
   'full_name',
   'document_number',
+  'tier',
   'status',
   'outstanding_balance',
   'profile_id',
+  'family_principal:meta->>familyPrincipalNumber',
+  'cuota_categories:meta->cuotaCategories',
+  'commission_household:meta->>commissionHousehold',
+  'pool_canon_exempt:meta->>poolCanonExempt',
   'baja_fecha:meta->>bajaFecha',
   'pending_baja:meta->>pendingBaja',
   'pool_medical_expires:meta->>poolMedicalExpiresAt',
@@ -1381,6 +1486,8 @@ export async function setMemberLifecycle(member, {
     sb().from('members').select('*, member_adherents(*)').eq('id', memberId).single()
   );
   const saved = M.memberFromRow(full);
+  invalidateMembersListCache();
+  invalidateMemberSearchCache();
   await audit(`member.${action}`, 'members', saved.id || member.id, {
     member_number: saved.memberId || member.memberId,
     status,
@@ -1400,6 +1507,61 @@ export async function setMemberLifecycle(member, {
     baja_fecha: saved.bajaFecha || null,
     baja_monto: saved.bajaMonto ?? null,
   });
+  return saved;
+}
+
+/**
+ * Baja de una ficha: estado, motivo, fecha y auditoría en la base.
+ * Un integrante sale del hogar. El padrón, la búsqueda, la puerta, la cuota
+ * y la pileta leen ese mismo estado.
+ */
+export async function commitMemberBaja(member, {
+  reasonId,
+  reasonLabel,
+  detail = '',
+  actorName = '',
+  actorId = '',
+  actorEmail = '',
+  presentedOn = '',
+  amount,
+} = {}) {
+  if (!member?.id || !isUuid(member.id)) throw new Error('Socio inválido');
+  const current = await unwrap(
+    sb().from('members').select('*, member_adherents(*)').eq('id', member.id).single(),
+    'No se pudo leer la ficha para registrar la baja',
+  );
+  const source = M.memberFromRow(current);
+  const dependent = isFamilyDependent(source);
+  const prepared = prepareFamilyMemberForBaja(source);
+  const presented = String(presentedOn || '').slice(0, 10);
+  const effective = bajaEffectiveOn(presented);
+  const pending = Boolean(effective && presented && effective > presented);
+  let saved = await setMemberLifecycle(prepared, {
+    status: pending ? 'active' : 'inactive',
+    action: 'delete',
+    reasonId,
+    reasonLabel,
+    detail,
+    actorName,
+    actorId,
+    actorEmail,
+    presentedOn: presented,
+    amount,
+  });
+  if (dependent && familyPrincipalOf(saved)) {
+    const cleared = prepareFamilyMemberForBaja(saved);
+    const meta = collectMemberMeta(cleared);
+    delete meta.familyPrincipalNumber;
+    delete meta.familyGroupName;
+    await saveMemberMeta(saved.id, meta);
+    const again = await unwrap(
+      sb().from('members').select('*, member_adherents(*)').eq('id', saved.id).single(),
+      'No se pudo leer la ficha después de la baja',
+    );
+    saved = M.memberFromRow(again);
+    invalidateMembersListCache();
+    invalidateMemberSearchCache();
+  }
   return saved;
 }
 

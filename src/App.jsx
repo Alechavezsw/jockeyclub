@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, startTransition } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo, startTransition } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { keepPageAtTop } from './lib/scrollPage';
 import Navbar from './components/Navbar';
@@ -274,7 +274,7 @@ function ClubPortal() {
                 ? 'concessions'
                 : 'dashboard';
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     keepPageAtTop();
   }, [location.pathname]);
 
@@ -1396,111 +1396,114 @@ function ClubPortal() {
             .catch(() => {});
         };
 
-        // El shell ya pintó. El padrón y el diario arrancan en el próximo hueco,
-        // para no competir con la primera pantalla.
+        // El shell ya pintó. El padrón arranca ya: es lo que usan Socios,
+        // cuotas y la búsqueda en memoria. El diario espera un hueco para
+        // no competir con esas primeras páginas.
         if (isOps) {
           runDeferred();
-          const armHeavy = () => {
-            if (cancelled) return;
-            const membersJob = startMembersJob();
-            const erpJob = bootstrapErpFromDb({
-            onJournal: (partial) => {
-              if (cancelled || liveFreshRef.current.journal) return;
-              if (Array.isArray(partial) && partial.length) setJournalEntries(partial);
-            },
-            onPartial: (partial) => {
-              if (cancelled || !partial) return;
-              const next = { ...partial };
-              if (liveFreshRef.current.cash) {
-                delete next.cashSessions;
-                delete next.unidentifiedCollections;
+          const membersJob = startMembersJob();
+          const erpReady = new Promise((resolve) => {
+            const startErp = () => {
+              if (cancelled) {
+                resolve(null);
+                return;
               }
-              erp.applyErpHydration(next);
-            },
-          })
-            .then((heavy) => {
-              if (cancelled || !heavy) return;
-              if (!liveFreshRef.current.journal && Array.isArray(heavy.journalEntries) && heavy.journalEntries.length) {
-                setJournalEntries(heavy.journalEntries);
-              }
-              const cashFresh = liveFreshRef.current.cash;
-              const erpPatch = {
-                chartOfAccounts: heavy.chartOfAccounts,
-                cashRegisters: heavy.cashRegisters,
-                cashSessions: heavy.cashSessions,
-                cashMovements: heavy.cashMovements,
-                expenses: heavy.expenses,
-                suppliers: heavy.suppliers,
-                retenciones: heavy.retenciones,
-                supplierPaymentImports: heavy.supplierPaymentImports,
-                expenseImports: heavy.expenseImports,
-                supplierEntries: heavy.supplierEntries,
-                otherIncomes: heavy.otherIncomes,
-                unidentifiedCollections: heavy.unidentifiedCollections,
-                galiciaDebits: heavy.galiciaDebits,
-                fixedExpenses: heavy.fixedExpenses,
-                fixedDiscounts: heavy.fixedDiscounts,
-                paymentOrders: heavy.paymentOrders,
-                concessions: heavy.concessions,
-                canonPayments: heavy.canonPayments,
-              };
-              if (cashFresh) {
-                delete erpPatch.cashSessions;
-                delete erpPatch.cashMovements;
-                delete erpPatch.expenses;
-                delete erpPatch.otherIncomes;
-                delete erpPatch.unidentifiedCollections;
-              }
-              erp.applyErpHydration(erpPatch);
-            })
-            .catch(() => {});
+              resolve(bootstrapErpFromDb({
+                onJournal: (partial) => {
+                  if (cancelled || liveFreshRef.current.journal) return;
+                  if (Array.isArray(partial) && partial.length) setJournalEntries(partial);
+                },
+                onPartial: (partial) => {
+                  if (cancelled || !partial) return;
+                  const next = { ...partial };
+                  if (liveFreshRef.current.cash) {
+                    delete next.cashSessions;
+                    delete next.unidentifiedCollections;
+                  }
+                  erp.applyErpHydration(next);
+                },
+              })
+                .then((heavy) => {
+                  if (cancelled || !heavy) return;
+                  if (!liveFreshRef.current.journal && Array.isArray(heavy.journalEntries) && heavy.journalEntries.length) {
+                    setJournalEntries(heavy.journalEntries);
+                  }
+                  const cashFresh = liveFreshRef.current.cash;
+                  const erpPatch = {
+                    chartOfAccounts: heavy.chartOfAccounts,
+                    cashRegisters: heavy.cashRegisters,
+                    cashSessions: heavy.cashSessions,
+                    cashMovements: heavy.cashMovements,
+                    expenses: heavy.expenses,
+                    suppliers: heavy.suppliers,
+                    retenciones: heavy.retenciones,
+                    supplierPaymentImports: heavy.supplierPaymentImports,
+                    expenseImports: heavy.expenseImports,
+                    supplierEntries: heavy.supplierEntries,
+                    otherIncomes: heavy.otherIncomes,
+                    unidentifiedCollections: heavy.unidentifiedCollections,
+                    galiciaDebits: heavy.galiciaDebits,
+                    fixedExpenses: heavy.fixedExpenses,
+                    fixedDiscounts: heavy.fixedDiscounts,
+                    paymentOrders: heavy.paymentOrders,
+                    concessions: heavy.concessions,
+                    canonPayments: heavy.canonPayments,
+                  };
+                  if (cashFresh) {
+                    delete erpPatch.cashSessions;
+                    delete erpPatch.cashMovements;
+                    delete erpPatch.expenses;
+                    delete erpPatch.otherIncomes;
+                    delete erpPatch.unidentifiedCollections;
+                  }
+                  erp.applyErpHydration(erpPatch);
+                })
+                .catch(() => {}));
+            };
+            if (typeof window.requestIdleCallback === 'function') {
+              window.requestIdleCallback(startErp, { timeout: 800 });
+            } else {
+              window.setTimeout(startErp, 400);
+            }
+          });
 
           (async () => {
-            if (!membersJob) {
-              await erpJob;
-              return;
-            }
-
-            try {
-              const { members: rawMembers } = await membersJob;
-              if (cancelled) return;
-
-              if (rawMembers?.length) {
-                paintMembers(rawMembers, {
-                  keepCount: false,
-                  attachFamily: true,
-                  done: true,
-                  expectedCount: app.membersCount || 0,
-                  loaded: rawMembers.length,
-                  total: app.membersCount || 0,
-                });
-              } else if ((app.membersCount || 0) > 0) {
-                setDbError('No se pudo descargar el padrón de socios. Probá recargar.');
-              }
+            if (membersJob) {
               try {
-                const exact = await repos.countMembers('active');
-                if (!cancelled && exact) {
-                  setMembersCount((prev) => Math.max(Number(prev) || 0, Number(exact) || 0));
+                const { members: rawMembers } = await membersJob;
+                if (cancelled) return;
+
+                if (rawMembers?.length) {
+                  paintMembers(rawMembers, {
+                    keepCount: false,
+                    attachFamily: true,
+                    done: true,
+                    expectedCount: app.membersCount || 0,
+                    loaded: rawMembers.length,
+                    total: app.membersCount || 0,
+                  });
+                } else if ((app.membersCount || 0) > 0) {
+                  setDbError('No se pudo descargar el padrón de socios. Probá recargar.');
                 }
-              } catch {
-                /* el header reconsulta al abrir Socios */
+                try {
+                  const exact = await repos.countMembers('active');
+                  if (!cancelled && exact) {
+                    setMembersCount((prev) => Math.max(Number(prev) || 0, Number(exact) || 0));
+                  }
+                } catch {
+                  /* el header reconsulta al abrir Socios */
+                }
+              } catch (membersErr) {
+                if (!cancelled) {
+                  setDbError(friendlyDbError(membersErr, 'No se pudo cargar el padrón completo'));
+                }
+              } finally {
+                if (!cancelled) setMembersLoading(false);
               }
-            } catch (membersErr) {
-              if (!cancelled) {
-                setDbError(friendlyDbError(membersErr, 'No se pudo cargar el padrón completo'));
-              }
-            } finally {
-              if (!cancelled) setMembersLoading(false);
             }
 
-            await erpJob;
+            await erpReady;
           })();
-          };
-          if (typeof window.requestIdleCallback === 'function') {
-            window.requestIdleCallback(armHeavy, { timeout: 800 });
-          } else {
-            window.setTimeout(armHeavy, 400);
-          }
         } else {
           runDeferred();
         }

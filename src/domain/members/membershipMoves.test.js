@@ -8,6 +8,7 @@ import {
   membershipMoveExportRows,
   uniqueBajas,
   livePadronBajas,
+  combineMembershipBajas,
   bajaLicenciaLists,
   bajaLicenciaTableRows,
 } from './membershipMoves';
@@ -63,8 +64,49 @@ describe('membershipMoves', () => {
     ]));
     expect(live).toHaveLength(1);
     expect(live[0].kind).toBe('licencia');
+    expect(live[0].fromApp).toBe(true);
     expect(live[0].actorName).toBe('Ana Admin');
     expect(live[0].registeredAt).toContain('T11:46');
+  });
+
+  it('marca la baja de la app y no vuelve a listar a quien ya reactivó', () => {
+    const rows = livePadronBajas([
+      {
+        memberId: '70',
+        name: 'Inés',
+        status: 'inactive',
+        bajaMotivo: 'Baja con nota',
+        bajaPresentada: '2026-12-01',
+        bajaFecha: '2026-12-01',
+        bajaRegistradaAt: '2026-12-01T15:00:00.000Z',
+        bajaActorName: 'Secretaría',
+      },
+      {
+        memberId: '71',
+        name: 'Omar',
+        status: 'active',
+        bajaMotivo: 'Licencia',
+        bajaPresentada: '2026-10-01',
+        bajaRegistradaAt: '2026-10-01T12:00:00.000Z',
+        reactivateRegistradaAt: '2026-11-20T12:00:00.000Z',
+      },
+    ]);
+    expect(rows.map((row) => row.memberId)).toEqual(['70']);
+    expect(rows[0].fromApp).toBe(true);
+    const listed = uniqueBajas([
+      ...rows,
+      { memberId: '70', name: 'Inés', date: '2026-12-01', motivo: 'Baja con nota' },
+    ]);
+    expect(listed).toHaveLength(1);
+    expect(listed[0].fromApp).toBe(true);
+    expect(bajaLicenciaTableRows(listed)[0][6]).toBe('App · Baja con nota');
+    const combined = combineMembershipBajas(
+      [{ memberId: '70', name: 'Inés', date: '2026-12-01', motivo: 'Baja con nota' }],
+      [],
+      [{ memberId: '70', name: 'Inés', status: 'inactive', bajaMotivo: 'Baja con nota', bajaPresentada: '2026-12-01', bajaRegistradaAt: '2026-12-01T15:00:00.000Z' }],
+    );
+    expect(combined).toHaveLength(1);
+    expect(combined[0].fromApp).toBe(true);
   });
 
   it('arma altas y bajas con el motivo clasificado y suma altas nuevas del portal', () => {

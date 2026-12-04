@@ -15,6 +15,6 @@ Toda reserva de instalación (salón, Espacio Verde, etc.):
 
 ## Comisión — salones y Espacio Verde a costo 0
 
-**Comisión** (presidente / comisión directiva) **no paga canon de alquiler** de salones ni Espacio Verde. Puede reservar Anhelo, Bustos, Maurín, Refugio y Espacio Verde (`isRealBookableSpace`) a **$ 0**: sin seña, sin MP, sin cargo a cuenta. Helper: `memberWaivesSalonRental` / `reservationPriceForMember`. No aplica a canchas ni pileta. Vitalicio y fundador **sí** pagan (salvo que también sean comisión).
+**Comisión** (presidente / comisión directiva) **no paga canon de alquiler** de salones ni Espacio Verde. Puede reservar Anhelo, Bustos, Maurín, Refugio y Espacio Verde (`isRealBookableSpace`) a **$ 0**: sin seña, sin MP, sin cargo a cuenta. Helper: `memberWaivesSalonRental` / `reservationPriceForMember`. No aplica a canchas. Vitalicio y fundador **sí** pagan el alquiler (salvo que también sean comisión). Comisión y su grupo familiar **no pagan el canon de pileta**.
 
 No inventar seña distinta por espacio. No tratar el alquiler como cuota.
