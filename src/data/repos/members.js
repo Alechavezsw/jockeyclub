@@ -2278,6 +2278,48 @@ export async function registrarCobroPos({
   };
 }
 
+/** Grupo familiar del listado LILA 3/11/2026. No pisa el grupo de la ficha. */
+export async function getLilaGrupoFamiliar(memberNumber) {
+  const key = String(memberNumber || '').replace(/\D/g, '').replace(/^0+/, '');
+  if (!key || !isSupabaseConfigured) return null;
+  const { data, error } = await sb()
+    .from('lila_grupo_familiar')
+    .select('principal_number, group_name, categoria, activo, fecha_baja, motivo_baja, corte')
+    .eq('member_number', key)
+    .maybeSingle();
+  if (error || !data) return null;
+  return {
+    principalNumber: data.principal_number || '',
+    groupName: data.group_name || '',
+    categoria: data.categoria || '',
+    activo: data.activo || '',
+    fechaBaja: data.fecha_baja || '',
+    motivoBaja: data.motivo_baja || '',
+    corte: data.corte || '2026-11-03',
+  };
+}
+
+/** Deuda del corte LILA 3/11/2026. No se cobra y no pisa el saldo. */
+export async function getLilaDeudaAnterior(memberNumber) {
+  const key = String(memberNumber || '').replace(/\D/g, '').replace(/^0+/, '');
+  if (!key || !isSupabaseConfigured) return null;
+  const { data, error } = await sb()
+    .from('lila_deuda_anterior')
+    .select('total, capital, recargos, intereses, sin_imputar, periodos, corte')
+    .eq('member_number', key)
+    .maybeSingle();
+  if (error || !data) return null;
+  return {
+    total: Number(data.total) || 0,
+    capital: Number(data.capital) || 0,
+    recargos: Number(data.recargos) || 0,
+    intereses: Number(data.intereses) || 0,
+    sinImputar: Number(data.sin_imputar) || 0,
+    periodos: Number(data.periodos) || 0,
+    corte: data.corte || '2026-11-03',
+  };
+}
+
 /** Autorización de financiación POS en servidor (catálogo app_settings). */
 export async function authorizePosCardFinancingServer(payload = {}) {
   const { data, error } = await sb().rpc('authorize_pos_card_financing', {
