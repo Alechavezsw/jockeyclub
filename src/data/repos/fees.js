@@ -501,6 +501,23 @@ export async function listRegisteredDebitPayments({ year, month } = {}) {
   return all.map(registeredDebitPaymentFromRow).filter(Boolean);
 }
 
+/** Planillas de aplicación del mes (Visa, Visa débito, Master, DATA), sin número de tarjeta. */
+export async function listDebitPresentations({ year, month } = {}) {
+  const y = Number(year);
+  const m = Number(month);
+  if (!y || !m) return [];
+  const rows = await unwrap(
+    sb()
+      .from('debit_listings')
+      .select('id, year, month, sheet_kind, brand, section, sort_order, receipt, due_date, dues_amount, abono_amount, total_amount, member_id, status_code, holder_name, note, source_sheet')
+      .eq('year', y)
+      .eq('month', m)
+      .eq('section', 'debitos_aplicacion')
+      .order('sort_order', { ascending: true }),
+  );
+  return (rows || []).map(debitListingFromRow).filter(Boolean);
+}
+
 /** Guarda un cambio de N° tarjeta en el listado (Supabase = fuente de verdad). */
 export async function updateDebitListingCard(row) {
   if (!row?.id) throw new Error('Falta el id de la fila del listado.');

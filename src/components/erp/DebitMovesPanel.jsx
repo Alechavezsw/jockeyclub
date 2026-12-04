@@ -20,7 +20,7 @@ import {
   sheetKindForBrand,
   summarizeDebitListings,
 } from '../../domain/accounting/debitListings';
-import { groupRegisteredDebitPayments } from '../../domain/accounting/registeredDebitPayments';
+import { groupRegisteredDebitPayments, presentationRowToPayment } from '../../domain/accounting/registeredDebitPayments';
 import { exportDebitListingsExcel } from '../../domain/accounting/exportDebitListingsExcel';
 import { parseDebitListingsExcelFile } from '../../domain/accounting/importDebitListingsExcel';
 import {
@@ -174,6 +174,7 @@ export default function DebitMovesPanel({ members = [], setMembers = null }) {
   const [query, setQuery] = useState('');
   const [rows, setRows] = useState([]);
   const [payments, setPayments] = useState([]);
+  const [presentations, setPresentations] = useState([]);
   const [paymentsLoading, setPaymentsLoading] = useState(false);
   const [periodTotals, setPeriodTotals] = useState({ credito: 0, debito: 0 });
   const [periods, setPeriods] = useState(() => debitListingPeriodOptions());
@@ -247,9 +248,14 @@ export default function DebitMovesPanel({ members = [], setMembers = null }) {
     if (view !== 'listado') return undefined;
     let cancelled = false;
     setPaymentsLoading(true);
-    repos.listRegisteredDebitPayments({ year, month })
-      .then((list) => {
-        if (!cancelled) setPayments(list || []);
+    Promise.all([
+      repos.listRegisteredDebitPayments({ year, month }),
+      repos.listDebitPresentations?.({ year, month }) || Promise.resolve([]),
+    ])
+      .then(([paid, presented]) => {
+        if (cancelled) return;
+        setPayments(paid || []);
+        setPresentations(presented || []);
       })
       .catch((err) => {
         if (!cancelled) {
@@ -338,21 +344,29 @@ export default function DebitMovesPanel({ members = [], setMembers = null }) {
     return () => { cancelled = true; };
   }, [pickId, view, members, year, month, altaKind]);
 
+  const planillaRows = useMemo(
+    () => (rows || []).filter((row) => row.section !== 'debitos_aplicacion'),
+    [rows],
+  );
   const filtered = useMemo(
-    () => filterDebitListings(rows, { query, section }),
-    [rows, query, section],
+    () => filterDebitListings(planillaRows, { query, section }),
+    [planillaRows, query, section],
   );
   const groups = useMemo(() => groupDebitListings(filtered), [filtered]);
   const summary = useMemo(() => summarizeDebitListings(filtered), [filtered]);
   const paymentGroups = useMemo(() => {
     const q = foldSearch(query);
+    const fromFiles = (presentations || []).map(presentationRowToPayment).filter(Boolean);
+    const seen = new Set(payments.map((row) => `${row.brand}|${row.memberId}|${row.amount}`));
+    const extra = fromFiles.filter((row) => !seen.has(`${row.brand}|${row.memberId}|${row.amount}`));
+    const source = [...payments, ...extra];
     const list = q
-      ? payments.filter((row) => foldSearch(
+      ? source.filter((row) => foldSearch(
         `${row.memberId} ${row.holderName} ${row.receipt} ${row.concept} ${row.sourceFile}`,
       ).includes(q))
-      : payments;
+      : source;
     return groupRegisteredDebitPayments(list);
-  }, [payments, query]);
+  }, [payments, presentations, query]);
   const brandOptions = useMemo(() => collectDebitBrands(rows), [rows]);
   const draftReady = isDebitListingDraftReady(draft);
   const creditoTotal = sheetKind === 'credito'
@@ -820,7 +834,7 @@ export default function DebitMovesPanel({ members = [], setMembers = null }) {
           {!paymentsLoading ? (
             <div style={{ marginBottom: '1.1rem' }}>
               <h4 className="serif-font" style={{ margin: '0 0 0.65rem', fontSize: '1.05rem' }}>
-                Pagos registrados
+                Visa, Visa débito, Master y DATA
               </h4>
               {paymentGroups.map((group) => (
                 <section key={group.id} style={{ marginBottom: '0.85rem' }}>
