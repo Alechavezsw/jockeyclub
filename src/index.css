@@ -3957,6 +3957,36 @@ select.form-input,
   gap: 0.4rem;
 }
 
+.member-lookup-padron {
+  appearance: none;
+  margin-top: 0.45rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.82rem;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+  cursor: pointer;
+}
+
+.member-lookup-balance {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  font-size: 0.92rem;
+}
+
+.member-lookup-balance.is-debt {
+  color: var(--danger-accent);
+}
+
+.member-lookup-balance.is-ok {
+  color: var(--text-muted);
+  font-weight: 650;
+}
+
 .member-lookup-status .spin {
   animation: cuotas-busy-spin 0.85s linear infinite;
 }
@@ -4409,7 +4439,8 @@ select.form-input,
   font-size: 0.82rem;
 }
 
-.inactive-members .membership-moves-list {
+.inactive-members .membership-moves-list,
+.bajas-desk .membership-moves-list {
   max-height: 28rem;
 }
 
@@ -4489,6 +4520,34 @@ button.membership-moves-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.membership-moves-chip.is-app {
+  background: color-mix(in srgb, #1f7a4d 16%, transparent);
+  color: #146b3a;
+}
+
+.bajas-desk .amet-desk__icon {
+  color: #c23b3b;
+  background: color-mix(in srgb, #c23b3b 14%, transparent);
+  border-color: color-mix(in srgb, #c23b3b 28%, var(--border-glass));
+}
+
+.bajas-desk .amet-desk__title {
+  color: var(--text-primary);
+}
+
+.bajas-desk .membership-moves-tabs button b {
+  margin-left: 0.35rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.bajas-desk__pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
 }
 
 .membership-moves-link {
@@ -27548,7 +27607,7 @@ html.help-marks-off .help-slot.ops-msg-room-slot.has-help > .ops-msg-room {
 }
 @media (max-width: 860px) {
   .button-help-toggle {
-    bottom: calc(3.65rem + env(safe-area-inset-bottom));
+    display: none;
   }
 }
 .action-help-pop {

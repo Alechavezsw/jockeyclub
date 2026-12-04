@@ -7,9 +7,18 @@ import { combineMemberLookup, directoryQueryReady, MEMBER_LOOKUP_CAP } from './m
 
 const REMOTE_LIMIT = 40;
 
+function formatArs(amount) {
+  return new Intl.NumberFormat('es-AR', {
+    style: 'currency',
+    currency: 'ARS',
+    minimumFractionDigits: 0,
+  }).format(Number(amount) || 0);
+}
+
 export default function MemberLookupPanel({
   members = [],
   onOpenProfile,
+  onOpenPadron,
   autoFocus = true,
   inputId = 'member-lookup-input',
   className = '',
@@ -116,6 +125,11 @@ export default function MemberLookupPanel({
             `${hits.length.toLocaleString('es-AR')} socio${hits.length === 1 ? '' : 's'}`
           )}
         </p>
+        {typeof onOpenPadron === 'function' ? (
+          <button type="button" className="member-lookup-padron" onClick={onOpenPadron}>
+            Ver el padrón completo
+          </button>
+        ) : null}
       </div>
 
       {hits.length > 0 ? (
@@ -123,6 +137,7 @@ export default function MemberLookupPanel({
           {hits.map((row) => {
             const nro = memberNumberOf(row) || row.memberId;
             const doc = row.documentNumber || row.dni || '';
+            const balance = Math.max(0, Number(row.outstandingBalance) || 0);
             return (
               <li key={String(row.memberId)}>
                 <button type="button" className="payment-receipts-hit" onClick={() => openHit(row)}>
@@ -132,6 +147,9 @@ export default function MemberLookupPanel({
                       Nº {nro}
                       {doc ? ` · DNI ${doc}` : ''}
                     </small>
+                  </span>
+                  <span className={`member-lookup-balance${balance > 0 ? ' is-debt' : ' is-ok'}`}>
+                    {balance > 0 ? formatArs(balance) : 'Al día'}
                   </span>
                   <span className="payment-receipts-hit-cta">Abrir ficha</span>
                 </button>

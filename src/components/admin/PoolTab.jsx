@@ -52,12 +52,12 @@ import { todayISODateAR } from '../../lib/arDate';
 import MercadoPagoCheckout from '../MercadoPagoCheckout';
 import ModalDialog from '../ModalDialog';
 import CollectMethodForm from '../CollectMethodForm';
-import { isDuesExemptMember } from '../../domain/members/dues';
+import { householdHasCommissionMember, isDuesExemptMember } from '../../domain/members/dues';
 
 const POOL_REPORT_PAGE = 10;
 
-function poolDuesOwed(member) {
-  if (!member || isDuesExemptMember(member)) return 0;
+function poolDuesOwed(member, members = []) {
+  if (!member || isDuesExemptMember(member) || householdHasCommissionMember(member, members)) return 0;
   return Number(member.outstandingBalance) || 0;
 }
 
@@ -202,7 +202,7 @@ export default function PoolTab({
     return searchPoolMembers(members, query, { limit: 8 }).map((member) => ({
       member,
       snap: evaluatePoolAccess(member, { accesses: poolAccesses, today, settings, members }),
-      dues: poolDuesOwed(member),
+      dues: poolDuesOwed(member, members),
     }));
   }, [members, query, poolAccesses, today, settings]);
 
@@ -305,7 +305,7 @@ export default function PoolTab({
     () => (selected ? memberPoolHistory(poolAccesses, selected.memberId).slice(0, 12) : []),
     [poolAccesses, selected],
   );
-  const selectedDues = poolDuesOwed(selected);
+  const selectedDues = poolDuesOwed(selected, roster);
   const householdPrincipal = selected
     ? (familyPrincipalOf(selected) || memberNumberOf(selected) || '')
     : '';
@@ -533,6 +533,8 @@ export default function PoolTab({
     const payment = {
       ...poolBoletoPayment(charged, person, today),
       cardFinancing: draft.cardFinancing || null,
+      paymentPlanLabel: draft.cardFinancing?.planLabel || null,
+      paymentPlanSnapshot: draft.cardFinancing?.paymentPlanSnapshot || null,
     };
     if (deliver && payment.amount > 0 && payment.method !== 'mercadopago') {
       rememberBoleto(charged, person);
@@ -611,6 +613,8 @@ export default function PoolTab({
         concept: `Derecho a pileta temporada · ${joinNames(names)}`,
         kind: 'pileta',
         cardFinancing: first.cardFinancing || draft.cardFinancing || null,
+        paymentPlanLabel: first.paymentPlanLabel || draft.cardFinancing?.planLabel || null,
+        paymentPlanSnapshot: first.paymentPlanSnapshot || draft.cardFinancing?.paymentPlanSnapshot || null,
       };
       setBoletos([{ member: titular, payment: combined }]);
       setCanonBanner({ total, count: names.length, names, payment: combined, member: titular });
@@ -745,6 +749,8 @@ export default function PoolTab({
             concept: sayPoolFee(charged.payment?.concept || `Derecho a pileta invitado · ${charged.guestName || 'invitado'}`),
             kind: 'pileta',
             cardFinancing: guestDraft.cardFinancing || null,
+            paymentPlanLabel: guestDraft.cardFinancing?.planLabel || null,
+            paymentPlanSnapshot: guestDraft.cardFinancing?.paymentPlanSnapshot || null,
           },
           onSendMessage,
           kind: 'pileta',

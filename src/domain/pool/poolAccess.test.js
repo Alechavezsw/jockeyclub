@@ -96,6 +96,47 @@ describe('poolAccess', () => {
       paidToday: false,
       blockers: ['Sin revisación médica'],
     }).title).toBe('NO INGRESA');
+    const waived = poolEntranceVerdict(socio, {
+      alreadyIn: false,
+      paidToday: false,
+      seasonPaid: false,
+      seasonAmountDue: 0,
+      seasonReason: 'Comisión · sin canon de pileta',
+      medical: { ok: true },
+      blockers: [],
+    }, 77000);
+    expect(waived.status).toBe('granted');
+    expect(waived.title).toBe('PUEDE INGRESAR');
+    expect(waived.detail).toMatch(/sin canon/i);
+    const flags = poolSearchFlags({
+      seasonPaid: false,
+      paidToday: false,
+      seasonAmountDue: 0,
+      seasonReason: 'Comisión · sin canon de pileta',
+      medical: { ok: true },
+    }, 0);
+    expect(flags.some((flag) => /impaga|debe/i.test(flag.label))).toBe(false);
+    expect(flags.some((flag) => /comisión/i.test(flag.label))).toBe(true);
+    const exento = poolEntranceVerdict(socio, {
+      alreadyIn: false,
+      paidToday: false,
+      seasonPaid: false,
+      seasonAmountDue: 0,
+      seasonReason: 'Exento · sin canon de pileta',
+      medical: { ok: true },
+      blockers: [],
+    }, 70000);
+    expect(exento.status).toBe('granted');
+    expect(exento.detail).toBe('Sin canon');
+    const exentoFlags = poolSearchFlags({
+      seasonPaid: false,
+      paidToday: false,
+      seasonAmountDue: 0,
+      seasonReason: 'Exento · sin canon de pileta',
+      medical: { ok: true },
+    }, 0);
+    expect(exentoFlags.some((flag) => flag.label === 'Sin canon')).toBe(true);
+    expect(exentoFlags.some((flag) => /comisión/i.test(flag.label))).toBe(false);
   });
 
   it('busca socio por nombre, DNI o número', () => {

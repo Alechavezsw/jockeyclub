@@ -16,7 +16,7 @@ import {
   slugifyTierId,
 } from './tiers';
 import { discountOnAmount, resolveDiscountRules } from '../accounting/discountApplication';
-import { isFamilyDependent, isTitularMember } from './households';
+import { familyPrincipalOf, isFamilyDependent, isTitularMember, memberNumberOf } from './households';
 import { familyDependentShouldLeave } from './familyStanding';
 import { todayAR } from '../../lib/arDate';
 import { money } from '../money';
@@ -411,6 +411,33 @@ export function isVitalicioMember(member) {
   const ids = billedTierIds(member);
   if (ids.some((id) => /vitalicio/.test(id))) return true;
   return /vitalicio/i.test(String(member?.tier || ''));
+}
+
+function commissionHouseholdMarked(member) {
+  const raw = member?.commissionHousehold ?? member?.meta?.commissionHousehold;
+  return raw === true || raw === 'true' || raw === 't' || raw === '1';
+}
+
+/**
+ * El hogar de un miembro de comisión: el titular o un integrante tiene categoría comisión.
+ * La marca en la ficha alcanza sola (la puerta no siempre trae al titular).
+ * Sin la lista del padrón, solo se reconoce al propio miembro o a esa marca.
+ */
+export function householdHasCommissionMember(member, members = []) {
+  if (!member) return false;
+  if (commissionHouseholdMarked(member)) return true;
+  const list = Array.isArray(members) ? members : [];
+  const self = memberNumberOf(member);
+  const principal = familyPrincipalOf(member) || self;
+  const sameHome = (row) => {
+    if (!row || (!isCommissionMember(row) && !commissionHouseholdMarked(row))) return false;
+    const rowSelf = memberNumberOf(row);
+    const rowPrincipal = familyPrincipalOf(row) || rowSelf;
+    if (!principal) return row === member;
+    return rowSelf === principal || rowPrincipal === principal;
+  };
+  if (sameHome(member)) return true;
+  return list.some(sameHome);
 }
 
 /** Comisión directiva / presidente: categoría comisión en el padrón. */

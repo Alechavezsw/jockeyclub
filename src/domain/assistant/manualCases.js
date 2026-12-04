@@ -529,6 +529,11 @@ const CASOS = {
     cifras: [{ label: 'Ejemplo', value: 'Familiares' }],
     pasos: ['El tablero cuenta categorías. No es el saldo de Ana.'],
   }),
+  'bajas-licencias': scene(ANA, {
+    pantalla: 'Bajas y licencias',
+    cifras: [{ label: 'Lista', value: 'PDF y Excel' }],
+    pasos: ['Socios → Bajas y licencias. Dar de baja busca al socio y lo anota con el motivo. PDF y Excel bajan las dos listas.'],
+  }),
   suscripciones: scene(MARTIN, {
     pantalla: 'Suscripción',
     cifras: [{ label: 'Cada mes', value: '$ 40.000' }],
@@ -883,6 +888,7 @@ const VISTA = {
   'buscar-socio': 'lista',
   amet: 'lista',
   estadisticas: 'lista',
+  'bajas-licencias': 'lista',
   suscripciones: 'debito',
   'grupo-familiar': 'grupo',
   'adelanto-cuota': 'adelanto',

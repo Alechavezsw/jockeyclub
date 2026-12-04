@@ -204,6 +204,15 @@ const RELATIONSHIP_OPTIONS = [
 ];
 
 const MEMBERS_PAGE_SIZE = 50;
+const EMPTY_PADRON_HOUSEHOLD = {
+  total: 0,
+  titulares: 0,
+  titularesActivos: 0,
+  integrantes: 0,
+  integrantesActivos: 0,
+  gruposFamiliares: 0,
+  byTier: [],
+};
 const MEMBERS_PANEL_STORAGE = 'membersPanel:v1';
 const MEMBERS_PANEL_IDS = ['requests', 'moves', 'inactive', 'tiers', 'titulares', 'padron', 'families', 'revision'];
 const PADRON_LIST_PANELS = new Set(['titulares', 'padron']);
@@ -1112,7 +1121,33 @@ export default function MembersTab({
     );
     return new Map(painted.map((t) => [String(t.id).toLowerCase(), t.color]));
   }, [tierCatalog]);
+  const [listReady, setListReady] = useState(false);
+  const [padronStatsReady, setPadronStatsReady] = useState(false);
+  useEffect(() => {
+    let idleId = 0;
+    let timerId = 0;
+    const clear = () => {
+      if (idleId && typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(idleId);
+      if (timerId) window.clearTimeout(timerId);
+      idleId = 0;
+      timerId = 0;
+    };
+    const arm = (fn, timeout) => {
+      clear();
+      if (typeof window.requestIdleCallback === 'function') {
+        idleId = window.requestIdleCallback(fn, { timeout });
+      } else {
+        timerId = window.setTimeout(fn, 1);
+      }
+    };
+    arm(() => {
+      setListReady(true);
+      arm(() => setPadronStatsReady(true), 520);
+    }, 40);
+    return clear;
+  }, []);
   const household = useMemo(() => {
+    if (!padronStatsReady) return EMPTY_PADRON_HOUSEHOLD;
     const stats = buildPadronHouseholdStats(members, {
       tierCatalog,
       reservedColors: PADRON_RESERVED_COLORS,
@@ -1124,7 +1159,7 @@ export default function MembersTab({
         color: tierAccentById.get(String(t.id).toLowerCase()) || t.color,
       })),
     };
-  }, [members, tierCatalog, tierAccentById]);
+  }, [padronStatsReady, members, tierCatalog, tierAccentById]);
 
   const moveIds = useMemo(() => ({
     altas: new Set(SOCIETAS_MEMBERSHIP_ALTAS.map((row) => memberMoveKey(row.memberId))),
@@ -1260,6 +1295,7 @@ export default function MembersTab({
   }, [actionsMenuId]);
 
   const filteredMembers = useMemo(() => {
+    if (!listReady && !searchQuery.trim()) return [];
     const raw = searchQuery.trim();
     const q = raw.toLowerCase();
     const remoteIds = new Set(remoteHits.map((hit) => String(hit?.memberId || '')));
@@ -1294,7 +1330,7 @@ export default function MembersTab({
       if (rank !== 0) return rank;
       return String(a.name || '').localeCompare(String(b.name || ''), 'es');
     });
-  }, [searchDirectory, searchQuery, remoteHits, tierFilter, quickFilter, moveIds]);
+  }, [listReady, searchDirectory, searchQuery, remoteHits, tierFilter, quickFilter, moveIds]);
 
   const requestHits = useMemo(
     () => searchRequestDirectoryHits(searchQuery, {
@@ -1385,18 +1421,25 @@ export default function MembersTab({
     return () => onPadronOpsChange(null);
   }, [onPadronOpsChange]);
 
-  const familyGroups = useMemo(() => listFamilyGroups(searchDirectory), [searchDirectory]);
+  const familyGroups = useMemo(
+    () => (padronStatsReady ? listFamilyGroups(searchDirectory) : []),
+    [padronStatsReady, searchDirectory],
+  );
   const reviewDirectory = isSupabaseConfigured ? padronReview : searchDirectory;
   const householdIntegrityIssues = useMemo(
-    () => (Array.isArray(reviewDirectory) ? scanPadronHouseholdIssues(reviewDirectory) : []),
-    [reviewDirectory],
+    () => (
+      padronStatsReady && Array.isArray(reviewDirectory)
+        ? scanPadronHouseholdIssues(reviewDirectory)
+        : []
+    ),
+    [padronStatsReady, reviewDirectory],
   );
-  const householdIntegrityCount = padronReviewError || !Array.isArray(reviewDirectory)
+  const householdIntegrityCount = !padronStatsReady || padronReviewError || !Array.isArray(reviewDirectory)
     ? null
     : householdIntegrityIssues.length;
 
   useEffect(() => {
-    if (!isSupabaseConfigured) return undefined;
+    if (!padronStatsReady || !isSupabaseConfigured) return undefined;
     let cancelled = false;
     repos.listMembers({ scope: 'all' })
       .then((rows) => {
@@ -1408,7 +1451,7 @@ export default function MembersTab({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [padronStatsReady]);
 
   const filteredFamilies = useMemo(() => {
     const q = searchQuery.trim();
@@ -1823,6 +1866,30 @@ export default function MembersTab({
   };
 
   const commitLifecycle = async (member, action, payload) => {
+    if (action === 'delete' && isSupabaseConfigured && typeof repos.commitMemberBaja === 'function') {
+      const savedMember = await repos.commitMemberBaja(member, {
+        reasonId: payload.reasonId,
+        reasonLabel: payload.reasonLabel || lifecycleReasonLabel('delete', payload.reasonId),
+        detail: payload.detail,
+        actorName,
+        actorId,
+        actorEmail,
+        presentedOn: payload.presentedOn,
+        amount: payload.amount,
+      });
+      if (typeof setMembers === 'function' && savedMember) {
+        setMembers((prev) => (prev || []).map((row) => (
+          String(row.memberId) === String(savedMember.memberId) ? { ...row, ...savedMember } : row
+        )));
+      }
+      setActionFlash(
+        savedMember?.pendingBaja
+          ? `Baja el ${savedMember.bajaFecha}: ${member.name}. El mes en curso se cobra.`
+          : `Baja registrada: ${member.name}`,
+      );
+      setTimeout(() => setActionFlash(''), 3200);
+      return savedMember;
+    }
     const baseMember = action === 'delete' ? prepareFamilyMemberForBaja(member) : member;
     const nextMeta = buildLifecycleMeta(collectMemberMeta(baseMember), {
       action,
@@ -2632,7 +2699,7 @@ export default function MembersTab({
         />
         <PadronStatCard
           label="Grupo familiar"
-          value={household.integrantesActivos}
+          value={padronStatsReady ? household.integrantesActivos : '…'}
           color={PADRON_FIXED_CARD_COLORS.familia}
           active={quickFilter === 'familia'}
           onClick={() => {
@@ -2791,7 +2858,7 @@ export default function MembersTab({
         title={showingTitulares ? 'Titulares' : 'Padrón completo'}
         subtitle={
           filteredMembers.length === 0
-            ? 'Sin resultados'
+            ? (listReady || searchQuery.trim() ? 'Sin resultados' : 'Preparando el listado…')
             : `${((safePage - 1) * MEMBERS_PAGE_SIZE) + 1}–${Math.min(safePage * MEMBERS_PAGE_SIZE, filteredMembers.length)} de ${filteredMembers.length.toLocaleString('es-AR')}`
         }
         count={(
@@ -2807,7 +2874,7 @@ export default function MembersTab({
       <div className="members-pager" aria-live="polite">
         <span>
           {filteredMembers.length === 0
-            ? 'Sin resultados'
+            ? (listReady || searchQuery.trim() ? 'Sin resultados' : 'Preparando el listado…')
             : `${((safePage - 1) * MEMBERS_PAGE_SIZE) + 1}–${Math.min(safePage * MEMBERS_PAGE_SIZE, filteredMembers.length)} de ${filteredMembers.length.toLocaleString('es-AR')}`}
         </span>
         <div className="members-pager-controls">

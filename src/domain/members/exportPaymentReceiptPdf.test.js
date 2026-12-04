@@ -10,6 +10,7 @@ import {
   receiptDiscountLine,
   receiptDuesKindLabel,
   receiptMethodLabel,
+  receiptCardPlanRows,
   receiptPaymentSplits,
 } from './exportPaymentReceiptPdf';
 
@@ -227,5 +228,24 @@ describe('exportPaymentReceiptPdf helpers', () => {
     expect(paymentCorrespondsTo(tennis)).toMatch(/^Pago de abono tenis/);
     expect(paymentCorrespondsTo(tennis)).not.toMatch(/cuota social/i);
     expect(receiptChargeLines(tennis)[0].detail).toMatch(/^Pago de abono tenis/);
+  });
+
+  it('el boleto nombra el plan, las cuotas y si es sin interés o con recargo', () => {
+    expect(receiptCardPlanRows({
+      amount: 90000,
+      method: 'tarjeta',
+      paymentPlanLabel: 'Macro 6 cuotas sin interés',
+      cardFinancing: {
+        planLabel: 'Macro 6 cuotas sin interés',
+        installments: 6,
+        financingAmount: 0,
+        interestFree: true,
+        paymentPlanSnapshot: { interestFree: true, installments: 6, label: 'Macro 6 cuotas sin interés' },
+      },
+    }).map((row) => row.join(': '))).toEqual([
+      'PLAN: Macro 6 cuotas sin interés',
+      'CUOTAS TARJETA: 6',
+      'INTERÉS: Sin interés',
+    ]);
   });
 });

@@ -1171,6 +1171,21 @@ export const APP_MANUAL = [
     dont: 'No uses este tablero para decidir cuánto cobrarle a un socio.',
   },
   {
+    id: 'bajas-licencias',
+    group: 'ops',
+    title: 'Bajas y licencias',
+    tab: 'members_bajas',
+    keywords: 'bajas licencias listado pdf excel padron',
+    who: 'Administración.',
+    steps: [
+      'Operación → Socios → Bajas y licencias. Ahí están las bajas y, aparte, las licencias.',
+      'Dar de baja busca al socio por nombre, número o DNI y registra el mismo motivo que en el padrón.',
+      'Las que registró la app llevan la marca App.',
+      'PDF y Excel bajan la lista completa: una parte de bajas y otra de licencias.',
+    ],
+    dont: 'La baja de acá es la de la ficha: rige el 1.º del mes siguiente y saca al integrante del hogar.',
+  },
+  {
     id: 'suscripciones',
     group: 'ops',
     title: 'Suscripciones de débito',

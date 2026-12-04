@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Banknote,
   ChevronLeft,
@@ -25,6 +25,8 @@ import {
 } from '../../domain/members/households';
 import { persistDuesCollection, recordDuesCollection } from '../../domain/members/memberPayments';
 import { deliverPaymentReceipt } from '../../domain/payments/deliverPaymentReceipt';
+import { listAmetDeskMembers } from '../../data/repos/members.js';
+import { isSupabaseConfigured } from '../../lib/supabase';
 import CollectDuesModal from './CollectDuesModal';
 
 const PAGE_SIZE = 25;
@@ -74,7 +76,6 @@ function standingLabel(standing) {
  */
 export default function AmetMembersPanel({
   members = [],
-  membersLoading = false,
   setMembers,
   addJournalEntry,
   onAccountEntry,
@@ -92,10 +93,28 @@ export default function AmetMembersPanel({
   const [page, setPage] = useState(0);
   const [collectMember, setCollectMember] = useState(null);
   const [flash, setFlash] = useState('');
+  const [roster, setRoster] = useState(null);
+  const [deskError, setDeskError] = useState('');
+
+  useEffect(() => {
+    if (!isSupabaseConfigured) return undefined;
+    let cancel = false;
+    listAmetDeskMembers()
+      .then((rows) => {
+        if (!cancel) setRoster(rows || []);
+      })
+      .catch((err) => {
+        if (!cancel) setDeskError(err?.message || 'No se pudo cargar AMET');
+      });
+    return () => { cancel = true; };
+  }, []);
+
+  const source = roster ?? (isSupabaseConfigured && !deskError ? [] : members);
+  const deskLoading = isSupabaseConfigured && roster == null && !deskError;
 
   const ametMembers = useMemo(() => {
     const today = new Date();
-    return (members || [])
+    return (source || [])
       .filter((m) => isLiveMember(m) && isTitularMember(m) && isAmetDuesMember(m))
       .map((m) => {
         const monthly = Number(duesAmetQuotaAmount(m, today)) || 0;
@@ -116,7 +135,7 @@ export default function AmetMembersPanel({
       })
       .toSorted((a, b) => (b.balance - a.balance)
         || String(a.name || '').localeCompare(String(b.name || ''), 'es'));
-  }, [members]);
+  }, [source]);
 
   const familiar = useMemo(
     () => ametMembers.filter((m) => m.ametKind === 'familiar'),
@@ -167,7 +186,8 @@ export default function AmetMembersPanel({
       window.setTimeout(() => setFlash(''), 5000);
       return;
     }
-    const result = recordDuesCollection(collectMember, { ...payload, members, paymentPlans });
+    const household = members?.length ? members : (roster || []);
+    const result = recordDuesCollection(collectMember, { ...payload, members: household, paymentPlans });
     const saved = await persistDuesCollection(result, {
       setMembers,
       addJournalEntry,
@@ -187,8 +207,16 @@ export default function AmetMembersPanel({
         kind: 'cuota',
       });
     }
+    const savedMember = saved?.member || result.member;
+    if (savedMember) {
+      setRoster((prev) => (prev || []).map((row) => (
+        String(row.memberId) === String(savedMember.memberId)
+          ? { ...row, ...savedMember }
+          : row
+      )));
+    }
     setCollectMember(null);
-    setFlash(`Cobro registrado · ${formatCurrency((saved?.payment || result.payment).amount)} · ${(saved?.member || result.member).name}`);
+    setFlash(`Cobro registrado · ${formatCurrency((saved?.payment || result.payment).amount)} · ${savedMember?.name || collectMember.name}`);
     window.setTimeout(() => setFlash(''), 5000);
   };
 
@@ -244,7 +272,7 @@ export default function AmetMembersPanel({
           />
         </label>
         <p className="amet-desk__count">
-          {membersLoading ? 'Cargando…' : `${filtered.length.toLocaleString('es-AR')} en la lista`}
+          {deskLoading ? 'Cargando socios AMET…' : `${filtered.length.toLocaleString('es-AR')} en la lista`}
         </p>
       </div>
 
@@ -264,7 +292,7 @@ export default function AmetMembersPanel({
             {pageRows.length === 0 ? (
               <tr>
                 <td colSpan={6} className="amet-desk__empty">
-                  {membersLoading ? 'Cargando…' : 'No hay socios AMET con este filtro.'}
+                  {deskLoading ? 'Cargando socios AMET…' : (deskError || 'No hay socios AMET con este filtro.')}
                 </td>
               </tr>
             ) : pageRows.map((m) => {
@@ -282,7 +310,23 @@ export default function AmetMembersPanel({
                       >
                         {m.name}
                       </button>
-                      <span className="amet-desk__nro">Nº {nro}</span>
+                      <span className="amet-desk__nro">
+                        Nº {nro}
+                        {m.documentNumber ? ` · DNI ${m.documentNumber}` : ''}
+                        {m.phone ? ` · ${m.phone}` : ''}
+                      </span>
+                      {Array.isArray(m.duesOpenPeriods) && m.duesOpenPeriods.length > 0 ? (
+                        <span className="amet-desk__nro">
+                          {m.duesOpenPeriods.length === 1
+                            ? '1 mes abierto'
+                            : `${m.duesOpenPeriods.length} meses abiertos`}
+                          {m.lastPaymentDate ? ` · último pago ${formatShortDate(m.lastPaymentDate)}` : ''}
+                        </span>
+                      ) : (m.lastPaymentDate ? (
+                        <span className="amet-desk__nro">
+                          Último pago {formatShortDate(m.lastPaymentDate)}
+                        </span>
+                      ) : null)}
                     </div>
                   </td>
                   <td><TierChip tier={m.tier} catalog={tierCatalog} /></td>
@@ -370,7 +414,7 @@ export default function AmetMembersPanel({
       {collectMember ? (
         <CollectDuesModal
           member={collectMember}
-          members={members}
+          members={members?.length ? members : (roster || [])}
           formatCurrency={formatCurrency}
           onClose={() => setCollectMember(null)}
           onConfirm={handleConfirmCollect}

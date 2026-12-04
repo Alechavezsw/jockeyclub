@@ -200,6 +200,31 @@ describe('liquidateFeePeriod', () => {
     ]);
   });
 
+  it('el grupo de comisión no liquida cuota social y sí el abono de tenis', () => {
+    const charges = buildFeePeriodCharges(
+      [
+        {
+          memberId: '10',
+          status: 'active',
+          tier: 'socio_familiar',
+          cuotaCategories: ['SOCIO FAMILIAR', 'ABONO TENIS'],
+          familyPrincipalNumber: '10',
+        },
+        {
+          memberId: '11',
+          status: 'active',
+          tier: 'comision',
+          cuotaCategories: ['COMISION'],
+          familyPrincipalNumber: '10',
+        },
+      ],
+      { year: 2026, month: 12 },
+      new Date('2026-12-01T12:00:00-03:00'),
+    );
+    expect(charges.map((row) => row.tierId)).toEqual(['abono_tenis']);
+    expect(charges[0].memberId).toBe('10');
+  });
+
   it('el abono de tenis del adherente se liquida en el titular', () => {
     const result = liquidateFeePeriod(
       ACCESSIN_FEE_PERIODS,

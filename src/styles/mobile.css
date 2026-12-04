@@ -691,6 +691,79 @@
   .admin-rail-group-btn {
     touch-action: manipulation;
   }
+
+  /* Búsqueda de pie: cada socio es una fila tocable, con el saldo a la vista. */
+  .member-lookup .members-search-input {
+    font-size: 1.05rem;
+  }
+
+  .member-lookup .payment-receipts-hit {
+    min-height: 4.4rem;
+    align-items: center;
+    flex-wrap: wrap;
+    padding: 0.9rem 0.85rem;
+  }
+
+  .member-lookup .payment-receipts-hit-main {
+    flex: 1 1 10rem;
+    min-width: 0;
+  }
+
+  .member-lookup .payment-receipts-hit-cta {
+    flex: 1 0 100%;
+    font-size: 0.78rem;
+  }
+
+  .member-lookup .payment-receipts-hit-main strong {
+    font-size: 1.02rem;
+    line-height: 1.25;
+  }
+
+  .member-lookup-balance {
+    flex: 0 0 auto;
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+    font-size: 0.92rem;
+  }
+
+  .member-lookup-balance.is-debt {
+    color: var(--danger-accent);
+  }
+
+  .member-lookup-balance.is-ok {
+    color: var(--text-muted);
+    font-weight: 650;
+  }
+
+  .member-lookup-padron {
+    appearance: none;
+    margin-top: 0.35rem;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 0.82rem;
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
+    cursor: pointer;
+  }
+
+  /* Cobrar queda sobre la barra de abajo, no escondido en la ficha. */
+  .member-profile .mp-tool--dues {
+    position: fixed;
+    z-index: 175;
+    left: 0.7rem;
+    right: 0.7rem;
+    bottom: calc(4.55rem + env(safe-area-inset-bottom));
+    min-height: 3rem;
+    justify-content: center;
+    font-size: 0.95rem;
+  }
+
+  .member-profile {
+    padding-bottom: 4.2rem;
+  }
 }
 
 @media (max-width: 767px) {
@@ -727,5 +800,278 @@
   .cuotas-app-pay-list > li {
     content-visibility: auto;
     contain-intrinsic-size: auto 72px;
+  }
+}
+
+/* =========================================================================
+   13. TELEFONO — toda la app en una columna
+   -------------------------------------------------------------------------
+   A 375px una grilla de dos columnas deja campos y botones a media tecla.
+   El escritorio no entra en esta media query. Los pares que son una
+   elección (medio de pago, tipo de alta) se dejan en dos.
+   ========================================================================= */
+
+@media (max-width: 640px) {
+  .member-tiers-form-grid,
+  .disc-form-grid,
+  .news-cms-grid-2,
+  .sys-set-board,
+  .access-logs-filter-grid,
+  .fac-edit-blocks-row,
+  .member-balances-search,
+  .cash-month-sheet,
+  .colonia-pass-fields,
+  .colonia-guard,
+  .colonia-plans,
+  .ops-today-grid,
+  .ops-stats-grid,
+  .ops-gate-stats,
+  .ops-dash-floor,
+  .ops-dues-strip,
+  .er-grid,
+  .er-pies,
+  .events-charts,
+  .ar-catalog,
+  .mb-folio-kpis,
+  .mb-folio-kpis.is-split,
+  .jev-kpis,
+  .subs-desk-kpis,
+  .suppliers-filters,
+  .dues-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dues-collect-btn,
+  .btn.btn-primary.dues-collect-btn {
+    width: 100%;
+    min-height: 44px;
+    justify-content: center;
+  }
+
+  .cuotas-actions {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+
+  .cuotas-tool,
+  .cuotas-tool-slot {
+    flex: 1 1 calc(50% - 0.45rem);
+    min-width: 8.5rem;
+  }
+
+  .db-quick-btn,
+  .member-tab,
+  .admin-dock-btn {
+    min-height: 48px;
+  }
+
+  .app-container.is-member-shell .main-content,
+  .app-container:has(.admin-dock) .main-content {
+    padding-bottom: calc(6.2rem + env(safe-area-inset-bottom));
+  }
+}
+
+/* Pulso: velocímetro del super admin. En el escritorio no se muestra. */
+.income-pulse-launcher,
+.income-pulse-layer {
+  display: none;
+}
+
+@media (max-width: 860px) {
+  .income-pulse-launcher {
+    display: flex;
+    position: fixed;
+    z-index: 176;
+    left: 0.7rem;
+    bottom: calc(4.65rem + env(safe-area-inset-bottom));
+    align-items: center;
+    gap: 0.35rem;
+    min-height: 44px;
+    padding: 0.45rem 0.8rem 0.45rem 0.65rem;
+    border: 1px solid color-mix(in srgb, #e2b657 55%, transparent);
+    border-radius: 999px;
+    background: #14241c;
+    color: #f3ead4;
+    font: inherit;
+    font-size: 0.82rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+    cursor: pointer;
+  }
+
+  .income-pulse-layer {
+    display: block;
+  }
+
+  .income-pulse-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1300;
+    border: 0;
+    background: rgba(6, 12, 9, 0.62);
+  }
+
+  .income-pulse-sheet {
+    position: fixed;
+    z-index: 1301;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    max-height: min(88dvh, 40rem);
+    overflow: auto;
+    padding: 0.85rem 1rem calc(1.1rem + env(safe-area-inset-bottom));
+    border-radius: 22px 22px 0 0;
+    background:
+      radial-gradient(ellipse 80% 50% at 50% 0%, rgba(226, 182, 87, 0.16), transparent 60%),
+      #101a15;
+    color: #f4efe6;
+    box-shadow: 0 -18px 40px rgba(0, 0, 0, 0.45);
+    animation: incomePulseUp 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .income-pulse-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+
+  .income-pulse-kicker {
+    margin: 0;
+    font-size: 0.72rem;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: #cbb98a;
+  }
+
+  .income-pulse-head h2 {
+    margin: 0.15rem 0 0;
+    font-size: 1.35rem;
+  }
+
+  .income-pulse-close {
+    width: 40px;
+    height: 40px;
+    border: 0;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.06);
+    color: inherit;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .income-pulse-switch {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.4rem;
+    margin: 0.85rem 0 0.2rem;
+  }
+
+  .income-pulse-switch button {
+    min-height: 40px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: transparent;
+    color: #d9d0c2;
+    font: inherit;
+    font-weight: 700;
+  }
+
+  .income-pulse-switch button.is-on {
+    background: #e2b657;
+    color: #1a1408;
+    border-color: #e2b657;
+  }
+
+  .income-pulse-dial {
+    display: block;
+    width: min(100%, 280px);
+    margin: 0.2rem auto 0;
+  }
+
+  .income-pulse-track {
+    fill: none;
+    stroke: rgba(255, 255, 255, 0.12);
+    stroke-width: 14;
+    stroke-linecap: round;
+  }
+
+  .income-pulse-arc {
+    fill: none;
+    stroke-width: 14;
+    stroke-linecap: butt;
+  }
+
+  .income-pulse-needle {
+    transform-box: view-box;
+    transform-origin: 110px 108px;
+    transition: transform 0.7s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .income-pulse-needle line {
+    stroke: #f4efe6;
+    stroke-width: 3;
+    stroke-linecap: round;
+  }
+
+  .income-pulse-needle circle {
+    fill: #e2b657;
+  }
+
+  .income-pulse-total {
+    margin: 0;
+    text-align: center;
+    font-size: 2rem;
+    font-weight: 750;
+    letter-spacing: -0.03em;
+  }
+
+  .income-pulse-source,
+  .income-pulse-empty {
+    margin: 0.25rem 0 0;
+    text-align: center;
+    color: #b7b0a4;
+    font-size: 0.82rem;
+  }
+
+  .income-pulse-parts {
+    list-style: none;
+    margin: 0.9rem 0 0;
+    padding: 0;
+    display: grid;
+    gap: 0.45rem;
+  }
+
+  .income-pulse-parts li {
+    display: grid;
+    grid-template-columns: 0.7rem 1fr auto;
+    align-items: center;
+    gap: 0.55rem;
+    min-height: 2rem;
+  }
+
+  .income-pulse-parts i {
+    width: 0.7rem;
+    height: 0.7rem;
+    border-radius: 999px;
+  }
+
+  .income-pulse-parts b {
+    font-weight: 700;
+  }
+}
+
+@keyframes incomePulseUp {
+  from { transform: translateY(18%); }
+  to { transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .income-pulse-sheet,
+  .income-pulse-needle {
+    animation: none;
+    transition: none;
   }
 }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { quoteColoniaPos } from '../../domain/colonia/coloniaPayments';
-import { activePaymentPlans } from '../../domain/system/paymentPlans';
+import { activePaymentPlans, paymentPlanIsInterestFree } from '../../domain/system/paymentPlans';
 
 function money(n) {
   return new Intl.NumberFormat('es-AR', {
@@ -85,7 +85,8 @@ export default function ColoniaPosFields({
               {list.map((plan) => (
                 <option key={plan.id} value={plan.id}>
                   {plan.label}
-                  {plan.installments > 1 ? ` · ${plan.installments} cuotas` : ''}
+                  {plan.installments > 1 && !/cuotas/i.test(plan.label) ? ` · ${plan.installments} cuotas` : ''}
+                  {paymentPlanIsInterestFree(plan) && !/sin inter[eé]s/i.test(plan.label) ? ' · sin interés' : ''}
                 </option>
               ))}
             </select>
@@ -104,7 +105,13 @@ export default function ColoniaPosFields({
             {' '}(no la cambia el operador de caja).
           </p>
         ) : null}
-        {(selected?.installments || 1) > 1
+        {paymentPlanIsInterestFree(selected) ? (
+          <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+            Sin interés. El cupón es el importe de Colonia.
+          </p>
+        ) : null}
+        {!paymentPlanIsInterestFree(selected)
+          && (selected?.installments || 1) > 1
           && (selected.allowOperatorOverride
             || (selected.financingPercent == null && selected.financingFixed == null)) ? (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '0.5rem' }}>
