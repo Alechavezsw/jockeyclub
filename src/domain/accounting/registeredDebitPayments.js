@@ -7,7 +7,7 @@ export const REGISTERED_DEBIT_BRANDS = Object.freeze([
   { id: 'VISA', label: 'Visa crédito' },
   { id: 'VISA DEBITO', label: 'Visa débito' },
   { id: 'MASTERCARD', label: 'Mastercard crédito' },
-  { id: 'MASTERCARD DEBITO', label: 'Mastercard débito' },
+  { id: 'DATA', label: 'DATA' },
 ]);
 
 function fold(value) {
@@ -17,23 +17,31 @@ function fold(value) {
     .replace(/[\u0300-\u036f]/g, '');
 }
 
-/** Marca del cobro a partir del lote, el archivo o el medio. */
+/**
+ * La carpeta de diciembre nombra los archivos, no el lote interno.
+ * `visa-debito-202612` es Visa diciembre (crédito): 395 cobros, el mismo total del archivo.
+ * El complementario es Visa débito. Master diciembre es crédito. DATA es DATA.
+ */
 export function registeredDebitBrand(meta = {}) {
   const blob = fold([
     meta.importSource,
     meta.sourceFile,
+    meta.sourceSheet,
     meta.methodLabel,
     meta.cardBrand,
     meta.brand,
   ].filter(Boolean).join(' '));
   if (!blob) return '';
+  if (blob.includes('visa-debito-202612-complementario') || blob.includes('visa debito diciembre')) return 'VISA DEBITO';
+  if (blob.includes('visa-debito-202612') || blob.includes('visa diciembre')) return 'VISA';
+  if (blob.includes('data diciembre') || blob === 'data') return 'DATA';
+  if (blob.includes('mastercard-debito') || blob.includes('master diciembre') || blob.includes('mastercard credito')) return 'MASTERCARD';
   const visa = blob.includes('visa');
   const master = blob.includes('master');
   const debito = blob.includes('debito');
   const credito = blob.includes('credito');
   if (visa && debito) return 'VISA DEBITO';
   if (visa && credito) return 'VISA';
-  if (master && debito) return 'MASTERCARD DEBITO';
   if (master && credito) return 'MASTERCARD';
   if (visa) return 'VISA';
   if (master) return 'MASTERCARD';
@@ -80,4 +88,27 @@ export function groupRegisteredDebitPayments(rows = []) {
     });
   }
   return groups;
+}
+
+/** Fila de la planilla de aplicación (sin número de tarjeta) lista para el listado. */
+export function presentationRowToPayment(row) {
+  if (!row) return null;
+  const brand = registeredDebitBrand({
+    sourceFile: row.sourceSheet,
+    sourceSheet: row.sourceSheet,
+    brand: row.brand,
+  });
+  if (!brand) return null;
+  return {
+    id: row.id,
+    amount: Number(row.totalAmount) || 0,
+    paidAt: String(row.dueDate || '').slice(0, 10),
+    concept: row.note || row.sourceSheet || '',
+    receipt: row.receipt || '',
+    memberId: String(row.memberId || ''),
+    holderName: row.holderName || '',
+    sourceFile: row.sourceSheet || '',
+    importSource: '',
+    brand,
+  };
 }

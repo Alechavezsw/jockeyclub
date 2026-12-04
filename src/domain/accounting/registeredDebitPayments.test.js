@@ -7,12 +7,13 @@ import {
 
 describe('registeredDebitBrand', () => {
   it('separa visa y mastercard, crédito y débito', () => {
-    expect(registeredDebitBrand({ importSource: 'visa-debito-202612' })).toBe('VISA DEBITO');
+    expect(registeredDebitBrand({ importSource: 'visa-debito-202612' })).toBe('VISA');
     expect(registeredDebitBrand({ importSource: 'visa-debito-202612-complementario-96' })).toBe('VISA DEBITO');
     expect(registeredDebitBrand({ sourceFile: 'Visa debito diciembre 2026.xlsx' })).toBe('VISA DEBITO');
-    expect(registeredDebitBrand({ importSource: 'mastercard-debito-202612' })).toBe('MASTERCARD DEBITO');
-    expect(registeredDebitBrand({ importSource: 'visa-credito-202612' })).toBe('VISA');
-    expect(registeredDebitBrand({ importSource: 'mastercard-credito-202612' })).toBe('MASTERCARD');
+    expect(registeredDebitBrand({ sourceFile: 'Visa diciembre 2026.xlsx' })).toBe('VISA');
+    expect(registeredDebitBrand({ importSource: 'mastercard-debito-202612' })).toBe('MASTERCARD');
+    expect(registeredDebitBrand({ sourceFile: 'Master diciembre 2026.xlsx' })).toBe('MASTERCARD');
+    expect(registeredDebitBrand({ sourceFile: 'DATA DICIEMBRE 2026.xlsx' })).toBe('DATA');
     expect(registeredDebitBrand({ methodLabel: 'Débito Banco Macro' })).toBe('');
   });
 });
@@ -33,11 +34,11 @@ describe('groupRegisteredDebitPayments', () => {
       'Visa crédito',
       'Visa débito',
       'Mastercard crédito',
-      'Mastercard débito',
+      'DATA',
     ]);
-    expect(groups[1].rows).toHaveLength(1);
-    expect(groups[1].amount).toBe(70000);
-    expect(groups[0].rows).toHaveLength(0);
+    expect(groups[0].rows).toHaveLength(1);
+    expect(groups[0].amount).toBe(70000);
+    expect(groups[1].rows).toHaveLength(0);
     expect(groups[3].rows).toHaveLength(0);
     expect(row.memberId).toBe('11003');
   });
