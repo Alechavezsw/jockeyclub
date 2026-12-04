@@ -1621,14 +1621,14 @@ export default function ColoniaTab({
   async function collectEnrollmentPayment() {
     setMsg('');
     if (!formOk) {
-      setMsg(formErrors[0]?.message || 'Revisá el formulario.');
+      setMsg(formErrors.map((error) => error.message).join(' ') || 'Revisá el formulario.');
       return;
     }
     if (!seasonId) {
       setMsg('Seleccioná una temporada publicada en la base.');
       return;
     }
-    if (enrollHold?.ids?.length) {
+    if (enrollHold?.ids?.length && enrollHold.payStatus !== 'partial') {
       setMsg('El pago ya está registrado. Ahora se puede inscribir.');
       return;
     }
@@ -2753,10 +2753,15 @@ export default function ColoniaTab({
                   </span>
                   <strong>{money(enrollmentCollectAmount)}</strong>
                 </div>
+                {formErrors.length ? (
+                  <ul className="colonia-total-why" role="alert">
+                    {formErrors.map((error) => <li key={error.code}>{error.message}</li>)}
+                  </ul>
+                ) : null}
                 <button
                   type="button"
                   className="btn"
-                  disabled={busy || !formOk || Boolean(enrollHold) || !(enrollmentCollectAmount > 0)}
+                  disabled={busy || !(enrollmentCollectAmount > 0) || (Boolean(enrollHold) && enrollHold.payStatus !== 'partial')}
                   onClick={collectEnrollmentPayment}
                 >
                   Cobrar
