@@ -19,6 +19,7 @@ import {
   canManageProfiles,
   canManageTeachers,
   canChangeHouseholdTitularidad,
+  canOperateInactiveReinstatement,
   canManageMembers,
   canDeliverMemberAccess,
   canCollectDues,
@@ -279,6 +280,17 @@ describe('canChangeHouseholdTitularidad', () => {
     expect(canChangeHouseholdTitularidad({ role: 'member', roles: [{ roleKey: 'superadmin' }] })).toBe(true);
     for (const role of ['admin_employee', 'accountant', 'cashier', 'tesorero', 'gate_operator', 'pool_operator', 'staff', 'member']) {
       expect(canChangeHouseholdTitularidad(role)).toBe(false);
+    }
+  });
+});
+
+describe('canOperateInactiveReinstatement', () => {
+  it('solo administración y superadministrador buscan inactivos', () => {
+    expect(canOperateInactiveReinstatement('superadmin')).toBe(true);
+    expect(canOperateInactiveReinstatement('admin')).toBe(true);
+    expect(canOperateInactiveReinstatement({ role: 'member', roles: [{ roleKey: 'admin' }] })).toBe(true);
+    for (const role of ['admin_employee', 'accountant', 'cashier', 'gate_operator', 'pool_operator', 'staff', 'member']) {
+      expect(canOperateInactiveReinstatement(role)).toBe(false);
     }
   });
 });
