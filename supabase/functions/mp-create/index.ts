@@ -538,8 +538,23 @@ Deno.serve(async (req) => {
           .limit(1000);
         if (ledgerError) return json(500, { error: "No se pudo revisar la deuda de Connect." });
         assertMpCombinedAgainstLedger(quote, lines || []);
-        if (quote.creditApplied > Math.max(0, -(Number(member.outstanding_balance) || 0)) + 0.01) {
-          return json(400, { error: "El saldo a favor social ya no alcanza para el cobro." });
+        if (quote.creditApplied > 0.009) {
+          // Crédito social aplicado al liquidar cuotas: la ficha puede estar
+          // positiva aunque el capital abierto sea mayor (crédito ya registrado).
+          // Usar la misma comprobación que hace el RPC al acreditar, no sólo
+          // outstanding_balance negativo.
+          const { data: periods, error: periodsError } = await admin
+            .from("member_dues_periods").select("capital_open")
+            .eq("member_id", member.id).gt("capital_open", 0).limit(1000);
+          if (periodsError) return json(500, { error: "No se pudo verificar el crédito de Connect." });
+          const open = (periods || []).reduce((sum: number, row: { capital_open?: number }) =>
+            sum + Math.max(0, Number(row.capital_open) || 0), 0);
+          const available = Math.max(0, Math.round(
+            (open - Math.max(0, Number(member.outstanding_balance) || 0)) * 100
+          ) / 100);
+          if (quote.creditApplied > available + 0.01) {
+            return json(400, { error: "El saldo a favor social ya no alcanza para el cobro." });
+          }
         }
         const today = new Intl.DateTimeFormat("en-CA", {
           timeZone: "America/Argentina/Buenos_Aires",
