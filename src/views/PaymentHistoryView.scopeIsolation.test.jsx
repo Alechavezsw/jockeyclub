@@ -8,8 +8,13 @@ import { useMemberDuesStanding } from '../hooks/useMemberDuesStanding';
 vi.mock('../hooks/useMemberDuesStanding', () => ({ useMemberDuesStanding: vi.fn() }));
 vi.mock('../lib/supabase', () => ({ isSupabaseConfigured: false, supabase: null }));
 vi.mock('../components/MercadoPagoCheckout', () => ({
-  default: ({ kind, amount, schedule }) => (
-    <div data-testid={`checkout-${kind}`} data-amount={String(amount)} data-schedule={JSON.stringify(schedule || [])} />
+  default: ({ kind, amount, schedule, chargeScope, chargeBreakdown, creditApplied }) => (
+    <div data-testid={chargeScope === 'social_tenis' ? 'checkout-combined' : `checkout-${kind}`}
+      data-amount={String(amount)}
+      data-schedule={JSON.stringify(schedule || [])}
+      data-scope={String(chargeScope || '')}
+      data-credit={String(creditApplied || 0)}
+      data-breakdown={JSON.stringify(chargeBreakdown || null)} />
   ),
 }));
 
@@ -75,6 +80,13 @@ describe('Portal del socio: cobrar solo cuota social', () => {
     // En el período sintético (todavía sin vencer) lateBase puede ser 0:
     // lo que protege esta prueba es no sumar el abono de tenis al cronograma social.
     expect(schedule).toEqual([expect.objectContaining({ dueOn, capital: 70000 })]);
+    const combined = screen.getByTestId('checkout-combined');
+    expect(combined.dataset.amount).toBe('82000');
+    expect(combined.dataset.scope).toBe('social_tenis');
+    expect(JSON.parse(combined.dataset.breakdown).items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ scope: 'cuota_social', capital: 70000 }),
+      expect.objectContaining({ scope: 'abono_tenis', capital: 12000 }),
+    ]));
     // La adhesión se habilita recién cuando pague la cuota social.
     expect(screen.queryByTestId('checkout-subscription')).toBeNull();
   });
@@ -82,6 +94,7 @@ describe('Portal del socio: cobrar solo cuota social', () => {
   it('si solo quedan $12.000 de tenis, no ofrece QR de cuota social', () => {
     standin(fixture({ socialPending: 0 }));
     expect(screen.queryByTestId('checkout-dues')).toBeNull();
+    expect(screen.queryByTestId('checkout-combined')).toBeNull();
     // La tarifa de adhesión sería social, pero el servidor desplegado aún
     // bloquea por saldo global. No dar un botón que fallará.
     expect(screen.queryByTestId('checkout-subscription')).toBeNull();
@@ -93,6 +106,16 @@ describe('Portal del socio: cobrar solo cuota social', () => {
     standin(fixture({ socialPending: 0 }));
     expect(screen.getAllByText(/^Al día$/i).length).toBeGreaterThan(0);
     expect(screen.queryByTestId('checkout-dues')).toBeNull();
+  });
+
+  it('un pago parcial de social y el tenis juntos ofrece un único QR de $42.000', () => {
+    standin(fixture({ socialPending: 30000 }));
+    expect(screen.getByTestId('checkout-combined').dataset.amount).toBe('42000');
+    const quote = JSON.parse(screen.getByTestId('checkout-combined').dataset.breakdown);
+    expect(quote.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ scope: 'cuota_social', capital: 30000 }),
+      expect.objectContaining({ scope: 'abono_tenis', capital: 12000 }),
+    ]));
   });
 
   it('si falta el libro por concepto, bloquea el pago y no inventa importes', () => {
