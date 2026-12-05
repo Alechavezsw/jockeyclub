@@ -21,9 +21,13 @@ function fixture() {
     status: 'active',
     tier: 'socio_familiar',
     cuotaCategories: ['SOCIO FAMILIAR', 'ABONO TENIS'],
-    outstandingBalance: 70000,
+    outstandingBalance: 82000,
     nextDueDate: dueOn,
-    duesOpenPeriods: [{ dueOn, capital: 70000, capitalOpen: 70000, lateBase: 0 }],
+    duesOpenPeriods: [{ dueOn, capital: 82000, capitalOpen: 82000, lateBase: 0 }],
+    feeLedgerLines: [
+      { date: `${dueOn.slice(0, 7)}-01`, type: 'Cuota (SOCIO FAMILIAR)', amount: 70000, pending: 70000, collected: 0 },
+      { date: `${dueOn.slice(0, 7)}-01`, type: 'Cuota (ABONO TENIS)', amount: 12000, pending: 12000, collected: 0 },
+    ],
     paymentHistory: [],
   };
 }
@@ -47,8 +51,8 @@ afterEach(() => {
   setRuntimeTierCatalog(null);
 });
 
-describe('Caja: un concepto por recibo', () => {
-  it('por defecto selecciona cuota social; elegir tenis desmarca cuota social', async () => {
+describe('Caja: varios conceptos, una operación y un recibo', () => {
+  it('por defecto selecciona social y tenis; se pueden cobrar juntos', async () => {
     render(<CollectDuesModal
       member={fixture()} onClose={() => {}} onConfirm={async () => {}} formatCurrency={fmt}
     />);
@@ -57,12 +61,27 @@ describe('Caja: un concepto por recibo', () => {
     expect(social).toBeDefined();
     expect(tennis).toBeDefined();
     expect(social.checked).toBe(true);
-    expect(tennis.checked).toBe(false);
+    expect(tennis.checked).toBe(true);
     fireEvent.click(tennis);
     await waitFor(() => {
-      expect(tennis.checked).toBe(true);
-      expect(social.checked).toBe(false);
+      expect(tennis.checked).toBe(false);
+      expect(social.checked).toBe(true);
     });
+  });
+
+  it('envía un único cobro con el total y el desglose de conceptos', async () => {
+    const onConfirm = vi.fn(async () => {});
+    render(<CollectDuesModal
+      member={fixture()} onClose={() => {}} onConfirm={onConfirm} formatCurrency={fmt}
+    />);
+    await screen.findByText(/^Meses del recibo$/i);
+    fireEvent.click(screen.getByRole('button', { name: /Acreditar efectivo/i }));
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
+    const payload = onConfirm.mock.calls[0][0];
+    expect(payload.amount).toBe(82000);
+    expect(payload.chargeScope).toBe('all');
+    expect(payload.periodDueOns).toEqual([`${new Date().toISOString().slice(0, 7)}-10`]);
+    expect(payload.tennisPeriodDueOns).toEqual([`${new Date().toISOString().slice(0, 7)}-10`]);
   });
 
   it('no ofrece QR de Mercado Pago para tenis hasta que tenga circuito propio', async () => {
@@ -70,7 +89,7 @@ describe('Caja: un concepto por recibo', () => {
       member={fixture()} onClose={() => {}} onConfirm={async () => {}} formatCurrency={fmt}
     />);
     await screen.findByText(/^Meses del recibo$/i);
-    fireEvent.click(periods().tennis);
+    fireEvent.click(periods().social);
     fireEvent.click(screen.getByRole('radio', { name: /^MP$/i }));
     expect(screen.getByRole('alert').textContent).toMatch(/QR de tenis no está habilitado/i);
     expect(screen.queryByRole('button', { name: /Cobrar.*con QR/i })).toBeNull();
@@ -82,7 +101,7 @@ describe('Caja: un concepto por recibo', () => {
       member={fixture()} onClose={() => {}} onConfirm={onConfirm} formatCurrency={fmt}
     />);
     await screen.findByText(/^Meses del recibo$/i);
-    fireEvent.click(periods().tennis);
+    fireEvent.click(periods().social);
     fireEvent.click(screen.getByRole('button', { name: /Acreditar efectivo/i }));
     await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
     const payment = onConfirm.mock.calls[0][0];
