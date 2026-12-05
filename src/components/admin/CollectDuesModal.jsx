@@ -508,8 +508,10 @@ export default function CollectDuesModal({
       && tennisPending > 0.01
       && appRequestMatchesExigibleCapital(account, asked)
     ) {
+      // Un aviso que incluya cuota + tenis debe desglosarse y validarse
+      // por separado; no activar ambos conceptos automáticamente.
       setIncludeSocial(true);
-      setIncludeTennis(true);
+      setIncludeTennis(false);
       return;
     }
     setIncludeSocial(true);
@@ -601,10 +603,15 @@ export default function CollectDuesModal({
     account?.frozenDuesAgreement?.periods?.length,
   ]);
   const choiceKey = periodChoices.map((row) => row.selectKey || row.dueOn).join('|');
-  const owedChoiceKey = periodChoices
-    .filter((row) => row.kind !== 'advance')
-    .map((row) => row.selectKey || row.dueOn)
-    .join('|');
+  // Predeterminar solo cuota social. Si no existe, permitir el abono
+  // de tenis por separado. Nunca seleccionar ambos conceptos de inicio.
+  const owedSocialChoiceKey = periodChoices
+    .filter((row) => row.kind !== 'advance' && row.rowScope !== 'tenis')
+    .map((row) => row.selectKey || row.dueOn).join('|');
+  const owedTennisChoiceKey = periodChoices
+    .filter((row) => row.kind !== 'advance' && row.rowScope === 'tenis')
+    .map((row) => row.selectKey || row.dueOn).join('|');
+  const owedChoiceKey = owedSocialChoiceKey || owedTennisChoiceKey;
   const [selectedDueOns, setSelectedDueOns] = useState([]);
   const [method, setMethod] = useState(() => {
     const seed = String(initialMethod || '').toLowerCase();
@@ -629,7 +636,10 @@ export default function CollectDuesModal({
         const due = String(key).includes(':') ? String(key).slice(String(key).indexOf(':') + 1) : key;
         return seedDue.has(due.slice(0, 10));
       });
-      setSelectedDueOns(matched);
+      const socialMatched = matched.filter((key) => !String(key).startsWith('tenis:'));
+      // Un mismo mes en el aviso puede referir a dos prestaciones distintas.
+      // No registrar un recibo combinado por una coincidencia de fechas.
+      setSelectedDueOns(socialMatched.length ? socialMatched : matched);
       return;
     }
     setSelectedDueOns(owedChoiceKey ? owedChoiceKey.split('|') : []);
@@ -1076,14 +1086,22 @@ export default function CollectDuesModal({
   const togglePeriod = (key) => {
     setError('');
     setSelectedDueOns((prev) => {
-      const advance = toggleAdvanceMonthSelection(periodChoices, key, prev);
+      const selected = periodChoices.find((row) => (row.selectKey || row.dueOn) === key);
+      const selectingTennis = selected?.rowScope === 'tenis';
+      // No se puede alternar entre conceptos sumándolos al mismo recibo.
+      // Cambiar de concepto desmarca los meses del otro.
+      const sameScope = prev.filter((value) => {
+        const row = periodChoices.find((choice) => (choice.selectKey || choice.dueOn) === value);
+        return (row?.rowScope === 'tenis') === selectingTennis;
+      });
+      const advance = toggleAdvanceMonthSelection(periodChoices, key, sameScope);
       if (advance) return advance;
-      const has = prev.includes(key);
+      const has = sameScope.includes(key);
       if (has) {
-        if (prev.length <= 1) return prev;
-        return prev.filter((value) => value !== key);
+        if (sameScope.length <= 1) return sameScope;
+        return sameScope.filter((value) => value !== key);
       }
-      return [...prev, key].sort();
+      return [...sameScope, key].sort();
     });
   };
 
@@ -1181,7 +1199,8 @@ export default function CollectDuesModal({
     const advanceDueOns = selectedRows
       .filter((row) => row.kind === 'advance')
       .map((row) => String(row.dueOn).slice(0, 10));
-    const socialDueOns = isOnAccount
+    const onAccountTennisOnly = tennisOnly || (selectedTennisDueOns.length > 0 && selectedSocialDueOns.length === 0);
+    const socialDueOns = isOnAccount && onAccountTennisOnly ? [] : isOnAccount
       ? [...new Set([
         ...periodChoices
           .filter((row) => row.rowScope !== 'tenis' && row.kind !== 'advance')
@@ -1190,14 +1209,20 @@ export default function CollectDuesModal({
       ])]
       : selectedSocialDueOns;
     const tennisDueOns = isOnAccount
-      ? periodChoices.filter((row) => row.rowScope === 'tenis').map((row) => String(row.dueOn).slice(0, 10))
+      ? (onAccountTennisOnly
+        ? periodChoices.filter((row) => row.rowScope === 'tenis').map((row) => String(row.dueOn).slice(0, 10))
+        : [])
       : selectedTennisDueOns;
     const chargeDueOns = [...new Set([
       ...(tennisOnly ? tennisDueOns : socialDueOns),
       ...(tennisDueOns.length && !tennisOnly ? tennisDueOns : []),
     ])];
     const bothScopes = socialDueOns.length > 0 && tennisDueOns.length > 0;
-    const tennisPayload = bothScopes ? { tennisPeriodDueOns: tennisDueOns } : {};
+    if (bothScopes) {
+      setError('La cuota social y el abono de tenis se cobran por separado, cada uno con su comprobante.');
+      return;
+    }
+    const tennisPayload = {};
     if (!socialDueOns.length && !tennisDueOns.length) {
       setError(tennisOnly ? 'No hay abono de tenis pendiente para cobrar.' : 'No hay saldo pendiente para abonar.');
       return;
@@ -1532,6 +1557,11 @@ export default function CollectDuesModal({
             {tennisOnly ? (
               <p style={{ margin: '0.35rem 0 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
                 Independiente de la cuota social · sin recargo del 10 %.
+              </p>
+            ) : null}
+            {separable ? (
+              <p style={{ margin: '0.35rem 0 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                La cuota social y el abono de tenis se cobran por separado, con comprobantes independientes.
               </p>
             ) : null}
             {routed ? (
