@@ -76,9 +76,13 @@ export default function MercadoPagoCheckout({
       try {
         assertDuesCollectionAuthorized(member, {
           amount,
-          chargeScope: /tenis/i.test(String(concept || '')) && !/cuota social/i.test(String(concept || ''))
-            ? 'abono_tenis'
-            : 'social',
+          // La categoría del recibo se envía explícitamente. No deducir
+          // el alcance de un texto libre cuando se pagan dos conceptos juntos.
+          chargeScope: chargeScope === 'social_tenis' ? 'all'
+            : chargeScope === 'abono_tenis' ? 'abono_tenis'
+              : /tenis/i.test(String(concept || '')) && !/cuota social/i.test(String(concept || ''))
+                ? 'abono_tenis'
+                : 'social',
         });
       } catch (guardErr) {
         setError(guardErr.message || 'Cobro pendiente de conciliación administrativa.');
