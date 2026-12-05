@@ -1556,6 +1556,27 @@ describe('financiación POS núcleo', () => {
     })).toThrow(/no soportada/i);
   });
 
+  it('no mezcla cuota social y abono de tenis dentro de un único recibo', () => {
+    const member = {
+      memberId: 'isolation-1',
+      name: 'Socio con cuota y tenis',
+      tier: 'socio_familiar',
+      status: 'active',
+      outstandingBalance: 82000,
+      paymentHistory: [],
+    };
+    expect(() => recordDuesCollection(member, {
+      method: 'efectivo',
+      amount: 82000,
+      periodDueOns: ['2026-12-10'],
+      tennisPeriodDueOns: ['2026-12-10'],
+      chargeScope: 'all',
+      today: new Date('2026-12-05T12:00:00-03:00'),
+    })).toThrow(/cuota social.*abono de tenis.*por separado/i);
+    expect(member.paymentHistory).toEqual([]);
+    expect(member.outstandingBalance).toBe(82000);
+  });
+
   it('cobroPeriods incluye cardFinancing y voucherAmount', () => {
     const periods = cobroPeriods(
       { memberId: '1', name: 'X' },
