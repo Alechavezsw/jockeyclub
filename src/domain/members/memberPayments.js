@@ -1717,6 +1717,9 @@ export function recordDuesCollection(member, {
   const primarySplit = mixed?.splits[0] || null;
   const payment = {
     ...paid.payment,
+    // Este recibo contiene cuota social únicamente; otros conceptos
+    // requieren una operación y asiento propios.
+    chargeScope: 'social',
     method: resolvedMethod,
     bankId: mixed ? null : (duesMethodUsesBank(resolvedMethod) ? bankId : null),
     bankName: mixed ? null : (duesMethodUsesBank(resolvedMethod) ? bankName : null),
