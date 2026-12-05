@@ -111,6 +111,24 @@ $newguard$;
         where id=v_line.id;
         v_cover := round(v_cover-v_take,2);
       end loop;
+    elsif lower(coalesce(p_periodos->>'chargeScope','')) in ('abono_tenis','tenis','addon') then
+      -- Solo tenis: se aplica únicamente al auxiliar deportivo.
+      v_cover := round(p_importe,2);
+      for v_line in
+        select id,pending from public.fee_ledger_lines
+        where member_number=v_member.member_number::text and pending>0
+          and to_char(line_date,'YYYY-MM')=any(v_months)
+          and type_label ilike '%TENIS%'
+        order by line_date,id for update
+      loop
+        exit when v_cover <= 0;
+        v_take := least(v_line.pending,v_cover);
+        update public.fee_ledger_lines
+        set collected=collected+v_take,pending=pending-v_take,
+            collected_at=v_paid,collected_at_label=to_char(v_paid,'DD/MM/YYYY')
+        where id=v_line.id;
+        v_cover := round(v_cover-v_take,2);
+      end loop;
     else
       -- Compatibilidad: cobros de un solo concepto existentes mantienen su circuito.
       for v_line in
@@ -152,6 +170,13 @@ $newguard$;
     v_lines := v_lines || jsonb_build_array(
       jsonb_build_object('account','Abonos de Tenis','type','credit',
                          'amount',round((v_periodos->>'tennisAmount')::numeric,2)));
+  elsif lower(coalesce(v_periodos->>'chargeScope','')) in ('abono_tenis','tenis','addon') then
+    -- Tenis por sí solo usa el mismo ingreso y su cuenta propia.
+    select coalesce(jsonb_agg(
+      case when j.value->>'account'='Cuotas Sociales' and j.value->>'type'='credit'
+           then jsonb_set(j.value,'{account}',to_jsonb('Abonos de Tenis'::text))
+           else j.value end order by j.ordinality), '[]'::jsonb)
+      into v_lines from jsonb_array_elements(v_lines) with ordinality j(value,ordinality);
   end if;
 
   perform set_config('jockey.internal_cuotas_journal', '1', true);$newpos$;
