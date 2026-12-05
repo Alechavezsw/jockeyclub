@@ -11,11 +11,11 @@ import { startEmbeddedPostgres, stopEmbeddedPostgres } from '../../test/embedded
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../../..');
 const migration = readFileSync(
-  join(root, 'supabase/migrations/20261205092000_separate_social_and_other_charges.sql'),
+  join(root, 'supabase/migrations/20261205132000_cobro_unico_social_y_tenis.sql'),
   'utf8',
 );
-// Probar exactamente el SQL de la migración, no una copia reescrita para test.
-const guard = migration.match(/guard constant text := \$guard\$([\s\S]*?)\$guard\$;/)?.[1];
+// Probar el guard que se instala en la última migración: cobro junto permitido.
+const guard = migration.match(/new_guard constant text := \$newguard\$([\s\S]*?)\$newguard\$;/)?.[1];
 const liquidationSql = readFileSync(
   join(root, 'supabase/migrations/20261205091000_liquidacion_credito_y_saldo.sql'),
   'utf8',
@@ -47,7 +47,7 @@ beforeAll(async () => {
       charge_scope text not null,
       total numeric not null
     );
-    create function public.fixture_validate_scope(p_periodos jsonb)
+    create function public.fixture_validate_scope(p_periodos jsonb,p_importe numeric)
     returns void language plpgsql
     as $scope$ begin
       ${guard}
@@ -64,36 +64,34 @@ afterAll(async () => {
   await stopEmbeddedPostgres({ pool, cluster, databaseDir });
 });
 
-async function assertScope(payload) {
+async function assertScope(payload, amount = null) {
+  const total = amount == null
+    ? Number(payload.socialAmount || 0) + Number(payload.tennisAmount || 0)
+      - Number(payload.discount || 0) - Number(payload.creditApplied || 0)
+    : Number(amount);
   return pool.query(
-    'select public.fixture_validate_scope($1::jsonb)',
-    [JSON.stringify(payload)],
+    'select public.fixture_validate_scope($1::jsonb,$2::numeric)',
+    [JSON.stringify(payload), total],
   );
 }
 
-describe('regla de servidor: cobro independiente por concepto', () => {
+describe('servidor: una operación, cuota y tenis con contabilidad separada', () => {
   it.each([
-    [{ chargeScope: 'social', socialAmount: 70000, dueOns: ['2026-12-10'] }, 'cuota social'],
-    [{ chargeScope: 'cuota_social', discount: 7000, socialAmount: 70000 }, 'descuento social'],
-    [{ chargeScope: 'abono_tenis', tennisAmount: 12000, tennisPeriodDueOns: ['2026-12-10'] }, 'tenis sin social'],
-    [{
-      chargeScope: 'social', method: 'mixto', socialAmount: 70000,
-      paymentSplits: [{ method: 'efectivo', amount: 30000 }, { method: 'transferencia', amount: 40000 }],
-    }, 'varios medios, una cuota'],
+    [{ chargeScope: 'social', socialAmount: 70000, dueOns: ['2026-12-10'] }, 'solo cuota'],
+    [{ chargeScope: 'all', socialAmount: 70000, tennisAmount: 12000, tennisPeriodDueOns: ['2026-12-10'] }, 'ambos conceptos'],
+    [{ chargeScope: 'all', socialAmount: 77000, tennisAmount: 12000, surcharge: 7000 }, 'mora social y tenis'],
+    [{ chargeScope: 'all', socialAmount: 70000, tennisAmount: 12000,
+       paymentSplits: [{ method: 'efectivo', amount: 32000 }, { method: 'transferencia', amount: 50000 }] }, 'dos medios'],
+    [{ chargeScope: 'all', socialAmount: 70000, tennisAmount: 12000, discount: 5000 }, 'descuento auditado'],
+    [{ chargeScope: 'all', socialAmount: 70000, tennisAmount: 12000, creditApplied: 20000 }, 'crédito legítimo'],
   ])('acepta %s (%s)', async (payload) => {
     await expect(assertScope(payload)).resolves.toBeDefined();
   });
 
-  it.each([
-    [{ chargeScope: 'social', socialAmount: 70000, tennisAmount: 12000 }, /independientes/],
-    [{ chargeScope: 'all', tennisPeriodDueOns: ['2026-12-10'], socialAmount: 70000 }, /No mezclar/],
-    [{ chargeScope: 'colonia' }, /por separado/],
-    [{ chargeScope: 'pileta' }, /por separado/],
-    [{ chargeScope: 'reservas' }, /por separado/],
-    [{ chargeScope: 'otros' }, /por separado/],
-  ])('rechaza %s sin registrar movimientos', async (payload, error) => {
+  it('rechaza importes falsos, no el cobro conjunto', async () => {
+    const payload = { chargeScope: 'all', socialAmount: 70000, tennisAmount: 12000 };
     const before = await pool.query('select count(*)::int as n from fixture_receipts');
-    await expect(assertScope(payload)).rejects.toThrow(error);
+    await expect(assertScope(payload, 90000)).rejects.toThrow(/total del cobro/i);
     const after = await pool.query('select count(*)::int as n from fixture_receipts');
     expect(after.rows[0].n).toBe(before.rows[0].n);
   });
