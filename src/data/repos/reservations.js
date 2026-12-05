@@ -19,6 +19,14 @@ export async function listReservations({
   return (rows || []).map(M.reservationFromRow);
 }
 
+export async function getPaidReservation(intent, memberNumber) {
+  if (!intent?.reservationId || !intent?.id || !memberNumber) throw new Error('Falta la referencia de la reserva acreditada.');
+  const row = await unwrap(sb().from('reservations').select('*').eq('id', intent.reservationId)
+    .eq('member_number', String(memberNumber)).eq('meta->>mpIntentId', intent.id).single(),
+    'No se pudo actualizar la reserva acreditada');
+  return M.reservationFromRow(row);
+}
+
 /** Turnos ocupados sin nombre de socio (para el portal). */
 export async function listReservationOccupancy({ limit, fromDate } = {}) {
   let q = sb()

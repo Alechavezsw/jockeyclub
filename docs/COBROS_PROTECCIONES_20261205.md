@@ -46,9 +46,17 @@ no se duplican los ingresos. Recargos sólo sobre cuota social.
   conciliación**. El socio ve la operación en **Estado Contable**. La imputación o
   devolución requiere verificar el caso. Los avisos repetidos conservan la
   incidencia y el mismo pago.
-- Los módulos de pileta, Colonia y reservas tienen circuitos propios:
-  el checkout común deberá orquestarlos sin reinterpretar sus importes como
-  cuotas sociales.
+- La rama permite agregar Colonia o pases de temporada de pileta a la cuenta del titular.
+  El cobro conjunto de reservas y entradas de invitados sigue pendiente.
+
+## Auditoría de reservas del portal
+
+El botón **Pagar resto** enviaba el identificador de la reserva y la función de Mercado Pago lo descartaba. Al acreditar una seña, un choque de horario también podía reemplazar la referencia de otro socio. La migración `20261205161000_mp_reserva_saldo.sql` y la actualización de `mp-create` corrigen esos recorridos en la rama.
+
+- **Saldo de una reserva.** Connect consulta el titular, el turno, el precio y lo abonado antes de emitir el enlace y vuelve a comprobarlos al acreditar. Ante una aprobación tardía con la reserva cancelada, saldada o modificada, el importe y la referencia de Mercado Pago quedan en conciliación. Las órdenes históricas de resto que perdieron el identificador requieren revisión.
+- **Seña del portal.** Un turno ocupado impide abrir el enlace. Si dos personas pagan antes de que llegue la primera acreditación para el mismo horario, se confirma una reserva y el otro pago se deriva a Administración. El portal recarga la reserva creada por el servidor.
+- **Caja y portal.** Anotar una seña en cuenta corriente conserva el importe pendiente hasta que se registre un pago. El saldo conserva sus centavos. Para una reserva de $60.000 con $30.000 abonados, PostgreSQL registró un débito de $30.000 en Mercado Pago y un crédito de $30.000 en Reservas e Instalaciones. Un segundo aviso conservó ese único asiento.
+- **Alcance de esta prueba.** Se comprobó el turno con el mismo espacio, fecha y hora de inicio. Quedan la validación de la tarifa de una reserva nueva desde el catálogo del servidor, los turnos con horarios superpuestos y el cobro conjunto con cuota y tenis. El despliegue requiere instalar primero la migración y después la función y la interfaz compatibles.
 
 ## Criterios de aceptación
 

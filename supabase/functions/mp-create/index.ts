@@ -296,7 +296,7 @@ Deno.serve(async (req) => {
     if (authErr || !user) return json(401, { error: "No autenticado" });
 
     const body = await req.json().catch(() => ({}));
-    const kind = String(body?.kind || "dues");
+    const kind = body?.kind === "reservation" ? "booking" : String(body?.kind || "dues");
     const withColonia = body?.chargeScope === MP_COLONIA_ACCOUNT_SCOPE;
     const withPool = body?.chargeScope === MP_POOL_ACCOUNT_SCOPE;
     const poolSeason = withPool || (kind === "pool" && !String(body?.guestName || "").trim());
@@ -777,7 +777,32 @@ Deno.serve(async (req) => {
     const booking = body?.booking && typeof body.booking === "object"
       ? (body.booking as Record<string, unknown>)
       : null;
-    const bookingMeta = booking && (kind === "booking" || kind === "reservation")
+    let balanceQuote = null;
+    if (booking && ("settleBalance" in booking || "reservationId" in booking)) {
+      if (kind !== "booking" || channel !== "online" || booking.settleBalance !== true ||
+          typeof booking.reservationId !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(booking.reservationId)) {
+        return json(400, {error:"Seleccioná la reserva original para pagar su saldo."});
+      }
+      if (!member || (wantedNumber && wantedNumber !== member.member_number) || (isStaff && member.profile_id !== user.id)) {
+        return json(403, {error:"Seleccioná una reserva de tu propia cuenta."});
+      }
+      const {data, error} = await admin.rpc("mp_reservation_balance_quote", {p_member:member.id, p_reservation:booking.reservationId});
+      if (error || !data || Number(data.amount) !== amount) return json(409, {error:error?.message || "Cambió el saldo de la reserva. Actualizá la ficha."});
+      balanceQuote = data;
+      concept = ("Resto reserva · " + data.facilityId + " · " + data.date + " " + data.time).slice(0,240);
+    }
+    if (kind === "booking" && channel === "subscription") return json(400, {error:"La reserva requiere un pago único."});
+    if (kind === "booking" && channel === "online" && !balanceQuote) {
+      if (!booking || /^resto\s+(de\s+)?reserva/i.test(concept) || typeof booking.facilityId !== "string" || !booking.facilityId.trim() ||
+          typeof booking.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(booking.date) ||
+          typeof booking.time !== "string" || !booking.time.trim() || money(booking.depositAmount) !== amount || money(booking.estimatedPrice) < amount) {
+        return json(400, {error:"Verificá el turno y el importe de la reserva antes de pagar."});
+      }
+      const occupied = await admin.from("reservations").select("id").eq("facility_id", booking.facilityId)
+        .eq("reservation_date", booking.date).eq("time_slot", booking.time).neq("status","cancelled").limit(1);
+      if (occupied.error || occupied.data?.length) return json(409, {error:"No se pudo confirmar que el turno siga libre."});
+    }
+    const bookingMeta = balanceQuote ?? (booking && (kind === "booking" || kind === "reservation")
       ? {
         facilityId: String(booking.facilityId || "").slice(0, 80) || undefined,
         facilityName: String(booking.facilityName || "").slice(0, 120) || undefined,
@@ -790,7 +815,7 @@ Deno.serve(async (req) => {
         depositAmount: Number(booking.depositAmount) || undefined,
         status: String(booking.status || "confirmed").slice(0, 32) || "confirmed",
       }
-      : null;
+      : null);
     const rawPos = String(mpSet.posId || "jcsjcaja").trim().slice(0, 40) || "jcsjcaja";
     const posId = rawPos.replace(/[^a-zA-Z0-9]/g, "") || "jcsjcaja";
 
@@ -839,7 +864,7 @@ Deno.serve(async (req) => {
     const accountKey = withColonia ? await accountIntentId([
       MP_COLONIA_ACCOUNT_SCOPE,member?.id,enrollmentId,accountColoniaProof,combinedQuote,discountAuthorization || null,...(accountDesk ? ["onsite"] : []),
     ]) : poolSeason ? await accountIntentId(["pileta_temporada",kind,member?.id,poolQuote,poolAccountProof,combinedQuote,discountAuthorization || null,channel]) : "";
-    let accountTicket = accountKey;
+    let accountTicket = balanceQuote ? await accountIntentId(["saldo_reserva", member?.id, balanceQuote]) : accountKey;
     if (accountDesk) {
       const {data,error} = await admin.rpc("mp_colonia_desk_ticket",{p_key:accountKey});
       if (error || !data) return json(503,{error:"No se pudo recuperar la operación de Caja."});
@@ -850,7 +875,7 @@ Deno.serve(async (req) => {
         ...intentFields, ...(ticket ? {id:ticket, external_reference:ticket} : {}),
       }).select("*").single();
       if (!ticket || inserted.error?.code !== "23505") return inserted;
-      if (poolSeason) return await admin.from("mp_intents").select("*").eq("id",ticket).eq("member_id",member?.id).eq("kind",kind).single();
+      if (poolSeason || balanceQuote) return await admin.from("mp_intents").select("*").eq("id",ticket).eq("member_id",member?.id).eq("kind",kind).single();
       if (withColonia) return await admin.from("mp_intents").select("*").eq("id",ticket)
         .eq("member_id",member?.id).eq("meta->>chargeScope",MP_COLONIA_ACCOUNT_SCOPE).single();
       return await admin.from("mp_intents").select("*").eq("id",ticket).eq("kind","colonia")

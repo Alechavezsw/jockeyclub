@@ -1,3 +1,4 @@
+import { getPaidReservation } from '../data/repos/reservations';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Calendar,
@@ -30,6 +31,7 @@ import {
   latestBookableIso,
   validateMemberBooking,
   reservationPriceForMember,
+  RESERVATION_DEPOSIT_RATE,
   reservationDepositAmount,
   reservationBalanceAfterDeposit,
   memberWaivesSalonRental,
@@ -368,11 +370,15 @@ export default function MemberFacilitiesBooking({
   const bank = CLUB_BANK_ACCOUNTS[0];
   const bookingMpConcept = `${anheloFull ? 'Reserva total' : 'Seña 50%'} ${selectedFacility?.name || 'Reserva'} ${selectedDate || ''} ${time || ''}`.trim();
   const namesReady = guestNameList.map((name) => name.trim()).filter(Boolean).length === guests;
+  const bookingValidation = selectedFacility && member && selectedDate && time
+    ? validateMemberBooking({facility:selectedFacility, member, reservations, date:selectedDate, time, guests, now})
+    : null;
   const bookingReadyForPay = Boolean(
     selectedFacility
     && member
     && selectedDate
     && time
+    && bookingValidation?.ok
     && namesReady
     && !(selectedFacility.isOutdoor && isZondaActive),
   );
@@ -389,17 +395,8 @@ export default function MemberFacilitiesBooking({
     }
   };
 
-  const finalizeReservation = async ({ method, mpIntentId = null } = {}) => {
+  const finalizeReservation = async ({ method } = {}) => {
     if (!selectedFacility || !member) return { ok: false, error: 'Falta el socio o el espacio.' };
-    // El webhook puede haber creado la reserva antes del onApproved de la UI.
-    if (mpIntentId && (reservations || []).some((row) => (
-      String(row.mpIntentId || row.meta?.mpIntentId || '') === String(mpIntentId)
-    ))) {
-      setBookingSuccess(true);
-      setErrorMessage('');
-      setTimeout(() => closeBooking(), 1800);
-      return { ok: true, already: true };
-    }
     const check = validateMemberBooking({
       facility: selectedFacility,
       member,
@@ -427,9 +424,8 @@ export default function MemberFacilitiesBooking({
       endTime: check.turn.endTime,
       estimatedPrice: bookingPrice,
       depositAmount: bookingPrice > 0 ? depositDue : 0,
-      depositRate: bookingPrice > 0 ? RESERVATION_DEPOSIT_RATE : null,
+      depositRate: bookingPrice > 0 ? (anheloFull ? 1 : RESERVATION_DEPOSIT_RATE) : null,
       paymentMethod: bookingPrice > 0 ? method : null,
-      mpIntentId: mpIntentId || null,
       source: 'app',
       rentalWaived: salonWaived || null,
       rentalWaiveReason: salonWaived ? 'comision_espacio' : null,
@@ -450,13 +446,14 @@ export default function MemberFacilitiesBooking({
     if (paying || bookingSuccess) return;
     setPaying(true);
     try {
-      const result = await finalizeReservation({
-        method: 'mercadopago',
-        mpIntentId: intent?.id || null,
-      });
-      if (!result.ok) {
-        setErrorMessage(result.error || 'El pago entró, pero no se pudo confirmar la reserva. Escribí a administración.');
-      }
+      const row = await getPaidReservation(intent, member?.memberId);
+      setReservations?.(prev => [row, ...(prev || []).filter(item => item.id !== row.id)]);
+      setBookingSuccess(true);
+      setErrorMessage('');
+      onBooked?.(row);
+      setTimeout(() => closeBooking(), 1800);
+    } catch {
+      setErrorMessage('Mercado Pago acreditó el pago. Actualizá Mis reservas para consultar el turno.');
     } finally {
       setPaying(false);
     }
@@ -1083,12 +1080,12 @@ export default function MemberFacilitiesBooking({
                           facilityName: selectedFacility.name,
                           date: selectedDate,
                           time,
-                          endTime: null,
+                          endTime: bookingValidation?.turn?.endTime || null,
                           guests: Number(guests) || 0,
                           guestNames: guestNameList.map((n) => n.trim()).filter(Boolean).join(', '),
                           estimatedPrice: bookingPrice,
                           depositAmount: depositDue,
-                          status: 'confirmed',
+                          status: bookingValidation?.status,
                         } : null}
                         label={anheloFull ? `Pagar total ${formatCurrency(depositDue)}` : `Pagar seña ${formatCurrency(depositDue)}`}
                         disabled={!bookingReadyForPay || paying || bookingSuccess}
@@ -1112,6 +1109,7 @@ export default function MemberFacilitiesBooking({
                   </div>
                 ) : null}
 
+                {payMethod === 'mercadopago' && bookingValidation && !bookingValidation.ok && <p role="status">{bookingValidation.error}</p>}
                 {errorMessage && (
                   <div className="mfb-error">
                     <AlertCircle size={15} /> {errorMessage}

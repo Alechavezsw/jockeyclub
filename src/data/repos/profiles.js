@@ -572,6 +572,7 @@ export async function getMercadoPagoIntent(id) {
     initPoint: row.init_point || row.sandbox_init_point || '',
     qrData: row.meta?.qr_data || '',
     appliedAt: row.applied_at || null,
+    reservationId: row.meta?.reservation_id || null,
     reconciliationPending: !row.applied_at && row.meta?.reconciliationState === 'pending',
     providerPaymentId: row.provider_payment_id,
     memberNumber: row.member_number,

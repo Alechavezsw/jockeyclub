@@ -470,6 +470,10 @@ describe('colonia tesorería', () => {
       await query(migration('20260927190000_pool_accesses'));
       await query("insert into public.chart_of_accounts(code,name,account_type) values('4.1.02','Reservas e Instalaciones','income') on conflict do nothing");
       await query(migration('20261205150805_mp_pileta_temporada'));
+      await query('alter table public.reservations add member_number text, add facility_id text, add time_slot text, add reservation_date date');
+      const cashBalance = migration('20261118230000_pago_pos_tarjetas_a_cobrar');
+      await query(cashBalance.slice(cashBalance.indexOf('create or replace function public.completar_pago_reserva')));
+      await query(migration('20261205161000_mp_reserva_saldo'));
       await query("update public.colonia_seasons set promotion_periodicity='season' where code='2026-2027'");
       season = (await query("select id from public.colonia_seasons where code='2026-2027'")).rows[0].id;
       await query("insert into public.members(id,member_number,profile_id,outstanding_balance) values ($1,'TEST-COLONIA',$2,70000)",[payerId,actorId]);

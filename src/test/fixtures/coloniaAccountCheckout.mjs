@@ -13,6 +13,9 @@ const items=[{scope:'cuota_social',capital:70000,surcharge:0,dueOn:'2026-12-10'}
   {scope:'abono_tenis',capital:12000,surcharge:0,dueOn:'2026-12-10'}];
 const sibling=randomUUID(), ids=[enrollmentId,sibling].sort();
 const intents=new Map(), orders=new Map(), tickets=new Map();
+const reservationId=randomUUID();
+const bookingQuote={reservationId,settleBalance:true,facilityId:'salon',date:'2026-12-20',time:'18:00',estimatedPrice:60000,chargedPrice:30000,amount:30000};
+let slotOccupied=false;
 let staff=false, mayCollect=true, delegated=true, loseResponse=false;
 let handler,allowed=true,hold=false,external=0,charge;
 globalThis.Deno={env:{get:key=>key==='SITE_URL'?'https://example.invalid':'fixture'},serve:fn=>{handler=fn;}};
@@ -23,6 +26,9 @@ globalThis.fixtureDb={
       case 'has_staff_access': return {data:staff};
       case 'has_capability': return {data:mayCollect};
       case 'member_id_is_dues_exempt': return {data:false};
+      case 'mp_reservation_balance_quote':
+        assert.equal(params.p_member,member.id);
+        return params.p_reservation===reservationId ? {data:bookingQuote} : {error:{message:'Reserva ajena'}};
       case 'mp_pool_checkout_quote':
       case 'mp_pool_account_quote': {
         assert.deepEqual(params.p_numbers,[...params.p_numbers].sort());
@@ -61,6 +67,7 @@ globalThis.fixtureDb={
     let insert,change,id,filterHeld=false;
     const read=async()=>{
       if(table==='app_settings')return {data:{value:{enabled:true}}};
+      if(table==='reservations')return {data:slotOccupied?[{id:reservationId}]:[]};
       if(table==='members')return {data:member};
       if(table==='profiles')return {data:{}};
       if(table==='fee_ledger_lines')return {data:[
@@ -78,7 +85,7 @@ globalThis.fixtureDb={
       return {data:row};
     };
     return {select(){return this;},eq(k,v){if(k==='id')id=v;if(k==='meta->>reconciliationState')filterHeld=true;return this;},
-      is(){return this;},gt(){return this;},limit(){return this;},insert(row){insert=row;return this;},
+      neq(){return this;},is(){return this;},gt(){return this;},limit(){return this;},insert(row){insert=row;return this;},
       update(row){change=row;return this;},maybeSingle:read,single:read,then(resolve,reject){return read().then(resolve,reject);}};
   },
 };
@@ -177,3 +184,21 @@ const online=await checkout({...poolSelection,channel:'online'});
 assert.equal(online.status,200,JSON.stringify(online));
 assert.equal(charge.items[0].unit_price,262000);
 assert.notEqual(online.body.id,poolQr.body.id);
+
+
+staff=false;
+const saldo={kind:'booking',chargeScope:null,enrollmentId:null,chargeBreakdown:null,amount:30000,
+  booking:{reservationId,settleBalance:true,estimatedPrice:1,facilityId:'ignorado'}};
+const initialCount=external;
+assert.equal((await checkout({...saldo,amount:29999})).status,409);
+assert.equal((await checkout({...saldo,booking:{reservationId:randomUUID(),settleBalance:true}})).status,409);
+assert.equal((await checkout({...saldo,booking:{reservationId,settleBalance:false}})).status,400);
+assert.equal((await checkout({...saldo,booking:null,concept:'Resto reserva'})).status,400);
+slotOccupied=true;
+assert.equal((await checkout({...saldo,booking:{facilityId:'salon',date:'2026-12-20',time:'18:00',depositAmount:30000,estimatedPrice:60000}})).status,409);
+assert.equal(external,initialCount);
+const balance=await checkout(saldo);
+assert.equal(balance.status,200,JSON.stringify(balance));
+assert.deepEqual(intents.get(balance.body.id).meta.booking,bookingQuote);
+assert.equal((await checkout(saldo)).body.id,balance.body.id);
+assert.equal(external,initialCount+1);
