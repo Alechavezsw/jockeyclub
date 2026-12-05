@@ -36,8 +36,8 @@ DECLARE
           and dp.due_on > date '1900-01-10'
       ), 0), 2)$new$;
   anchor constant text := $anchor$  create temporary table if not exists _liq_prior_credit ($anchor$;
-  new_guard constant text := $guard$  -- Protección: no gastar el mismo crédito en varios meses del mismo lote.
-  -- Se mantiene la capacidad de liquidar varios socios con un mes cada uno.
+  new_guard constant text := $guard$  -- Proteccion: no descontar el mismo credito de dos meses en un solo lote.
+  -- Liquidar mes a mes mantiene el remanente disponible para el siguiente periodo.
   if exists (
     select 1
     from jsonb_array_elements(coalesce(p_deltas, '[]'::jsonb)) e
