@@ -11,6 +11,7 @@ import { startEmbeddedPostgres, stopEmbeddedPostgres } from '../../test/embedded
 
 const root=join(dirname(fileURLToPath(import.meta.url)), '../../..');
 const fixture=readFileSync(join(root,'src/domain/payments/fixtures/mpCombinedAtomicSchema.sql'),'utf8');
+const liveTriggers=readFileSync(join(root,'src/domain/payments/fixtures/mpProductionTriggers.sql'),'utf8');
 const posting=readFileSync(join(root,'supabase/migrations/20261205143000_mp_combined_posting_quote.sql'),'utf8');
 const account=readFileSync(join(root,'supabase/migrations/20261205130000_abonos_tenis_cuenta_separada.sql'),'utf8');
 const migration=readFileSync(join(root,'supabase/migrations/20261205144000_mp_combined_atomic_apply.sql'),'utf8');
@@ -39,6 +40,9 @@ beforeAll(async()=>{
   await query(fixture);
   await query(account);
   await query(posting);
+  await query(liveTriggers);
+  await query(`create trigger trg_member_dues_balance before update on public.members
+    for each row execute function public.keep_member_dues_balance()`);
   await query(helper);
   await query(applyFn);
   await query(paymentTriggerFn);
