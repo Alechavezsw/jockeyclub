@@ -2558,7 +2558,8 @@ function baseCollectionPeriodChoices(member, today = new Date(), { chargeScope =
       chargeScope: scope === 'all' ? 'all' : 'social',
       // La fecha del período identifica el mes y su vencimiento.
       // La tarifa es la del día del cobro: la del mes puede ser la histórica.
-      tariffOf: () => duesCurrentTariffForCollection(member, paidOn, { chargeScope: 'social' }),
+      tariffOf: scope === 'all' ? null
+        : () => duesCurrentTariffForCollection(member, paidOn, { chargeScope: 'social' }),
     });
     const filtered = (ledgerChoices || []).filter((row) => !dueOnAlreadyCovered(row.dueOn, paidSet));
     // El libro dice qué meses existen. Lo que no tiene mes no se convierte en cuotas.
