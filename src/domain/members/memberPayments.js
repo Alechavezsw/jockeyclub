@@ -2543,15 +2543,11 @@ export function cobroPeriods(member, payment) {
   const schedule = cobroSchedule(member, payment).map((row) => (
     skipSurcharge ? { ...row, lateBase: 0 } : row
   ));
-  const scheduleCapital = schedule.reduce((sum, row) => sum + (Number(row.capital) || 0), 0);
-  const balance = Math.max(Number(payment.balanceBefore ?? member?.outstandingBalance) || 0, 0);
-  const bakedSurcharge = !tennisOnly && scheduleCapital > 0.01 && balance > scheduleCapital + 0.01
-    ? Math.round((balance - scheduleCapital) * 100) / 100
-    : 0;
+  // No convertir la diferencia entre saldo y meses en recargo: puede contener
+  // ajustes históricos, créditos legítimos o tenis. El servidor determina la mora.
   return {
     dueOns: Array.isArray(payment.periodDueOns) ? payment.periodDueOns : [],
     schedule,
-    bakedSurcharge,
     quota: payment.quota ?? null,
     surcharge: skipSurcharge ? 0 : (payment.surcharge ?? 0),
     creditApplied: payment.creditApplied ?? null,
