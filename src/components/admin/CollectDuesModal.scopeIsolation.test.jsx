@@ -11,6 +11,16 @@ vi.mock('../../data/storage', () => ({
   signedDuesReceiptUrl: vi.fn(async () => null),
 }));
 vi.mock('../../data/parseDuesReceipt', () => ({ parseDuesReceipt: vi.fn() }));
+vi.mock('../MercadoPagoCheckout', () => ({
+  default: ({ kind, amount, chargeScope, chargeBreakdown, creditApplied }) => (
+    <div data-testid="mp-combined-props"
+      data-kind={kind}
+      data-amount={String(amount)}
+      data-scope={String(chargeScope)}
+      data-credit={String(creditApplied)}
+      data-breakdown={JSON.stringify(chargeBreakdown || null)} />
+  ),
+}));
 
 function fixture() {
   const dueOn = `${new Date().toISOString().slice(0, 7)}-10`;
@@ -82,6 +92,25 @@ describe('Caja: varios conceptos, una operación y un recibo', () => {
     expect(payload.chargeScope).toBe('all');
     expect(payload.periodDueOns).toEqual([`${new Date().toISOString().slice(0, 7)}-10`]);
     expect(payload.tennisPeriodDueOns).toEqual([`${new Date().toISOString().slice(0, 7)}-10`]);
+  });
+
+  it('envía a Mercado Pago un QR único de $82.000 con cuota y tenis desglosados', async () => {
+    render(<CollectDuesModal
+      member={fixture()} onClose={() => {}} onConfirm={async () => {}} formatCurrency={fmt}
+    />);
+    await screen.findByText(/^Meses del recibo$/i);
+    fireEvent.click(screen.getByRole('radio', { name: /^MP$/i }));
+    const data = screen.getByTestId('mp-combined-props');
+    expect(data.dataset.kind).toBe('dues');
+    expect(data.dataset.scope).toBe('social_tenis');
+    expect(data.dataset.amount).toBe('82000');
+    expect(data.dataset.credit).toBe('0');
+    const quote = JSON.parse(data.dataset.breakdown);
+    expect(quote.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ scope: 'cuota_social', capital: 70000 }),
+      expect.objectContaining({ scope: 'abono_tenis', capital: 12000, surcharge: 0 }),
+    ]));
+    expect(quote.items).toHaveLength(2);
   });
 
   it('no ofrece QR de Mercado Pago para tenis hasta que tenga circuito propio', async () => {
