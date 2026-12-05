@@ -91,6 +91,15 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
     outstandingBalance: summary.outstanding != null ? summary.outstanding : profile?.outstandingBalance,
   };
   const socialPreview = collectionPreview(standingForCharge, new Date(), { chargeScope: 'social' });
+  const socialLedgerPending = feeLedgerPendingCapital(profile, { chargeScope: 'social' });
+  // En cuentas con tenis, la ficha puede contener saldo de ambos conceptos.
+  // No ofrecer al socio más capital que el pendiente social respaldado por el libro.
+  const socialCashVerified = separateTennis
+    ? money(Math.min(
+      Math.max(0, Number(socialPreview.cash) || 0),
+      Math.max(0, socialLedgerPending + (Number(socialPreview.surcharge) || 0)),
+    ))
+    : money(Number(socialPreview.cash) || 0);
   const socialRows = collectionPeriodChoices(standingForCharge, new Date(), { chargeScope: 'social' });
   const alDia = !standingPending && !socialQuoteUnverified && (
     separateTennis ? !socialRows.some((row) => row.kind === 'overdue') : !behind
@@ -103,7 +112,7 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
   const payable = duesExempt || socialQuoteUnverified
     ? 0
     : separateTennis
-      ? money(Number(socialPreview.cash) || 0)
+      ? socialCashVerified
       : (Number(summary.nextAmount) > 0
         ? Number(summary.nextAmount)
         : mpPayNowAmount(summary.outstanding, monthly));
