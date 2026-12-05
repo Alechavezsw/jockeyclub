@@ -30,6 +30,10 @@ beforeAll(async () => {
     do $$ begin create role service_role nologin; exception when duplicate_object then null; end $$;
     create schema app_private;
     grant usage on schema app_private to service_role;
+    create table public.chart_of_accounts (
+      code text, name text, is_active boolean not null default true,
+      is_postable boolean not null default true
+    );
   `);
   await pool.query(migration);
 },180000);
@@ -83,6 +87,14 @@ describe('Mercado Pago: asiento separado sin cobro duplicado', () => {
     await expect(posting(quote([...items,items[0]]),152000)).rejects.toThrow(/duplicado/i);
     await expect(posting(quote([{...items[0],surcharge:0},{...items[1],surcharge:1000}],70000,13000),83000))
       .rejects.toThrow(/mora inválida/i);
+  });
+
+  it('no habilita un QR sin instalar la función y el trigger de acreditación conjunta', async () => {
+    await pool.query(
+      "insert into public.chart_of_accounts(code,name) values('4.1.07','Abonos de Tenis')",
+    );
+    const r = await pool.query('select public.mp_combined_checkout_ready() as ready');
+    expect(r.rows[0].ready).toBe(false);
   });
 
   it('solo el rol del servidor puede ejecutar la función', async () => {
