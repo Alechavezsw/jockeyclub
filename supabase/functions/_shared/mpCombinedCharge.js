@@ -20,14 +20,17 @@ const dateKey = (raw) => {
 };
 
 export const MP_COMBINED_SCOPE = 'social_tenis';
+export const MP_TENNIS_SCOPE = 'abono_tenis';
 
 /** Arma un desglose de conceptos en centavos; no recibe dos medios como dos cobros. */
-export function normalizeMpCombinedCharge(input, { amount, discount = 0, creditApplied = 0 } = {}) {
+export function normalizeMpCombinedCharge(input, { amount, discount = 0, creditApplied = 0, chargeScope = MP_COMBINED_SCOPE } = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new Error('Falta el desglose de los conceptos de este cobro.');
   }
   const raw = Array.isArray(input.items) ? input.items : [];
-  if (raw.length < 2 || raw.length > 24) {
+  const tennisOnly = chargeScope === MP_TENNIS_SCOPE;
+  if (!tennisOnly && chargeScope !== MP_COMBINED_SCOPE) throw new Error('Alcance del pago inválido.');
+  if (raw.length < (tennisOnly ? 1 : 2) || raw.length > 24) {
     throw new Error('Indicá los conceptos del cobro conjunto.');
   }
   const selected = new Map();
@@ -46,7 +49,7 @@ export function normalizeMpCombinedCharge(input, { amount, discount = 0, creditA
     if (scope === 'abono_tenis' && surcharge !== 0) {
       throw new Error('El abono de tenis no admite mora de cuota social.');
     }
-    const key = scope + ':' + dueOn;
+    const key = scope + ':' + dueOn.slice(0, 7);
     if (selected.has(key)) throw new Error('El concepto del período está repetido.');
     selected.set(key, { scope, dueOn, capital: capital / CENTS, surcharge: surcharge / CENTS });
     if (scope === 'cuota_social') {
@@ -56,7 +59,10 @@ export function normalizeMpCombinedCharge(input, { amount, discount = 0, creditA
       tennisCents += capital;
     }
   }
-  if (!(socialCents > 0 && tennisCents > 0)) {
+  if (tennisOnly && (socialCents !== 0 || tennisCents === 0)) {
+    throw new Error('El pago de tenis sólo admite abonos de tenis.');
+  }
+  if (!tennisOnly && !(socialCents > 0 && tennisCents > 0)) {
     throw new Error('Este cobro conjunto requiere cuota social y abono de tenis.');
   }
   const cashCents = roundCents(amount);
@@ -75,7 +81,7 @@ export function normalizeMpCombinedCharge(input, { amount, discount = 0, creditA
   const items = [...selected.values()].sort((a, b) =>
     a.dueOn.localeCompare(b.dueOn) || a.scope.localeCompare(b.scope));
   return {
-    chargeScope: MP_COMBINED_SCOPE,
+    chargeScope,
     items,
     socialAmount: (socialCents + surchargeCents) / CENTS,
     socialCapital: socialCents / CENTS,
@@ -87,9 +93,14 @@ export function normalizeMpCombinedCharge(input, { amount, discount = 0, creditA
   };
 }
 
+export function isMpTennisFee(label) {
+  return ['CUOTA (ABONO TENIS)', 'ABONO TENIS', 'ABONO_TENIS', 'ABONO DE TENIS']
+    .includes(String(label || '').trim().toUpperCase());
+}
+
 /** Cotiza sobre el libro real del socio; jamás acepta un reparto inventado. */
 export function assertMpCombinedAgainstLedger(quote, ledgerLines = []) {
-  if (!quote || quote.chargeScope !== MP_COMBINED_SCOPE || !Array.isArray(quote.items)) {
+  if (!quote || ![MP_COMBINED_SCOPE, MP_TENNIS_SCOPE].includes(quote.chargeScope) || !Array.isArray(quote.items)) {
     throw new Error('El desglose conjunto no está validado.');
   }
   const balances = new Map();
@@ -121,10 +132,10 @@ export function assertMpCombinedAgainstLedger(quote, ledgerLines = []) {
 /** Usar solo si una intención ya tiene desglose validado en servidor. */
 export function intentHasValidatedCombinedCharge(intent) {
   const meta = intent?.meta || {};
-  if (String(intent?.kind || '') !== 'dues' || meta.chargeScope !== MP_COMBINED_SCOPE) return false;
+  if (String(intent?.kind || '') !== 'dues' || ![MP_COMBINED_SCOPE, MP_TENNIS_SCOPE].includes(meta.chargeScope)) return false;
   try {
     normalizeMpCombinedCharge(meta.chargeBreakdown, {
-      amount: intent.amount,
+      amount: intent.amount, chargeScope: meta.chargeScope,
       discount: meta.discount || 0,
       creditApplied: meta.creditApplied || 0,
     });

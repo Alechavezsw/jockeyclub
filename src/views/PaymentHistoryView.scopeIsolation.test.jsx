@@ -9,7 +9,7 @@ vi.mock('../hooks/useMemberDuesStanding', () => ({ useMemberDuesStanding: vi.fn(
 vi.mock('../lib/supabase', () => ({ isSupabaseConfigured: false, supabase: null }));
 vi.mock('../components/MercadoPagoCheckout', () => ({
   default: ({ kind, amount, schedule, chargeScope, chargeBreakdown, creditApplied }) => (
-    <div data-testid={chargeScope === 'social_tenis' ? 'checkout-combined' : `checkout-${kind}`}
+    <div data-testid={chargeScope === 'social_tenis' ? 'checkout-combined' : chargeScope === 'abono_tenis' ? 'checkout-tennis' : `checkout-${kind}`}
       data-amount={String(amount)}
       data-schedule={JSON.stringify(schedule || [])}
       data-scope={String(chargeScope || '')}
@@ -95,10 +95,30 @@ describe('Portal del socio: cobrar solo cuota social', () => {
     standin(fixture({ socialPending: 0 }));
     expect(screen.queryByTestId('checkout-dues')).toBeNull();
     expect(screen.queryByTestId('checkout-combined')).toBeNull();
+    const checkout = screen.getByTestId('checkout-tennis');
+    expect(checkout.dataset.amount).toBe('12000');
+    expect(JSON.parse(checkout.dataset.breakdown).items).toEqual([
+      { scope: 'abono_tenis', dueOn, capital: 12000, surcharge: 0 },
+    ]);
     // La tarifa de adhesión sería social, pero el servidor desplegado aún
     // bloquea por saldo global. No dar un botón que fallará.
     expect(screen.queryByTestId('checkout-subscription')).toBeNull();
     expect(screen.getByText(/la adhesión todavía verifica el saldo global/i)).toBeTruthy();
+  });
+
+  it('exento de cuota social puede pagar el abono y ve sólo los meses ya liquidados de tenis', () => {
+    const member = fixture({socialPending:0});
+    member.tier='vitalicio';
+    member.feeLedgerLines.push(
+      {type:'Reserva cancha tenis',date:'2026-11-01',pending:5000},
+      {type:'Cuota (ABONO TENIS)',date:'2027-01-01',pending:12000},
+    );
+    standin(member);
+    const tennis=screen.getByTestId('checkout-tennis');
+    expect(tennis.dataset.amount).toBe('12000');
+    expect(JSON.parse(tennis.dataset.breakdown).items).toHaveLength(1);
+    expect(screen.queryByTestId('checkout-dues')).toBeNull();
+    expect(screen.queryByTestId('checkout-combined')).toBeNull();
   });
 
   it('después del día 10, tenis pendiente no pone en mora la cuota social pagada', () => {

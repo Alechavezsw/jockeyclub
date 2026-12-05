@@ -4,8 +4,9 @@ import {
   tennisLedgerByDueOn,
 } from '../members/duesCollectObligations';
 import { collectionPreview } from '../members/memberPayments';
-import { normalizeMpCombinedCharge } from '../../../supabase/functions/_shared/mpCombinedCharge.js';
+import { isMpTennisFee, MP_TENNIS_SCOPE, normalizeMpCombinedCharge } from '../../../supabase/functions/_shared/mpCombinedCharge.js';
 import { money } from '../money';
+import { todayAR } from '../../lib/arDate';
 
 /**
  * Cotización de un único pago para cuota social y tenis desde el libro vigente.
@@ -72,4 +73,21 @@ export function memberCombinedMpCheckout(member, today = new Date()) {
   } catch {
     return null;
   }
+}
+
+/** El abono del portal sale del remanente liquidado de cada mes. */
+export function memberTennisMpCheckout(member, today = new Date()) {
+  const month = todayAR(today).slice(0, 7);
+  const lines = member?.feeLedgerLines ?? member?.meta?.feeLedgerLines;
+  if (!Array.isArray(lines)) return null;
+  const feeLedgerLines = lines.filter((line) => isMpTennisFee(line.type_label || line.typeLabel || line.type));
+  const periods = [...tennisLedgerByDueOn({ ...member, feeLedgerLines }).values()]
+    .filter((row) => row.pending > 0 && row.dueOn.slice(0, 7) <= month)
+    .sort((a, b) => a.dueOn.localeCompare(b.dueOn))
+    .slice(0, 24);
+  if (!periods.length) return null;
+  const items = periods.map(({ dueOn, pending }) => ({
+    scope: MP_TENNIS_SCOPE, dueOn, capital: pending, surcharge: 0,
+  }));
+  return { items, amount: money(periods.reduce((sum, row) => sum + row.pending, 0)) };
 }

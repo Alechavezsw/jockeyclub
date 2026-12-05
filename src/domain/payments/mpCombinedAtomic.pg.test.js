@@ -9,6 +9,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startEmbeddedPostgres, stopEmbeddedPostgres } from '../../test/embeddedPostgresHarness.js';
 
+import { normalizeMpCombinedCharge } from '../../../supabase/functions/_shared/mpCombinedCharge.js';
+
 const root=join(dirname(fileURLToPath(import.meta.url)), '../../..');
 const fixture=readFileSync(join(root,'src/domain/payments/fixtures/mpCombinedAtomicSchema.sql'),'utf8');
 const liveTriggers=readFileSync(join(root,'src/domain/payments/fixtures/mpProductionTriggers.sql'),'utf8');
@@ -76,6 +78,22 @@ async function fixtureMember({
   return {member,intent};
 }
 
+const tennisItem = (capital) => ({scope:'abono_tenis',dueOn:'2026-12-10',capital,surcharge:0});
+async function fixtureTennis({number,social=0,amount=12000,period=null,balance=social+12000,prepare}) {
+  const intent='cccccccc-cccc-4ccc-8ccc-'+number.padStart(12,'0');
+  const {member}=await fixtureMember({number,intent,social,amount,balance});
+  if (period === null) await query('delete from public.member_dues_periods where member_id=$1',[member]);
+  else await query('update public.member_dues_periods set capital=$2,capital_open=$2,late_base=$3 where member_id=$1',[member,period,social]);
+  if (prepare) await prepare(member);
+  const chargeScope='abono_tenis';
+  const items=[tennisItem(amount)];
+  const chargeBreakdown=normalizeMpCombinedCharge({items},{chargeScope,amount});
+  const {rows}=await query('select public.mp_tennis_checkout_quote($1,$2::jsonb) as quote',[member,JSON.stringify(items)]);
+  const meta={chargeScope,chargeBreakdown,combinedQuoteValidated:true,socialAmount:0,tennisAmount:amount,tennisLedgerQuote:rows[0].quote};
+  await query("update public.mp_intents set concept='Abono tenis · 2026-12',meta=$2::jsonb where id=$1",[intent,JSON.stringify(meta)]);
+  return {member,intent};
+}
+
 async function approve(intent,amount,provider){
   const r=await query("select public.apply_mp_approved_payment($1::uuid,$2::text,'approved',$3::numeric) as result",
     [intent,provider,amount]);
@@ -114,6 +132,72 @@ describe('Acreditación completa MP cuota + tenis, atómica',()=>{
         has_function_privilege('service_role','public.mp_combined_reconciliation_ready()','execute') as service
     `);
     expect(grants.rows[0]).toEqual({anon:false,authenticated:false,service:true});
+  });
+
+  it.each([
+    ['20001', 70000, 82000, 12000, 70000],
+    ['20002', 70000, 70000, 12000, 70000],
+    ['20003', 0, null, 12000, null],
+    ['20004', 0, 12000, 5000, 7000],
+  ])('acredita únicamente el abono en la ficha %s', async (number, social, period, amount, expectedOpen) => {
+    const { member, intent } = await fixtureTennis({ number, social, period, amount });
+    const provider = 'tenis-' + number;
+    const results = await Promise.all([approve(intent, amount, provider), approve(intent, amount, provider)]);
+    expect(results.filter((r) => r.applied === true)).toHaveLength(1);
+    expect(await snapshot(member, intent)).toMatchObject({
+      applied:true, payments:1, audits:1, imputations:[], balance:social + 12000 - amount,
+      open:expectedOpen, lines:{social, tenis:12000-amount},
+      journal:[{code:'1.1.08',debit:amount,credit:0},{code:'4.1.07',debit:0,credit:amount}],
+    });
+    const details=(await query(`select p.meta as payment,p.period_label,to_char(m.next_due_date,'YYYY-MM-DD') as due,
+      m.meta as member,(select sum(e.amount) from public.member_dues_entries e where e.member_id=m.id
+      and e.charge_scope='abono_tenis')::float as sports
+      from public.member_payments p join public.members m on m.id=p.member_id where p.member_id=$1`,[member])).rows[0];
+    expect(details).toMatchObject({payment:{chargeScope:'abono_tenis',addonPeriodDueOns:['2026-12-10']},
+      period_label:'12/2026', due:'2026-12-10', sports:-amount});
+    expect(details.payment).not.toHaveProperty('periodDueOns');
+    expect(details.member).not.toHaveProperty('lastPaymentDate');
+  });
+
+  it('conserva el crédito social documentado de un socio exento que debe tenis', async () => {
+    const {member,intent}=await fixtureTennis({number:'20005',social:0,period:null,prepare:async (member)=>{
+      await query("update public.member_dues_entries set charge_scope='abono_tenis' where member_id=$1",[member]);
+      await query("insert into public.member_dues_entries(member_id,amount,kind,charge_scope) values($1,-17000,'opening','cuota_social')",[member]);
+      await query("update public.members set meta=meta||jsonb_build_object('syntheticDuesExempt',true) where id=$1",[member]);
+    }});
+    expect(await approve(intent,12000,'tenis-credito')).toMatchObject({applied:true});
+    expect(await snapshot(member,intent)).toMatchObject({balance:-17000,payments:1,imputations:[],lines:{tenis:0}});
+  });
+
+  it('un saldo de ficha cero y un abono sin respaldo no habilitan un QR', async () => {
+    await expect(fixtureTennis({number:'20006',social:0,period:null,balance:0})).rejects.toThrow(/conciliar/);
+  });
+
+  it('un aprobado con tenis parcialmente cobrado por Caja queda en conciliación una vez', async () => {
+    const {member,intent}=await fixtureTennis({number:'20007',social:0,period:null,amount:5000});
+    await query("update public.fee_ledger_lines set pending=11000,collected=1000 where id='tenis:20007'");
+    for (const result of await Promise.all([approve(intent,5000,'tenis-modificado'),approve(intent,5000,'tenis-modificado')])) {
+      expect(result).toMatchObject({reconciliationPending:true,applied:false});
+    }
+    expect(await snapshot(member,intent)).toMatchObject({balance:12000,payments:0,audits:1,journal:[],imputations:[]});
+  });
+
+  it('permite cotizar al servicio con los permisos reales, sin abrir el esquema privado', async () => {
+    const {member}=await fixtureTennis({number:'20008',social:0,period:null});
+    const client=await pool.connect();
+    try {
+      await client.query('begin');
+      await client.query('revoke usage on schema app_private from service_role');
+      await client.query('grant select on public.chart_of_accounts,public.member_dues_entries,public.member_dues_periods,public.fee_ledger_lines,public.members to service_role');
+      await client.query('set local role service_role');
+      const rows=await client.query('select public.mp_tennis_checkout_quote($1,$2::jsonb) as quote',[member,JSON.stringify([tennisItem(12000)])]);
+      expect(rows.rows[0].quote.months[0]).toMatchObject({pending:12000,includedDueOn:null});
+    } finally {
+      await client.query('rollback');
+      client.release();
+    }
+    const grant=await query("select has_function_privilege('authenticated','public.mp_tennis_checkout_quote(uuid,jsonb)','execute') as member");
+    expect(grant.rows[0].member).toBe(false);
   });
 
   it('cobro 82k: un pago y un asiento, ambos saldos cancelados',async()=>{

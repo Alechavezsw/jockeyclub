@@ -4,6 +4,7 @@ import { memberMayOperate } from "../_shared/operationalMember.ts";
 import { authorizeMpCounterDiscount, isTennisCharge } from "../_shared/mpSettlement.js";
 import {
   MP_COMBINED_SCOPE,
+  MP_TENNIS_SCOPE,
   normalizeMpCombinedCharge,
   overlapsMpReconciliation,
   assertMpCombinedAgainstLedger,
@@ -285,6 +286,8 @@ Deno.serve(async (req) => {
 
     const body = await req.json().catch(() => ({}));
     const kind = String(body?.kind || "dues");
+    const tennisOnly = body?.chargeScope === MP_TENNIS_SCOPE;
+    const requestingBreakdown = tennisOnly || body?.chargeScope === MP_COMBINED_SCOPE;
     if (!["dues", "pool", "subscription", "booking", "reservation", "colonia"].includes(kind)) {
       return json(400, { error: "Tipo de cobro inválido." });
     }
@@ -304,6 +307,9 @@ Deno.serve(async (req) => {
       return json(400, { error: "Colonia no se debita junto con la cuota social." });
     }
 
+    if (requestingBreakdown && (kind !== "dues" || channel === "subscription")) {
+      return json(400, { error: "El abono de tenis requiere un pago único." });
+    }
     const admin = createClient(supabaseUrl, serviceKey);
     const { data: setting } = await admin.from("app_settings").select("value").eq("key", "mercadopago").maybeSingle();
     const mpSet = setting?.value && typeof setting.value === "object" ? setting.value as Record<string, unknown> : {};
@@ -365,7 +371,7 @@ Deno.serve(async (req) => {
       return json(403, { error: err instanceof Error ? err.message : "Descuento sin autorización." });
     }
 
-    if (kind === "dues" || kind === "subscription") {
+    if ((kind === "dues" && !tennisOnly) || kind === "subscription") {
       const { data: exempt } = await admin.rpc("member_id_is_dues_exempt", { mid: member.id });
       if (exempt === true) {
         return json(400, { error: "Esta categoría no abona cuota social." });
@@ -538,19 +544,19 @@ Deno.serve(async (req) => {
     const { data: profile } = await admin.from("profiles").select("document_number, email").eq("id", user.id).maybeSingle();
     const email = firstDeliverableEmail(member.email, profile?.email, user.email);
     const dni = dniOf(member.document_number) || dniOf(profile?.document_number);
-    const concept = String(body?.concept || titleOf(kind)).slice(0, 240);
+    let concept = String(body?.concept || titleOf(kind)).slice(0, 240);
 
     // El socio paga una sola vez: el servicio coteja cada concepto contra el
     // auxiliar vigente antes de crear el intent. Nunca se confía en el browser.
     let combinedQuote: ReturnType<typeof normalizeMpCombinedCharge> | null = null;
-    const requestingCombined = String(body?.chargeScope || "") === MP_COMBINED_SCOPE;
+    let tennisLedgerQuote = null;
     if (kind === "dues") {
       const { data: held, error } = await admin.from("mp_intents")
         .select("id, amount, provider_payment_id, breakdown:meta->chargeBreakdown")
         .eq("member_id", member.id).eq("kind", "dues").eq("status", "approved")
         .is("applied_at", null).eq("meta->>reconciliationState", "pending");
       if (error) return json(503, { error: "No se pudo verificar si ya hay un pago en conciliación." });
-      const items = requestingCombined ? body?.chargeBreakdown?.items : duesScheduleOf(body?.schedule)?.map(
+      const items = requestingBreakdown ? body?.chargeBreakdown?.items : duesScheduleOf(body?.schedule)?.map(
         (row) => ({ scope: "cuota_social", dueOn: row.dueOn }),
       );
       const existing = (held || []).find((row) => overlapsMpReconciliation(row.breakdown?.items, items));
@@ -559,21 +565,34 @@ Deno.serve(async (req) => {
         providerPaymentId: existing.provider_payment_id, reconciliationPending: true,
       });
     }
-    if (requestingCombined) {
-      if (kind !== "dues" || channel === "subscription") {
-        return json(400, { error: "Este desglose corresponde a un cobro único, no a una adhesión." });
-      }
+    if (requestingBreakdown) {
       try {
         const quote = normalizeMpCombinedCharge(body?.chargeBreakdown, {
-          amount, discount, creditApplied: body?.creditApplied ?? 0,
+          amount, discount, creditApplied: body?.creditApplied ?? 0, chargeScope: body.chargeScope,
         });
-        const { data: lines, error: ledgerError } = await admin.from("fee_ledger_lines")
-          .select("line_date,type_label,pending")
-          .eq("member_number", String(member.member_number))
-          .gt("pending", 0)
-          .limit(1000);
-        if (ledgerError) return json(500, { error: "No se pudo revisar la deuda de Connect." });
-        assertMpCombinedAgainstLedger(quote, lines || []);
+        if (tennisOnly) {
+          const { data, error } = await admin.rpc("mp_tennis_checkout_quote", {
+            p_member_id: member.id, p_items: quote.items,
+          });
+          if (error || !data?.months) {
+            return json(error?.code === "JC001" ? 409 : 503, {
+              error: error?.code === "JC001" ? error.message : "No se pudo verificar el abono de tenis.",
+            });
+          }
+          tennisLedgerQuote = data;
+          const firstMonth = quote.items[0].dueOn.slice(0, 7);
+          const lastMonth = quote.items[quote.items.length - 1].dueOn.slice(0, 7);
+          concept = quote.items.length === 1 ? "Abono tenis · " + firstMonth
+            : `Abono tenis · ${quote.items.length} meses (${firstMonth} a ${lastMonth})`;
+        } else {
+          const { data: lines, error: ledgerError } = await admin.from("fee_ledger_lines")
+            .select("line_date,type_label,pending")
+            .eq("member_number", String(member.member_number))
+            .gt("pending", 0)
+            .limit(1000);
+          if (ledgerError) return json(500, { error: "No se pudo revisar la deuda de Connect." });
+          assertMpCombinedAgainstLedger(quote, lines || []);
+        }
         if (quote.creditApplied > 0.009) {
           // Crédito social aplicado al liquidar cuotas: la ficha puede estar
           // positiva aunque el capital abierto sea mayor (crédito ya registrado).
@@ -673,7 +692,8 @@ Deno.serve(async (req) => {
             : {}),
           ...(kind === "dues" ? { schedule: duesScheduleOf(body?.schedule) } : {}),
           ...(combinedQuote ? {
-            chargeScope: MP_COMBINED_SCOPE,
+            chargeScope: combinedQuote.chargeScope,
+            ...(tennisOnly ? { tennisLedgerQuote } : {}),
             chargeBreakdown: combinedQuote,
             combinedQuoteValidated: true,
             socialAmount: combinedQuote.socialAmount,

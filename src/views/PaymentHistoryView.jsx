@@ -20,7 +20,7 @@ import { duesMonthBreakdown } from '../domain/accounting/appMonthlyDebts';
 import { accountPaymentPlan, collectionPreview, duesPaymentSchedule } from '../domain/members/memberPayments';
 import { feeLedgerPendingCapital } from '../domain/members/duesCollectObligations';
 import { money } from '../domain/money';
-import { memberCombinedMpCheckout } from '../domain/payments/portalCombinedCheckout';
+import { memberCombinedMpCheckout, memberTennisMpCheckout } from '../domain/payments/portalCombinedCheckout';
 import { todayISODateAR } from '../lib/arDate';
 import { duesPaymentNotice } from '../domain/members/duesPaymentNotice';
 import { uploadDuesReceipt } from '../data/storage';
@@ -108,6 +108,7 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
   const combinedCheckout = !duesExempt && !standingPending
     ? memberCombinedMpCheckout(standingForCharge, new Date())
     : null;
+  const tennisCheckout = standingPending ? null : memberTennisMpCheckout(profile);
   const alDia = !standingPending && !socialQuoteUnverified && (
     separateTennis
       ? (socialCashVerified <= 0.01 || !socialRows.some((row) => row.kind === 'overdue'))
@@ -453,6 +454,16 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
           ) : null}
         </article>
       </section>
+
+      {tennisCheckout && (
+        <article className="pay-hist-mp-card" aria-label="Abono de tenis pendiente">
+          <h3>Pagar solo el abono de tenis</h3>
+          <p>{duesMonthsPhrase(tennisCheckout.items.map((row) => row.dueOn))} · {formatCurrency(tennisCheckout.amount)}</p>
+          <MercadoPagoCheckout kind="dues" amount={tennisCheckout.amount} memberNumber={profile.memberId}
+            concept="Abono tenis" chargeScope="abono_tenis" chargeBreakdown={{ items: tennisCheckout.items }}
+            onApproved={() => setMessage('Pago del abono de tenis acreditado.')} />
+        </article>
+      )}
 
       <section className={`glass-card pay-hist-paybox${standingPending ? '' : (duesExempt || alDia) ? ' is-ok' : ' is-debt'}`}>
         <h2>

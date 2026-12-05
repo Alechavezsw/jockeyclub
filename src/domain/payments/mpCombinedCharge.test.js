@@ -32,6 +32,21 @@ describe('Mercado Pago: una operación, conceptos separados', () => {
     })).toBe(true);
   });
 
+  it('el abono solo exige un desglose deportivo y excluye mora, descuento y crédito social', () => {
+    const params = { amount:12000, chargeScope:'abono_tenis' };
+    const quote = normalizeMpCombinedCharge({items:[items[1]]},params);
+    expect(quote).toMatchObject({socialAmount:0, tennisAmount:12000, creditApplied:0});
+    expect(intentHasValidatedCombinedCharge({kind:'dues',amount:12000,meta:{
+      chargeScope:params.chargeScope,chargeBreakdown:quote,combinedQuoteValidated:true,
+    }})).toBe(true);
+    expect(() => normalizeMpCombinedCharge({items}, {...params,amount:82000})).toThrow(/sólo admite/);
+    for (const adjustment of [{discount:5000}, {creditApplied:5000}]) {
+      expect(() => normalizeMpCombinedCharge({items:[items[1]]},{...params,amount:7000,...adjustment})).toThrow(/crédito social/);
+    }
+    expect(() => normalizeMpCombinedCharge({items:[{...items[1],surcharge:100}]},{...params,amount:12100})).toThrow(/mora/);
+    expect(() => normalizeMpCombinedCharge({items:[items[1],{...items[1],dueOn:'2026-12-01'}]},params)).toThrow(/repetido/);
+  });
+
   it('mora SOLO en cuota social; $89.000 = $70.000 + $7.000 + $12.000', () => {
     const charge = normalizeMpCombinedCharge({
       items: [{ ...items[0], surcharge: 7000 }, items[1]],

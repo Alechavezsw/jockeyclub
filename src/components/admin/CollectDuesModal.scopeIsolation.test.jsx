@@ -12,8 +12,9 @@ vi.mock('../../data/storage', () => ({
 }));
 vi.mock('../../data/parseDuesReceipt', () => ({ parseDuesReceipt: vi.fn() }));
 vi.mock('../MercadoPagoCheckout', () => ({
-  default: ({ kind, amount, chargeScope, chargeBreakdown, creditApplied }) => (
+  default: ({ kind, amount, chargeScope, chargeBreakdown, creditApplied, disabled }) => (
     <div data-testid="mp-combined-props"
+      data-disabled={String(disabled)}
       data-kind={kind}
       data-amount={String(amount)}
       data-scope={String(chargeScope)}
@@ -113,15 +114,32 @@ describe('Caja: varios conceptos, una operación y un recibo', () => {
     expect(quote.items).toHaveLength(2);
   });
 
-  it('no ofrece QR de Mercado Pago para tenis hasta que tenga circuito propio', async () => {
+  it('envía el QR de tenis con su período y sin mora ni crédito social', async () => {
     render(<CollectDuesModal
       member={fixture()} onClose={() => {}} onConfirm={async () => {}} formatCurrency={fmt}
     />);
     await screen.findByText(/^Meses del recibo$/i);
     fireEvent.click(periods().social);
     fireEvent.click(screen.getByRole('radio', { name: /^MP$/i }));
-    expect(screen.getByRole('alert').textContent).toMatch(/QR exclusivo de tenis requiere terminar la acreditación/i);
-    expect(screen.queryByRole('button', { name: /Cobrar.*con QR/i })).toBeNull();
+    const checkout = screen.getByTestId('mp-combined-props');
+    expect(checkout.dataset).toMatchObject({scope:'abono_tenis', amount:'12000', credit:'0', disabled:'false'});
+    expect(JSON.parse(checkout.dataset.breakdown).items).toEqual([
+      {scope:'abono_tenis', dueOn:fixture().nextDueDate, capital:12000, surcharge:0},
+    ]);
+  });
+
+  it('permite generar el QR deportivo de un vitalicio', async () => {
+    const member = fixture();
+    member.tier = 'vitalicio';
+    member.cuotaCategories = ['VITALICIO','ABONO TENIS'];
+    member.outstandingBalance = 12000;
+    member.feeLedgerLines[0].pending = 0;
+    member.duesOpenPeriods = [];
+    render(<CollectDuesModal member={member} onClose={() => {}} onConfirm={async () => {}} formatCurrency={fmt} />);
+    fireEvent.click(await screen.findByRole('radio', { name: /^MP$/i }));
+    await waitFor(() => expect(screen.getByTestId('mp-combined-props').dataset).toMatchObject({
+      scope:'abono_tenis', amount:'12000', disabled:'false',
+    }));
   });
 
   it('al registrar tenis envía solo abono_tenis y su período', async () => {

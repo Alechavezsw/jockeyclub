@@ -1,3 +1,4 @@
+import { memberTennisMpCheckout } from '../../domain/payments/portalCombinedCheckout';
 import { useEffect, useMemo, useState } from 'react';
 import { useOptionalAuth } from '../../context/AuthContext';
 import { X, Banknote, Landmark, QrCode, CreditCard, Upload, Copy, Check, Split, WalletCards, Wallet, ChevronDown } from 'lucide-react';
@@ -482,7 +483,9 @@ export default function CollectDuesModal({
     return { ...accountBase, accessinHistory };
   }, [accountBase, accessinHistory]);
   const separable = !forcedTennis && !forcedSocial && !hydrating && memberHasSeparableAddOn(account);
-  const tennisOnly = forcedTennis || (separable && includeTennis && !includeSocial);
+  const tennisQuote = useMemo(() => memberTennisMpCheckout(account), [account]);
+  const tennisOnly = forcedTennis || (separable && includeTennis && !includeSocial)
+    || (!forcedSocial && !hydrating && isDuesExemptMember(account) && Boolean(tennisQuote));
   const socialOnly = forcedSocial || (separable && includeSocial && !includeTennis);
   const duesExempt = !tennisOnly && isDuesExemptMember(account);
 
@@ -683,6 +686,10 @@ export default function CollectDuesModal({
     [selectedRows],
   );
   const selectedTennisOnly = selectedTennisDueOns.length > 0 && selectedSocialDueOns.length === 0;
+  const unverifiedTennis = selectedTennisOnly && selectedRows.some((row) =>
+    !tennisQuote?.items.some((item) => item.dueOn === row.dueOn && item.capital >= row.capital));
+  const mpScope = selectedTennisOnly ? 'abono_tenis'
+    : selectedTennisDueOns.length && selectedSocialDueOns.length ? 'social_tenis' : 'cuota_social';
   const split = useMemo(() => {
     if (separable && (selectedSocialDueOns.length || selectedTennisDueOns.length)) {
       const socialPrev = selectedSocialDueOns.length
@@ -2557,19 +2564,17 @@ export default function CollectDuesModal({
           </div>
         ) : null}
 
-        {method === 'mercadopago' && selectedTennisOnly ? (
-          <p role="alert" style={{ marginBottom: '1rem', color: 'var(--text-gold)', fontSize: '0.86rem' }}>
-            Tenis puede pagarse en Caja con los demás medios. El QR exclusivo de tenis requiere terminar la acreditación independiente en Mercado Pago.
-          </p>
-        ) : null}
-
-        {method === 'mercadopago' && !selectedTennisOnly && (
+        {method === 'mercadopago' && (
           <div style={{ marginBottom: '1rem' }}>
+            {selectedTennisOnly && discountValue > 0 ? (
+              <p role="alert">El QR del abono de tenis usa el saldo deportivo liquidado. Quitá el descuento social para generarlo.</p>
+            ) : null}
             {discountValue > 0.009 && discountDetail.trim().length < 3 ? (
               <p style={{ margin: '0 0 0.6rem', fontSize: '0.84rem', color: 'var(--text-gold)' }}>
                 El descuento necesita un detalle para generar el QR.
               </p>
             ) : null}
+            {unverifiedTennis && <p role="alert">Revisá los meses seleccionados. El QR requiere un abono pendiente en el libro de tenis.</p>}
             <MercadoPagoCheckout
               kind="dues"
               mode="qr"
@@ -2578,9 +2583,9 @@ export default function CollectDuesModal({
               discountDetail={discountDetail}
               memberNumber={account.memberId}
               beforeStart={onPrepareAccount}
-              concept={`${selectedSocialDueOns.length && selectedTennisDueOns.length ? 'Cuota social y abono tenis' : 'Cuota social'} · ${duesMonthsPhrase([...new Set([...selectedSocialDueOns, ...selectedTennisDueOns])]) || account.name || 'socio'}`}
-              chargeScope={selectedSocialDueOns.length && selectedTennisDueOns.length ? 'social_tenis' : 'cuota_social'}
-              chargeBreakdown={selectedSocialDueOns.length && selectedTennisDueOns.length ? {
+              concept={`${selectedTennisOnly ? 'Abono tenis' : mpScope === 'social_tenis' ? 'Cuota social y abono tenis' : 'Cuota social'} · ${duesMonthsPhrase([...new Set([...selectedSocialDueOns, ...selectedTennisDueOns])]) || account.name || 'socio'}`}
+              chargeScope={mpScope}
+              chargeBreakdown={selectedTennisDueOns.length ? {
                 items: selectedRows.filter((row) => row.kind !== 'advance').map((row) => ({
                   scope: row.rowScope === 'tenis' ? 'abono_tenis' : 'cuota_social',
                   dueOn: String(row.dueOn).slice(0, 10),
@@ -2590,7 +2595,7 @@ export default function CollectDuesModal({
               } : null}
               creditApplied={Number(split.creditApplied) || 0}
               member={account}
-              disabled={collectionBlocked || duesExempt || cash <= 0 || (!selectedDueOns.length && !periodChoices.length) || discountOver || (discountValue > 0.009 && discountDetail.trim().length < 3)}
+              disabled={collectionBlocked || unverifiedTennis || (duesExempt && !selectedTennisOnly) || (selectedTennisOnly && discountValue > 0) || cash <= 0 || (!selectedDueOns.length && !periodChoices.length) || discountOver || (discountValue > 0.009 && discountDetail.trim().length < 3)}
               onApproved={() => {
                 onConfirm({
                   method: 'mercadopago',
@@ -2601,8 +2606,8 @@ export default function CollectDuesModal({
                   periodDueOns: (tennisOnly || selectedTennisOnly ? selectedTennisDueOns : selectedSocialDueOns).length
                     ? (tennisOnly || selectedTennisOnly ? selectedTennisDueOns : selectedSocialDueOns)
                     : periodChoices.filter((row) => row.kind !== 'advance' && (tennisOnly || selectedTennisOnly ? row.rowScope === 'tenis' : row.rowScope !== 'tenis')).map((row) => String(row.dueOn).slice(0, 10)),
-                  chargeScope: selectedSocialDueOns.length && selectedTennisDueOns.length ? 'all' : 'social',
-                  ...(selectedSocialDueOns.length && selectedTennisDueOns.length
+                  chargeScope: selectedTennisOnly ? 'abono_tenis' : mpScope === 'social_tenis' ? 'all' : 'social',
+                  ...(selectedTennisDueOns.length
                     ? { tennisPeriodDueOns: selectedTennisDueOns } : {}),
                   duesPaymentPlan: account?.duesPaymentPlan || null,
                 });

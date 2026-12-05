@@ -33,6 +33,13 @@ no se duplican los ingresos. Recargos sólo sobre cuota social.
   de mostrador requiere el mismo permiso que registrar un cobro en Caja. Connect
   guarda el operador, el socio, el importe y el motivo al crear la intención.
   El socio abona el neto liquidado y sus créditos vigentes.
+- El portal y Caja también permiten pagar únicamente abonos mensuales de tenis
+  ya liquidados, incluso si la ficha está exenta de cuota social. El servidor
+  verifica el importe del auxiliar contra el saldo de la ficha o las partidas
+  identificadas como tenis. Una diferencia sin explicar impide emitir el QR.
+  El comprobante identifica los meses y el ingreso se acredita a Abonos de Tenis.
+  Un período mensual que incluye tenis baja por el importe abonado. Un período
+  exclusivamente social conserva su saldo, vencimiento y mora.
 - Cuando MP aprueba el pago y una obligación cambió de modo que impide aplicarlo,
   el intento conserva el importe aprobado y el identificador del proveedor.
   Administración puede consultarlo en **Socios con app → Pagos de Mercado Pago en

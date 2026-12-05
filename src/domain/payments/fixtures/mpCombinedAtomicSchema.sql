@@ -78,7 +78,8 @@ create function public.club_today() returns date language sql stable
 create function public.mp_next_dues_date(d date) returns date language sql stable
   as $fn$select (date_trunc('month',d) + interval '1 month' + interval '9 days')::date$fn$;
 create function public.member_id_is_dues_exempt(mid uuid) returns boolean
-  language sql stable as $fn$select false$fn$;
+  language sql stable as $fn$select coalesce((select (meta->>'syntheticDuesExempt')::boolean
+    from public.members where id=mid),false)$fn$;
 create function public.member_dues_balance(mid uuid) returns numeric language sql stable
   as $fn$select coalesce(sum(amount),0) from public.member_dues_entries where member_id=mid$fn$;
 -- Se adjunta el trigger real de keep_member_dues_balance desde mpProductionTriggers.sql.

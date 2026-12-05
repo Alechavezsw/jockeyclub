@@ -11,6 +11,7 @@ create or replace function app_private.mp_combined_posting_quote(
 language plpgsql stable security invoker set search_path to 'pg_catalog,public'
 as $function$
 declare
+  v_tennis_only boolean := coalesce(p_breakdown->>'chargeScope','')='abono_tenis';
   v_items jsonb;
   v_item jsonb;
   v_social numeric(14,2) := 0;
@@ -23,7 +24,7 @@ declare
   v_rows jsonb := '[]'::jsonb;
 begin
   v_items := p_breakdown->'items';
-  if jsonb_typeof(v_items) <> 'array' or jsonb_array_length(v_items) < 2
+  if jsonb_typeof(v_items) is distinct from 'array' or jsonb_array_length(v_items) < (case when v_tennis_only then 1 else 2 end)
     or jsonb_array_length(v_items) > 24 then
     raise exception 'Desglose de cuota y tenis inválido.';
   end if;
@@ -33,9 +34,9 @@ begin
   v_social := round(coalesce((p_breakdown->>'socialAmount')::numeric,0),2);
   v_tennis := round(coalesce((p_breakdown->>'tennisAmount')::numeric,0),2);
   if v_cash <= 0 or v_discount < 0 or v_credit < 0
-    or v_social <= 0 or v_tennis <= 0
+    or (v_tennis_only and v_social<>0) or (not v_tennis_only and v_social<=0) or v_tennis<=0
     or v_discount + v_credit > v_social
-    or abs(v_cash + v_discount + v_credit - v_social - v_tennis) > 0.01 then
+    or v_cash + v_discount + v_credit <> v_social + v_tennis then
     raise exception 'El total de MP no coincide con cuota, tenis y bonificaciones.';
   end if;
   if exists (
@@ -77,8 +78,10 @@ begin
       jsonb_build_object('code','2.1.08','type','debit','amount',v_credit)
     );
   end if;
+  if v_social>0 then
+    v_rows := v_rows || jsonb_build_array(jsonb_build_object('code','4.1.01','type','credit','amount',v_social));
+  end if;
   v_rows := v_rows || jsonb_build_array(
-    jsonb_build_object('code','4.1.01','type','credit','amount',v_social),
     jsonb_build_object('code','4.1.07','type','credit','amount',v_tennis)
   );
   return v_rows;

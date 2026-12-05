@@ -1,3 +1,4 @@
+import { intentHasValidatedCombinedCharge } from "./mpCombinedCharge.js";
 import { isApprovedCreditStatus } from "./mpSettlement.js";
 
 const AR_TZ = "America/Argentina/Buenos_Aires";
@@ -24,7 +25,15 @@ function pdfSafe(value: string) {
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/\\/g, "\\\\")
     .replace(/\(/g, "\\(")
-    .replace(/\)/g, "\\)");
+    .replace(/\)/g, "\\)")
+    .replace(/[–—]/g, "-")
+    .replace(/[‘’]/g, "'")
+    .replace(/[“”]/g, '"')
+    // PDF usa posiciones de bytes. Mantener ASCII en el stream y codificar Latin-1.
+    .replace(/[^\x20-\x7e]/gu, (char) => {
+      const code = char.codePointAt(0) ?? 0;
+      return code >= 160 && code <= 255 ? "\\" + code.toString(8).padStart(3, "0") : "?";
+    });
 }
 
 /** Regla: todo cobro MP acreditado a socio lleva comprobante (cuota, débito, pileta, reserva). */
@@ -218,7 +227,7 @@ function buildReceiptPdf(lines: string[]) {
     "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n",
     "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj\n",
     `4 0 obj << /Length ${stream.length} >> stream\n${stream}\nendstream\nendobj\n`,
-    "5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n",
+    "5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> endobj\n",
   ];
   let body = "%PDF-1.4\n";
   const offsets = [0];
@@ -263,13 +272,13 @@ export async function deliverMpReceipt(
   if (!shouldIssueMpDuesReceipt(intentKind)) return { skip: "kind" };
   if (!isApprovedCreditStatus(intent.status) || !intent.applied_at) return { skip: "not-applied" };
 
-  // Cuota / débito: exentos nunca reciben comprobante de cuota.
-  if ((intentKind === "dues" || intentKind === "subscription") && intent.member_id) {
+  const meta = (intent.meta || {}) as Record<string, unknown>;
+  const tennisOnly = meta.chargeScope === "abono_tenis" && intentHasValidatedCombinedCharge(intent);
+  if (!tennisOnly && (intentKind === "dues" || intentKind === "subscription") && intent.member_id) {
     const { data: exempt } = await admin.rpc("member_id_is_dues_exempt", { mid: intent.member_id });
     if (exempt === true) return { skip: "dues-exempt" };
   }
 
-  const meta = (intent.meta || {}) as Record<string, unknown>;
   const alreadyMessage = Boolean(meta.receipt_message_id || prior.messageId);
   const alreadyEmail = Boolean(meta.receipt_email_id || prior.emailId);
   const alreadyOpsNotice = Boolean(meta.ops_payment_notice_id || prior.opsNoticeId);
@@ -289,17 +298,13 @@ export async function deliverMpReceipt(
     .eq("id", intent.member_id)
     .maybeSingle();
 
-  const { data: payments } = await admin
+  const { data: payment } = await admin
     .from("member_payments")
     .select("id, amount, paid_at, receipt_number, concept, period_label, meta")
     .eq("member_id", intent.member_id)
-    .order("paid_at", { ascending: false })
-    .limit(24);
-
-  const payment = (payments || []).find((row) => {
-    const payMeta = (row.meta || {}) as Record<string, unknown>;
-    return String(payMeta.mp_intent_id || "") === String(intent.id);
-  });
+    .eq("meta->>mp_intent_id", String(intent.id))
+    .limit(1)
+    .maybeSingle();
 
   const receiptNumber = String(payment?.receipt_number || `MP-${String(intent.id).slice(0, 8)}`);
   const payMeta = (payment?.meta || {}) as Record<string, unknown>;
@@ -312,7 +317,7 @@ export async function deliverMpReceipt(
   const channel = mpReceiptChannelOf(meta);
   const memberNumber = String(member?.member_number || intent.member_number || "");
   const name = String(member?.full_name || "socio");
-  const breakdown = meta.chargeScope === "social_tenis" && meta.combinedQuoteValidated === true
+  const breakdown = ["social_tenis", "abono_tenis"].includes(String(meta.chargeScope)) && meta.combinedQuoteValidated === true
     ? meta.chargeBreakdown as { socialAmount?: number; socialSurcharge?: number; tennisAmount?: number; creditApplied?: number } | null
     : null;
   const copy = receiptCopy({
@@ -337,6 +342,9 @@ export async function deliverMpReceipt(
   const filename = `recibo-${receiptNumber}.pdf`;
 
   if (!alreadyMessage || !alreadyEmail) {
+    const tennisMonths = tennisOnly ? (meta.chargeBreakdown as {
+      items: { dueOn: string; capital: number }[]
+    }).items : [];
     const pdf = buildReceiptPdf([
       copy.lead,
       `Comprobante: ${receiptNumber}`,
@@ -348,7 +356,9 @@ export async function deliverMpReceipt(
       `Concepto: ${concept}`,
       `Medio: Mercado Pago · ${copy.via}`,
       paidAt ? `Fecha: ${longDate(paidAt)}` : "",
-      period ? `Periodo: ${period}` : "",
+      ...(tennisMonths.length > 1
+        ? tennisMonths.map(({ dueOn, capital }) => `Periodo: ${dueOn.slice(5,7)}/${dueOn.slice(0,4)} - ${mpReceiptMoney(capital)}`)
+        : [period ? `Periodo: ${period}` : ""]),
       memberNumber ? `Socio N ${memberNumber}` : "",
       name,
     ].filter(Boolean));
@@ -443,6 +453,7 @@ export async function deliverMpReceipt(
       ? "Operación Mercado Pago · Colonia acreditada"
       : opsKind === "booking_payment"
         ? "Operación Mercado Pago · reserva acreditada"
+        : meta.chargeScope === "abono_tenis" ? "Operación Mercado Pago · tenis acreditado"
         : "Operación Mercado Pago · cuota acreditada";
     const opsBody = [
       `${name}${memberNumber ? ` (Nº ${memberNumber})` : ""} pagó por Mercado Pago desde la app.`,
