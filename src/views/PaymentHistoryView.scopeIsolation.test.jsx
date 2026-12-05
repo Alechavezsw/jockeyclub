@@ -88,6 +88,13 @@ describe('Portal del socio: cobrar solo cuota social', () => {
     expect(screen.getByText(/la adhesión todavía verifica el saldo global/i)).toBeTruthy();
   });
 
+  it('después del día 10, tenis pendiente no pone en mora la cuota social pagada', () => {
+    vi.setSystemTime(new Date('2026-12-14T12:00:00-03:00'));
+    standin(fixture({ socialPending: 0 }));
+    expect(screen.getAllByText(/^Al día$/i).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('checkout-dues')).toBeNull();
+  });
+
   it('si falta el libro por concepto, bloquea el pago y no inventa importes', () => {
     standin(fixture({ includeLedger: false }));
     expect(screen.getByRole('alert').textContent).toMatch(/falta el desglose/i);
