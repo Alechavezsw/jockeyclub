@@ -38,7 +38,7 @@ begin
 
   return coalesce(new, old);
 end;
-$function$
+$function$;
 
 CREATE OR REPLACE FUNCTION public.sync_lila_parts_after_imputations()
  RETURNS trigger
@@ -103,7 +103,7 @@ begin
 
   return new;
 end;
-$function$
+$function$;
 
 CREATE OR REPLACE FUNCTION app_private.sync_member_dates_from_receipt()
  RETURNS trigger
@@ -163,7 +163,7 @@ BEGIN
 
   RETURN NEW;
 END;
-$function$
+$function$;
 
 CREATE OR REPLACE FUNCTION public.keep_member_dues_balance()
  RETURNS trigger
@@ -176,7 +176,7 @@ begin
   new.outstanding_balance := public.member_dues_balance(new.id);
   return new;
 end;
-$function$
+$function$;
 
 CREATE OR REPLACE FUNCTION public.assert_journal_balanced()
  RETURNS trigger
@@ -194,7 +194,7 @@ begin
     raise exception 'Asiento publicado sin importes';
   end if;
   return coalesce(new, old);
-end; $function$
+end; $function$;
 
 create trigger trg_sync_dues_open_snapshot
   after insert or delete or update on public.member_dues_periods
@@ -229,7 +229,7 @@ begin
     raise exception 'Un asiento publicado no puede volver a borrador; anúlelo (void)';
   end if;
   return new;
-end; $function$
+end; $function$;
 
 create trigger journal_entries_post_trg
   before update on public.journal_entries
