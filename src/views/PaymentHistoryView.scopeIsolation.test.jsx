@@ -82,8 +82,10 @@ describe('Portal del socio: cobrar solo cuota social', () => {
   it('si solo quedan $12.000 de tenis, no ofrece QR de cuota social', () => {
     standin(fixture({ socialPending: 0 }));
     expect(screen.queryByTestId('checkout-dues')).toBeNull();
-    // Un débito de tenis pendiente no debe impedir la adhesión a cuota social.
-    expect(screen.getByTestId('checkout-subscription').dataset.amount).toBe('70000');
+    // La tarifa de adhesión sería social, pero el servidor desplegado aún
+    // bloquea por saldo global. No dar un botón que fallará.
+    expect(screen.queryByTestId('checkout-subscription')).toBeNull();
+    expect(screen.getByText(/la adhesión todavía verifica el saldo global/i)).toBeTruthy();
   });
 
   it('si falta el libro por concepto, bloquea el pago y no inventa importes', () => {
