@@ -1,13 +1,21 @@
 import { expect, it, vi } from 'vitest';
 import { deliverMpReceipt } from '../../../supabase/functions/_shared/mpReceiptDelivery.ts';
 
-it('archiva el recibo de QR del no socio con capital e interés y admite reintentos', async () => {
+it.each(['individual','familiar'])('archiva un solo recibo %s de no socio con capital e interés y admite reintentos', async (operation) => {
   const intent = {
     id:'fixture-colonia', kind:'colonia', amount:207000, status:'approved', applied_at:'2026-12-11', member_id:null,
     concept:'Colonia de Verano', meta:{enrollmentId:'inscripcion-ficticia', channel:'onsite', coloniaQuote:{items:[
       {concept:'colonia_cuota', month:'2026-12', capital:180000, interest:27000},
     ]}},
   };
+  if (operation==='familiar') {
+    intent.meta.coloniaFamilyId='9e60607e-ba05-4920-be0b-b989c29dc444';
+    intent.meta.coloniaQuote.items[0].student='Alumno Primero';
+    for(let i=0;i<40;i++) intent.meta.coloniaQuote.items.push({
+      student:'Alumna Segunda',concept:'colonia_cuota',month:'2027-01',capital:1000,interest:0,
+    });
+    intent.amount+=40000;
+  }
   const messages = [];
   const upload = vi.fn(async () => ({}));
   const admin = {
@@ -33,6 +41,13 @@ it('archiva el recibo de QR del no socio con capital e interés y admite reinten
   expect(pdf).toMatch(/Cuota Colonia.*2026-12:.*180.000/);
   expect(pdf).toMatch(/Inter.s Colonia.*2026-12:.*27.000/);
   expect(pdf).not.toMatch(/Cuota social/);
+  if (operation==='familiar') {
+    expect(pdf).toContain('COL-'+intent.meta.coloniaFamilyId);
+    expect(pdf).toContain('/Count 2');
+    expect(pdf).toMatch(/Alumno Primero.*Cuota Colonia/);
+    expect(pdf).toMatch(/Alumna Segunda.*Cuota Colonia/);
+    expect(pdf).toContain('247.000');
+  }
   expect(await deliverMpReceipt(admin,intent.id)).toMatchObject({skip:'already'});
   expect(upload).toHaveBeenCalledTimes(1);
   expect(messages).toHaveLength(1);

@@ -121,14 +121,14 @@ function memberSelect() {
   return "id, member_number, full_name, email, profile_id, outstanding_balance, document_number, tier, status, meta";
 }
 
-async function mpJson(path: string, token: string, init: { method?: string; body?: Record<string, unknown> } = {}) {
+async function mpJson(path: string, token: string, init: { method?: string; body?: Record<string, unknown>; idempotencyKey?: string } = {}) {
   const method = init.method || "GET";
   const res = await fetch(`https://api.mercadopago.com${path}`, {
     method,
     headers: {
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
-      ...(method !== "GET" ? { "X-Idempotency-Key": crypto.randomUUID() } : {}),
+      ...(method !== "GET" ? { "X-Idempotency-Key": init.idempotencyKey || crypto.randomUUID() } : {}),
     },
     body: init.body ? JSON.stringify(init.body) : undefined,
   });
@@ -325,6 +325,12 @@ Deno.serve(async (req) => {
     const coloniaDesk = kind === "colonia" && channel === "onsite" && isStaff === true;
     const enrollmentId = String(body?.enrollmentId || "").trim();
     const coloniaScope = String(body?.coloniaScope || "todo");
+    const familyId = String(body?.coloniaFamilyId || "").trim();
+    let familyTicket = "";
+    let familyQuoteStale = false;
+    let familyGuardianId: string | null = null;
+    const releaseDraft = familyId && body?.releaseFamilyDraft === true;
+    if (familyId && !coloniaDesk) return json(403, {error:"El QR familiar se emite desde Caja Colonia."});
     let coloniaQuote: Record<string, unknown> | null = null;
     async function coloniaDetails(payer: unknown) {
       return await userClient.rpc("colonia_checkout_details", {
@@ -336,7 +342,16 @@ Deno.serve(async (req) => {
     }
     let member: Record<string, unknown> | null = null;
     if (coloniaDesk) {
-      const { data, error } = await coloniaDetails(null);
+      const { data, error } = familyId
+        ? await userClient.rpc("colonia_family_checkout", {p_order:familyId, p_enrollment:enrollmentId, p_scope:coloniaScope, p_amount:amount})
+        : await coloniaDetails(null);
+      if (familyId && !error) {
+        if (data?.existing) return json(200, {id:data.existing, kind, channel, amount, status:"approved", reconciliationPending:!data.applied});
+        if (!data?.ticket) return json(409, {error:"No se pudo verificar la operación familiar."});
+        familyTicket = data.ticket;
+        familyQuoteStale = data.stale === true;
+        familyGuardianId = data.guardianId || null;
+      }
       if (error) return json(409, { error: error.message });
       if (data?.held) return json(200, { id: data.held, kind, status: "approved", reconciliationPending: true });
       coloniaQuote = data?.quote;
@@ -388,7 +403,7 @@ Deno.serve(async (req) => {
       if (!coloniaQuote || Number(coloniaQuote.amount) !== amount || !Array.isArray(coloniaQuote.items)) {
         return json(409, { error: "Cambió el saldo de Colonia. Actualizá la cuenta." });
       }
-      concept = "Colonia de Verano · " + (coloniaScope === "inscripcion" ? "Inscripción" : coloniaScope === "plan" ? "Plan" : "Inscripción y servicios");
+      concept = (familyId ? "Colonia de Verano · Familia · " : "Colonia de Verano · ") + (coloniaScope === "inscripcion" ? "Inscripción" : coloniaScope === "plan" ? "Plan" : "Inscripción y servicios");
     }
     if (discount > 0 && wantedNumber && wantedNumber !== String(member?.member_number)) {
       return json(400, { error: "No se encontró la ficha indicada para el descuento." });
@@ -684,9 +699,7 @@ Deno.serve(async (req) => {
     const rawPos = String(mpSet.posId || "jcsjcaja").trim().slice(0, 40) || "jcsjcaja";
     const posId = rawPos.replace(/[^a-zA-Z0-9]/g, "") || "jcsjcaja";
 
-    const { data: intent, error: intentErr } = await admin
-      .from("mp_intents")
-      .insert({
+    const intentFields = {
         kind,
         status: "pending",
         member_id: member?.id ?? null,
@@ -696,7 +709,7 @@ Deno.serve(async (req) => {
         payer_email: email || null,
         back_url: success,
         created_by: user.id,
-        external_reference: crypto.randomUUID(),
+        external_reference: familyTicket || crypto.randomUUID(),
         meta: {
           guestName: guestName || undefined,
           channel,
@@ -719,14 +732,55 @@ Deno.serve(async (req) => {
           ...((kind === "dues" || kind === "subscription") && !combinedQuote ? { chargeScope: "cuota_social" } : {}),
           ...(kind === "colonia" && coloniaQuote ? {
             enrollmentId,
+            ...(familyId ? {coloniaFamilyId:familyId, coloniaFamilyGuardianId:familyGuardianId} : {}),
             coloniaQuote,
             chargeScope: "colonia",
           } : {}),
           ...(kind === "subscription" ? { billingDay: subscriptionBillingDay(member) } : {}),
         },
-      })
-      .select("*")
-      .single();
+      };
+    async function getOrCreateIntent(ticket: string) {
+      const inserted = await admin.from("mp_intents").insert({
+        ...intentFields, ...(ticket ? {id:ticket, external_reference:ticket} : {}),
+      }).select("*").single();
+      if (!ticket || inserted.error?.code !== "23505") return inserted;
+      return await admin.from("mp_intents").select("*").eq("id",ticket).eq("kind","colonia")
+        .eq("meta->>coloniaFamilyId",familyId).single();
+    }
+    const staleMessage = "Cambió el saldo familiar. Liberá la selección cuando venza el QR y volvé a elegir los alumnos.";
+    if (releaseDraft) {
+      const released = await userClient.rpc("colonia_release_family_draft",{p_order:familyId});
+      if (!released.error) return json(200,{released:true});
+    }
+    let { data: intent, error: intentErr } = familyQuoteStale || releaseDraft
+      ? await admin.from("mp_intents").select("*").eq("id",familyTicket).eq("meta->>coloniaFamilyId",familyId).maybeSingle()
+      : await getOrCreateIntent(familyTicket);
+    if ((familyQuoteStale || releaseDraft) && !intent?.preference_id) {
+      return json(409,{error:intent ? "La emisión del QR requiere verificación en Mercado Pago." : staleMessage});
+    }
+    if (familyTicket && intent?.preference_id && !intentErr) {
+      if (intent.applied_at || intent.status === "approved") {
+        return json(200,{id:intent.id,kind,channel,amount,status:intent.status,appliedAt:intent.applied_at,reconciliationPending:intent.meta?.reconciliationState==="pending"});
+      }
+      const previous = await mpJson("/v1/orders/"+encodeURIComponent(intent.preference_id),token);
+      if (String(previous.external_reference) !== String(intent.id)) return json(409,{error:"La orden QR no corresponde al cobro familiar."});
+      if (["expired","canceled"].includes(String(previous.status))) {
+        const rotated = await admin.rpc("colonia_rotate_family_qr",{p_order:familyId,p_ticket:familyTicket,p_provider_order:intent.preference_id});
+        if (rotated.error || !rotated.data) return json(409,{error:"La orden familiar cambió. Volvé a consultar."});
+        if (releaseDraft) {
+          const released = await userClient.rpc("colonia_release_family_draft",{p_order:familyId});
+          return released.error ? json(409,{error:released.error.message}) : json(200,{released:true});
+        }
+        if (familyQuoteStale) return json(409,{error:staleMessage});
+        familyTicket = rotated.data;
+        ({data:intent,error:intentErr} = await getOrCreateIntent(familyTicket));
+      } else {
+        if (releaseDraft) return json(409,{error:"Mercado Pago todavía tiene una orden activa o en procesamiento."});
+        if (familyQuoteStale && previous.status === "created") return json(409,{error:staleMessage});
+        const qr = previous.status === "created" ? intent.meta?.qr_data : null;
+        return json(200,{id:intent.id,kind,channel,amount,status:"pending",qrData:qr,awaitingConfirmation:!qr});
+      }
+    }
     if (intentErr || !intent) return json(500, { error: intentErr?.message || "No se pudo abrir el cobro." });
 
     if (channel === "subscription") {
@@ -767,6 +821,7 @@ Deno.serve(async (req) => {
       await ensureCashRegister(token, posId);
       const created = await mpJson("/v1/orders", token, {
         method: "POST",
+        ...(familyTicket ? {idempotencyKey:familyTicket} : {}),
         body: {
           type: "qr",
           total_amount: moneyText(amount),
@@ -785,12 +840,18 @@ Deno.serve(async (req) => {
       });
       const typeResponse = created.type_response as { qr_data?: string } | undefined;
       const qrData = String(typeResponse?.qr_data || "");
-      await admin.from("mp_intents").update({
-        preference_id: created.id ? String(created.id) : null,
-        updated_at: new Date().toISOString(),
-        meta: { ...(intent.meta || {}), channel, qr_data: qrData || undefined, order_id: created.id },
-      }).eq("id", intent.id).is("applied_at", null).neq("status", "approved");
       if (!qrData) return json(502, { error: "Mercado Pago no devolvió el QR de mostrador." });
+      if (familyTicket) {
+        const {error} = await admin.rpc("colonia_store_family_qr",{p_intent:intent.id,p_provider_order:String(created.id || ""),p_qr:qrData});
+        if (error) return json(503,{error:"No se pudo guardar el QR. Reintentá la misma operación."});
+      } else {
+        await admin.from("mp_intents").update({
+          preference_id: created.id ? String(created.id) : null,
+          updated_at: new Date().toISOString(),
+          meta: { ...(intent.meta || {}), channel, qr_data: qrData || undefined, order_id: created.id },
+        }).eq("id", intent.id).is("applied_at", null).neq("status", "approved");
+      }
+      if (familyQuoteStale) return json(409,{error:staleMessage});
       return json(200, { id: intent.id, kind, channel, status: "pending", initPoint: null, qrData, amount });
     }
 

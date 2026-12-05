@@ -212,26 +212,27 @@ function receiptCopy(input: {
 }
 
 function buildReceiptPdf(lines: string[]) {
-  const streamLines = [
-    "BT",
-    "/F1 18 Tf",
-    "50 780 Td",
-    `(${pdfSafe("Jockey Club San Juan")}) Tj`,
-    "/F1 11 Tf",
-    "0 -22 Td",
-    `(${pdfSafe("Comprobante de pago")}) Tj`,
-    "0 -28 Td",
-    ...lines.map((line, i) => (i === 0 ? `(${pdfSafe(line)}) Tj` : `0 -16 Td (${pdfSafe(line)}) Tj`)),
-    "ET",
-  ];
-  const stream = streamLines.join("\n");
+  const pages: string[][] = [];
+  for (let offset=0; offset<Math.max(1,lines.length); offset+=40) pages.push(lines.slice(offset,offset+40));
+  const fontId = 3 + pages.length*2;
+  const pageIds = pages.map((_,index) => 3+index*2);
   const objects = [
     "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
-    "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n",
-    "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj\n",
-    `4 0 obj << /Length ${stream.length} >> stream\n${stream}\nendstream\nendobj\n`,
-    "5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> endobj\n",
+    `2 0 obj << /Type /Pages /Kids [${pageIds.map(id => id+" 0 R").join(" ")}] /Count ${pages.length} >> endobj\n`,
   ];
+  pages.forEach((page,index) => {
+    const id = pageIds[index];
+    const stream = [
+      "BT", "/F1 18 Tf", "50 780 Td", "(Jockey Club San Juan) Tj",
+      "/F1 11 Tf", "0 -22 Td", "(Comprobante de pago) Tj", "0 -28 Td",
+      ...page.map((line,i) => `${i ? "0 -16 Td " : ""}(${pdfSafe(line)}) Tj`), "ET",
+    ].join("\n");
+    objects.push(
+      `${id} 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents ${id+1} 0 R /Resources << /Font << /F1 ${fontId} 0 R >> >> >> endobj\n`,
+      `${id+1} 0 obj << /Length ${stream.length} >> stream\n${stream}\nendstream\nendobj\n`,
+    );
+  });
+  objects.push(`${fontId} 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> endobj\n`);
   let body = "%PDF-1.4\n";
   const offsets = [0];
   for (const obj of objects) {
@@ -239,12 +240,12 @@ function buildReceiptPdf(lines: string[]) {
     body += obj;
   }
   const xrefStart = body.length;
-  let xref = "xref\n0 6\n0000000000 65535 f \n";
-  for (let i = 1; i <= 5; i += 1) {
+  let xref = `xref\n0 ${offsets.length}\n0000000000 65535 f \n`;
+  for (let i = 1; i < offsets.length; i += 1) {
     xref += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
   }
   body += xref;
-  body += `trailer << /Size 6 /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`;
+  body += `trailer << /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`;
   return new TextEncoder().encode(body);
 }
 
@@ -299,15 +300,21 @@ export async function deliverMpReceipt(
     .select("id, member_number, full_name, email, profile_id, meta").eq("id", intent.member_id).maybeSingle() : {data:null,error:null};
   if (memberError) throw new Error("No se pudo verificar la ficha del comprobante.");
   const isColonia = intentKind === "colonia";
-  const { data: guardian, error: guardianError } = isColonia && !member ? await admin.from("colonia_enrollments")
-    .select("guardian:colonia_guardians(full_name,email)").eq("id", meta.enrollmentId).single() : {data:null,error:null};
-  if (guardianError) throw new Error("No se pudo verificar el responsable del comprobante de Colonia.");
+  let guardian = null;
+  if (isColonia && !member && (!meta.coloniaFamilyId || meta.coloniaFamilyGuardianId)) {
+    const enrollment = admin.from("colonia_enrollments").select("guardian:colonia_guardians(full_name,email)").eq("id",meta.enrollmentId);
+    const result = meta.coloniaFamilyId
+      ? await enrollment.eq("guardian_id",meta.coloniaFamilyGuardianId).maybeSingle()
+      : await enrollment.single();
+    if (result.error) throw new Error("No se pudo verificar el responsable del comprobante de Colonia.");
+    guardian = result.data;
+  }
   const deskCopy = isColonia && !intent.member_id;
   const { data: payment } = isColonia ? {data:null} : await admin.from("member_payments")
     .select("id, amount, paid_at, receipt_number, concept, period_label, meta")
     .eq("member_id", intent.member_id).eq("meta->>mp_intent_id", String(intent.id)).limit(1).maybeSingle();
 
-  const receiptNumber = String(payment?.receipt_number || `MP-${String(intent.id).slice(0, 8)}`);
+  const receiptNumber = isColonia && meta.coloniaFamilyId ? `COL-${meta.coloniaFamilyId}` : String(payment?.receipt_number || `MP-${String(intent.id).slice(0, 8)}`);
   const payMeta = (payment?.meta || {}) as Record<string, unknown>;
   const amount = Number(payment?.amount || intent.amount || 0);
   const discount = Number(payMeta.discount || meta.discount || 0);
@@ -322,10 +329,11 @@ export async function deliverMpReceipt(
     colonia_temporada:"Temporada", colonia_promocion:"Promoción" };
   const serviceLines: {label:string;value:string}[] = [];
   if (isColonia) {
-    const quote = meta.coloniaQuote as {items?: {concept:string;month:string;capital:number;interest:number}[]} | undefined;
+    const quote = meta.coloniaQuote as {items?: {concept:string;month:string;capital:number;interest:number;student?:string}[]} | undefined;
     for (const item of quote?.items || []) {
-      serviceLines.push({label:(labels[item.concept] || "Colonia") + " · " + item.month, value:mpReceiptMoney(item.capital)});
-      if (item.interest > 0) serviceLines.push({label:"Interés Colonia · " + item.month, value:mpReceiptMoney(item.interest)});
+      const pupil = item.student ? item.student + " · " : "";
+      serviceLines.push({label:pupil + (labels[item.concept] || "Colonia") + " · " + item.month, value:mpReceiptMoney(item.capital)});
+      if (item.interest > 0) serviceLines.push({label:pupil + "Interés Colonia · " + item.month, value:mpReceiptMoney(item.interest)});
     }
   }
   const breakdown = ["social_tenis", "abono_tenis"].includes(String(meta.chargeScope)) && meta.combinedQuoteValidated === true

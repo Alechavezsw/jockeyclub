@@ -197,6 +197,27 @@ export async function coloniaEnrollFamily({ seasonId, planKey, guardian, student
   return data;
 }
 
+export async function coloniaFamilyForEnrollment(enrollmentId, orderId = null) {
+  requireCloud();
+  const {data, error} = await sb().rpc('colonia_family_for_enrollment', {p_enrollment:enrollmentId, p_order:orderId});
+  if (error) mapRpcMissing(error, 'No se pudo leer el cobro familiar');
+  return data;
+}
+
+export async function coloniaFamilyCandidates(enrollmentId, scope) {
+  requireCloud();
+  const {data,error} = await sb().rpc('colonia_family_candidates', {p_enrollment:enrollmentId,p_scope:scope});
+  if (error) mapRpcMissing(error, 'No se pudieron consultar los saldos familiares');
+  return data || [];
+}
+
+export async function coloniaPrepareFamilyQr(ids, scope, amount) {
+  requireCloud();
+  const {data,error} = await sb().rpc('colonia_prepare_family_qr', {p_enrollments:ids,p_scope:scope,p_amount:amount});
+  if (error) mapRpcMissing(error, 'No se pudo preparar el cobro familiar');
+  return data;
+}
+
 export async function coloniaCounterEnroll(requestId, form) {
   requireCloud();
   const { data, error } = await sb().rpc('colonia_counter_enroll', {p_request:requestId, p_form:form});

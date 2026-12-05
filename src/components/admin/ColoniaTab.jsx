@@ -64,6 +64,7 @@ import { coloniaEnrollPayChoices, quoteColoniaEnrollmentDue, quoteColoniaOpenDue
 import {
   buildColoniaEnrollmentReceipt,
   buildColoniaPaidReceiptFromEnrollment,
+  buildColoniaFamilyReceipt,
   coloniaPlanLabel,
   downloadColoniaEnrollmentReceipt,
 } from '../../domain/colonia/coloniaReceipt';
@@ -1182,7 +1183,10 @@ export default function ColoniaTab({
     }
     setBusy(true);
     try {
-      await downloadColoniaEnrollmentReceipt(receipt);
+      const printable = receipt.familyId
+        ? buildColoniaFamilyReceipt(await repos.coloniaFamilyForEnrollment(enrollment.id,receipt.familyId))
+        : receipt;
+      await downloadColoniaEnrollmentReceipt(printable);
       setMsg('Se descargó el comprobante de inscripción y mes de Colonia.');
     } catch (err) {
       setMsg(err?.message || 'No se pudo descargar el comprobante.');
@@ -1643,10 +1647,6 @@ export default function ColoniaTab({
       setMsg('El pago ya está registrado. Ahora se puede inscribir.');
       return;
     }
-    if (enrollPayMethod === 'mercadopago' && pupilCount > 1) {
-      setMsg('Mercado Pago es de a un alumno. Para un grupo usá otro medio.');
-      return;
-    }
     if (!(enrollmentCollectAmount > 0)) {
       setMsg('Elegí qué cobrar: inscripción, mes/plan o todo.');
       return;
@@ -1697,6 +1697,7 @@ export default function ColoniaTab({
         setEnrollHold({
           ids: paySlices.map((slice) => slice.id),
           primaryId: paySlices[0]?.id,
+          familyId: paySlices.length > 1 ? counterRequest.current.id : null,
           amount: mpAmount,
           scope: enrollScope,
           payStatus: 'awaiting_mp',
@@ -1709,6 +1710,7 @@ export default function ColoniaTab({
       setEnrollHold({
         ids: paySlices.map((slice) => slice.id),
         primaryId: paySlices[0]?.id,
+        familyId: paySlices.length > 1 ? counterRequest.current.id : null,
         amount: enrollmentCollectAmount,
         scope: enrollScope,
         payStatus: ready.status,
@@ -1782,7 +1784,10 @@ export default function ColoniaTab({
       }
       let downloaded = false;
       try {
-        await downloadColoniaEnrollmentReceipt(receipt);
+        const printable = enrollHold.familyId
+          ? buildColoniaFamilyReceipt(await repos.coloniaFamilyForEnrollment(enrollHold.primaryId,enrollHold.familyId))
+          : receipt;
+        await downloadColoniaEnrollmentReceipt(printable);
         downloaded = true;
       } catch {
         downloaded = false;
@@ -2707,7 +2712,8 @@ export default function ColoniaTab({
                     mode="qr"
                     amount={enrollHold.amount}
                     enrollmentId={enrollHold.primaryId}
-                    coloniaScope={enrollScope}
+                    coloniaFamilyId={enrollHold.familyId}
+                    coloniaScope={enrollHold.scope}
                     memberNumber={student.memberNumber || anchorMember?.memberId || ''}
                     concept={`Colonia de Verano · ${student.fullName || 'inscripción'}`}
                     disabled={busy}

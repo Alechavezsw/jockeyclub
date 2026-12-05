@@ -53,7 +53,8 @@ function money(n) {
   return new Intl.NumberFormat('es-AR', {
     style: 'currency',
     currency: 'ARS',
-    maximumFractionDigits: 0,
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
   }).format(Number(n) || 0);
 }
 
@@ -220,6 +221,7 @@ export function buildColoniaPaidReceiptFromEnrollment({
   )))[0];
   const paidAt = latest?.confirmed_at || latest?.confirmedAt || latest?.created_at || latest?.createdAt;
 
+  if (latest?.meta?.familyOperationId) return {familyId:latest.meta.familyOperationId};
   return buildColoniaEnrollmentReceipt({
     pupils: [{ fullName: student.full_name || student.fullName }],
     planKey,
@@ -250,7 +252,38 @@ function fileSlug(value) {
     .slice(0, 40);
 }
 
+/** Misma referencia y distribución para la impresión original y las copias por alumno. */
+export function buildColoniaFamilyReceipt(group) {
+  if (group?.state !== 'posted' || !group.items?.length) throw new Error('El cobro familiar todavía no está acreditado.');
+  const pos = group.items.find(item => item.pos)?.pos;
+  const receipt = buildColoniaEnrollmentReceipt({
+    pupils:group.items.map(item => ({fullName:item.name})), planKey:group.plan,
+    memberKind:group.memberKind, socioName:group.guardian, method:group.method,
+    when:new Date(group.date + 'T12:00:00-03:00'), cardPlanLabel:pos?.planLabel,
+    cardInstallments:pos?.installments, cardInterestFree:pos?.interestFree,
+    cardFinancingAmount:group.items.reduce((sum,item) => sum + Number(item.pos?.financingAmount || 0),0),
+  });
+  const labels = {colonia_inscripcion:'Inscripción', colonia_cuota:'Cuota Colonia', colonia_temporada:'Temporada', colonia_promocion:'Promoción'};
+  const lines = group.items.flatMap(({name,plan,quote}) => quote.items.flatMap(item => {
+    const line = {alumno:name, mes:item.month, concept:labels[item.concept] || 'Colonia', detail:coloniaPlanLabel(plan), amount:Number(item.capital)};
+    return Number(item.interest) > 0 ? [line,{...line,concept:'Interés Colonia',amount:Number(item.interest)}] : [line];
+  }));
+  const total = lines.reduce((sum,line) => sum + Math.round(line.amount * 100),0) / 100;
+  if (total !== Number(group.amount)) throw new Error('El detalle del comprobante familiar no cuadra.');
+  const financing = group.items.reduce((sum,item) => sum + Math.round(Number(item.pos?.financingAmount || 0)*100),0)/100;
+  const plans = new Set(group.items.map(item => item.plan));
+  const kinds = new Set(group.items.map(item => item.memberKind));
+  const months = [...new Set(lines.map(line => line.mes).filter(Boolean))];
+  return {
+    ...receipt, lines, total, receiptNumber:group.receiptNumber, month:months.join(', '),
+    cardFinancingAmount:financing, voucherTotal:financing > 0 ? Math.round((total + financing)*100)/100 : null,
+    ...(plans.size>1 ? {planLabel:'Ver detalle por alumno',promoLabel:'Ver detalle por alumno'} : {}),
+    ...(kinds.size>1 ? {socioKind:'Socios y no socios',responsibleLabel:'Responsable',socioNumber:''} : {}),
+  };
+}
+
 export function coloniaEnrollmentReceiptFileName(receipt) {
+  if (receipt?.receiptNumber) return fileSlug(receipt.receiptNumber) + '.pdf';
   const who = fileSlug(receipt?.alumnos?.[0] || 'alumno');
   const number = fileSlug(receipt?.socioNumber || 's-n');
   const day = receipt?.when instanceof Date
@@ -281,6 +314,7 @@ export async function downloadColoniaEnrollmentReceipt(receipt) {
   y += 8;
 
   const facts = [
+    ...(receipt.receiptNumber ? [['Comprobante', receipt.receiptNumber]] : []),
     ['Colonia', receipt.concept],
     ['Mes', receipt.month],
     ['Alumno', receipt.alumnos.join(', ') || '—'],
@@ -299,6 +333,7 @@ export async function downloadColoniaEnrollmentReceipt(receipt) {
       : (receipt.cardFinancingAmount > 0
         ? [['Recargo tarjeta', money(receipt.cardFinancingAmount)]]
         : [])),
+    ...(receipt.voucherTotal ? [['Total del cupón', money(receipt.voucherTotal)]] : []),
     ['Estado del pago', receipt.paymentLabel],
     ['Importe', money(receipt.total)],
   ];
@@ -340,9 +375,13 @@ export async function downloadColoniaEnrollmentReceipt(receipt) {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9);
     doc.setTextColor(30, 30, 30);
+    const alumno = doc.splitTextToSize(line.alumno, 54);
+    if (y + Math.max(16, alumno.length * 4.4 + 6) > 278) {
+      doc.addPage();
+      y = 18;
+    }
     doc.text(line.concept, 16, y);
     doc.setFont('helvetica', 'normal');
-    const alumno = doc.splitTextToSize(line.alumno, 54);
     doc.text(alumno, 62, y);
     doc.text(line.mes, 120, y);
     doc.text(money(line.amount), 196, y, { align: 'right' });
@@ -355,6 +394,7 @@ export async function downloadColoniaEnrollmentReceipt(receipt) {
     y += Math.max(6.5, alumno.length * 4.4);
   }
 
+  if (y + 18 > 278) { doc.addPage(); y = 18; }
   y += 2;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);

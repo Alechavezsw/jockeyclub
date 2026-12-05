@@ -29,6 +29,8 @@ export default function MercadoPagoCheckout({
   creditApplied = 0,
   enrollmentId = null,
   coloniaScope = 'todo',
+  coloniaFamilyId = null,
+  onFamilyReleased,
   mode = 'redirect',
   label,
   subscribe = false,
@@ -74,7 +76,7 @@ export default function MercadoPagoCheckout({
     };
   }, [checkout?.id]);
 
-  const start = async (nextKind = kind) => {
+  const start = async (nextKind = kind, releaseFamilyDraft = false) => {
     if (disabled || busy || amount <= 0) return;
     if (member && (nextKind === 'dues' || nextKind === 'subscription')) {
       try {
@@ -120,10 +122,18 @@ export default function MercadoPagoCheckout({
         schedule,
         enrollmentId,
         coloniaScope,
+        coloniaFamilyId,
+        releaseFamilyDraft,
         channel: mpChannelFor({ kind: nextKind, mode, subscribe }),
       });
-      setCheckout(created);
+      if (created.released) {
+        setCheckout(null);
+        onFamilyReleased?.();
+      } else {
+        setCheckout(created);
+      }
     } catch (err) {
+      if (coloniaFamilyId) setCheckout(prev => prev && {...prev,qrData:null});
       setError(err.message || 'No se pudo abrir Mercado Pago.');
     } finally {
       setBusy(false);
@@ -183,6 +193,15 @@ export default function MercadoPagoCheckout({
           {' '}{checkout.providerPaymentId}. Ya pagaste.
         </p>
       ) : null}
+      {coloniaFamilyId && checkout && !paid && !reviewing ? (
+        <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => start(kind)}>
+          Consultar o renovar QR familiar
+        </button>
+      ) : null}
+      {coloniaFamilyId && onFamilyReleased && !paid && !reviewing &&
+        <button type="button" className="btn btn-secondary btn-sm" disabled={disabled || busy} onClick={() => start(kind,true)}>
+          Liberar selección sin cobro
+        </button>}
       {paid ? <p className="mp-box-ok">Pago acreditado.</p> : null}
       {error ? <p className="mp-box-err" role="alert">{error}</p> : null}
       {checkout && !paid && !reviewing ? (

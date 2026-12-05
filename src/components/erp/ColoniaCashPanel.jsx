@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Search, Wallet } from 'lucide-react';
 import PaymentMethodTiles, { POOL_METHOD_TILES } from '../PaymentMethodTiles';
 import MercadoPagoCheckout from '../MercadoPagoCheckout';
+import ColoniaFamilyQr from './ColoniaFamilyQr';
+import { buildColoniaFamilyReceipt, downloadColoniaEnrollmentReceipt } from '../../domain/colonia/coloniaReceipt';
 import { quoteColoniaOpenDue } from '../../domain/colonia/coloniaLate';
 import ColoniaPosFields from '../admin/ColoniaPosFields';
 import { CLUB_BANK_ACCOUNTS } from '../../domain/members/clubBanks';
@@ -45,6 +47,7 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
   const [selected, setSelected] = useState(null);
+  const [family, setFamily] = useState(null);
   const [charges, setCharges] = useState([]);
   const [payments, setPayments] = useState([]);
   const [busy, setBusy] = useState(false);
@@ -123,6 +126,7 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
     setAmount('');
     setRef('');
     setSelected(row);
+    setFamily(null);
     setMsg('');
     setError('');
     setAccountError('Cargando cuenta…');
@@ -130,9 +134,10 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
     setPayments([]);
     setPayScope(null);
     try {
-      const [c, p] = await Promise.all([
+      const [c, p, order] = await Promise.all([
         repos.listColoniaCharges(row.id),
         repos.listColoniaPayments(row.id),
+        repos.coloniaFamilyForEnrollment(row.id),
       ]);
       const plan = String(row.plan_key || row.planKey || '');
       const kind = row.student?.member_kind || row.student?.memberKind || 'socio';
@@ -148,6 +153,7 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
       setAccountError('');
       setCharges(nextCharges || []);
       setPayments(p || []);
+      setFamily(order);
       setAmount(String(quoteColoniaOpenDue({charges:nextCharges, payments:p, season:seasons.find((s) => s.id === row.season_id), planKey:plan}).payable || ''));
     } catch (err) {
       if (request !== accountRequest.current) return;
@@ -323,6 +329,18 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
             </>
           )}
 
+          {family && !accountError && <section aria-label="Operación familiar de Colonia">
+            <p>Cobro familiar · {family.items.map(item => item.name).join(', ')} · {money(family.amount)}</p>
+            {family.state === 'open' && family.method === 'mercadopago' && canCollect && <MercadoPagoCheckout
+              key={family.id} kind="colonia" mode="qr" amount={family.amount}
+              enrollmentId={family.primaryId} coloniaFamilyId={family.id} coloniaScope={family.scope}
+              onFamilyReleased={() => selectEnrollment(selected)} label="Abrir QR familiar" onApproved={() => selectEnrollment(selected)} />}
+            {family.state === 'posted' && <button className="btn btn-sm" type="button" onClick={async () => {
+              try { await downloadColoniaEnrollmentReceipt(buildColoniaFamilyReceipt(family)); }
+              catch (err) { setError(err.message); }
+            }}>Comprobante familiar</button>}
+            {family.state === 'review' && <p role="status">Pago familiar en conciliación administrativa.</p>}
+          </section>}
           {canCollect ? (
             <div className="colonia-cash-form">
               <PaymentMethodTiles
@@ -373,6 +391,9 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
                   sessionRef={posRef}
                 />
               ) : null}
+              {method === 'mercadopago' && !accountError && !['open','review'].includes(family?.state) &&
+                <ColoniaFamilyQr key={selected.id + (payScope || 'todo')} enrollmentId={selected.id}
+                  scope={payScope || 'todo'} onApproved={() => selectEnrollment(selected)} />}
               {method === 'mercadopago' ? <MercadoPagoCheckout kind="colonia" mode="qr" amount={Number(amount) || 0}
                 enrollmentId={selected.id} coloniaScope={payScope || 'todo'} disabled={busy || Boolean(accountError)}
                 onApproved={() => { void selectEnrollment(selected); }} /> : <button type="button" className="btn btn-primary" disabled={busy || Boolean(accountError)} onClick={collect}>

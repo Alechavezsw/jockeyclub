@@ -13,6 +13,8 @@ La rama del PR #158 recorre desde la solicitud de inscripción hasta el cobro, e
 | Transferencias | El aviso del portal reserva sus cargos y queda pendiente de confirmación. Conserva la referencia, el interés y el estado de validación de la inscripción. La confirmación de Caja sigue su circuito de tesorería. |
 | Mercado Pago | El portal y el QR de mostrador toman el importe de la inscripción. Un no socio puede usar el QR sin que el cobro se atribuya al cajero. Se verificaron dos notificaciones simultáneas y el cambio de deuda entre la emisión y la acreditación. En este último caso, el pago aprobado queda identificado para conciliación y se impide volver a cobrar esa inscripción por Caja, portal o QR. |
 | Recibo y contabilidad | Para una acreditación de Colonia por Mercado Pago, el PDF detalla período, capital e interés. El no socio dispone de una copia en Caja. La prueba contable de $207.000 verificó el débito en Mercado Pago y el crédito en Ingresos Colonia. El saldo social de la ficha ficticia se conservó. |
+| Cobro familiar | Caja puede emitir un único QR al inscribir a los hermanos o al seleccionar entre dos y cuatro alumnos de la misma familia y temporada con saldo. Dos operadores que eligen el mismo grupo recuperan la misma orden. Si cambia la deuda de un alumno antes de la acreditación, el pago familiar completo queda en conciliación. |
+| Tesorería y comprobante familiar | El alta grupal distribuye el dinero por alumno y registra un único asiento por el importe recibido. En efectivo y tarjeta también comparte el movimiento de Caja. El comprobante conserva el mismo número y el detalle de cada alumno al reimprimirlo desde una ficha. |
 | Operación diaria | Se revisaron grupo, contactos, ficha de salud, actividades, retiro, portería, asistencia y reportes. Las pruebas del repositorio cubren el recorrido de Administración, los permisos de Caja y profesores, asistencia y exportación. La validación presencial de portería queda pendiente. |
 
 ## Tarifario confirmado con el folleto del club
@@ -34,6 +36,5 @@ Las diez inscripciones confirmadas figuraban sin grupo asignado y sin registro d
 
 ## Definiciones y límites para la publicación
 
-- **Varios alumnos.** Los medios manuales admiten un alta de grupo y el comprobante de mostrador con desglose. Tesorería conserva un pago y un asiento por alumno con importe, aunque el operador haya recibido una sola transferencia o pasado una sola tarjeta. Quedan pendientes la consolidación de ese ingreso y el QR familiar único.
 - **Otros conceptos.** El cobro individual de Colonia está cubierto. Falta incorporar Colonia al cobro único que reúne prestaciones con cuota social o tenis, manteniendo el desglose contable. Pileta y reservas siguen su propio circuito.
 - **Conciliación.** Un pago aprobado con deuda diferente requiere seguimiento de la operación por Administración. La rama permite identificarlo y evita una segunda acreditación automática. La imputación definitiva o devolución requiere una decisión documentada.
