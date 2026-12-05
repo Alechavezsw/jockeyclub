@@ -686,6 +686,13 @@ export function collectionChoicesFromFeeLedger(member, paidOn = new Date(), {
       }
     }
     const alreadyCharged = money(recorded.get(dueOn.slice(0, 7)) || 0);
+    // Cuando se pagan cuota + tenis en el mismo período, la mora únicamente
+    // se calcula sobre la parte de cuota social, nunca sobre el abono deportivo.
+    const lateCapital = scope === 'all'
+      ? money(Math.min(capital, ledgerLinesOf(member)
+        .filter((line) => linePeriodYm(line) === dueOn.slice(0, 7) && feeLedgerLineIsSocial(line))
+        .reduce((sum, line) => sum + Math.max(0, Number(line?.pending) || 0), 0)))
+      : capital;
     let surcharge = 0;
     const storedOpen = storedOpenRemainder(member, dueOn);
     // El período ya cobrado a medias manda sobre el auxiliar viejo (octubre $70.000 con resto $20.000).
@@ -703,9 +710,9 @@ export function collectionChoicesFromFeeLedger(member, paidOn = new Date(), {
     if (needsReview || tennisScope || duesMonthKeepsFlatCapital(dueOn)) surcharge = 0;
     else if (alreadyCharged > EPS) surcharge = alreadyCharged;
     else if (storedOpen && partial && overdue && allowsLate && storedOpen.late > EPS) {
-      surcharge = money(Math.min(storedOpen.late, capital) * DUES_LATE_RATE);
+      surcharge = money(Math.min(storedOpen.late, lateCapital) * DUES_LATE_RATE);
     }
-    else if (!partial && overdue && allowsLate) surcharge = money(capital * DUES_LATE_RATE);
+    else if (!partial && overdue && allowsLate) surcharge = money(lateCapital * DUES_LATE_RATE);
     const frozenHit = frozenByDue.get(dueOn);
     if (frozenHit) {
       const authorized = money(frozenHit.capitalAuthorized ?? frozenHit.capitalOpen ?? pending);
@@ -725,11 +732,11 @@ export function collectionChoicesFromFeeLedger(member, paidOn = new Date(), {
       originalCapital,
       applied,
       tariffUpdate,
-      lateBase: surcharge > EPS ? capital : 0,
+      lateBase: surcharge > EPS ? lateCapital : 0,
       surcharge,
       payable: money(capital + surcharge),
       kind: overdue ? 'overdue' : 'upcoming',
-      chargeScope: tennisScope ? 'abono_tenis' : 'social',
+      chargeScope: tennisScope ? 'abono_tenis' : scope === 'all' ? 'all' : 'social',
       fromFeeLedger: true,
       fromAccessinHistory: row.source === 'accessin-history',
       historicalSurcharge: money(row.historicalSurcharge || 0),
