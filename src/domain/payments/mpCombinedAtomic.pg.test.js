@@ -102,6 +102,17 @@ async function snapshot(member,intent){
 }
 
 describe('Acreditación completa MP cuota + tenis, atómica',()=>{
+  it('el gate sólo se abre con liquidador, trigger y cuenta deportiva listos', async()=>{
+    const ready=await query('select public.mp_combined_checkout_ready() as ready');
+    expect(ready.rows[0].ready).toBe(true);
+    const grants=await query(`
+      select has_function_privilege('anon','public.mp_combined_checkout_ready()','execute') as anon,
+        has_function_privilege('authenticated','public.mp_combined_checkout_ready()','execute') as authenticated,
+        has_function_privilege('service_role','public.mp_combined_checkout_ready()','execute') as service
+    `);
+    expect(grants.rows[0]).toEqual({anon:false,authenticated:false,service:true});
+  });
+
   it('cobro 82k: un pago y un asiento, ambos saldos cancelados',async()=>{
     const x=await fixtureMember({});
     expect(await approve(x.intent,82000,'ficticio-approved-1')).toMatchObject({ok:true,applied:true});
