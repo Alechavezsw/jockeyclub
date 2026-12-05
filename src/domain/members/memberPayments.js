@@ -19,6 +19,7 @@ import {
   paymentIsTennisAbonoOnly,
   socialAndTennisReceiptParts,
   socialDuesStoredBalance,
+  tennisBalanceForReview,
 } from './dues';
 import { billingAccountMember, isFamilyDependent } from './households';
 import { referenceMonthlyDues } from './paymentHistory';
@@ -2606,6 +2607,7 @@ export function duesCollectionGate(member, {
   paidOn = new Date(),
   skipSurcharge = false,
   adelanto = false,
+  cashDesk = false,
 } = {}) {
   const scope = String(chargeScope || 'social').toLowerCase();
   const tennis = scope === 'addon' || scope === 'abono_tenis' || scope === 'tenis';
@@ -2659,7 +2661,9 @@ export function duesCollectionGate(member, {
   const difference = 0;
   const ceiling = money(Math.max(theoretical, recorded));
   const noDebt = asked > 0.009 && theoretical <= 0.009 && recorded <= 0.009 && !adelanto;
-  const blocked = needsReview || overFrozen || (asked > 0.009 && noDebt);
+  const includesUnassignedTennis = cashDesk && !adelanto
+    && asked > theoretical + 0.01 && tennisBalanceForReview(member, when) > 0;
+  const blocked = needsReview || overFrozen || includesUnassignedTennis || noDebt;
   const lines = choices.map((row) => ({
     dueOn: row.dueOn,
     label: row.label,
@@ -2674,6 +2678,8 @@ export function duesCollectionGate(member, {
     message = 'Requiere revisión. Falta una tarifa vigente para calcular este cobro.';
   } else if (overFrozen) {
     message = 'El importe supera el capital autorizado del acuerdo histórico.';
+  } else if (includesUnassignedTennis) {
+    message = 'El saldo de tenis requiere revisión de Administración. Solo se puede acreditar la cuota social exigible.';
   } else if (blocked) {
     message = 'No hay deuda de cuota para acreditar.';
   }
@@ -2720,6 +2726,7 @@ export async function commitDuesCollection(member, payment, { journalEntry = nul
       : member?.duesOpenPeriods,
   };
   assertDuesCollectionAuthorized(beforeCollection, {
+    cashDesk: true,
     amount: Number(payment?.amount) || 0,
     chargeScope: tennisOnlyEarly
       ? 'abono_tenis'

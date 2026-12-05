@@ -80,6 +80,44 @@ describe('Caja: varios conceptos, una operación y un recibo', () => {
     });
   });
 
+  it.each([12000, 24000])('deja $%i de tenis en revisión cuando la cuota ya está paga y falta el abono del grupo', async (pending) => {
+    const member = fixture();
+    member.cuotaCategories = ['SOCIO FAMILIAR'];
+    member.outstandingBalance = pending;
+    member.feeLedgerLines[0].collected = 70000;
+    member.feeLedgerLines[0].pending = 0;
+    Object.assign(member.feeLedgerLines[1], { amount: pending, pending });
+    member.duesOpenPeriods = [{ dueOn: member.nextDueDate, capital: 70000 + pending, capitalOpen: pending }];
+
+    const onConfirm = vi.fn();
+    render(<CollectDuesModal member={member} onClose={() => {}} onConfirm={onConfirm} formatCurrency={fmt} />);
+    expect(await screen.findByText(`Tenis pendiente de revisión · ${fmt(pending)}`)).toBeTruthy();
+    expect(screen.queryByText(/^Al día$/i)).toBeNull();
+    const cobrar = screen.queryByRole('button', { name: /Acreditar efectivo/i });
+    expect(cobrar?.disabled ?? true).toBe(true);
+    if (cobrar) fireEvent.click(cobrar);
+    const mp = screen.queryByRole('radio', { name: /^MP$/i });
+    if (mp) {
+      fireEvent.click(mp);
+      expect(screen.getByTestId('mp-combined-props').dataset.disabled).toBe('true');
+    }
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it('permite cobrar la cuota documentada dejando en revisión el tenis sin categoría', async () => {
+    const member = fixture();
+    member.cuotaCategories = ['SOCIO FAMILIAR'];
+    const onConfirm = vi.fn();
+    render(<CollectDuesModal member={member} onClose={() => {}} onConfirm={onConfirm} formatCurrency={fmt} />);
+    expect(await screen.findByText(`Tenis pendiente de revisión · ${fmt(12000)}`)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Acreditar efectivo/i }));
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
+    const payment = onConfirm.mock.calls[0][0];
+    expect(payment.chargeScope).toBe('social');
+    expect(payment.amount - (payment.surcharge || 0)).toBe(70000);
+    expect(payment.tennisPeriodDueOns).toBeUndefined();
+  });
+
   it('envía un único cobro con el total y el desglose de conceptos', async () => {
     const onConfirm = vi.fn(async () => {});
     render(<CollectDuesModal

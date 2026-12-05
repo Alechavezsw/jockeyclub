@@ -166,6 +166,18 @@ export function duesTennisAbonoAmountForAccount(member, on = new Date()) {
   return total;
 }
 
+/** Tenis ya liquidado que Caja no puede asociar al abono del titular o su familia. */
+export function tennisBalanceForReview(member, on = new Date()) {
+  if (!(Number(member?.outstandingBalance) > 0.009)) return 0;
+  const periods = tennisLedgerByDueOn(member);
+  if (!periods.size || duesTennisAbonoAmountForAccount(member, on) > 0.009) return 0;
+  let total = 0;
+  for (const { pending } of periods.values()) {
+    if (pending > 0.009) total += pending;
+  }
+  return money(total);
+}
+
 /**
  * Un cobro del mes que junta la cuota social y el abono de tenis.
  * Devuelve los dos importes, o null si es solo cuota o solo tenis.

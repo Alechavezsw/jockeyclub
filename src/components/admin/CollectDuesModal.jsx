@@ -18,6 +18,7 @@ import {
   formatShortDate,
   isDuesExemptMember,
   memberHasSeparableAddOn,
+  tennisBalanceForReview,
 } from '../../domain/members/dues';
 import {
   appRequestMatchesExigibleCapital,
@@ -484,9 +485,11 @@ export default function CollectDuesModal({
   }, [accountBase, accessinHistory]);
   const separable = !forcedTennis && !forcedSocial && !hydrating && memberHasSeparableAddOn(account);
   const tennisQuote = useMemo(() => memberTennisMpCheckout(account), [account]);
+  const tennisReview = hydrating ? 0 : tennisBalanceForReview(account);
   const tennisOnly = forcedTennis || (separable && includeTennis && !includeSocial)
     || (!forcedSocial && !hydrating && isDuesExemptMember(account) && Boolean(tennisQuote));
-  const socialOnly = forcedSocial || (separable && includeSocial && !includeTennis);
+  const socialOnly = forcedSocial || (!tennisOnly && tennisReview > 0)
+    || (separable && includeSocial && !includeTennis);
   const duesExempt = !tennisOnly && isDuesExemptMember(account);
 
   useEffect(() => {
@@ -772,6 +775,7 @@ export default function CollectDuesModal({
   const quotedAmount = (!tennisOnly && duesExempt) || hydrating ? 0 : split.cash;
   const chargingAdvance = !tennisOnly && selectedRows.some((row) => row.kind === 'advance');
   const gate = useMemo(() => duesCollectionGate(account, {
+    cashDesk: true,
     amount: isOnAccount ? (Number(onAccountInput) || 0) : quotedAmount,
     chargeScope: tennisOnly || selectedTennisOnly ? 'abono_tenis' : 'social',
     skipSurcharge: tennisOnly || selectedTennisOnly || duesMethodSkipsSurcharge(method),
@@ -1220,9 +1224,10 @@ export default function CollectDuesModal({
     }
     try {
       assertDuesCollectionAuthorized(account, {
+        cashDesk: true,
         amount: concession.cash,
-        chargeScope: tennisOnly ? 'abono_tenis' : 'social',
-        skipSurcharge: tennisOnly || duesMethodSkipsSurcharge(method),
+        chargeScope: bothScopes ? 'all' : (onAccountTennisOnly ? 'abono_tenis' : 'social'),
+        skipSurcharge: onAccountTennisOnly || duesMethodSkipsSurcharge(method),
         adelanto: !tennisOnly && selectedRows.some((row) => row.kind === 'advance'),
       });
     } catch (guardErr) {
@@ -1541,7 +1546,7 @@ export default function CollectDuesModal({
                 : (duesExempt
                   ? ' · Exento de cuota'
                   : (isClear
-                    ? (tennisOnly ? ' · Abono al día' : ' · Al día')
+                    ? (tennisReview > 0 ? '' : (tennisOnly ? ' · Abono al día' : ' · Al día'))
                     : ` · ${formatCurrency(isOnAccount && !(onAccountAmount > 0.009) ? quotedAmount : cash)}`))}
             </p>
             {previewAlta ? (
@@ -1651,7 +1656,13 @@ export default function CollectDuesModal({
           </div>
         ) : null}
 
-        {isClear ? (
+        {tennisReview > 0 && (
+          <p role="status">
+            <strong>Tenis pendiente de revisión · {formatCurrency(tennisReview)}</strong>
+            {' · Administración debe verificar a quién corresponde el abono.'}
+          </p>
+        )}
+        {isClear && !tennisReview ? (
           <div
             style={{
               marginBottom: '1rem',
@@ -2635,6 +2646,7 @@ export default function CollectDuesModal({
                 hydrating
                 || submitting
                 || collectionBlocked
+                || (tennisReview > 0 && !selectedRows.length)
                 || noticeBlocked
                 || readingReceipt
                 || mixReading

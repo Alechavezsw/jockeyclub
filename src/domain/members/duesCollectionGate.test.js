@@ -122,6 +122,18 @@ describe('acreditación bloqueada antes de la RPC', () => {
     registrarCobroPos.mockReset();
   });
 
+  it.each(['efectivo', 'tarjeta'])('impide confirmar por %s un remanente de tenis como cuota social', async (method) => {
+    const member = luciano();
+    member.cuotaCategories = ['SOCIO FAMILIAR'];
+    member.feeLedgerLines[0].collected = 70000;
+    member.feeLedgerLines[0].pending = 0;
+    member.outstandingBalance = 12000;
+    await expect(commitDuesCollection(member, payment({ method, amount: 12000 })))
+      .rejects.toThrow(/saldo de tenis requiere revisión/i);
+    expect(registrarCobro).not.toHaveBeenCalled();
+    expect(registrarCobroPos).not.toHaveBeenCalled();
+  });
+
   it('10632 acredita los $308.000 y el saldo de ficha no se reescribe antes del cobro', async () => {
     registrarCobro.mockResolvedValue({
       payment: { id: 'pay-10632', amount: 308000, date: TODAY },
