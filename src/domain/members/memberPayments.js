@@ -27,7 +27,7 @@ import { applyDuesPartsDelta } from '../accounting/currentAccountBalances';
 import { journalAccountForPayment } from './clubBanks';
 import { nowTimeAR, todayISODateAR } from '../../lib/arDate';
 import { money } from '../money';
-import { combinedChargeJournalCredits } from './combinedChargeAllocation';
+import { allocateCombinedCharge, combinedChargeJournalCredits } from './combinedChargeAllocation';
 import {
   detectFeeLedgerFichaAnomalies,
   shouldBlockLedgerOnlyCollection,
@@ -1587,11 +1587,8 @@ export function recordDuesCollection(member, {
   const tennisPeriods = Array.isArray(tennisPeriodDueOns)
     ? tennisPeriodDueOns.map((value) => String(value || '').slice(0, 10)).filter(Boolean)
     : [];
-  // Regla de caja: cuota social y prestaciones no comparten una operación.
-  // Nunca dividir un cobro real en dos pagos o asientos desde esta función.
-  if (tennisPeriods.length && scope !== 'abono_tenis' && scope !== 'addon' && scope !== 'tenis') {
-    throw new Error('La cuota social y el abono de tenis se cobran por separado, con comprobantes e imputaciones independientes.');
-  }
+  // Un cobro y recibo con varias imputaciones contables, sin duplicar ingreso.
+  const combinesConcepts = tennisPeriods.length > 0 && !['abono_tenis','addon','tenis'].includes(scope);
   if (scope === 'abono_tenis' || scope === 'addon' || scope === 'tenis') {
     return recordTennisAbonoCollection(member, {
       method,
@@ -1623,14 +1620,26 @@ export function recordDuesCollection(member, {
   const wantsMixed = method === 'mixto'
     || (Array.isArray(paymentSplits) && paymentSplits.filter((row) => Number(row?.amount) > 0).length >= 2);
   const received = amount != null ? money(amount) : null;
+  const socialPartPreview = combinesConcepts ? collectionPreview(account, today, {
+    periodDueOns, skipSurcharge: !wantsMixed && duesMethodSkipsSurcharge(method), chargeScope: 'social',
+  }) : null;
+  const tennisPartPreview = combinesConcepts ? collectionTennisPreview(account, today, {
+    periodDueOns: tennisPeriods, monthlyAmount,
+  }) : null;
   const quotedGross = received == null
-    ? collectionPreview(account, today, {
-      periodDueOns,
-      skipSurcharge: !wantsMixed && duesMethodSkipsSurcharge(method),
-      chargeScope,
-    }).cash
+    ? combinesConcepts
+      ? money(socialPartPreview.cash + tennisPartPreview.cash)
+      : collectionPreview(account, today, {
+        periodDueOns, skipSurcharge: !wantsMixed && duesMethodSkipsSurcharge(method), chargeScope,
+      }).cash
     : money(received + money(discount || 0));
   const concession = collectionDiscount(quotedGross, { discount, detail: discountDetail });
+  const combinedAllocation = combinesConcepts ? allocateCombinedCharge({
+    amount: concession.gross,
+    socialCapital: socialPartPreview.quota,
+    socialSurcharge: socialPartPreview.surcharge,
+    tennisCapital: tennisPartPreview.quota,
+  }) : null;
   let mixed = null;
   if (wantsMixed) {
     const previewCash = received != null ? received : concession.cash;
@@ -1733,9 +1742,7 @@ export function recordDuesCollection(member, {
   const primarySplit = mixed?.splits[0] || null;
   const payment = {
     ...paid.payment,
-    // Este recibo contiene cuota social únicamente; otros conceptos
-    // requieren una operación y asiento propios.
-    chargeScope: 'social',
+    chargeScope: combinesConcepts ? 'all' : 'social',
     method: resolvedMethod,
     bankId: mixed ? null : (duesMethodUsesBank(resolvedMethod) ? bankId : null),
     bankName: mixed ? null : (duesMethodUsesBank(resolvedMethod) ? bankName : null),
@@ -1774,6 +1781,11 @@ export function recordDuesCollection(member, {
     cardFinancing: null,
     paymentPlanSnapshot: null,
     paymentSplits: mixed ? mixed.splits : null,
+    ...(combinedAllocation ? {
+      socialAmount: money(combinedAllocation.socialAmount + combinedAllocation.surchargeAmount),
+      tennisAmount: combinedAllocation.tennisAmount,
+      tennisPeriodDueOns: tennisPeriods,
+    } : {}),
     amount: concession.discount > 0 ? concession.cash : paid.payment.amount,
     discount: concession.discount,
     discountDetail: concession.detail || null,
@@ -1828,7 +1840,9 @@ export function recordDuesCollection(member, {
     balanceRemaining,
     ...(creditAfter > 0.01 ? { creditLeftover: creditAfter } : {}),
   };
-  const bothParts = socialAndTennisReceiptParts(paymentWithBalance, account);
+  const bothParts = combinedAllocation
+    ? { social: money(combinedAllocation.socialAmount + combinedAllocation.surchargeAmount), tennis: combinedAllocation.tennisAmount }
+    : socialAndTennisReceiptParts(paymentWithBalance, account);
   if (bothParts) {
     paymentWithBalance.socialAmount = bothParts.social;
     paymentWithBalance.tennisAmount = bothParts.tennis;
@@ -1860,6 +1874,7 @@ export function recordDuesCollection(member, {
       lines: buildDuesCollectionJournalLines({
         cashReceived: paymentWithBalance.amount,
         socialIncome: income,
+        tennisIncome: paymentWithBalance.tennisAmount || 0,
         discount: concession.discount,
         cashAccount,
         mixedSplits: mixed ? mixed.splits : null,
@@ -2558,7 +2573,12 @@ export function cobroPeriods(member, payment) {
     discount: Number(payment.discount) || 0,
     discountDetail: payment.discountDetail || null,
     ...(Number(payment.socialAmount) > 0.009 && Number(payment.tennisAmount) > 0.009
-      ? { socialAmount: Number(payment.socialAmount), tennisAmount: Number(payment.tennisAmount) }
+      ? {
+        socialAmount: Number(payment.socialAmount),
+        tennisAmount: Number(payment.tennisAmount),
+        tennisPeriodDueOns: Array.isArray(payment.tennisPeriodDueOns) ? payment.tennisPeriodDueOns : [],
+        chargeScope: 'all',
+      }
       : {}),
     adelanto: payment.adelanto === true,
     importSource: payment.importSource || null,
