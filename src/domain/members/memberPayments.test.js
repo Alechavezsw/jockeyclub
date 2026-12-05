@@ -147,7 +147,9 @@ describe('payMemberDues', () => {
       ]);
       expect(periods.schedule.map((row) => row.capital)).toEqual([40000, 40000, 40000]);
       expect(periods.schedule.map((row) => row.lateBase)).toEqual([0, 40000, 40000]);
-      expect(periods.bakedSurcharge).toBe(3600);
+      // Los $3.600 de diferencia entre ficha y cuotas no prueban una mora.
+      // Nunca deben autorizar una quita de saldo en el servidor.
+      expect(periods).not.toHaveProperty('bakedSurcharge');
       expect(periods.surcharge).toBe(4000);
     } finally {
       setRuntimeTierCatalog(null);
