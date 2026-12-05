@@ -1,9 +1,9 @@
-import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Loader2, Search, X } from 'lucide-react';
 import { memberNumberOf } from '../../domain/members/households';
 import { peekMembersDirectory, searchMembersDirectory } from '../../data/repos';
 import { isSupabaseConfigured } from '../../lib/supabase';
-import { combineMemberLookup, directoryQueryReady, MEMBER_LOOKUP_CAP } from './memberLookup';
+import { buildMemberLookupIndex, directoryQueryReady, MEMBER_LOOKUP_CAP, searchMemberLookup } from './memberLookup';
 
 const REMOTE_LIMIT = 40;
 
@@ -26,13 +26,14 @@ export default function MemberLookupPanel({
   const [query, setQuery] = useState('');
   const [remote, setRemote] = useState({ query: '', rows: [] });
   const [busy, setBusy] = useState(false);
-  const shown = useDeferredValue(query).trim();
+  const shown = query.trim();
   const ready = directoryQueryReady(shown);
+  const index = useMemo(() => buildMemberLookupIndex(members), [members]);
 
   const hits = useMemo(() => {
     const remoteRows = remote.query === shown ? remote.rows : [];
-    return combineMemberLookup(members, remoteRows, shown);
-  }, [members, remote, shown]);
+    return searchMemberLookup(index, remoteRows, shown);
+  }, [index, remote, shown]);
 
   useEffect(() => {
     const raw = query.trim();
@@ -47,9 +48,11 @@ export default function MemberLookupPanel({
       setBusy(false);
       return undefined;
     }
-    setBusy(true);
+    const digits = raw.replace(/\D/g, '');
+    const delay = digits.length >= 3 && !/[a-z]/i.test(raw) ? 0 : 60;
     const ctrl = new AbortController();
     const timer = setTimeout(() => {
+      setBusy(true);
       searchMembersDirectory(raw, { limit: REMOTE_LIMIT, signal: ctrl.signal })
         .then((rows) => {
           if (ctrl.signal.aborted) return;
@@ -61,7 +64,7 @@ export default function MemberLookupPanel({
           setRemote({ query: raw, rows: [] });
           setBusy(false);
         });
-    }, 220);
+    }, delay);
     return () => {
       clearTimeout(timer);
       ctrl.abort();
