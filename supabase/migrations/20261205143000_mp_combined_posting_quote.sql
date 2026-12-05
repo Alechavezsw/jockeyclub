@@ -88,3 +88,29 @@ revoke all on function app_private.mp_combined_posting_quote(jsonb,numeric,numer
   from public, anon, authenticated;
 grant execute on function app_private.mp_combined_posting_quote(jsonb,numeric,numeric,numeric)
   to service_role;
+
+-- Gate de despliegue: ni la UI ni mp-create generan un QR conjunto si el
+-- imputador, el trigger y la cuenta de tenis no están instalados juntos.
+create or replace function public.mp_combined_checkout_ready()
+returns boolean
+language sql stable security invoker set search_path to 'pg_catalog,public'
+as $ready$
+  select
+    exists (
+      select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+      where n.nspname='public' and p.proname='apply_mp_approved_payment'
+        and position('MP_MULTI_CONCEPT_V1' in pg_get_functiondef(p.oid))>0
+    )
+    and exists (
+      select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+      where n.nspname='public' and p.proname='member_payment_posts_dues'
+        and position('v_joint_capital' in pg_get_functiondef(p.oid))>0
+    )
+    and exists (
+      select 1 from public.chart_of_accounts
+      where code='4.1.07' and name='Abonos de Tenis'
+        and is_active and is_postable
+    );
+$ready$;
+revoke all on function public.mp_combined_checkout_ready() from public, anon, authenticated;
+grant execute on function public.mp_combined_checkout_ready() to service_role;
