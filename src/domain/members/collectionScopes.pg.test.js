@@ -16,15 +16,32 @@ const migration = readFileSync(
 );
 // Probar exactamente el SQL de la migración, no una copia reescrita para test.
 const guard = migration.match(/guard constant text := \$guard\$([\s\S]*?)\$guard\$;/)?.[1];
+const liquidationSql = readFileSync(
+  join(root, 'supabase/migrations/20261205091000_liquidacion_credito_y_saldo.sql'),
+  'utf8',
+);
+const liquidationGuard = liquidationSql.match(/new_guard constant text := \$guard\$([\s\S]*?)\$guard\$;/)?.[1];
 let pool;
 let cluster;
 let databaseDir;
 
 beforeAll(async () => {
   expect(guard).toBeTruthy();
+  expect(liquidationGuard).toBeTruthy();
   const ctx = await startEmbeddedPostgres({ label: 'jockey-test-social-scope' });
   ({ pool, cluster, databaseDir } = ctx);
   await pool.query(`
+    create table public.members (
+      id uuid primary key,
+      member_number text unique not null,
+      outstanding_balance numeric not null
+    );
+    insert into public.members(id,member_number,outstanding_balance)
+    values
+      ('11111111-1111-4111-8111-111111111111','FICTICIO-40K',-40000),
+      ('22222222-2222-4222-8222-222222222222','FICTICIO-70K',-70000),
+      ('33333333-3333-4333-8333-333333333333','FICTICIO-DEUDA',140000);
+
     create table public.fixture_receipts (
       id int generated always as identity primary key,
       charge_scope text not null,
@@ -35,6 +52,11 @@ beforeAll(async () => {
     as $scope$ begin
       ${guard}
     end $scope$;
+    create function public.fixture_validate_liquidation(p_deltas jsonb)
+    returns void language plpgsql
+    as $liquidation$ begin
+      ${liquidationGuard}
+    end $liquidation$;
   `);
 }, 180000);
 
@@ -74,5 +96,53 @@ describe('regla de servidor: cobro independiente por concepto', () => {
     await expect(assertScope(payload)).rejects.toThrow(error);
     const after = await pool.query('select count(*)::int as n from fixture_receipts');
     expect(after.rows[0].n).toBe(before.rows[0].n);
+  });
+});
+
+async function assertLiquidation(deltas) {
+  return pool.query('select public.fixture_validate_liquidation($1::jsonb)', [
+    JSON.stringify(deltas),
+  ]);
+}
+
+describe('crédito social: liquidación sin doble uso', () => {
+  const month = (dueOn, capital = 40000) => ({ dueOn, capital });
+
+  it('rechaza descontar un mismo crédito de dos meses en un lote', async () => {
+    await expect(assertLiquidation([{
+      memberId: 'FICTICIO-40K',
+      periods: [month('2027-01-10'), month('2027-02-10')],
+    }])).rejects.toThrow(/un mes por vez/i);
+  });
+
+  it('acepta un solo mes por socio con saldo a favor', async () => {
+    await expect(assertLiquidation([{
+      memberId: 'FICTICIO-70K', periods: [month('2027-01-10')],
+    }])).resolves.toBeDefined();
+  });
+
+  it('permite liquidar varios socios si cada crédito se usa una sola vez', async () => {
+    await expect(assertLiquidation([
+      { memberId: 'FICTICIO-40K', periods: [month('2027-01-10')] },
+      { memberId: 'FICTICIO-70K', periods: [month('2027-01-10')] },
+    ])).resolves.toBeDefined();
+  });
+
+  it('no impide períodos históricos de socios sin crédito', async () => {
+    await expect(assertLiquidation([{
+      memberId: 'FICTICIO-DEUDA',
+      periods: [month('2026-11-10', 70000), month('2026-12-10', 70000)],
+    }])).resolves.toBeDefined();
+  });
+
+  it('no cambia los saldos ficticios en los ensayos', async () => {
+    const rows = await pool.query(
+      'select member_number, outstanding_balance::int as balance from public.members order by member_number',
+    );
+    expect(rows.rows).toEqual([
+      { member_number: 'FICTICIO-40K', balance: -40000 },
+      { member_number: 'FICTICIO-70K', balance: -70000 },
+      { member_number: 'FICTICIO-DEUDA', balance: 140000 },
+    ]);
   });
 });
