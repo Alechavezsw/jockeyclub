@@ -965,8 +965,8 @@ function duesOpenSnapshot(schedule, imputed, remainingChoices = []) {
 }
 
 /** Meses abiertos, del más viejo al más nuevo, para imputar un pago a cuenta. */
-export function duesPaymentSchedule(member, today = new Date(), periodDueOns = null) {
-  const choices = choicesForCollection(member, today);
+export function duesPaymentSchedule(member, today = new Date(), periodDueOns = null, { chargeScope = 'all' } = {}) {
+  const choices = choicesForCollection(member, today, { chargeScope });
   const selected = Array.isArray(periodDueOns) && periodDueOns.length
     ? periodDueOns.map((value) => String(value || '').slice(0, 10))
     : null;
@@ -988,8 +988,8 @@ export function duesPaymentSchedule(member, today = new Date(), periodDueOns = n
  * Reparte un importe a cuenta: primero la cuota más vieja, después la siguiente.
  * El 10 % entra recién cuando el capital de ese mes ya quedó cubierto.
  */
-export function accountPaymentPlan(member, amount, today = new Date(), periodDueOns = null) {
-  const choices = collectionPeriodChoices(member, today);
+export function accountPaymentPlan(member, amount, today = new Date(), periodDueOns = null, { chargeScope = 'all' } = {}) {
+  const choices = collectionPeriodChoices(member, today, { chargeScope });
   const selected = Array.isArray(periodDueOns) && periodDueOns.length
     ? new Set(periodDueOns.map((value) => String(value || '').slice(0, 10)))
     : null;
@@ -997,7 +997,7 @@ export function accountPaymentPlan(member, amount, today = new Date(), periodDue
     ? choices.filter((row) => selected.has(String(row.dueOn).slice(0, 10)))
     : choices;
   const payable = money(rows.reduce((sum, row) => sum + (Number(row.payable) || 0), 0));
-  const schedule = duesPaymentSchedule(member, today, periodDueOns);
+  const schedule = duesPaymentSchedule(member, today, periodDueOns, { chargeScope });
   const cash = money(amount);
   const imputed = imputeDuesPayment(schedule, cash, todayISODateAR(today));
   const touched = (imputed.allocations || []).filter((row) => (
