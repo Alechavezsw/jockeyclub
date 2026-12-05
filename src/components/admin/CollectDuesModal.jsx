@@ -508,14 +508,13 @@ export default function CollectDuesModal({
       && tennisPending > 0.01
       && appRequestMatchesExigibleCapital(account, asked)
     ) {
-      // Un aviso que incluya cuota + tenis debe desglosarse y validarse
-      // por separado; no activar ambos conceptos automáticamente.
+      // El comprobante de la app puede incluir cuota y tenis en una sola operación.
       setIncludeSocial(true);
-      setIncludeTennis(false);
+      setIncludeTennis(true);
       return;
     }
     setIncludeSocial(true);
-    setIncludeTennis(false);
+    setIncludeTennis(true);
   }, [
     forcedTennis,
     forcedSocial,
@@ -603,15 +602,14 @@ export default function CollectDuesModal({
     account?.frozenDuesAgreement?.periods?.length,
   ]);
   const choiceKey = periodChoices.map((row) => row.selectKey || row.dueOn).join('|');
-  // Predeterminar solo cuota social. Si no existe, permitir el abono
-  // de tenis por separado. Nunca seleccionar ambos conceptos de inicio.
+  // Por defecto incluir los conceptos elegibles en un solo recibo.
   const owedSocialChoiceKey = periodChoices
     .filter((row) => row.kind !== 'advance' && row.rowScope !== 'tenis')
     .map((row) => row.selectKey || row.dueOn).join('|');
   const owedTennisChoiceKey = periodChoices
     .filter((row) => row.kind !== 'advance' && row.rowScope === 'tenis')
     .map((row) => row.selectKey || row.dueOn).join('|');
-  const owedChoiceKey = owedSocialChoiceKey || owedTennisChoiceKey;
+  const owedChoiceKey = [owedSocialChoiceKey, owedTennisChoiceKey].filter(Boolean).join('|');
   const [selectedDueOns, setSelectedDueOns] = useState([]);
   const [method, setMethod] = useState(() => {
     const seed = String(initialMethod || '').toLowerCase();
@@ -636,10 +634,9 @@ export default function CollectDuesModal({
         const due = String(key).includes(':') ? String(key).slice(String(key).indexOf(':') + 1) : key;
         return seedDue.has(due.slice(0, 10));
       });
-      const socialMatched = matched.filter((key) => !String(key).startsWith('tenis:'));
-      // Un mismo mes en el aviso puede referir a dos prestaciones distintas.
-      // No registrar un recibo combinado por una coincidencia de fechas.
-      setSelectedDueOns(socialMatched.length ? socialMatched : matched);
+      // Cuando la solicitud incluye ambos conceptos, seleccionar ambos
+      // con sus etiquetas de categoría para una imputación contable separada.
+      setSelectedDueOns(matched);
       return;
     }
     setSelectedDueOns(owedChoiceKey ? owedChoiceKey.split('|') : []);
@@ -1088,22 +1085,11 @@ export default function CollectDuesModal({
   const togglePeriod = (key) => {
     setError('');
     setSelectedDueOns((prev) => {
-      const selected = periodChoices.find((row) => (row.selectKey || row.dueOn) === key);
-      const selectingTennis = selected?.rowScope === 'tenis';
-      // No se puede alternar entre conceptos sumándolos al mismo recibo.
-      // Cambiar de concepto desmarca los meses del otro.
-      const sameScope = prev.filter((value) => {
-        const row = periodChoices.find((choice) => (choice.selectKey || choice.dueOn) === value);
-        return (row?.rowScope === 'tenis') === selectingTennis;
-      });
-      const advance = toggleAdvanceMonthSelection(periodChoices, key, sameScope);
+      const advance = toggleAdvanceMonthSelection(periodChoices, key, prev);
       if (advance) return advance;
-      const has = sameScope.includes(key);
-      if (has) {
-        if (sameScope.length <= 1) return sameScope;
-        return sameScope.filter((value) => value !== key);
-      }
-      return [...sameScope, key].sort();
+      const has = prev.includes(key);
+      if (has) return prev.filter((value) => value !== key);
+      return [...prev, key].sort();
     });
   };
 
@@ -1220,11 +1206,7 @@ export default function CollectDuesModal({
       ...(tennisDueOns.length && !tennisOnly ? tennisDueOns : []),
     ])];
     const bothScopes = socialDueOns.length > 0 && tennisDueOns.length > 0;
-    if (bothScopes) {
-      setError('La cuota social y el abono de tenis se cobran por separado, cada uno con su comprobante.');
-      return;
-    }
-    const tennisPayload = {};
+    const tennisPayload = bothScopes ? { tennisPeriodDueOns: tennisDueOns } : {};
     if (!socialDueOns.length && !tennisDueOns.length) {
       setError(tennisOnly ? 'No hay abono de tenis pendiente para cobrar.' : 'No hay saldo pendiente para abonar.');
       return;
@@ -1385,14 +1367,16 @@ export default function CollectDuesModal({
             receiptParse: row.receiptParse,
           });
         }
-        const scopePayload = tennisOnly || (tennisDueOns.length && !socialDueOns.length)
-          ? { chargeScope: 'abono_tenis', monthlyAmount: tennisMonthlyAmount }
-          : (socialOnly || (socialDueOns.length && !tennisDueOns.length)
-            ? { chargeScope: 'social' }
-            : {});
-        const dueOnsPayload = (tennisOnly || (tennisDueOns.length && !socialDueOns.length))
-          ? tennisDueOns
-          : socialDueOns;
+        const scopePayload = bothScopes
+          ? { chargeScope: 'all' }
+          : tennisOnly || (tennisDueOns.length && !socialDueOns.length)
+            ? { chargeScope: 'abono_tenis', monthlyAmount: tennisMonthlyAmount }
+            : { chargeScope: 'social' };
+        const dueOnsPayload = bothScopes
+          ? chargeDueOns
+          : (tennisOnly || (tennisDueOns.length && !socialDueOns.length))
+            ? tennisDueOns
+            : socialDueOns;
         await onConfirm({
           method: 'mixto',
           amount: concession.cash,
@@ -1424,14 +1408,16 @@ export default function CollectDuesModal({
         }
         const recordMethod = isMixed ? 'efectivo' : method;
         const journalAccount = journalAccountForPayment(recordMethod, bankId);
-        const scopePayload = tennisOnly || (tennisDueOns.length && !socialDueOns.length)
-          ? { chargeScope: 'abono_tenis', monthlyAmount: tennisMonthlyAmount }
-          : (socialOnly || (socialDueOns.length && !tennisDueOns.length)
-            ? { chargeScope: 'social' }
-            : {});
-        const dueOnsPayload = (tennisOnly || (tennisDueOns.length && !socialDueOns.length))
-          ? tennisDueOns
-          : socialDueOns;
+        const scopePayload = bothScopes
+          ? { chargeScope: 'all' }
+          : tennisOnly || (tennisDueOns.length && !socialDueOns.length)
+            ? { chargeScope: 'abono_tenis', monthlyAmount: tennisMonthlyAmount }
+            : { chargeScope: 'social' };
+        const dueOnsPayload = bothScopes
+          ? chargeDueOns
+          : (tennisOnly || (tennisDueOns.length && !socialDueOns.length))
+            ? tennisDueOns
+            : socialDueOns;
         const capitalBase = money(split.quota || 0);
         const surchargePart = money(split.surcharge || 0);
         const cardFinancing = isCardPosDuesMethod(recordMethod)
@@ -1563,7 +1549,7 @@ export default function CollectDuesModal({
             ) : null}
             {separable ? (
               <p style={{ margin: '0.35rem 0 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                La cuota social y el abono de tenis se cobran por separado, con comprobantes independientes.
+                Podés pagar cuota social y tenis juntos: un solo cobro y comprobante con importes separados.
               </p>
             ) : null}
             {routed ? (
