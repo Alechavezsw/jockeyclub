@@ -4,6 +4,7 @@ import { memberMayOperate } from "../_shared/operationalMember.ts";
 import { authorizeMpCounterDiscount, isTennisCharge } from "../_shared/mpSettlement.js";
 import {
   MP_COMBINED_SCOPE,
+  MP_COLONIA_ACCOUNT_SCOPE,
   MP_TENNIS_SCOPE,
   normalizeMpCombinedCharge,
   overlapsMpReconciliation,
@@ -119,6 +120,15 @@ function dniOf(value: unknown) {
 
 function memberSelect() {
   return "id, member_number, full_name, email, profile_id, outstanding_balance, document_number, tier, status, meta";
+}
+
+// UUID de contenido (v8) para que dos pestañas compartan la intención de la misma cotización.
+async function accountIntentId(key: unknown[]) {
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(key)))).slice(0,16);
+  bytes[6]=(bytes[6]&15)|128;
+  bytes[8]=(bytes[8]&63)|128;
+  const hex=Array.from(bytes,byte=>byte.toString(16).padStart(2,"0")).join("");
+  return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join("-");
 }
 
 async function mpJson(path: string, token: string, init: { method?: string; body?: Record<string, unknown>; idempotencyKey?: string } = {}) {
@@ -286,8 +296,10 @@ Deno.serve(async (req) => {
 
     const body = await req.json().catch(() => ({}));
     const kind = String(body?.kind || "dues");
-    const tennisOnly = body?.chargeScope === MP_TENNIS_SCOPE;
-    const requestingBreakdown = tennisOnly || body?.chargeScope === MP_COMBINED_SCOPE;
+    const withColonia = body?.chargeScope === MP_COLONIA_ACCOUNT_SCOPE;
+    const tennisOnly = body?.chargeScope === MP_TENNIS_SCOPE || (withColonia &&
+      Array.isArray(body?.chargeBreakdown?.items) && body.chargeBreakdown.items.every((item: {scope?:string}) => item?.scope === MP_TENNIS_SCOPE));
+    const requestingBreakdown = withColonia || tennisOnly || body?.chargeScope === MP_COMBINED_SCOPE;
     if (!["dues", "pool", "subscription", "booking", "reservation", "colonia"].includes(kind)) {
       return json(400, { error: "Tipo de cobro inválido." });
     }
@@ -307,6 +319,7 @@ Deno.serve(async (req) => {
       return json(400, { error: "Colonia no se debita junto con la cuota social." });
     }
 
+    if (withColonia && channel !== "online") return json(400,{error:"El pago de cuenta y Colonia se inicia desde el portal."});
     if (requestingBreakdown && (kind !== "dues" || channel === "subscription")) {
       return json(400, { error: "El abono de tenis requiere un pago único." });
     }
@@ -325,6 +338,7 @@ Deno.serve(async (req) => {
     const coloniaDesk = kind === "colonia" && channel === "onsite" && isStaff === true;
     const enrollmentId = String(body?.enrollmentId || "").trim();
     const coloniaScope = String(body?.coloniaScope || "todo");
+    if (enrollmentId && kind==="dues" && !withColonia) return json(400,{error:"La inscripción requiere un cobro de Colonia con su desglose."});
     const familyId = String(body?.coloniaFamilyId || "").trim();
     let familyTicket = "";
     let familyQuoteStale = false;
@@ -578,6 +592,7 @@ Deno.serve(async (req) => {
     // auxiliar vigente antes de crear el intent. Nunca se confía en el browser.
     let combinedQuote: ReturnType<typeof normalizeMpCombinedCharge> | null = null;
     let tennisLedgerQuote = null;
+    let accountColoniaProof = null;
     if (kind === "dues") {
       const { data: held, error } = await admin.from("mp_intents")
         .select("id, amount, provider_payment_id, breakdown:meta->chargeBreakdown")
@@ -595,6 +610,22 @@ Deno.serve(async (req) => {
     }
     if (requestingBreakdown) {
       try {
+        if (withColonia) {
+          if (!enrollmentId || !member?.id) return json(400,{error:"Elegí una inscripción de Colonia."});
+          const {data:account,error} = await userClient.rpc("colonia_checkout_details",{
+            p_member_id:member.id,p_enrollment_id:enrollmentId,p_scope:coloniaScope,
+          });
+          if (error || account?.payer !== member.id) return json(403,{error:"No se pudo verificar al responsable de la inscripción."});
+          if (account?.held) return json(409,{error:"Hay un pago aprobado de Colonia en conciliación."});
+          if (!account?.quote?.amount || Number(body?.chargeBreakdown?.coloniaAmount)!==Number(account.quote.amount))
+            return json(409,{error:"Cambió el importe de Colonia. Actualizá la cuenta."});
+          const snapshot = await admin.rpc("mp_cuenta_colonia_quote",{
+            p_member:member.id,p_enrollment:enrollmentId,p_scope:coloniaScope,p_items:body.chargeBreakdown.items,p_day:account.quote.date,
+          });
+          if (snapshot.error || !snapshot.data || Number(snapshot.data.colonia?.amount)!==Number(account.quote.amount))
+            return json(409,{error:snapshot.error?.message || "El cobro conjunto de Colonia aún no está disponible."});
+          accountColoniaProof=snapshot.data;
+        }
         const quote = normalizeMpCombinedCharge(body?.chargeBreakdown, {
           amount, discount, creditApplied: body?.creditApplied ?? 0, chargeScope: body.chargeScope,
         });
@@ -669,6 +700,9 @@ Deno.serve(async (req) => {
             error: "El cobro conjunto todavía no tiene instalada la conciliación contable. No se generó ningún QR.",
           });
         }
+        if (withColonia) {
+          concept = ["Colonia de Verano",quote.socialAmount > 0 ? "Cuota social" : "",quote.tennisAmount > 0 ? "Abono tenis" : ""].filter(Boolean).join(" · ");
+        }
         combinedQuote = quote;
       } catch (err) {
         return json(400, { error: err instanceof Error ? err.message : "Desglose del cobro inválido." });
@@ -720,6 +754,7 @@ Deno.serve(async (req) => {
           ...(combinedQuote ? {
             chargeScope: combinedQuote.chargeScope,
             ...(tennisOnly ? { tennisLedgerQuote } : {}),
+            ...(withColonia ? {accountColoniaProof,enrollmentId,coloniaAmount:combinedQuote.coloniaAmount} : {}),
             chargeBreakdown: combinedQuote,
             combinedQuoteValidated: true,
             socialAmount: combinedQuote.socialAmount,
@@ -739,11 +774,16 @@ Deno.serve(async (req) => {
           ...(kind === "subscription" ? { billingDay: subscriptionBillingDay(member) } : {}),
         },
       };
+    const accountTicket = withColonia ? await accountIntentId([
+      MP_COLONIA_ACCOUNT_SCOPE,member?.id,enrollmentId,accountColoniaProof,combinedQuote,discountAuthorization || null,
+    ]) : "";
     async function getOrCreateIntent(ticket: string) {
       const inserted = await admin.from("mp_intents").insert({
         ...intentFields, ...(ticket ? {id:ticket, external_reference:ticket} : {}),
       }).select("*").single();
       if (!ticket || inserted.error?.code !== "23505") return inserted;
+      if (withColonia) return await admin.from("mp_intents").select("*").eq("id",ticket)
+        .eq("member_id",member?.id).eq("meta->>chargeScope",MP_COLONIA_ACCOUNT_SCOPE).single();
       return await admin.from("mp_intents").select("*").eq("id",ticket).eq("kind","colonia")
         .eq("meta->>coloniaFamilyId",familyId).single();
     }
@@ -754,9 +794,14 @@ Deno.serve(async (req) => {
     }
     let { data: intent, error: intentErr } = familyQuoteStale || releaseDraft
       ? await admin.from("mp_intents").select("*").eq("id",familyTicket).eq("meta->>coloniaFamilyId",familyId).maybeSingle()
-      : await getOrCreateIntent(familyTicket);
+      : await getOrCreateIntent(familyTicket || accountTicket);
     if ((familyQuoteStale || releaseDraft) && !intent?.preference_id) {
       return json(409,{error:intent ? "La emisión del QR requiere verificación en Mercado Pago." : staleMessage});
+    }
+    if (accountTicket && intent && !intentErr) {
+      if (intent.applied_at || intent.status==="approved") return json(200,{kind,channel,amount,id:intent.id,status:intent.status,
+        appliedAt:intent.applied_at,reconciliationPending:intent.meta?.reconciliationState==="pending"});
+      if (intent.init_point) return json(200,{kind,channel,amount,id:intent.id,status:"pending",initPoint:intent.init_point,qrData:null});
     }
     if (familyTicket && intent?.preference_id && !intentErr) {
       if (intent.applied_at || intent.status === "approved") {
@@ -857,6 +902,7 @@ Deno.serve(async (req) => {
 
     const created = await mpJson("/checkout/preferences", token, {
       method: "POST",
+      ...(accountTicket ? {idempotencyKey:accountTicket} : {}),
       body: {
         items: [{
           title: concept,
@@ -881,13 +927,22 @@ Deno.serve(async (req) => {
       },
     });
     const initPoint = String(created.init_point || created.sandbox_init_point || "");
-    await admin.from("mp_intents").update({
+    if (!initPoint) return json(502, { error: "Mercado Pago no devolvió el enlace de pago." });
+    const save = admin.from("mp_intents").update({
       preference_id: created.id ? String(created.id) : null,
-      init_point: initPoint || null,
+      init_point: initPoint,
       sandbox_init_point: created.sandbox_init_point ? String(created.sandbox_init_point) : null,
       updated_at: new Date().toISOString(),
     }).eq("id", intent.id);
-    if (!initPoint) return json(502, { error: "Mercado Pago no devolvió el enlace de pago." });
+    if (accountTicket) {
+      const {error} = await save.is("preference_id",null);
+      if (error) return json(503,{error:"No se pudo guardar el enlace del pago conjunto."});
+      const {data:stored} = await admin.from("mp_intents").select("init_point,status,applied_at,meta").eq("id",intent.id).single();
+      if (!stored?.init_point) return json(503,{error:"Reintentá para recuperar el enlace del pago conjunto."});
+      return json(200,{id:intent.id,kind,channel,amount,status:stored.status,appliedAt:stored.applied_at,
+        reconciliationPending:stored.meta?.reconciliationState==="pending",initPoint:stored.init_point,qrData:null});
+    }
+    await save;
 
     return json(200, { id: intent.id, kind, channel, status: "pending", initPoint, qrData: null, amount });
   } catch (err) {

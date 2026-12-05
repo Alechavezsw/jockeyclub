@@ -1,3 +1,4 @@
+import { downloadPaymentReceiptPdf } from '../../domain/members/exportPaymentReceiptPdf';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Search, Wallet } from 'lucide-react';
 import PaymentMethodTiles, { POOL_METHOD_TILES } from '../PaymentMethodTiles';
@@ -410,6 +411,10 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
               <li key={p.id}>
                 {coloniaMethodLabel(p.method)} · {money(p.amount)} · {p.status === 'pending' ? 'Por comprobar' : p.status === 'confirmed' ? 'Acreditado' : p.status}
                 {p.external_reference ? ` · ref. ${p.external_reference}` : ''}
+                {p.status === 'confirmed' && p.meta?.accountReceiptId && <button type="button" className="btn btn-sm" onClick={async () => {
+                  try { await downloadPaymentReceiptPdf(await repos.coloniaAccountReceipt(p.meta.accountReceiptId)); }
+                  catch (err) { setError(err.message || 'No se pudo recuperar el comprobante conjunto.'); }
+                }}>Comprobante conjunto</button>}
                 {p.status === 'pending' && canCollect && p.method !== 'mercadopago' ? (
                   <button type="button" className="btn btn-sm btn-primary" onClick={() => confirmPending(p.id)}>
                     Completar pago

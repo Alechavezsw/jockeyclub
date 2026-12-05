@@ -17,7 +17,7 @@ export default function MpReconciliationList({ memberNumber, staff = false, form
       reading = true;
       try {
         let query = supabase.from('mp_intents')
-          .select('id, kind, member_number, provider_payment_id, amount, reason:meta->>reconciliationReason')
+          .select('id, kind, member_number, provider_payment_id, amount, scope:meta->>chargeScope, reason:meta->>reconciliationReason')
           .in('kind', ['dues','colonia']).eq('status', 'approved').is('applied_at', null)
           .eq('meta->>reconciliationState', 'pending');
         if (!staff) query = query.eq('member_number', memberNumber);
@@ -56,6 +56,7 @@ export default function MpReconciliationList({ memberNumber, staff = false, form
         <ul>{rows.slice(0, PAGE_SIZE).map((row) => (
           <li key={row.id}>
             {row.kind === 'colonia' && <>Colonia · </>}
+            {row.scope === 'cuenta_colonia' && <>Cuenta y Colonia · </>}
             {staff && row.member_number && <>Socio Nº {row.member_number} · </>}
             {formatCurrency(row.amount)} · Operación {row.provider_payment_id}
             {staff && <> · {row.reason}</>}

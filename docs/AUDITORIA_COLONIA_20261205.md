@@ -36,5 +36,6 @@ Las diez inscripciones confirmadas figuraban sin grupo asignado y sin registro d
 
 ## Definiciones y límites para la publicación
 
-- **Otros conceptos.** El cobro individual de Colonia está cubierto. Falta incorporar Colonia al cobro único que reúne prestaciones con cuota social o tenis, manteniendo el desglose contable. Pileta y reservas siguen su propio circuito.
+- **Alcance del pago conjunto.** Desde la cuenta de una inscripción en el portal, el titular autorizado puede sumar cuota social, tenis o ambos al pago de Mercado Pago. Para $50.000 de Colonia, $70.000 de cuota y $12.000 de tenis, la prueba registró un único débito de $132.000 y tres haberes. El crédito social se aplica sólo a la cuota. La copia del comprobante en Caja conserva el importe total y el detalle por alumno, concepto y período.
+- **Pendientes.** El QR familiar de mostrador cubre Colonia. El pago conjunto con otros servicios desde Caja, la incorporación de varias inscripciones al mismo pago de cuenta, pileta y reservas quedan para etapas siguientes.
 - **Conciliación.** Un pago aprobado con deuda diferente requiere seguimiento de la operación por Administración. La rama permite identificarlo y evita una segunda acreditación automática. La imputación definitiva o devolución requiere una decisión documentada.

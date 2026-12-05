@@ -23,3 +23,8 @@ it('reimprime el alcance y el importe de cada alumno y separa el total del cupó
   expect(receipt.lines.map(({alumno,detail,amount}) => [alumno,detail,amount])).toEqual([
     ['Alumno Uno','Mes a mes',50000],['Alumna Dos','Temporada',50000]]);
 });
+
+it('el portal envía a Mercado Pago una sola preferencia por los tres conceptos verificados', () => {
+  const fixture=fileURLToPath(new URL('../../test/fixtures/coloniaAccountCheckout.mjs',import.meta.url));
+  execFileSync(process.execPath,['--experimental-strip-types',fixture],{stdio:'pipe'});
+});

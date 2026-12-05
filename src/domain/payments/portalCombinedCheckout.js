@@ -1,4 +1,4 @@
-import { collectionPeriodChoices, collectionTennisPeriodChoices } from '../members/dues';
+import { collectionPeriodChoices, collectionTennisPeriodChoices, isDuesExemptMember } from '../members/dues';
 import {
   duesOpenPeriodsFromFeeLedger,
   tennisLedgerByDueOn,
@@ -90,4 +90,20 @@ export function memberTennisMpCheckout(member, today = new Date()) {
     scope: MP_TENNIS_SCOPE, dueOn, capital: pending, surcharge: 0,
   }));
   return { items, amount: money(periods.reduce((sum, row) => sum + row.pending, 0)) };
+}
+
+
+/** Sólo ofrece meses exigibles cuyo capital está respaldado por el auxiliar. */
+export function coloniaAccountChoices(member, today = new Date()) {
+  const pending = duesOpenPeriodsFromFeeLedger(member || {}, {chargeScope:'social'});
+  const byMonth = new Map(pending.map(row => [row.dueOn.slice(0,7),money(row.capitalOpen)]));
+  const social = !member || !byMonth.size || isDuesExemptMember(member) ? [] :
+    collectionPeriodChoices(member,today,{chargeScope:'social'})
+      .filter(row => row.fromFeeLedger && !row.needsReview && row.kind !== 'advance' &&
+        row.dueOn.slice(0,7) <= todayAR(today).slice(0,7) && row.capital>0 && money(row.capital)===byMonth.get(row.dueOn.slice(0,7)))
+      .map(row => ({scope:'cuota_social',dueOn:row.dueOn,capital:money(row.capital),surcharge:money(row.surcharge || 0)}));
+  const tennis = memberTennisMpCheckout(member,today)?.items || [];
+  const total = money(social.reduce((sum,row) => sum+row.capital+row.surcharge,0));
+  const credit = social.length ? money(Math.min(total,Math.max(0,Number(collectionPreview(member,today,{chargeScope:'social'}).creditApplied) || 0))) : 0;
+  return {social, tennis, credit};
 }

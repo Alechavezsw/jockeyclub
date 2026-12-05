@@ -4,6 +4,7 @@
 import { coloniaSearchPattern } from '../../domain/colonia/coloniaDesk';
 import { coloniaMissingCuotaMonths } from '../../domain/colonia/coloniaLedger';
 import { isSupabaseConfigured } from '../../lib/supabase';
+import { paymentFromRow } from '../mappers';
 import { sb } from './shared.js';
 
 function requireCloud() {
@@ -195,6 +196,13 @@ export async function coloniaEnrollFamily({ seasonId, planKey, guardian, student
   });
   if (error) mapRpcMissing(error, 'No se pudo inscribir el grupo de Colonia');
   return data;
+}
+
+export async function coloniaAccountReceipt(intentId) {
+  requireCloud();
+  const {data,error} = await sb().rpc('mp_colonia_receipt',{p_intent:intentId});
+  if (error) throw error;
+  return {member:data.member,payment:paymentFromRow(data.payment)};
 }
 
 export async function coloniaFamilyForEnrollment(enrollmentId, orderId = null) {

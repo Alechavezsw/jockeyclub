@@ -27,6 +27,14 @@ let actorId;
 let enrollmentId;
 let sessionId;
 
+const paymentFixtures = join(root,'src/domain/payments/fixtures');
+const accountSchema = readFileSync(join(paymentFixtures,'mpCombinedAtomicSchema.sql'),'utf8');
+function paymentTable(name) {
+  const start=accountSchema.indexOf('create table public.'+name);
+  if (start<0) throw new Error('Tabla de prueba desconocida '+name);
+  return accountSchema.slice(start,accountSchema.indexOf(');',start)+2);
+}
+
 const schemaSql = `
 create extension if not exists pgcrypto;
 do $$ begin create role anon nologin; exception when duplicate_object then null; end $$;
@@ -42,12 +50,8 @@ create table if not exists public.members (
   full_name text,
   outstanding_balance numeric(14,2) default 0
 );
-create table if not exists public.member_dues_entries (
-  id uuid primary key default gen_random_uuid(), member_id uuid, amount numeric(14,2)
-);
-create table if not exists public.dues_imputations (
-  id uuid primary key default gen_random_uuid(), member_id uuid, amount numeric(14,2)
-);
+${paymentTable('member_dues_entries')}
+${paymentTable('dues_imputations')}
 create table if not exists public.reservations (
   id uuid primary key default gen_random_uuid(), member_id uuid, amount numeric(14,2)
 );
@@ -434,6 +438,28 @@ describe('colonia tesorería', () => {
       await query(latest);
       await query(latest);
       await query(migration('20261205133253_colonia_cobro_familiar'));
+      // Los dos circuitos comparten las tablas y los triggers contables del mismo PostgreSQL.
+      for (const table of ['member_payments','member_dues_periods','fee_ledger_lines','audit_logs']) await query(paymentTable(table));
+      await query(accountSchema.slice(accountSchema.indexOf('create function public.club_today()')));
+      await query("alter table public.members add next_due_date date, add overdue_since date, add updated_at timestamptz; alter table public.mp_intents add created_by uuid; alter table public.chart_of_accounts add description text");
+      await query("create unique index member_dues_entries_source on public.member_dues_entries(source) where source<>''");
+      await query("insert into public.chart_of_accounts(code,name,account_type) values('2.1.08','Créditos sociales','liability'),('5.1.07','Descuentos','expense')");
+      const frozen=migration('20261126120000_frozen_historical_dues_agreement');
+      await query(frozen.slice(frozen.indexOf('create table if not exists'),frozen.indexOf('alter table public.member_dues_frozen_agreements enable')));
+      await query(frozen.slice(frozen.indexOf('create or replace function public.cobro_due_is_frozen'),frozen.indexOf('create or replace function public.cobro_reject_frozen_manipulation')));
+      await query(migration('20261205130000_abonos_tenis_cuenta_separada'));
+      await query(migration('20261205143000_mp_combined_posting_quote'));
+      await query(readFileSync(join(paymentFixtures,'mpProductionTriggers.sql'),'utf8'));
+      await query("create trigger trg_member_dues_balance before update on public.members for each row execute function public.keep_member_dues_balance()");
+      const atomic=migration('20261205144000_mp_combined_atomic_apply');
+      await query(atomic.slice(0,atomic.indexOf('do $patch$')));
+      await query(atomic.match(/execute \$apply\$([\s\S]*?)\$apply\$/)[1]);
+      await query(atomic.match(/execute \$trigger\$([\s\S]*?)\$trigger\$/)[1]);
+      await query('create trigger post_payment after insert on public.member_payments for each row execute function public.member_payment_posts_dues()');
+      const notices=migration('20261114140000_mp_ops_payment_notice');
+      await query(notices.slice(0,notices.indexOf('drop trigger')));
+      await query(atomic.slice(atomic.indexOf('do $ops$')));
+      await query(migration('20261205144100_mp_cuenta_colonia'));
       await query("update public.colonia_seasons set promotion_periodicity='season' where code='2026-2027'");
       season = (await query("select id from public.colonia_seasons where code='2026-2027'")).rows[0].id;
       await query("insert into public.members(id,member_number,profile_id,outstanding_balance) values ($1,'TEST-COLONIA',$2,70000)",[payerId,actorId]);
@@ -639,6 +665,73 @@ describe('colonia tesorería', () => {
         expect((await query('select concept,amount::int from public.colonia_charges where enrollment_id=$1',[fourthId])).rows).toEqual([{concept:'colonia_inscripcion',amount:50000}]);
       }
       await expect(query("insert into public.colonia_charges(season_id,enrollment_id,student_id,concept,plan_key,amount) select season_id,id,student_id,'colonia_promocion',plan_key,$2 from public.colonia_enrollments where id=$1",[ids[1],promo])).rejects.toThrow(/ya tiene una promoción/);
+    });
+    it.each([
+      ['social',70000,0,0],['tenis',0,12000,0],['ambos',70000,12000,0],['tenis en auxiliar',70000,12000,0],
+      ['con crédito',70000,12000,7000],['con mora',70000,0,0],['cambia Colonia',70000,12000,0],['revocación',70000,0,0],
+      ['cambia cuota',70000,12000,0],['cambia tenis',0,12000,0],
+    ])('un pago de cuenta y Colonia · %s',async(label,social,tennis,credit)=>{
+      const id=randomUUID(),member=randomUUID(),number='M-'+member.slice(0,8);
+      const late=label==='con mora', date=late?'2026-12-11':'2026-12-05', dueOn='2026-12-10';
+      const colony=late?207000:50000, surcharge=late?7000:0;
+      if (late) await query("update public.colonia_charges set status='void' where enrollment_id=$1 and note='Cuota 2027-01'",[enrollment]);
+      const items=[];
+      if (social) items.push({scope:'cuota_social',capital:social,surcharge,dueOn});
+      if (tennis) items.push({scope:'abono_tenis',capital:tennis,surcharge:0,dueOn});
+      const cash=colony+social+surcharge+tennis-credit;
+      await query("insert into public.members(id,member_number,full_name,status,outstanding_balance,next_due_date,meta) values($1,$2,'Titular ficticio','active',$3,$4,$5)",[member,number,social+tennis-credit,dueOn,{syntheticDuesExempt:!social}]);
+      await query("update public.colonia_guardians set member_id=$1 where id=$2",[member,guardian]);
+      for (const item of items) {
+        await query("insert into public.fee_ledger_lines(id,member_number,line_date,type_label,pending) values($1,$2,'2026-12-01',$3,$4)",
+          [id+item.scope,number,item.scope==='cuota_social'?'SOCIO FAMILIAR':'ABONO TENIS',item.capital]);
+        await query("insert into public.member_dues_entries(member_id,amount,kind,source,charge_scope) values($1,$2,'opening',$3,$4)",
+          [member,item.capital,id+item.scope,item.scope]);
+      }
+      if(credit) await query("insert into public.member_dues_entries(member_id,amount,kind,source,charge_scope) values($1,$2,'opening',$3,'cuota_social')",[member,-credit,'credit-'+id]);
+      const periodCapital=social+(label==='tenis en auxiliar'?0:tennis);
+      await query('insert into public.member_dues_periods(member_id,due_on,capital,capital_open,late_base) values($1,$2,$3,$3,$4)',[member,dueOn,periodCapital,social]);
+      const getProof=payer=>query("select public.mp_cuenta_colonia_quote($1,$2,$5,$3,$4) as r",[payer,enrollment,JSON.stringify(items),date,late?'plan':'inscripcion']);
+      await expect(getProof(payerId)).rejects.toThrow(/autorización/);
+      const proof=(await getProof(member)).rows[0].r;
+      const chargeBreakdown={items,chargeScope:'cuenta_colonia',socialCapital:social,socialAmount:social+surcharge,socialSurcharge:surcharge,
+        tennisAmount:tennis,coloniaAmount:colony,amount:cash,creditApplied:credit};
+      await query("insert into public.mp_intents(id,member_id,member_number,kind,status,amount,currency,concept,meta) values($1,$2,$3,'dues','pending',$4,'ARS','Colonia y cuenta',$5)",
+        [id,member,number,cash,{chargeScope:'cuenta_colonia',combinedQuoteValidated:true,chargeBreakdown,accountColoniaProof:proof,enrollmentId:enrollment,socialAmount:social+surcharge,tennisAmount:tennis,creditApplied:credit}]);
+      if(label==='cambia Colonia') await query("update public.colonia_charges set status='void' where enrollment_id=$1 and concept='colonia_inscripcion'",[enrollment]);
+      if(label==='revocación') await query("insert into public.colonia_guardian_authorizations(member_id,student_id,relationship,can_pay,revoked_at) values($1,$2,'tutor',false,now())",[member,child]);
+      if(label==='cambia cuota' || label==='cambia tenis') await query("update public.fee_ledger_lines set pending=pending-1000 where id=$1",[id+(label==='cambia cuota'?'cuota_social':'abono_tenis')]);
+      const apply=()=>query("select public.apply_mp_approved_payment($1,$2,'approved',$3) as r",[id,'MP-'+id,cash]);
+      const replies=(await Promise.all([apply(),apply()])).map(r=>r.rows[0].r);
+      const payments=(await query('select amount,journal_entry_id,meta from public.member_payments where member_id=$1',[member])).rows;
+      const colonies=(await query('select amount,journal_entry_id from public.colonia_payments where enrollment_id=$1',[enrollment])).rows;
+      const entries=(await query('select id from public.journal_entries where source_id=$1',[id])).rows;
+      if (label.startsWith('cambia') || label==='revocación') {
+        expect(replies.every(row=>row.reconciliationPending)).toBe(true);
+        expect([payments.length,colonies.length,entries.length]).toEqual([0,0,0]);
+        expect((await query('select app_private.colonia_family_hold($1) as id',[enrollment])).rows[0].id).toBe(id);
+        return;
+      }
+      expect(replies.filter(row=>row.applied)).toHaveLength(1);
+      expect([payments.length,colonies.length,entries.length]).toEqual([1,1,1]);
+      const printed=(await asAdmin(c=>c.query('select public.mp_colonia_receipt($1) as r',[id]))).rows[0].r;
+      expect(printed.payment).toMatchObject({receipt_number:'MP-'+id,amount:cash,meta:{coloniaAmount:colony}});
+      await expect(query('select public.mp_colonia_receipt($1)',[id])).rejects.toThrow(/permiso/);
+      expect(Number(payments[0].amount)).toBe(cash);
+      expect(Number(colonies[0].amount)).toBe(colony);
+      if (late) {
+        expect(proof.colonia.interest).toBe(27000);
+        expect((await query("select amount::int n from public.colonia_charges where enrollment_id=$1 and concept='colonia_interes'",[enrollment])).rows).toEqual([{n:27000}]);
+      }
+      expect(colonies[0].journal_entry_id).toBe(entries[0].id);
+      expect(payments[0].journal_entry_id).toBe(entries[0].id);
+      const lines=(await query("select code,debit::int,credit::int from public.journal_lines l join public.chart_of_accounts a on a.id=l.account_id where l.journal_entry_id=$1 order by code",[entries[0].id])).rows;
+      expect(lines).toEqual([
+        {code:'1.1.08',debit:cash,credit:0},...(credit?[{code:'2.1.08',debit:credit,credit:0}]:[]),
+        ...(social?[{code:'4.1.01',debit:0,credit:social+surcharge}]:[]),{code:'4.1.06',debit:0,credit:colony},
+        ...(tennis?[{code:'4.1.07',debit:0,credit:tennis}]:[]),
+      ]);
+      expect((await query('select outstanding_balance::int balance from public.members where id=$1',[member])).rows[0].balance).toBe(0);
+      expect((await query('select capital_open::int n from public.member_dues_periods where member_id=$1',[member])).rows[0].n).toBe(0);
     });
     it('guarda destino y pago de mostrador en una transacción, revierte un importe que excede su concepto',async()=>{
       const save=(amount,key)=>asAdmin(c=>c.query("select public.colonia_record_targeted_payment($1,'transferencia',$2,'confirmed','REF',$3,'Fixture','macro',null,0,'[\"colonia_inscripcion\"]'::jsonb) as r",[enrollment,amount,key]));

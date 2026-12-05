@@ -221,6 +221,7 @@ export function buildColoniaPaidReceiptFromEnrollment({
   )))[0];
   const paidAt = latest?.confirmed_at || latest?.confirmedAt || latest?.created_at || latest?.createdAt;
 
+  if (latest?.meta?.accountReceiptId) return {accountReceiptId:latest.meta.accountReceiptId};
   if (latest?.meta?.familyOperationId) return {familyId:latest.meta.familyOperationId};
   return buildColoniaEnrollmentReceipt({
     pupils: [{ fullName: student.full_name || student.fullName }],

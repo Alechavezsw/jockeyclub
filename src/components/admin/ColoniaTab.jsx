@@ -1,3 +1,4 @@
+import { downloadPaymentReceiptPdf } from '../../domain/members/exportPaymentReceiptPdf';
 import { startTransition, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
@@ -1183,6 +1184,11 @@ export default function ColoniaTab({
     }
     setBusy(true);
     try {
+      if (receipt.accountReceiptId) {
+        await downloadPaymentReceiptPdf(await repos.coloniaAccountReceipt(receipt.accountReceiptId));
+        setMsg('Se descargó el comprobante del pago conjunto.');
+        return;
+      }
       const printable = receipt.familyId
         ? buildColoniaFamilyReceipt(await repos.coloniaFamilyForEnrollment(enrollment.id,receipt.familyId))
         : receipt;

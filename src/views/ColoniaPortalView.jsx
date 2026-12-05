@@ -8,6 +8,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { ageYearsOn } from '../domain/colonia/coloniaAge';
+import ColoniaAccountCheckout from '../components/ColoniaAccountCheckout';
 import MercadoPagoCheckout from '../components/MercadoPagoCheckout';
 import { repos } from '../data/bootstrap';
 import { isSupabaseConfigured } from '../lib/supabase';
@@ -734,6 +735,9 @@ export default function ColoniaPortalView({
               onApproved={() => { void openAccount(selectedEnrollmentId); void refreshList(); }}
             />
           ) : null}
+          {COLONIA_MP_ENABLED && portalMpAmount > 0 && <ColoniaAccountCheckout
+            key={selectedEnrollmentId} member={member} enrollmentId={selectedEnrollmentId} coloniaAmount={portalMpAmount}
+            onApproved={() => { void openAccount(selectedEnrollmentId); void refreshList(); }} />}
           <h4>Informar transferencia</h4>
           <input placeholder="Referencia / Nº operación" value={transferRef} onChange={(e) => setTransferRef(e.target.value)} />
           <input placeholder="Importe" value={transferAmount} onChange={(e) => setTransferAmount(e.target.value)} />

@@ -20,6 +20,7 @@ const dateKey = (raw) => {
 };
 
 export const MP_COMBINED_SCOPE = 'social_tenis';
+export const MP_COLONIA_ACCOUNT_SCOPE = 'cuenta_colonia';
 export const MP_TENNIS_SCOPE = 'abono_tenis';
 
 /** Arma un desglose de conceptos en centavos; no recibe dos medios como dos cobros. */
@@ -29,8 +30,11 @@ export function normalizeMpCombinedCharge(input, { amount, discount = 0, creditA
   }
   const raw = Array.isArray(input.items) ? input.items : [];
   const tennisOnly = chargeScope === MP_TENNIS_SCOPE;
-  if (!tennisOnly && chargeScope !== MP_COMBINED_SCOPE) throw new Error('Alcance del pago inválido.');
-  if (raw.length < (tennisOnly ? 1 : 2) || raw.length > 24) {
+  const withColonia = chargeScope === MP_COLONIA_ACCOUNT_SCOPE;
+  const colonyCents = withColonia ? roundCents(input.coloniaAmount) : 0;
+  if (withColonia && !(colonyCents > 0)) throw new Error('Falta el importe de Colonia.');
+  if (!withColonia && !tennisOnly && chargeScope !== MP_COMBINED_SCOPE) throw new Error('Alcance del pago inválido.');
+  if (raw.length < (tennisOnly || withColonia ? 1 : 2) || raw.length > 24) {
     throw new Error('Indicá los conceptos del cobro conjunto.');
   }
   const selected = new Map();
@@ -62,7 +66,7 @@ export function normalizeMpCombinedCharge(input, { amount, discount = 0, creditA
   if (tennisOnly && (socialCents !== 0 || tennisCents === 0)) {
     throw new Error('El pago de tenis sólo admite abonos de tenis.');
   }
-  if (!tennisOnly && !(socialCents > 0 && tennisCents > 0)) {
+  if (!withColonia && !tennisOnly && !(socialCents > 0 && tennisCents > 0)) {
     throw new Error('Este cobro conjunto requiere cuota social y abono de tenis.');
   }
   const cashCents = roundCents(amount);
@@ -71,7 +75,7 @@ export function normalizeMpCombinedCharge(input, { amount, discount = 0, creditA
   if (cashCents == null || discountCents == null || creditCents == null || cashCents <= 0) {
     throw new Error('El importe del pago es inválido.');
   }
-  const dueCents = socialCents + tennisCents + surchargeCents;
+  const dueCents = socialCents + tennisCents + surchargeCents + colonyCents;
   if (cashCents + discountCents + creditCents !== dueCents) {
     throw new Error('El cobro no coincide con el desglose de cuota social y tenis.');
   }
@@ -83,6 +87,7 @@ export function normalizeMpCombinedCharge(input, { amount, discount = 0, creditA
   return {
     chargeScope,
     items,
+    ...(withColonia ? {coloniaAmount:colonyCents / CENTS} : {}),
     socialAmount: (socialCents + surchargeCents) / CENTS,
     socialCapital: socialCents / CENTS,
     socialSurcharge: surchargeCents / CENTS,
@@ -100,7 +105,7 @@ export function isMpTennisFee(label) {
 
 /** Cotiza sobre el libro real del socio; jamás acepta un reparto inventado. */
 export function assertMpCombinedAgainstLedger(quote, ledgerLines = []) {
-  if (!quote || ![MP_COMBINED_SCOPE, MP_TENNIS_SCOPE].includes(quote.chargeScope) || !Array.isArray(quote.items)) {
+  if (!quote || ![MP_COMBINED_SCOPE, MP_TENNIS_SCOPE, MP_COLONIA_ACCOUNT_SCOPE].includes(quote.chargeScope) || !Array.isArray(quote.items)) {
     throw new Error('El desglose conjunto no está validado.');
   }
   const balances = new Map();
@@ -132,13 +137,16 @@ export function assertMpCombinedAgainstLedger(quote, ledgerLines = []) {
 /** Usar solo si una intención ya tiene desglose validado en servidor. */
 export function intentHasValidatedCombinedCharge(intent) {
   const meta = intent?.meta || {};
-  if (String(intent?.kind || '') !== 'dues' || ![MP_COMBINED_SCOPE, MP_TENNIS_SCOPE].includes(meta.chargeScope)) return false;
+  if (String(intent?.kind || '') !== 'dues' || ![MP_COMBINED_SCOPE, MP_TENNIS_SCOPE, MP_COLONIA_ACCOUNT_SCOPE].includes(meta.chargeScope)) return false;
   try {
     normalizeMpCombinedCharge(meta.chargeBreakdown, {
       amount: intent.amount, chargeScope: meta.chargeScope,
       discount: meta.discount || 0,
       creditApplied: meta.creditApplied || 0,
     });
+    if (meta.chargeScope === MP_COLONIA_ACCOUNT_SCOPE &&
+        (!meta.enrollmentId || meta.accountColoniaProof?.colonia?.enrollment !== meta.enrollmentId ||
+         roundCents(meta.accountColoniaProof.colonia.amount) !== roundCents(meta.chargeBreakdown.coloniaAmount))) return false;
     return meta.combinedQuoteValidated === true;
   } catch {
     return false;

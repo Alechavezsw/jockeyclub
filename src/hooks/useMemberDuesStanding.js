@@ -40,7 +40,7 @@ function standingFromRpc(raw) {
  * Estado de cuota del socio logueado: pagos reales de la nube + persistencia en ficha.
  * Ficha en 0 sin obligaciones nuevas → no atrasado por monthsBehind / nextDue / historial.
  */
-export function useMemberDuesStanding(member) {
+export function useMemberDuesStanding(member, {syncStanding = true} = {}) {
   const memberKey = member?.id || member?.memberId || '';
   const [remoteHistory, setRemoteHistory] = useState(() => (
     Array.isArray(member?.paymentHistory) ? member.paymentHistory : []
@@ -121,7 +121,7 @@ export function useMemberDuesStanding(member) {
   }, [member?.id, member?.memberId, member?.joinDate]);
 
   useEffect(() => {
-    if (!isSupabaseConfigured) return undefined;
+    if (!isSupabaseConfigured || !syncStanding) return undefined;
     const key = member?.id || member?.memberId;
     if (!key || key === 'session') return undefined;
     if (syncedFor.current === key) return undefined;
@@ -136,7 +136,7 @@ export function useMemberDuesStanding(member) {
         if (alive) syncedFor.current = '';
       });
     return () => { alive = false; };
-  }, [member?.id, member?.memberId]);
+  }, [member?.id, member?.memberId, syncStanding]);
 
   const today = useMemo(() => new Date(`${todayISODateAR()}T12:00:00`), []);
   const memberForHistory = useMemo(() => {
