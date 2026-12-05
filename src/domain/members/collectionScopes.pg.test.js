@@ -79,17 +79,30 @@ describe('servidor: una operación, cuota y tenis con contabilidad separada', ()
   it.each([
     [{ chargeScope: 'social', socialAmount: 70000, dueOns: ['2026-12-10'] }, 'solo cuota'],
     [{ chargeScope: 'all', socialAmount: 70000, tennisAmount: 12000, tennisPeriodDueOns: ['2026-12-10'] }, 'ambos conceptos'],
-    [{ chargeScope: 'all', socialAmount: 77000, tennisAmount: 12000, surcharge: 7000 }, 'mora social y tenis'],
-    [{ chargeScope: 'all', socialAmount: 70000, tennisAmount: 12000,
+    [{ chargeScope: 'all', socialAmount: 77000, tennisAmount: 12000, surcharge: 7000, tennisPeriodDueOns: ['2026-12-10'] }, 'mora social y tenis'],
+    [{ chargeScope: 'all', socialAmount: 70000, tennisAmount: 12000, tennisPeriodDueOns: ['2026-12-10'],
        paymentSplits: [{ method: 'efectivo', amount: 32000 }, { method: 'transferencia', amount: 50000 }] }, 'dos medios'],
-    [{ chargeScope: 'all', socialAmount: 70000, tennisAmount: 12000, discount: 5000 }, 'descuento auditado'],
-    [{ chargeScope: 'all', socialAmount: 70000, tennisAmount: 12000, creditApplied: 20000 }, 'crédito legítimo'],
+    [{ chargeScope: 'all', socialAmount: 70000, tennisAmount: 12000, tennisPeriodDueOns: ['2026-12-10'], discount: 5000 }, 'descuento auditado'],
+    [{ chargeScope: 'all', socialAmount: 70000, tennisAmount: 12000, tennisPeriodDueOns: ['2026-12-10'], creditApplied: 20000 }, 'crédito legítimo'],
   ])('acepta %s (%s)', async (payload) => {
     await expect(assertScope(payload)).resolves.toBeDefined();
   });
 
+  it('no envía pileta, Colonia ni reservas por el RPC de cuota social', async () => {
+    for (const chargeScope of ['colonia', 'pileta', 'reservas', 'concesiones']) {
+      await expect(assertScope({ chargeScope, socialAmount: 70000 }, 70000))
+        .rejects.toThrow(/servicio necesita su imputación/i);
+    }
+  });
+
+  it('obliga a identificar los meses de tenis en un pago conjunto', async () => {
+    await expect(assertScope({
+      chargeScope: 'all', socialAmount: 70000, tennisAmount: 12000,
+    }, 82000)).rejects.toThrow(/meses de tenis/i);
+  });
+
   it('rechaza importes falsos, no el cobro conjunto', async () => {
-    const payload = { chargeScope: 'all', socialAmount: 70000, tennisAmount: 12000 };
+    const payload = { chargeScope: 'all', socialAmount: 70000, tennisAmount: 12000, tennisPeriodDueOns: ['2026-12-10'] };
     const before = await pool.query('select count(*)::int as n from fixture_receipts');
     await expect(assertScope(payload, 90000)).rejects.toThrow(/total del cobro/i);
     const after = await pool.query('select count(*)::int as n from fixture_receipts');
