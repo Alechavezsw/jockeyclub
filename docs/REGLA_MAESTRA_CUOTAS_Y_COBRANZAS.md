@@ -36,6 +36,19 @@ El cobro es la suma de los meses elegidos, más sus recargos, menos el descuento
 
 Cada imputación guarda socio, período, capital, recargo, descuento, medio e identificador. Repetir la misma lectura no reabre un mes ya cubierto.
 
+## Separación obligatoria: cuota social y demás prestaciones
+
+**Regla general para todo Connect:** la cuota social y su mora legal/administrativa forman una cuenta y un cobro propios. Los demás conceptos (abono de tenis, pileta, Colonia, reservas, concesiones, actividades, invitados y otros servicios) se registran y cobran por sus circuitos independientes, aunque correspondan al mismo socio o grupo familiar.
+
+- Nunca sumar una deuda de otra prestación a `members.outstanding_balance` ni a `member_dues_periods` de cuota social.
+- Un recibo/imputación de cuota social no puede incluir simultáneamente abono de tenis ni otros servicios. El modal de Caja debe permitir elegir un solo concepto por operación; cambiar de concepto desmarca el anterior.
+- **Pago mixto** significa varios medios para **un solo concepto**, no un recibo conjunto de conceptos. Los importes y asientos del medio de pago deben cerrar en ese concepto.
+- El recargo de cuota social nunca se calcula sobre pileta, Colonia, tenis u otros conceptos. Un ajuste histórico sin mes no se convierte en cuota ni en recargo.
+- La deuda familiar de cuota social reside únicamente en la cuenta del titular; los adicionales/servicios de integrantes conservan su propio origen y comprobante, aun si el titular es el pagador.
+- Una transferencia real que incluya varios conceptos exige conciliación y desagregación documentada; **nunca duplicar el ingreso ni inventar pagos para separarlos**.
+- La regularización o exclusión de un concepto no cancela otros; las deudas de Colonia y actividades no generan mora social ni restricciones de acceso por cuota social.
+- Los recibos históricos que ya mezclaron conceptos no se reescriben automáticamente; se investigan y se rectifican con evidencia y auditoría.
+
 ## Conciliación
 
 El saldo de la ficha es el control. No se modifica para que coincida con el teórico.
@@ -47,7 +60,7 @@ Si el teórico de meses verificados no cierra con el saldo, la diferencia queda 
 - 10632 Silvia Lorena Villalba: el historial de LILA verifica agosto y septiembre impagos, además de octubre y noviembre. Después del vencimiento son cuatro meses de $ 77.000 ($ 308.000). El saldo sigue en $ 275.000. La diferencia es $ 33.000 y no se escribe sola. Los $ 135.000 sin mes ya están explicados por ese historial y no se suman otra vez.
 - Sin ese historial, agosto y septiembre no se inventan: quedan octubre, noviembre y el ajuste aparte.
 - 10697: octubre y noviembre a $ 77.000, sin duplicar el recargo ya anotado. El débito no lleva recargo.
-- 100132 Luciano Virhuez: cuota social de noviembre $ 42.000 y abono de tenis $ 12.000. Total $ 54.000.
+- 100132 Luciano Virhuez: cuota social de noviembre $ 42.000 y abono de tenis $ 12.000. Son **dos conceptos con cobros y comprobantes distintos**; $ 54.000 es solo la suma informativa, no un importe para un recibo conjunto.
 - Saldo $ 0 con el mes cubierto: al día, aunque `next_due_date` sea viejo.
 
 ## Autorización para cobrar
