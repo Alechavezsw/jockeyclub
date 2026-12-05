@@ -160,8 +160,9 @@ describe('Acreditación completa MP cuota + tenis, atómica',()=>{
     const second=await fixtureMember({number:'10008',
       intent:'99999999-9999-4999-8999-999999999999'});
     expect((await approve(first.intent,82000,'same-provider-1')).applied).toBe(true);
-    await expect(approve(second.intent,82000,'same-provider-1'))
-      .rejects.toThrow(/otro cobro|duplicate key|unique/i);
+    expect(await approve(second.intent,82000,'same-provider-1')).toMatchObject({
+      ok:true,already:true,reason:'provider_payment_taken',
+    });
     expect(await snapshot(second.member,second.intent)).toMatchObject({
       payments:0,balance:82000,open:82000,applied:false,
     });
