@@ -84,7 +84,7 @@ describe('Mercado Pago: asiento separado sin cobro duplicado', () => {
 
   it('nunca acepta un total diferente o un concepto repetido', async () => {
     await expect(posting(quote(),82001)).rejects.toThrow(/total de MP no coincide/i);
-    await expect(posting(quote([...items,items[0]]),152000)).rejects.toThrow(/duplicado/i);
+    await expect(posting(quote([...items,items[0]],140000,12000),152000)).rejects.toThrow(/duplicado/i);
     await expect(posting(quote([{...items[0],surcharge:0},{...items[1],surcharge:1000}],70000,13000),83000))
       .rejects.toThrow(/mora inválida/i);
   });
