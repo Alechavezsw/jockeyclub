@@ -120,7 +120,7 @@ describe('Caja: varios conceptos, una operación y un recibo', () => {
     await screen.findByText(/^Meses del recibo$/i);
     fireEvent.click(periods().social);
     fireEvent.click(screen.getByRole('radio', { name: /^MP$/i }));
-    expect(screen.getByRole('alert').textContent).toMatch(/QR de tenis no está habilitado/i);
+    expect(screen.getByRole('alert').textContent).toMatch(/QR exclusivo de tenis requiere terminar la acreditación/i);
     expect(screen.queryByRole('button', { name: /Cobrar.*con QR/i })).toBeNull();
   });
 
