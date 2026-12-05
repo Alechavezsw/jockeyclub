@@ -563,6 +563,14 @@ Deno.serve(async (req) => {
             return json(400, { error: "El importe de mora social cambió. Volvé a cargar el cobro." });
           }
         }
+        // Evitar cobrar dinero externo si el RPC aún no puede distribuirlo.
+        // El gate se habilita sólo cuando función, trigger y cuenta están listos.
+        const { data: ready, error: readyError } = await admin.rpc("mp_combined_checkout_ready");
+        if (readyError || ready !== true) {
+          return json(503, {
+            error: "El cobro conjunto todavía no tiene instalada la conciliación contable. No se generó ningún QR.",
+          });
+        }
         combinedQuote = quote;
       } catch (err) {
         return json(400, { error: err instanceof Error ? err.message : "Desglose del cobro inválido." });
