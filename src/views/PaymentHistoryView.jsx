@@ -311,12 +311,17 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
   const subscriptionInitPoint = String(
     openSubscription?.init_point || openSubscription?.sandbox_init_point || '',
   );
+  // La adhesión mensual es solo cuota social: tenis pendiente no bloquea
+  // a un socio con cuota social al día.
   const owesBeforeSubscribe = !duesExempt && memberOwesDuesBeforeSubscription({
-    outstanding: summary.outstanding != null ? summary.outstanding : profile?.outstandingBalance,
-    monthsBehind: monthsLate,
+    outstanding: separateTennis
+      ? socialCashVerified
+      : (summary.outstanding != null ? summary.outstanding : profile?.outstandingBalance),
+    monthsBehind: separateTennis ? (socialRows.some((row) => row.kind === 'overdue') ? 1 : 0) : monthsLate,
     payable,
   });
-  const canStartSubscription = !subscribed && !subscriptionPending && !owesBeforeSubscribe;
+  const canStartSubscription = !subscribed && !subscriptionPending
+    && !owesBeforeSubscribe && !socialQuoteUnverified;
 
   if (!membersCanViewCurrentAccounts) {
     return (
