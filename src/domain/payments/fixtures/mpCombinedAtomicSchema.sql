@@ -79,10 +79,4 @@ create function public.member_id_is_dues_exempt(mid uuid) returns boolean
   language sql stable as $fn$select false$fn$;
 create function public.member_dues_balance(mid uuid) returns numeric language sql stable
   as $fn$select coalesce(sum(amount),0) from public.member_dues_entries where member_id=mid$fn$;
-create function public.keep_member_dues_balance() returns trigger
-  language plpgsql as $fn$begin
-    new.outstanding_balance:=public.member_dues_balance(new.id);
-    return new;
-  end;$fn$;
-create trigger sync_member_balance before update on public.members
-  for each row execute function public.keep_member_dues_balance();
+-- Se adjunta el trigger real de keep_member_dues_balance desde mpProductionTriggers.sql.
