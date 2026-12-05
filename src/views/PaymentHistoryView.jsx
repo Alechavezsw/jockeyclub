@@ -20,6 +20,7 @@ import { duesMonthBreakdown } from '../domain/accounting/appMonthlyDebts';
 import { accountPaymentPlan, collectionPreview, duesPaymentSchedule } from '../domain/members/memberPayments';
 import { feeLedgerPendingCapital } from '../domain/members/duesCollectObligations';
 import { money } from '../domain/money';
+import { memberCombinedMpCheckout } from '../domain/payments/portalCombinedCheckout';
 import { todayISODateAR } from '../lib/arDate';
 import { duesPaymentNotice } from '../domain/members/duesPaymentNotice';
 import { uploadDuesReceipt } from '../data/storage';
@@ -101,6 +102,11 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
     ))
     : money(Number(socialPreview.cash) || 0);
   const socialRows = collectionPeriodChoices(standingForCharge, new Date(), { chargeScope: 'social' });
+  // Una sola operación real, dos haberes en el libro. No se infieren
+  // importes a partir de la ficha si falta el desglose por concepto.
+  const combinedCheckout = !duesExempt && !standingPending
+    ? memberCombinedMpCheckout(standingForCharge, new Date())
+    : null;
   const alDia = !standingPending && !socialQuoteUnverified && (
     separateTennis
       ? (socialCashVerified <= 0.01 || !socialRows.some((row) => row.kind === 'overdue'))
@@ -534,9 +540,34 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
           </div>
         ) : null}
         <div className="pay-hist-mp-grid">
+          {combinedCheckout ? (
+            <article className="pay-hist-mp-card" aria-label="Pago conjunto de cuota y tenis">
+              <h3>Pagar cuota social y tenis juntos</h3>
+              <p>
+                Un solo pago de <strong>{formatCurrency(combinedCheckout.amount)}</strong>.
+                Cuota social: {formatCurrency(combinedCheckout.social)} ·
+                Tenis: {formatCurrency(combinedCheckout.tennis)}
+                {combinedCheckout.creditApplied > 0
+                  ? ` · Crédito social aplicado: ${formatCurrency(combinedCheckout.creditApplied)}`
+                  : ''}.
+                Un comprobante con los dos conceptos.
+              </p>
+              <MercadoPagoCheckout
+                kind="dues"
+                amount={combinedCheckout.amount}
+                memberNumber={profile?.memberId}
+                concept={`Cuota social y abono tenis · ${duesMonthsPhrase(combinedCheckout.periods)}`}
+                chargeScope="social_tenis"
+                chargeBreakdown={combinedCheckout.quote}
+                creditApplied={combinedCheckout.creditApplied}
+                disabled={standingPending || socialQuoteUnverified}
+                onApproved={() => setMessage('Pago conjunto acreditado. Cuota social y tenis se imputaron por separado.')}
+              />
+            </article>
+          ) : null}
           {checkoutAmount > 0 ? (
           <article className="pay-hist-mp-card">
-            <h3>Pagar ahora</h3>
+            <h3>{combinedCheckout ? 'Pagar solo cuota social' : 'Pagar ahora'}</h3>
             <p>
               {accountPlan?.partial && !(advanceCapital > 0)
                 ? `Pagás ${formatCurrency(payAmount)} a cuenta.`
