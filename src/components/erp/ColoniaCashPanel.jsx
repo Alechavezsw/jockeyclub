@@ -49,6 +49,7 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
   const [selected, setSelected] = useState(null);
+  const [held, setHeld] = useState(null);
   const [family, setFamily] = useState(null);
   const [charges, setCharges] = useState([]);
   const [payments, setPayments] = useState([]);
@@ -129,6 +130,7 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
     setRef('');
     setSelected(row);
     setFamily(null);
+    setHeld(null);
     setMsg('');
     setError('');
     setAccountError('Cargando cuenta…');
@@ -136,14 +138,15 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
     setPayments([]);
     setPayScope(null);
     try {
-      const [c, p, order] = await Promise.all([
+      const [c, p, order, reconciliation] = await Promise.all([
         repos.listColoniaCharges(row.id),
         repos.listColoniaPayments(row.id),
         repos.coloniaFamilyForEnrollment(row.id),
+        canCollect ? repos.coloniaCashReconciliation(row.id) : Promise.resolve(null),
       ]);
       const plan = String(row.plan_key || row.planKey || '');
       const kind = row.student?.member_kind || row.student?.memberKind || 'socio';
-      const nextCharges = plan === 'cuota'
+      const nextCharges = !reconciliation && plan === 'cuota'
         ? await repos.syncColoniaMonthlyCuotas({
           enrollmentId: row.id,
           charges: c || [],
@@ -156,6 +159,7 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
       setCharges(nextCharges || []);
       setPayments(p || []);
       setFamily(order);
+      setHeld(reconciliation);
       setAmount(String(quoteColoniaOpenDue({charges:nextCharges, payments:p, season:seasons.find((s) => s.id === row.season_id), planKey:plan}).payable || ''));
     } catch (err) {
       if (request !== accountRequest.current) return;
@@ -333,7 +337,7 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
 
           {family && !accountError && <section aria-label="Operación familiar de Colonia">
             <p>Cobro familiar · {family.items.map(item => item.name).join(', ')} · {money(family.amount)}</p>
-            {family.state === 'open' && family.method === 'mercadopago' && canCollect && <MercadoPagoCheckout
+            {family.state === 'open' && family.method === 'mercadopago' && canCollect && !held && <MercadoPagoCheckout
               key={family.id} kind="colonia" mode="qr" amount={family.amount}
               enrollmentId={family.primaryId} coloniaFamilyId={family.id} coloniaScope={family.scope}
               onFamilyReleased={() => selectEnrollment(selected)} label="Abrir QR familiar" onApproved={() => selectEnrollment(selected)} />}
@@ -341,9 +345,14 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
               try { await downloadColoniaEnrollmentReceipt(buildColoniaFamilyReceipt(family)); }
               catch (err) { setError(err.message); }
             }}>Comprobante familiar</button>}
-            {family.state === 'review' && <p role="status">Pago familiar en conciliación administrativa.</p>}
+            {family.state === 'review' && !held && <p role="status">Pago familiar en conciliación administrativa.</p>}
           </section>}
-          {canCollect ? (
+          {held ? (
+            <div role="status">
+              <p>Mercado Pago recibió {money(held.amount)}. Administración está conciliando la operación {held.providerPaymentId || held.id}.</p>
+              <button type="button" className="btn btn-sm" onClick={() => selectEnrollment(selected)}>Actualizar estado</button>
+            </div>
+          ) : canCollect ? (
             <div className="colonia-cash-form">
               <PaymentMethodTiles
                 methods={POOL_METHOD_TILES}
@@ -419,7 +428,7 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
                   try { await downloadPaymentReceiptPdf(await repos.coloniaAccountReceipt(p.meta.accountReceiptId)); }
                   catch (err) { setError(err.message || 'No se pudo recuperar el comprobante conjunto.'); }
                 }}>Comprobante conjunto</button>}
-                {p.status === 'pending' && canCollect && p.method !== 'mercadopago' ? (
+                {p.status === 'pending' && canCollect && !held && p.method !== 'mercadopago' ? (
                   <button type="button" className="btn btn-sm btn-primary" onClick={() => confirmPending(p.id)}>
                     Completar pago
                   </button>

@@ -461,6 +461,7 @@ describe('colonia tesorería', () => {
       await query(atomic.slice(atomic.indexOf('do $ops$')));
       await query(migration('20261205144100_mp_cuenta_colonia'));
       await query(migration('20261205144200_mp_cuenta_colonia_grupo'));
+      await query(migration('20261205144300_colonia_conciliacion_mostrador'));
       await query("update public.colonia_seasons set promotion_periodicity='season' where code='2026-2027'");
       season = (await query("select id from public.colonia_seasons where code='2026-2027'")).rows[0].id;
       await query("insert into public.members(id,member_number,profile_id,outstanding_balance) values ($1,'TEST-COLONIA',$2,70000)",[payerId,actorId]);
@@ -761,6 +762,9 @@ describe('colonia tesorería', () => {
         expect(replies.every(row=>row.reconciliationPending)).toBe(true);
         expect([payments.length,colonies.length,entries.length]).toEqual([0,0,0]);
         expect((await query('select app_private.colonia_family_hold(e) as id from unnest($1::uuid[]) e',[kids])).rows.map(row=>row.id)).toEqual(kids.map(()=>id));
+        const desk=await asAdmin(c=>c.query('select public.colonia_cash_reconciliation(e) as r from unnest($1::uuid[]) e',[kids]));
+        expect(desk.rows.map(row=>row.r)).toEqual(kids.map(()=>({id,amount:cash,providerPaymentId:'MP-'+id})));
+        await expect(query('select public.colonia_cash_reconciliation($1)',[kids[0]])).rejects.toThrow(/permiso/);
         expect(await pendingCapital()).toBe(capitalBefore);
         return;
       }

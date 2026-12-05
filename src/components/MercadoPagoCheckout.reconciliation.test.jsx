@@ -21,3 +21,12 @@ it('cuando MP recibió el dinero, muestra la referencia y retira el enlace de pa
   expect(screen.queryByRole('button')).toBeNull();
   expect(onApproved).not.toHaveBeenCalled();
 });
+
+it('una orden en procesamiento informa la espera sin exhibir otro QR', async () => {
+  createMercadoPagoCheckout.mockResolvedValue({id:'orden',status:'pending',awaitingConfirmation:true});
+  getMercadoPagoIntent.mockResolvedValue(null);
+  render(<MercadoPagoCheckout kind="dues" mode="qr" chargeScope="cuenta_colonia" amount={522000} />);
+  fireEvent.click(screen.getByRole('button'));
+  expect((await screen.findByRole('status')).textContent).toContain('procesando la orden');
+  expect(screen.queryByText('QR de mostrador')).toBeNull();
+});

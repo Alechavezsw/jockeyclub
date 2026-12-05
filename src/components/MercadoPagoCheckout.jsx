@@ -190,6 +190,9 @@ export default function MercadoPagoCheckout({
         </div>
       ) : null}
 
+      {checkout?.awaitingConfirmation && !paid && !reviewing && <p className="mp-box-hint" role="status">
+        Mercado Pago está procesando la orden. Esperá la confirmación del pago.
+      </p>}
       {reviewing ? (
         <p className="mp-box-hint" role="status">
           Mercado Pago recibió {formatCurrency(checkout.amount)}. Administración está conciliando la operación
