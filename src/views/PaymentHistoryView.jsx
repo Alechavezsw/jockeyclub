@@ -102,7 +102,9 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
     : money(Number(socialPreview.cash) || 0);
   const socialRows = collectionPeriodChoices(standingForCharge, new Date(), { chargeScope: 'social' });
   const alDia = !standingPending && !socialQuoteUnverified && (
-    separateTennis ? !socialRows.some((row) => row.kind === 'overdue') : !behind
+    separateTennis
+      ? (socialCashVerified <= 0.01 || !socialRows.some((row) => row.kind === 'overdue'))
+      : !behind
   );
   const surcharge = duesExempt || alDia ? 0
     : separateTennis ? (Number(socialPreview.surcharge) || 0) : (Number(summary.surcharge) || 0);
