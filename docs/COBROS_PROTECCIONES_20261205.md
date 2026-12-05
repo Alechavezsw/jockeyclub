@@ -29,10 +29,16 @@ no se duplican los ingresos. Recargos sólo sobre cuota social.
   `member_payments` ni emitir dos cargos a banco/proveedor.
 - Los pagos antiguos que ya combinan cuota y tenis se conservan; sus asientos
   podrían requerir reclasificación documentada, **sin nuevo efectivo**.
-- **Mercado Pago** necesita completar el soporte del checkout, webhook y
-  función SQL `apply_mp_approved_payment` para desglosar un pago de varios
-  conceptos antes de habilitarlo. No retirar guardas sin circuito atómico
-  y pruebas de idempotencia.
+- El portal de la rama ofrece cuota y tenis en una operación. El descuento adicional
+  de mostrador requiere el mismo permiso que registrar un cobro en Caja. Connect
+  guarda el operador, el socio, el importe y el motivo al crear la intención.
+  El socio abona el neto liquidado y sus créditos vigentes.
+- Cuando MP aprueba el pago y una obligación cambió de modo que impide aplicarlo,
+  el intento conserva el importe aprobado y el identificador del proveedor.
+  Administración puede consultarlo en **Socios con app → Pagos de Mercado Pago en
+  conciliación**. El socio ve la operación en **Estado Contable**. La imputación o
+  devolución requiere verificar el caso. Los avisos repetidos conservan la
+  incidencia y el mismo pago.
 - Los módulos de pileta, Colonia y reservas tienen circuitos propios:
   el checkout común deberá orquestarlos sin reinterpretar sus importes como
   cuotas sociales.

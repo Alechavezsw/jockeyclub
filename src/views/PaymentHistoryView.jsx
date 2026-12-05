@@ -24,6 +24,7 @@ import { memberCombinedMpCheckout } from '../domain/payments/portalCombinedCheck
 import { todayISODateAR } from '../lib/arDate';
 import { duesPaymentNotice } from '../domain/members/duesPaymentNotice';
 import { uploadDuesReceipt } from '../data/storage';
+import MpReconciliationList from '../components/MpReconciliationList';
 import MercadoPagoCheckout from '../components/MercadoPagoCheckout';
 import { formatPaymentWhen } from '../domain/members/paymentHistory';
 import { isMpAdhered, isMpPaidStatus, mpPayNowAmount, mpSubscribeAmount } from '../domain/payments/mercadoPago';
@@ -388,6 +389,8 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
           </p>
         </div>
       </header>
+
+      {profile?.memberId && <MpReconciliationList key={profile.memberId} memberNumber={profile.memberId} formatCurrency={formatCurrency} />}
 
       {socialQuoteUnverified ? (
         <p role="alert" className="pay-hist-alert is-late">

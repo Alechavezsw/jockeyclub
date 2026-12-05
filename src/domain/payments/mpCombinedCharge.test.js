@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   MP_COMBINED_SCOPE,
+  overlapsMpReconciliation,
   normalizeMpCombinedCharge,
   assertMpCombinedAgainstLedger,
   intentHasValidatedCombinedCharge,
@@ -81,4 +82,11 @@ describe('Mercado Pago: una operación, conceptos separados', () => {
       meta: { chargeScope: MP_COMBINED_SCOPE, chargeBreakdown: q, combinedQuoteValidated: true },
     })).toBe(false);
   });
+});
+
+it('recupera el pago en revisión sólo para conceptos y meses superpuestos o sin calendario', () => {
+  expect(overlapsMpReconciliation(items, [{scope:'cuota_social',dueOn:'2026-12-18'}])).toBe(true);
+  expect(overlapsMpReconciliation(items, undefined)).toBe(true);
+  expect(overlapsMpReconciliation(items, [{scope:'cuota_social',dueOn:'2027-01-10'}])).toBe(false);
+  expect(overlapsMpReconciliation(items, [{scope:'colonia',dueOn:'2026-12-10'}])).toBe(false);
 });

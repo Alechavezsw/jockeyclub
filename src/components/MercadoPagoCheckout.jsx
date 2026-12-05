@@ -53,7 +53,10 @@ export default function MercadoPagoCheckout({
       try {
         const next = await getMercadoPagoIntent(checkout.id);
         if (cancelled || !next) return;
-        if (isMpPaidStatus(next.status) && next.appliedAt) {
+        if (next.reconciliationPending) {
+          done = true;
+          setCheckout((prev) => ({ ...prev, ...next }));
+        } else if (isMpPaidStatus(next.status) && next.appliedAt) {
           done = true;
           setCheckout((prev) => ({ ...prev, ...next }));
           approvedRef.current?.(next);
@@ -126,6 +129,7 @@ export default function MercadoPagoCheckout({
   };
 
   const paid = isMpPaidStatus(checkout?.status) && checkout?.appliedAt;
+  const reviewing = checkout?.reconciliationPending;
   const onsite = mode === 'qr' && !subscribe;
   const payload = checkout?.qrData || checkout?.initPoint || '';
   const action = subscribe
@@ -148,7 +152,7 @@ export default function MercadoPagoCheckout({
         </button>
       ) : null}
 
-      {payload && !paid ? (
+      {payload && !paid && !reviewing ? (
         <div className="mp-box-wait">
           <div className="mp-box-qr">
             <QRCodeSVG value={payload} size={168} level="M" includeMargin />
@@ -171,9 +175,15 @@ export default function MercadoPagoCheckout({
         </div>
       ) : null}
 
+      {reviewing ? (
+        <p className="mp-box-hint" role="status">
+          Mercado Pago recibió {formatCurrency(checkout.amount)}. Administración está conciliando la operación
+          {' '}{checkout.providerPaymentId}. Ya pagaste.
+        </p>
+      ) : null}
       {paid ? <p className="mp-box-ok">Pago acreditado.</p> : null}
       {error ? <p className="mp-box-err" role="alert">{error}</p> : null}
-      {checkout && !paid ? (
+      {checkout && !paid && !reviewing ? (
         <p className="mp-box-hint">
           <RefreshCw size={12} /> Esperando la confirmación de Mercado Pago…
         </p>

@@ -27,7 +27,7 @@ create table public.members(
   overdue_since date,meta jsonb not null default '{}'::jsonb,updated_at timestamptz default now()
 );
 create table public.mp_intents(
-  id uuid primary key,member_id uuid not null,member_number text,kind text,
+  id uuid primary key,member_id uuid not null,member_number text,created_by uuid,kind text,
   status text,amount numeric,concept text,currency text,provider_payment_id text,
   applied_at timestamptz,meta jsonb not null default '{}'::jsonb,
   created_at timestamptz default now(),updated_at timestamptz default now()

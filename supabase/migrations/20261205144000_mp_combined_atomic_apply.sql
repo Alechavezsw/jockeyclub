@@ -77,7 +77,7 @@ begin
   select * into v_member from public.members where id=v_intent.member_id for update;
   if not found or v_member.status::text<>'active'
      or public.member_id_is_dues_exempt(v_member.id) then
-    raise exception 'La cuenta social no está operativa para acreditar el cobro.';
+    raise exception 'La cuenta social no está operativa para acreditar el cobro.' using errcode='JC001';
   end if;
   v_quote := coalesce(v_intent.meta->'chargeBreakdown','{}'::jsonb);
   v_items := v_quote->'items';
@@ -86,6 +86,14 @@ begin
     raise exception 'No existe un desglose firmado de los conceptos.';
   end if;
   v_discount := round(coalesce((v_intent.meta->>'discount')::numeric,0),2);
+  if v_discount>0 and (
+       v_intent.created_by is null
+       or v_intent.meta #>> '{discountAuthorization,approvedBy}' is distinct from v_intent.created_by::text
+       or v_intent.meta #>> '{discountAuthorization,memberId}' is distinct from v_intent.member_id::text
+       or v_intent.meta #> '{discountAuthorization,amount}' is distinct from to_jsonb(v_discount)
+     ) then
+    raise exception 'Falta la autorización del descuento de Caja.' using errcode='JC001';
+  end if;
   v_credit := round(coalesce((v_quote->>'creditApplied')::numeric,0),2);
   v_social_total := round(coalesce((v_quote->>'socialAmount')::numeric,0),2);
   v_social_capital := round(coalesce((v_quote->>'socialCapital')::numeric,0),2);
@@ -106,7 +114,7 @@ begin
        select sum(capital_open) from public.member_dues_periods
        where member_id=v_member.id and capital_open>0
      ),0)-greatest(v_member.outstanding_balance,0),2))+0.01 then
-    raise exception 'El crédito social ya fue usado o no está registrado.';
+    raise exception 'El crédito social ya fue usado o no está registrado.' using errcode='JC001';
   end if;
   for v_item in select value from jsonb_array_elements(v_items) loop
     v_scope := coalesce(v_item->>'scope','');
@@ -155,12 +163,12 @@ begin
     select * into v_period from public.member_dues_periods
       where member_id=v_member.id and due_on=v_date for update;
     if not found then
-      raise exception 'El período % no está liquidado; no duplicar un cobro.',v_date;
+      raise exception 'El período % no está liquidado; no duplicar un cobro.',v_date using errcode='JC001';
     end if;
     select round(coalesce(sum((x.value->>'capital')::numeric),0),2) into v_month_cap
     from jsonb_array_elements(v_items) x where (x.value->>'dueOn')::date=v_date;
     if v_period.capital_open+0.01<v_month_cap then
-      raise exception 'La cuota del período % ya se modificó o fue cobrada.',v_date;
+      raise exception 'La cuota del período % ya se modificó o fue cobrada.',v_date using errcode='JC001';
     end if;
   end loop;
 
@@ -195,7 +203,7 @@ begin
       v_left := round(v_left-v_take,2);
     end loop;
     if v_left>0.01 then
-      raise exception 'La deuda de % cambió: registrar conciliación sin cobrar de nuevo.',v_scope;
+      raise exception 'La deuda de % cambió: registrar conciliación sin cobrar de nuevo.',v_scope using errcode='JC001';
     end if;
   end loop;
 
@@ -297,7 +305,7 @@ begin
     from jsonb_array_elements(v_items) x
     where (x.value->>'dueOn')::date=v_date;
     v_after:=round(v_period.capital_open-v_month_cap,2);
-    if v_after<0 then raise exception 'El período se cobró simultáneamente: %.',v_date; end if;
+    if v_after<0 then raise exception 'El período se cobró simultáneamente: %.',v_date using errcode='JC001'; end if;
     -- Insertar imputación antes del snapshot para que el metadata de capital
     -- quede finalmente calculado desde los períodos abiertos.
     insert into public.dues_imputations(
@@ -343,7 +351,7 @@ begin
   where id=v_member.id;
   select outstanding_balance into v_remainder from public.members where id=v_member.id;
   if v_remainder < -0.01 then
-    raise exception 'La imputación generó saldo a favor no autorizado (%).',v_remainder;
+    raise exception 'La imputación generó saldo a favor no autorizado (%).',v_remainder using errcode='JC001';
   end if;
   update public.mp_intents
     set status='approved',
@@ -377,18 +385,34 @@ revoke all on function app_private.apply_mp_combined_charge(uuid,text,numeric)
 grant execute on function app_private.apply_mp_combined_charge(uuid,text,numeric)
   to service_role;
 
+-- El checkout nuevo exige también la retención de un aprobado en conciliación.
+create or replace function public.mp_combined_reconciliation_ready()
+returns boolean language sql stable security invoker set search_path to pg_catalog,public
+as $ready$
+  select public.mp_combined_checkout_ready()
+    and coalesce(position('mp_combined_reconciliation_pending' in pg_get_functiondef(
+      to_regprocedure('public.apply_mp_approved_payment(uuid,text,text,numeric)')))>0,false)
+    and coalesce(position('discountAuthorization' in pg_get_functiondef(
+      to_regprocedure('app_private.apply_mp_combined_charge(uuid,text,numeric)')))>0,false);
+$ready$;
+revoke all on function public.mp_combined_reconciliation_ready() from public,anon,authenticated;
+grant execute on function public.mp_combined_reconciliation_ready() to service_role;
+
 do $patch$
 declare v_apply text;v_trigger text;
 begin
   v_apply:=pg_get_functiondef('public.apply_mp_approved_payment(uuid,text,text,numeric)'::regprocedure);
   v_trigger:=pg_get_functiondef('public.member_payment_posts_dues()'::regprocedure);
-  if position('MP_COMBINED_ATOMIC_V1' in v_apply)>0
+  if position('mp_combined_reconciliation_pending' in v_apply)>0
      and position('jockey.internal_mp_combined' in v_trigger)>0 then
     raise notice 'Acreditación MP conjunta ya instalada';
     return;
   end if;
-  if md5(v_apply)<>'9242899ad359f6593d50df4b16ef5844'
-     or md5(v_trigger)<>'610dd0c59f7aa27bf055f8efef0244f5' then
+  -- Producción anterior o instalación descartable de la primera versión del PR.
+  if (md5(v_apply),md5(v_trigger)) not in (
+    ('9242899ad359f6593d50df4b16ef5844','610dd0c59f7aa27bf055f8efef0244f5'),
+    ('a7c82977ee69d2595b158ffbde8c08a6','853bf6a96f671e3ebaa1233e8beca52e')
+  ) then
     raise exception 'Versiones MP distintas a las verificadas; abortar';
   end if;
   execute $apply$CREATE OR REPLACE FUNCTION public.apply_mp_approved_payment(p_intent_id uuid, p_provider_payment_id text, p_status text, p_paid_amount numeric)
@@ -437,12 +461,23 @@ begin
     return jsonb_build_object('ok', true, 'already', true, 'intent_id', v_intent.id);
   end if;
 
+  -- Un pago recibido en revisión conserva su identidad aunque lleguen avisos atrasados.
+  if v_intent.meta->>'reconciliationState'='pending' then
+    if v_status='approved' and round(p_paid_amount,2) is distinct from v_intent.amount then
+      raise exception 'Importe acreditado no coincide con el cobro en conciliación.';
+    end if;
+    if v_status='approved' and v_intent.provider_payment_id is distinct from p_provider_payment_id then
+      raise exception 'La intención ya tiene otro pago aprobado en conciliación.';
+    end if;
+    return jsonb_build_object('ok',true,'applied',false,'reconciliationPending',true,'intent_id',v_intent.id);
+  end if;
+
   if nullif(btrim(p_provider_payment_id), '') is not null then
     if exists (
       select 1 from public.mp_intents o
       where o.provider_payment_id = btrim(p_provider_payment_id)
         and o.id <> v_intent.id
-        and o.applied_at is not null
+        and (o.applied_at is not null or o.meta->>'reconciliationState'='pending')
     ) then
       return jsonb_build_object(
         'ok', true,
@@ -511,8 +546,20 @@ begin
   -- No entra al imputador social genérico, que no distingue cuota y tenis.
   if v_intent.kind='dues'
      and coalesce(v_intent.meta->>'chargeScope','')='social_tenis' then
-    return app_private.apply_mp_combined_charge(
-      v_intent.id,p_provider_payment_id,p_paid_amount);
+    begin
+      return app_private.apply_mp_combined_charge(v_intent.id,p_provider_payment_id,p_paid_amount);
+    exception when sqlstate 'JC001' then
+      -- El subbloque revierte hasta la última imputación antes de registrar el caso.
+      update public.mp_intents
+      set meta=meta || jsonb_build_object('reconciliationState','pending',
+        'reconciliationReason',sqlerrm,'reconciliationAt',now())
+      where id=v_intent.id;
+      insert into public.audit_logs(action,entity_type,entity_id,payload)
+      values ('mp_combined_reconciliation_pending','mp_intents',v_intent.id,
+        jsonb_build_object('providerPaymentId',p_provider_payment_id,'amount',v_amount,
+          'currency','ARS','member',v_intent.member_number,'reason',sqlerrm));
+      return jsonb_build_object('ok',true,'applied',false,'reconciliationPending',true,'intent_id',v_intent.id);
+    end;
   end if;
 
   if v_intent.kind = 'colonia' then

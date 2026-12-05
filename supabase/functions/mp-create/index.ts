@@ -1,10 +1,11 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { memberMayOperate } from "../_shared/operationalMember.ts";
-import { isTennisCharge } from "../_shared/mpSettlement.js";
+import { authorizeMpCounterDiscount, isTennisCharge } from "../_shared/mpSettlement.js";
 import {
   MP_COMBINED_SCOPE,
   normalizeMpCombinedCharge,
+  overlapsMpReconciliation,
   assertMpCombinedAgainstLedger,
 } from "../_shared/mpCombinedCharge.js";
 import {
@@ -289,9 +290,12 @@ Deno.serve(async (req) => {
     }
     const amount = money(body?.amount);
     if (amount <= 0) return json(400, { error: "Importe inválido." });
-    const discount = money(body?.discount);
+    const requestedDiscount = Number(body?.discount ?? 0);
+    if (!Number.isFinite(requestedDiscount) || requestedDiscount < 0) {
+      return json(400, { error: "Importe de descuento inválido." });
+    }
+    const discount = money(requestedDiscount);
     const discountDetail = String(body?.discountDetail || "").replace(/\s+/g, " ").trim().slice(0, 180);
-    if (discount < 0) return json(400, { error: "El descuento no puede ser negativo." });
     if (discount > 0 && discountDetail.length < 3) {
       return json(400, { error: "Falta el detalle del descuento." });
     }
@@ -342,6 +346,23 @@ Deno.serve(async (req) => {
     if (!member) return json(400, { error: "No encontramos la ficha del socio." });
     if (!memberMayOperate(member)) {
       return json(400, { error: "El socio está inactivo y no puede generar un cobro." });
+    }
+
+    if (discount > 0 && wantedNumber && wantedNumber !== String(member.member_number)) {
+      return json(400, { error: "No se encontró la ficha indicada para el descuento." });
+    }
+    let discountAuthorization;
+    try {
+      discountAuthorization = await authorizeMpCounterDiscount({
+        discount, detail: discountDetail, kind, userId: user.id, memberId: member.id,
+        hasCapability: async (capability: string) => {
+          const { data, error } = await userClient.rpc("has_capability", { p_capability: capability });
+          if (error) throw new Error("No se pudo verificar el permiso de cobro.");
+          return data === true;
+        },
+      });
+    } catch (err) {
+      return json(403, { error: err instanceof Error ? err.message : "Descuento sin autorización." });
     }
 
     if (kind === "dues" || kind === "subscription") {
@@ -523,6 +544,21 @@ Deno.serve(async (req) => {
     // auxiliar vigente antes de crear el intent. Nunca se confía en el browser.
     let combinedQuote: ReturnType<typeof normalizeMpCombinedCharge> | null = null;
     const requestingCombined = String(body?.chargeScope || "") === MP_COMBINED_SCOPE;
+    if (kind === "dues") {
+      const { data: held, error } = await admin.from("mp_intents")
+        .select("id, amount, provider_payment_id, breakdown:meta->chargeBreakdown")
+        .eq("member_id", member.id).eq("kind", "dues").eq("status", "approved")
+        .is("applied_at", null).eq("meta->>reconciliationState", "pending");
+      if (error) return json(503, { error: "No se pudo verificar si ya hay un pago en conciliación." });
+      const items = requestingCombined ? body?.chargeBreakdown?.items : duesScheduleOf(body?.schedule)?.map(
+        (row) => ({ scope: "cuota_social", dueOn: row.dueOn }),
+      );
+      const existing = (held || []).find((row) => overlapsMpReconciliation(row.breakdown?.items, items));
+      if (existing) return json(200, {
+        id: existing.id, kind, status: "approved", amount: existing.amount,
+        providerPaymentId: existing.provider_payment_id, reconciliationPending: true,
+      });
+    }
     if (requestingCombined) {
       if (kind !== "dues" || channel === "subscription") {
         return json(400, { error: "Este desglose corresponde a un cobro único, no a una adhesión." });
@@ -580,7 +616,7 @@ Deno.serve(async (req) => {
         }
         // Evitar cobrar dinero externo si el RPC aún no puede distribuirlo.
         // El gate se habilita sólo cuando función, trigger y cuenta están listos.
-        const { data: ready, error: readyError } = await admin.rpc("mp_combined_checkout_ready");
+        const { data: ready, error: readyError } = await admin.rpc("mp_combined_reconciliation_ready");
         if (readyError || ready !== true) {
           return json(503, {
             error: "El cobro conjunto todavía no tiene instalada la conciliación contable. No se generó ningún QR.",
@@ -633,7 +669,7 @@ Deno.serve(async (req) => {
           guestName: guestName || undefined,
           channel,
           ...(discount > 0 && (kind === "dues" || kind === "subscription")
-            ? { discount, discountDetail }
+            ? { discount, discountDetail, discountAuthorization }
             : {}),
           ...(kind === "dues" ? { schedule: duesScheduleOf(body?.schedule) } : {}),
           ...(combinedQuote ? {
@@ -720,7 +756,7 @@ Deno.serve(async (req) => {
         preference_id: created.id ? String(created.id) : null,
         updated_at: new Date().toISOString(),
         meta: { ...(intent.meta || {}), channel, qr_data: qrData || undefined, order_id: created.id },
-      }).eq("id", intent.id);
+      }).eq("id", intent.id).is("applied_at", null).neq("status", "approved");
       if (!qrData) return json(502, { error: "Mercado Pago no devolvió el QR de mostrador." });
       return json(200, { id: intent.id, kind, channel, status: "pending", initPoint: null, qrData, amount });
     }

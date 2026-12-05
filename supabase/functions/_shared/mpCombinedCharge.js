@@ -133,3 +133,10 @@ export function intentHasValidatedCombinedCharge(intent) {
     return false;
   }
 }
+
+/** Un cobro social sin calendario verificable puede afectar la deuda en revisión. */
+export function overlapsMpReconciliation(heldItems, requestedItems) {
+  if (!Array.isArray(requestedItems) || !requestedItems.length || !Array.isArray(heldItems)) return true;
+  return requestedItems.some((item) => heldItems.some((held) =>
+    held.scope === item?.scope && String(held.dueOn).slice(0, 7) === String(item.dueOn).slice(0, 7)));
+}

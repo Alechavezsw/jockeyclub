@@ -44,6 +44,7 @@ beforeAll(async()=>{
   await query(`create trigger trg_member_dues_balance before update on public.members
     for each row execute function public.keep_member_dues_balance()`);
   await query(helper);
+  expect((await query('select public.mp_combined_reconciliation_ready() as ready')).rows[0].ready).toBe(false);
   await query(applyFn);
   await query(paymentTriggerFn);
   await query('create trigger post_payment after insert on public.member_payments for each row execute function public.member_payment_posts_dues()');
@@ -64,12 +65,14 @@ async function fixtureMember({
     [member]);
   await query("insert into public.fee_ledger_lines(id,member_number,line_date,type_label,pending) values($1,$2,'2026-12-01','Cuota (SOCIO FAMILIAR)',$3),($4,$2,'2026-12-01','Cuota (ABONO TENIS)',$5)",
     ['social:'+number,number,social,'tenis:'+number,tennis]);
+  const operator = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   const q=quote(quoteSocial,tennis,0,credit);
   const meta={chargeScope:'social_tenis',combinedQuoteValidated:true,
     chargeBreakdown:q,socialAmount:q.socialAmount,tennisAmount:q.tennisAmount,
+    discountAuthorization:discount?{approvedBy:operator,memberId:member,amount:discount}:undefined,
     discount,discountDetail:discount?'Bonificación documentada':undefined};
-  await query("insert into public.mp_intents(id,member_id,member_number,kind,status,amount,concept,currency,meta) values($1,$2,$3,'dues','pending',$4,'Cuota social y abono tenis','ARS',$5::jsonb)",
-    [intent,member,number,amount,JSON.stringify(meta)]);
+  await query("insert into public.mp_intents(id,member_id,member_number,kind,status,amount,concept,currency,meta,created_by) values($1,$2,$3,'dues','pending',$4,'Cuota social y abono tenis','ARS',$5::jsonb,$6)",
+    [intent,member,number,amount,JSON.stringify(meta),operator]);
   return {member,intent};
 }
 
@@ -103,12 +106,12 @@ async function snapshot(member,intent){
 
 describe('Acreditación completa MP cuota + tenis, atómica',()=>{
   it('el gate sólo se abre con liquidador, trigger y cuenta deportiva listos', async()=>{
-    const ready=await query('select public.mp_combined_checkout_ready() as ready');
+    const ready=await query('select public.mp_combined_reconciliation_ready() as ready');
     expect(ready.rows[0].ready).toBe(true);
     const grants=await query(`
-      select has_function_privilege('anon','public.mp_combined_checkout_ready()','execute') as anon,
-        has_function_privilege('authenticated','public.mp_combined_checkout_ready()','execute') as authenticated,
-        has_function_privilege('service_role','public.mp_combined_checkout_ready()','execute') as service
+      select has_function_privilege('anon','public.mp_combined_reconciliation_ready()','execute') as anon,
+        has_function_privilege('authenticated','public.mp_combined_reconciliation_ready()','execute') as authenticated,
+        has_function_privilege('service_role','public.mp_combined_reconciliation_ready()','execute') as service
     `);
     expect(grants.rows[0]).toEqual({anon:false,authenticated:false,service:true});
   });
@@ -150,8 +153,21 @@ describe('Acreditación completa MP cuota + tenis, atómica',()=>{
   it('si otra operación canceló un concepto, no duplica el cobro',async()=>{
     const x=await fixtureMember({number:'10004',intent:'55555555-5555-4555-8555-555555555555'});
     await query("update public.fee_ledger_lines set pending=0,collected=70000 where id='social:10004'");
-    await expect(approve(x.intent,82000,'ficticio-approved-4')).rejects.toThrow(/deuda.*cambió|saldo.*cambió/i);
-    expect((await snapshot(x.member,x.intent)).payments).toBe(0);
+    const provider = 'ficticio-approved-4';
+    const results = await Promise.all([approve(x.intent,82000,provider), approve(x.intent,82000,provider)]);
+    for (const result of results) expect(result).toMatchObject({reconciliationPending:true,applied:false});
+    const held = await query('select * from public.mp_intents where id=$1',[x.intent]);
+    expect(held.rows[0]).toMatchObject({status:'approved',provider_payment_id:provider,applied_at:null,
+      meta:{reconciliationState:'pending',reconciliationReason:expect.stringMatching(/deuda.*cambió/i)}});
+    // Tenis se procesa primero. El subbloque también debe deshacer esa aplicación.
+    expect(await snapshot(x.member,x.intent)).toMatchObject({payments:0,applied:false,
+      journal:[],imputations:[],balance:82000,lines:{social:0,tenis:12000},audits:1});
+    await query("select public.apply_mp_approved_payment($1,$2,'pending',0)",[x.intent,provider]);
+    const delayed = await query('select status,provider_payment_id from public.mp_intents where id=$1',[x.intent]);
+    expect(delayed.rows[0]).toEqual({status:'approved',provider_payment_id:provider});
+    await expect(approve(x.intent,82000,'another-payment')).rejects.toThrow(/otro pago aprobado/);
+    const second=await fixtureMember({number:'10011',intent:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1'});
+    expect(await approve(second.intent,82000,provider)).toMatchObject({reason:'provider_payment_taken'});
   });
 
   it('el mismo identificador de MP no puede acreditar dos socios',async()=>{
@@ -189,6 +205,14 @@ describe('Acreditación completa MP cuota + tenis, atómica',()=>{
       {code:'1.1.08',debit:77000,credit:0},
       {code:'5.1.07',debit:5000,credit:0},
     ]);
+  });
+
+  it('un descuento sin autorización registrada deja el dinero recibido en conciliación',async()=>{
+    const x=await fixtureMember({number:'10010',amount:77000,discount:5000,
+      intent:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'});
+    await query("update public.mp_intents set meta=meta-'discountAuthorization' where id=$1",[x.intent]);
+    expect(await approve(x.intent,77000,'ficticio-sin-autorizacion')).toMatchObject({reconciliationPending:true,applied:false});
+    expect(await snapshot(x.member,x.intent)).toMatchObject({payments:0,balance:82000,journal:[],audits:1});
   });
 
   it('saldo a favor real: no es una segunda entrada bancaria',async()=>{
