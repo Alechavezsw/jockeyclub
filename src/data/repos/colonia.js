@@ -34,6 +34,22 @@ export async function listColoniaSeasons() {
   return data || [];
 }
 
+export async function coloniaPortalCatalog() {
+  requireCloud();
+  const {data,error} = await sb().rpc('colonia_portal_catalog');
+  if (error) mapRpcMissing(error, 'No se pudo leer el catálogo de Colonia');
+  return data;
+}
+
+export async function coloniaCheckoutDetails(memberId, enrollmentId) {
+  requireCloud();
+  const {data,error} = await sb().rpc('colonia_checkout_details', {
+    p_member_id: memberId, p_enrollment_id: enrollmentId,
+  });
+  if (error) mapRpcMissing(error, 'No se pudo leer la cuenta de Colonia');
+  return data;
+}
+
 export async function listColoniaTariffs(seasonId) {
   requireCloud();
   const { data, error } = await sb()
@@ -181,6 +197,13 @@ export async function coloniaEnrollFamily({ seasonId, planKey, guardian, student
   return data;
 }
 
+export async function coloniaCounterEnroll(requestId, form) {
+  requireCloud();
+  const { data, error } = await sb().rpc('colonia_counter_enroll', {p_request:requestId, p_form:form});
+  if (error) mapRpcMissing(error, 'No se pudo registrar el alta y cobro de Colonia');
+  return data;
+}
+
 export async function coloniaPostCharge({ enrollmentId, concept, planKey, amount, note }) {
   requireCloud();
   const { data, error } = await sb().rpc('colonia_post_charge', {
@@ -230,9 +253,10 @@ export async function coloniaRecordPayment({
   bankId,
   pos,
   interest = 0,
+  appliesTo = null,
 }) {
   requireCloud();
-  const { data, error } = await sb().rpc('colonia_record_payment', {
+  const { data, error } = await sb().rpc('colonia_record_targeted_payment', {
     p_enrollment_id: enrollmentId,
     p_method: method,
     p_amount: amount,
@@ -243,31 +267,10 @@ export async function coloniaRecordPayment({
     p_bank_id: bankId || null,
     p_pos: pos || null,
     p_interest: Number(interest) > 0 ? Number(interest) : 0,
+    p_targets: appliesTo,
   });
   if (error) mapRpcMissing(error, 'No se pudo registrar el pago de Colonia');
   return data;
-}
-
-/** Guarda el concepto elegido. No cambia importe, estado ni interés. */
-export async function coloniaStampPaymentTarget(paymentId, appliesTo) {
-  const concepts = (Array.isArray(appliesTo) ? appliesTo : [appliesTo])
-    .map((item) => String(item || '').trim())
-    .filter(Boolean);
-  if (!paymentId || !concepts.length) return null;
-  requireCloud();
-  const { data: current, error: readError } = await sb()
-    .from('colonia_payments')
-    .select('id, meta')
-    .eq('id', paymentId)
-    .maybeSingle();
-  if (readError) mapRpcMissing(readError, 'No se pudo leer el cobro de Colonia');
-  const meta = { ...(current?.meta || {}), appliesTo: concepts };
-  const { error } = await sb()
-    .from('colonia_payments')
-    .update({ meta })
-    .eq('id', paymentId);
-  if (error) mapRpcMissing(error, 'No se pudo imputar el cobro al concepto elegido');
-  return meta;
 }
 
 export async function listColoniaAttendance(seasonId, day) {

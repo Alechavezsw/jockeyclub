@@ -28,6 +28,7 @@ export default function MercadoPagoCheckout({
   chargeBreakdown = null,
   creditApplied = 0,
   enrollmentId = null,
+  coloniaScope = 'todo',
   mode = 'redirect',
   label,
   subscribe = false,
@@ -118,6 +119,7 @@ export default function MercadoPagoCheckout({
         booking,
         schedule,
         enrollmentId,
+        coloniaScope,
         channel: mpChannelFor({ kind: nextKind, mode, subscribe }),
       });
       setCheckout(created);

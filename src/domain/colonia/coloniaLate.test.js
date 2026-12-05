@@ -100,9 +100,9 @@ describe('interés de la cuota de Colonia', () => {
     });
     expect(late).toMatchObject({
       inscription: 100000,
-      planCapital: 150000,
+      planCapital: 300000,
       interest: 0,
-      total: 250000,
+      total: 400000,
       late: false,
     });
 
@@ -177,5 +177,17 @@ describe('interés de la cuota de Colonia', () => {
       amount: 172500,
       meta: { interestAmount: 22500 },
     })).toBe(150000);
+  });
+
+  it('calcula mora por el mes liquidado, reserva transferencias y respeta el destino del pago', () => {
+    const charges = [
+      {id:'ins',concept:'colonia_inscripcion',amount:50000},
+      {id:'dic',concept:'colonia_cuota',amount:150000,note:'Cuota 2026-12',created_at:'2027-01-01'},
+      {id:'ene',concept:'colonia_cuota',amount:150000,note:'Cuota 2027-01',created_at:'2027-01-01'},
+    ];
+    const payments = [{status:'pending',amount:50000,meta:{appliesTo:['dic']}}];
+    expect(quoteColoniaOpenDue({charges,payments,paidOn:'2027-01-05',season,planKey:'cuota'})).toMatchObject({
+      inscription:50000,cuota:250000,interest:15000,payable:315000,
+    });
   });
 });

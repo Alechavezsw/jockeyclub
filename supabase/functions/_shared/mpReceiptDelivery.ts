@@ -107,6 +107,7 @@ function receiptCopy(input: {
   period: string;
   discount?: number;
   discountDetail?: string;
+  serviceLines?: {label:string; value:string}[];
   breakdown?: { socialAmount?: number; socialSurcharge?: number; tennisAmount?: number; creditApplied?: number } | null;
 }) {
   const who = String(input.name || "socio").trim() || "socio";
@@ -136,6 +137,7 @@ function receiptCopy(input: {
     "",
     `Comprobante: ${receipt}`,
     `Importe acreditado: ${money}`,
+    ...(input.serviceLines || []).map((line) => `${line.label}: ${line.value}`),
     socialLabel ? `Cuota social: ${socialLabel}` : "",
     tennisLabel ? `Abono tenis: ${tennisLabel}` : "",
     creditLabel ? `Crédito social aplicado: ${creditLabel}` : "",
@@ -176,6 +178,7 @@ function receiptCopy(input: {
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid #eadcc0;border-bottom:1px solid #eadcc0;margin:0 0 22px;">
               ${row("Comprobante", receipt)}
               ${row("Importe acreditado", money)}
+              ${(input.serviceLines || []).map((line) => row(line.label,line.value)).join("")}
               ${row("Cuota social", socialLabel)}
               ${row("Abono tenis", tennisLabel)}
               ${row("Crédito social aplicado", creditLabel)}
@@ -292,19 +295,17 @@ export async function deliverMpReceipt(
     };
   }
 
-  const { data: member } = await admin
-    .from("members")
-    .select("id, member_number, full_name, email, profile_id, meta")
-    .eq("id", intent.member_id)
-    .maybeSingle();
-
-  const { data: payment } = await admin
-    .from("member_payments")
+  const { data: member, error: memberError } = intent.member_id ? await admin.from("members")
+    .select("id, member_number, full_name, email, profile_id, meta").eq("id", intent.member_id).maybeSingle() : {data:null,error:null};
+  if (memberError) throw new Error("No se pudo verificar la ficha del comprobante.");
+  const isColonia = intentKind === "colonia";
+  const { data: guardian, error: guardianError } = isColonia && !member ? await admin.from("colonia_enrollments")
+    .select("guardian:colonia_guardians(full_name,email)").eq("id", meta.enrollmentId).single() : {data:null,error:null};
+  if (guardianError) throw new Error("No se pudo verificar el responsable del comprobante de Colonia.");
+  const deskCopy = isColonia && !intent.member_id;
+  const { data: payment } = isColonia ? {data:null} : await admin.from("member_payments")
     .select("id, amount, paid_at, receipt_number, concept, period_label, meta")
-    .eq("member_id", intent.member_id)
-    .eq("meta->>mp_intent_id", String(intent.id))
-    .limit(1)
-    .maybeSingle();
+    .eq("member_id", intent.member_id).eq("meta->>mp_intent_id", String(intent.id)).limit(1).maybeSingle();
 
   const receiptNumber = String(payment?.receipt_number || `MP-${String(intent.id).slice(0, 8)}`);
   const payMeta = (payment?.meta || {}) as Record<string, unknown>;
@@ -316,7 +317,17 @@ export async function deliverMpReceipt(
   const concept = String(payment?.concept || intent.concept || "Cuota social · Mercado Pago");
   const channel = mpReceiptChannelOf(meta);
   const memberNumber = String(member?.member_number || intent.member_number || "");
-  const name = String(member?.full_name || "socio");
+  const name = String(member?.full_name || guardian?.guardian?.full_name || (isColonia ? "familia" : "socio"));
+  const labels: Record<string,string> = { colonia_inscripcion:"Inscripción", colonia_cuota:"Cuota Colonia",
+    colonia_temporada:"Temporada", colonia_promocion:"Promoción" };
+  const serviceLines: {label:string;value:string}[] = [];
+  if (isColonia) {
+    const quote = meta.coloniaQuote as {items?: {concept:string;month:string;capital:number;interest:number}[]} | undefined;
+    for (const item of quote?.items || []) {
+      serviceLines.push({label:(labels[item.concept] || "Colonia") + " · " + item.month, value:mpReceiptMoney(item.capital)});
+      if (item.interest > 0) serviceLines.push({label:"Interés Colonia · " + item.month, value:mpReceiptMoney(item.interest)});
+    }
+  }
   const breakdown = ["social_tenis", "abono_tenis"].includes(String(meta.chargeScope)) && meta.combinedQuoteValidated === true
     ? meta.chargeBreakdown as { socialAmount?: number; socialSurcharge?: number; tennisAmount?: number; creditApplied?: number } | null
     : null;
@@ -331,6 +342,7 @@ export async function deliverMpReceipt(
     period,
     discount,
     discountDetail,
+    serviceLines,
     breakdown,
   });
 
@@ -349,6 +361,7 @@ export async function deliverMpReceipt(
       copy.lead,
       `Comprobante: ${receiptNumber}`,
       `Importe: ${copy.money}`,
+      ...serviceLines.map((line) => `${line.label}: ${line.value}`),
       copy.socialLabel ? `Cuota social: ${copy.socialLabel}` : "",
       copy.tennisLabel ? `Abono tenis: ${copy.tennisLabel}` : "",
       copy.creditLabel ? `Crédito social aplicado: ${copy.creditLabel}` : "",
@@ -363,13 +376,14 @@ export async function deliverMpReceipt(
       name,
     ].filter(Boolean));
 
-    const folder = String(member?.member_number || member?.profile_id || "").trim();
+    const folder = String(member?.member_number || member?.profile_id || (deskCopy ? "colonia-"+meta.enrollmentId : "")).trim();
     if (folder && !alreadyMessage) {
       const path = `${folder}/${filename}`;
       const uploaded = await admin.storage.from("dues-receipts").upload(path, pdf, {
         contentType: "application/pdf",
         upsert: true,
       });
+      if (deskCopy && uploaded.error) throw new Error("No se pudo guardar la copia del comprobante para Caja.");
       if (!uploaded.error) attachment = { name: filename, path };
     }
 
@@ -401,7 +415,7 @@ export async function deliverMpReceipt(
     }
 
     const contact = String((member?.meta as Record<string, unknown> | null)?.contactEmail || "");
-    const email = mpReceiptDeliverableEmail(member?.email) || mpReceiptDeliverableEmail(contact);
+    const email = mpReceiptDeliverableEmail(member?.email) || mpReceiptDeliverableEmail(contact) || mpReceiptDeliverableEmail(guardian?.guardian?.email);
     if (!alreadyEmail) {
       const apiKey = Deno.env.get("RESEND_API_KEY") || "";
       if (!email) {
@@ -456,7 +470,7 @@ export async function deliverMpReceipt(
         : meta.chargeScope === "abono_tenis" ? "Operación Mercado Pago · tenis acreditado"
         : "Operación Mercado Pago · cuota acreditada";
     const opsBody = [
-      `${name}${memberNumber ? ` (Nº ${memberNumber})` : ""} pagó por Mercado Pago desde la app.`,
+      `${name}${memberNumber ? ` (Nº ${memberNumber})` : ""} pagó por Mercado Pago (${mpReceiptChannelLabel(channel)}).`,
       `Importe: ${copy.money}`,
       `Comprobante: ${receiptNumber}`,
       concept ? `Concepto: ${concept}` : "",
@@ -473,6 +487,7 @@ export async function deliverMpReceipt(
         body: opsBody,
         is_read: false,
         meta: {
+          ...(deskCopy && attachment ? {attachment} : {}),
           kind: opsKind,
           method: "mercadopago",
           paymentAuto: true,
@@ -487,6 +502,7 @@ export async function deliverMpReceipt(
     opsNoticeId = opsInserted.data?.id || "";
   }
 
+  if (deskCopy && opsNoticeId) messageId = opsNoticeId;
   const nextMeta = {
     ...meta,
     channel: meta.channel || channel,

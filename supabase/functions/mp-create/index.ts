@@ -320,8 +320,32 @@ Deno.serve(async (req) => {
     const { data: isStaff } = await userClient.rpc("has_staff_access");
     const wantedNumber = String(body?.memberNumber || "").trim();
 
+    let concept = String(body?.concept || titleOf(kind)).slice(0, 240);
+    if (kind === "colonia" && channel === "subscription") return json(400, { error: "Colonia admite pagos individuales por portal o QR." });
+    const coloniaDesk = kind === "colonia" && channel === "onsite" && isStaff === true;
+    const enrollmentId = String(body?.enrollmentId || "").trim();
+    const coloniaScope = String(body?.coloniaScope || "todo");
+    let coloniaQuote: Record<string, unknown> | null = null;
+    async function coloniaDetails(payer: unknown) {
+      return await userClient.rpc("colonia_checkout_details", {
+        p_member_id: payer, p_enrollment_id: enrollmentId, p_scope: coloniaScope, p_amount: amount,
+      });
+    }
+    if (kind === "colonia" && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(enrollmentId)) {
+      return json(400, { error: "Falta la inscripción de Colonia." });
+    }
     let member: Record<string, unknown> | null = null;
-    if (wantedNumber && isStaff) {
+    if (coloniaDesk) {
+      const { data, error } = await coloniaDetails(null);
+      if (error) return json(409, { error: error.message });
+      if (data?.held) return json(200, { id: data.held, kind, status: "approved", reconciliationPending: true });
+      coloniaQuote = data?.quote;
+      if (data?.payer) {
+        const result = await admin.from("members").select(memberSelect()).eq("id", data.payer).single();
+        if (result.error || !result.data) return json(409, { error: "No se pudo verificar al responsable de la inscripción." });
+        member = result.data;
+      }
+    } else if (wantedNumber && isStaff) {
       const { data } = await admin
         .from("members")
         .select(memberSelect())
@@ -329,7 +353,7 @@ Deno.serve(async (req) => {
         .maybeSingle();
       member = data;
     }
-    if (!member) {
+    if (!member && !coloniaDesk) {
       const { data } = await admin
         .from("members")
         .select(memberSelect())
@@ -337,7 +361,7 @@ Deno.serve(async (req) => {
         .maybeSingle();
       member = data;
     }
-    if (!member) {
+    if (!member && !coloniaDesk) {
       const { data: profile } = await admin.from("profiles").select("document_number, email").eq("id", user.id).maybeSingle();
       const dni = String(profile?.document_number || "").replace(/\D/g, "");
       if (dni) {
@@ -349,18 +373,30 @@ Deno.serve(async (req) => {
         member = data;
       }
     }
-    if (!member) return json(400, { error: "No encontramos la ficha del socio." });
-    if (!memberMayOperate(member)) {
+    if (!member && !coloniaDesk) return json(400, { error: "No encontramos la ficha del socio." });
+    if (member && !memberMayOperate(member)) {
       return json(400, { error: "El socio está inactivo y no puede generar un cobro." });
     }
 
-    if (discount > 0 && wantedNumber && wantedNumber !== String(member.member_number)) {
+    if (kind === "colonia") {
+      if (!coloniaDesk) {
+        const { data, error } = await coloniaDetails(member?.id);
+        if (error) return json(409, { error: error.message });
+        if (data?.held) return json(200, { id: data.held, kind, status: "approved", reconciliationPending: true });
+        coloniaQuote = data?.quote;
+      }
+      if (!coloniaQuote || Number(coloniaQuote.amount) !== amount || !Array.isArray(coloniaQuote.items)) {
+        return json(409, { error: "Cambió el saldo de Colonia. Actualizá la cuenta." });
+      }
+      concept = "Colonia de Verano · " + (coloniaScope === "inscripcion" ? "Inscripción" : coloniaScope === "plan" ? "Plan" : "Inscripción y servicios");
+    }
+    if (discount > 0 && wantedNumber && wantedNumber !== String(member?.member_number)) {
       return json(400, { error: "No se encontró la ficha indicada para el descuento." });
     }
     let discountAuthorization;
     try {
       discountAuthorization = await authorizeMpCounterDiscount({
-        discount, detail: discountDetail, kind, userId: user.id, memberId: member.id,
+        discount, detail: discountDetail, kind, userId: user.id, memberId: member?.id,
         hasCapability: async (capability: string) => {
           const { data, error } = await userClient.rpc("has_capability", { p_capability: capability });
           if (error) throw new Error("No se pudo verificar el permiso de cobro.");
@@ -372,7 +408,7 @@ Deno.serve(async (req) => {
     }
 
     if ((kind === "dues" && !tennisOnly) || kind === "subscription") {
-      const { data: exempt } = await admin.rpc("member_id_is_dues_exempt", { mid: member.id });
+      const { data: exempt } = await admin.rpc("member_id_is_dues_exempt", { mid: member?.id });
       if (exempt === true) {
         return json(400, { error: "Esta categoría no abona cuota social." });
       }
@@ -380,7 +416,7 @@ Deno.serve(async (req) => {
 
     // Adhesión al débito: sin deuda de cuota y una sola abierta por socio.
     if (channel === "subscription" || kind === "subscription") {
-      const outstanding = Number(member.outstanding_balance) || 0;
+      const outstanding = Number(member?.outstanding_balance) || 0;
       if (outstanding > 0.01) {
         return json(400, {
           error: "Para adherirte al débito tenés que estar al día. Primero regularizá la deuda.",
@@ -391,7 +427,7 @@ Deno.serve(async (req) => {
         .from("mp_intents")
         .select("id, status, amount, init_point, sandbox_init_point, preapproval_id, created_at")
         .eq("kind", "subscription")
-        .eq("member_id", member.id)
+        .eq("member_id", member?.id)
         .in("status", ["pending", "in_process", "authorized", "approved"])
         .order("created_at", { ascending: false })
         .limit(10);
@@ -507,28 +543,6 @@ Deno.serve(async (req) => {
       }
     }
 
-    let coloniaQuote: Record<string, unknown> | null = null;
-    if (kind === "colonia") {
-      const enrollmentId = String(body?.enrollmentId || "").trim();
-      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(enrollmentId)) {
-        return json(400, { error: "Falta la inscripción de Colonia." });
-      }
-      const { data: quote, error: quoteErr } = await userClient.rpc("colonia_mp_quote", {
-        p_member_id: member.id,
-        p_enrollment_id: enrollmentId,
-      });
-      if (quoteErr) return json(400, { error: quoteErr.message || "No se pudo consultar el saldo de Colonia." });
-      const quoted = quote && typeof quote === "object" ? quote as Record<string, unknown> : {};
-      const payable = Number(quoted.payable) || 0;
-      if (quoted.ok !== true || payable <= 0) {
-        return json(400, { error: "Esa inscripción de Colonia no tiene saldo para cobrar." });
-      }
-      if (amount - payable > 0.009) {
-        return json(400, { error: "El importe supera el saldo de Colonia." });
-      }
-      coloniaQuote = { ...quoted, enrollmentId };
-    }
-
     const origin = kind === "pool" ? originOf(body?.origin, site) : accountOrigin(originOf(body?.origin, site));
     const backPath = kind === "pool"
       ? "/entrada-pileta"
@@ -542,9 +556,8 @@ Deno.serve(async (req) => {
     const pending = `${origin}${backPath}?mp=pending`;
     const notify = `${supabaseUrl}/functions/v1/mp-webhook`;
     const { data: profile } = await admin.from("profiles").select("document_number, email").eq("id", user.id).maybeSingle();
-    const email = firstDeliverableEmail(member.email, profile?.email, user.email);
-    const dni = dniOf(member.document_number) || dniOf(profile?.document_number);
-    let concept = String(body?.concept || titleOf(kind)).slice(0, 240);
+    const email = coloniaDesk ? firstDeliverableEmail(member?.email) : firstDeliverableEmail(member?.email, profile?.email, user.email);
+    const dni = dniOf(member?.document_number) || (coloniaDesk ? "" : dniOf(profile?.document_number));
 
     // El socio paga una sola vez: el servicio coteja cada concepto contra el
     // auxiliar vigente antes de crear el intent. Nunca se confía en el browser.
@@ -553,7 +566,7 @@ Deno.serve(async (req) => {
     if (kind === "dues") {
       const { data: held, error } = await admin.from("mp_intents")
         .select("id, amount, provider_payment_id, breakdown:meta->chargeBreakdown")
-        .eq("member_id", member.id).eq("kind", "dues").eq("status", "approved")
+        .eq("member_id", member?.id).eq("kind", "dues").eq("status", "approved")
         .is("applied_at", null).eq("meta->>reconciliationState", "pending");
       if (error) return json(503, { error: "No se pudo verificar si ya hay un pago en conciliación." });
       const items = requestingBreakdown ? body?.chargeBreakdown?.items : duesScheduleOf(body?.schedule)?.map(
@@ -572,7 +585,7 @@ Deno.serve(async (req) => {
         });
         if (tennisOnly) {
           const { data, error } = await admin.rpc("mp_tennis_checkout_quote", {
-            p_member_id: member.id, p_items: quote.items,
+            p_member_id: member?.id, p_items: quote.items,
           });
           if (error || !data?.months) {
             return json(error?.code === "JC001" ? 409 : 503, {
@@ -587,7 +600,7 @@ Deno.serve(async (req) => {
         } else {
           const { data: lines, error: ledgerError } = await admin.from("fee_ledger_lines")
             .select("line_date,type_label,pending")
-            .eq("member_number", String(member.member_number))
+            .eq("member_number", String(member?.member_number))
             .gt("pending", 0)
             .limit(1000);
           if (ledgerError) return json(500, { error: "No se pudo revisar la deuda de Connect." });
@@ -600,12 +613,12 @@ Deno.serve(async (req) => {
           // outstanding_balance negativo.
           const { data: periods, error: periodsError } = await admin
             .from("member_dues_periods").select("capital_open")
-            .eq("member_id", member.id).gt("capital_open", 0).limit(1000);
+            .eq("member_id", member?.id).gt("capital_open", 0).limit(1000);
           if (periodsError) return json(500, { error: "No se pudo verificar el crédito de Connect." });
           const open = (periods || []).reduce((sum: number, row: { capital_open?: number }) =>
             sum + Math.max(0, Number(row.capital_open) || 0), 0);
           const available = Math.max(0, Math.round(
-            (open - Math.max(0, Number(member.outstanding_balance) || 0)) * 100
+            (open - Math.max(0, Number(member?.outstanding_balance) || 0)) * 100
           ) / 100);
           if (quote.creditApplied > available + 0.01) {
             return json(400, { error: "El saldo a favor social ya no alcanza para el cobro." });
@@ -620,7 +633,7 @@ Deno.serve(async (req) => {
           const { data: surcharge, error: surchargeError } = await admin.rpc(
             "cobro_period_surcharge_open",
             {
-              p_member_id: member.id,
+              p_member_id: member?.id,
               p_due: item.dueOn,
               p_late_base: item.capital,
               p_capital_open: item.capital,
@@ -676,8 +689,8 @@ Deno.serve(async (req) => {
       .insert({
         kind,
         status: "pending",
-        member_id: member.id,
-        member_number: member.member_number,
+        member_id: member?.id ?? null,
+        member_number: member?.member_number ?? null,
         amount,
         concept,
         payer_email: email || null,
@@ -705,9 +718,9 @@ Deno.serve(async (req) => {
           ...(bookingMeta ? { booking: bookingMeta } : {}),
           ...((kind === "dues" || kind === "subscription") && !combinedQuote ? { chargeScope: "cuota_social" } : {}),
           ...(kind === "colonia" && coloniaQuote ? {
-            enrollmentId: coloniaQuote.enrollmentId,
+            enrollmentId,
+            coloniaQuote,
             chargeScope: "colonia",
-            studentName: coloniaQuote.student_name || undefined,
           } : {}),
           ...(kind === "subscription" ? { billingDay: subscriptionBillingDay(member) } : {}),
         },
@@ -794,7 +807,7 @@ Deno.serve(async (req) => {
         notification_url: notify,
         statement_descriptor: "JOCKEY CLUB SJ",
         binary_mode: true,
-        metadata: { kind, member_number: member.member_number, channel },
+        metadata: { kind, member_number: member?.member_number, channel },
         payment_methods: { installments: 1, default_installments: 1 },
         back_urls: { success, failure, pending },
         ...(email ? {

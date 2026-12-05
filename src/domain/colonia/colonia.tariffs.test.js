@@ -101,6 +101,8 @@ describe('colonia domain', () => {
     const one = coloniaVisibleEnrollPlans({ pupilCount: 1 });
     expect(one.plans.map((row) => row.key)).toEqual(['cuota', 'temporada']);
     expect(one.notes[0]).toMatch(/sin promoción/i);
+    expect(coloniaVisibleEnrollPlans({pupilCount:4}).plans.map(p=>p.key)).not.toContain('hermano_4');
+    expect(coloniaVisibleEnrollPlans({pupilCount:1,fourthEligible:true}).plans.map(p=>p.key)).toContain('hermano_4');
     const pair = coloniaVisibleEnrollPlans({ pupilCount: 2 });
     expect(pair.plans.map((row) => row.key)).toEqual(['cuota', 'temporada', 'promo_2']);
     const three = coloniaVisibleEnrollPlans({ pupilCount: 3 });

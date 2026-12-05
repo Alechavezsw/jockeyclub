@@ -24,10 +24,15 @@ describe('coloniaPortal', () => {
     expect(coloniaStatusLabel('pendiente_pago')).toBe('Pendiente de pago');
   });
 
+  it('un formulario vacío o una observación siguen pendientes de validación', () => {
+    expect(coloniaOperationalStatus({status:'pendiente_pago'},{isSettled:true, totalContracted:0})).toBe('pendiente_pago');
+    expect(coloniaOperationalStatus({status:'observada'},{isSettled:true, totalContracted:50000})).toBe('observada');
+  });
+
   it('si ya pagó no sigue en pendiente de pago', () => {
     expect(coloniaOperationalStatus(
       { status: 'pendiente_pago' },
-      { isSettled: true, balanceDue: 0, pendingConfirmation: 0 },
+      { isSettled: true, balanceDue: 0, pendingConfirmation: 0, totalContracted: 50000 },
     )).toBe('confirmada');
     expect(coloniaOperationalStatus(
       { status: 'pendiente_pago' },

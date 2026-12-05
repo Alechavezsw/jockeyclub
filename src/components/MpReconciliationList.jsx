@@ -17,8 +17,8 @@ export default function MpReconciliationList({ memberNumber, staff = false, form
       reading = true;
       try {
         let query = supabase.from('mp_intents')
-          .select('id, member_number, provider_payment_id, amount, reason:meta->>reconciliationReason')
-          .eq('kind', 'dues').eq('status', 'approved').is('applied_at', null)
+          .select('id, kind, member_number, provider_payment_id, amount, reason:meta->>reconciliationReason')
+          .in('kind', ['dues','colonia']).eq('status', 'approved').is('applied_at', null)
           .eq('meta->>reconciliationState', 'pending');
         if (!staff) query = query.eq('member_number', memberNumber);
         const { data, error: loadError } = await query.order('created_at').order('id')
@@ -55,7 +55,8 @@ export default function MpReconciliationList({ memberNumber, staff = false, form
         <p>{staff ? 'El dinero fue recibido. Verificá la imputación en Connect.' : 'Mercado Pago ya recibió tu pago. Administración está revisando la imputación.'}</p>
         <ul>{rows.slice(0, PAGE_SIZE).map((row) => (
           <li key={row.id}>
-            {staff && <>Socio Nº {row.member_number} · </>}
+            {row.kind === 'colonia' && <>Colonia · </>}
+            {staff && row.member_number && <>Socio Nº {row.member_number} · </>}
             {formatCurrency(row.amount)} · Operación {row.provider_payment_id}
             {staff && <> · {row.reason}</>}
           </li>

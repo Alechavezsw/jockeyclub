@@ -22,7 +22,6 @@ import { MAILBOX, createMessage } from '../../domain/messaging/messages';
 import { toWhatsAppPhone } from '../../domain/members/dues';
 import {
   familyPrincipalOf,
-  isFamilyDependent,
   memberNumberOf,
   rankMemberSearchHit,
 } from '../../domain/members/households';
@@ -43,7 +42,7 @@ import {
 import { ageYearsOn, validateColoniaAge } from '../../domain/colonia/coloniaAge';
 import { validateEnrollmentDraft, enrollmentIdentityKey, coloniaEnrollFailureMessage, coloniaGroupChargeProblem } from '../../domain/colonia/coloniaEnrollment';
 import {
-  COLONIA_OFFICIAL_TARIFFS_2026_2027,
+  seasonTariffAmounts,
   coloniaSinPromoEach,
   coloniaVisibleEnrollPlans,
   evaluatePromotionCharge,
@@ -435,6 +434,7 @@ export default function ColoniaTab({
   const canFinance = canViewColoniaFinance({ roles, role });
   const canHealth = canManageColoniaHealth({ roles, role });
   const [section, setSection] = useState('hoy');
+  const [tariffRows, setTariffRows] = useState([]);
   const [seasons, setSeasons] = useState([]);
   const [seasonId, setSeasonId] = useState(null);
   const [stats, setStats] = useState(null);
@@ -450,6 +450,7 @@ export default function ColoniaTab({
   const [accountMonth, setAccountMonth] = useState('');
   const [accountNotice, setAccountNotice] = useState('');
   const [financeError, setFinanceError] = useState('');
+  const accountRequest = useRef(0);
   const [accountError, setAccountError] = useState('');
   const [reportSheet, setReportSheet] = useState('resumen');
   const [msg, setMsg] = useState('');
@@ -461,6 +462,7 @@ export default function ColoniaTab({
   const [planKey, setPlanKey] = useState(COLONIA_PLAN_KEYS.cuota);
   const [payMethod, setPayMethod] = useState('efectivo');
   const [payAmount, setPayAmount] = useState('');
+  const [payTarget, setPayTarget] = useState(null);
   const [payRef, setPayRef] = useState('');
   const [enrollPayMethod, setEnrollPayMethod] = useState('efectivo');
   /** todo | inscripcion | plan — cobro separable de inscripción y mes. */
@@ -470,6 +472,7 @@ export default function ColoniaTab({
   const [enrollPayRef, setEnrollPayRef] = useState('');
   const [enrollBankId, setEnrollBankId] = useState(CLUB_BANK_ACCOUNTS[0]?.id || 'macro');
   const [payBankId, setPayBankId] = useState(CLUB_BANK_ACCOUNTS[0]?.id || 'macro');
+  const counterRequest = useRef(null);
   const [enrollHold, setEnrollHold] = useState(null);
   const [attendanceDay, setAttendanceDay] = useState(todayIso());
   const [attendanceRows, setAttendanceRows] = useState([]);
@@ -541,9 +544,14 @@ export default function ColoniaTab({
     ...Array.from({ length: extraCount }, (_, index) => extraStudents[index] || EMPTY_PUPIL),
   ];
   const filledSiblings = rosterPreview.filter((row) => row.fullName?.trim()).length;
-  const householdChildren = household.filter((row) => isFamilyDependent(row)).length;
-  const siblingCount = planKey === 'hermano_4'
-    ? Math.max(householdChildren, filledSiblings)
+  const guardianDoc = String(guardian.documentNumber || '').replace(/\D/g, '');
+  const familyNumber = String(familyPrincipalOf(anchorMember) || memberNumberOf(anchorMember) || '').replace(/^0+/, '');
+  const priorFamily = enrollments.filter(row => row.season_id === seasonId && row.status !== 'cancelada' && (
+    (guardianDoc && String(row.guardian?.document_number || '').replace(/\D/g, '') === guardianDoc)
+    || (familyNumber && row.family_key === 'fam:' + familyNumber)
+  ));
+  const fourthEligible = priorFamily.length === 3 && !priorFamily.some(row => row.plan_key === 'hermano_4');
+  const siblingCount = planKey === 'hermano_4' ? priorFamily.length + filledSiblings
     : (childSlots > 1 ? filledSiblings : 1);
 
   const draftValidation = useMemo(() => validateEnrollmentDraft({
@@ -597,12 +605,13 @@ export default function ColoniaTab({
     memberParsed.kind === 'number'
     || (memberParsed.kind === 'text' && memberParsed.text.length >= 2)
   );
-  const inscriptionPrice = inscriptionAmount(COLONIA_OFFICIAL_TARIFFS_2026_2027);
+  const prices = useMemo(() => seasonTariffAmounts(tariffRows, seasonId), [tariffRows, seasonId]);
+  const inscriptionPrice = inscriptionAmount(prices);
   const pupilCount = rosterPreview.length;
   const namedPupils = Math.max(1, filledSiblings);
   const enrollPlans = useMemo(
-    () => coloniaVisibleEnrollPlans({ pupilCount: namedPupils }),
-    [namedPupils],
+    () => coloniaVisibleEnrollPlans({ pupilCount: namedPupils, fourthEligible }),
+    [namedPupils, fourthEligible],
   );
   useEffect(() => {
     if (!enrollPlans.plans.some((row) => row.key === planKey)) {
@@ -614,7 +623,7 @@ export default function ColoniaTab({
     planKey,
     memberKind: student.memberKind,
     pupilCount: namedPupils,
-    tariffs: COLONIA_OFFICIAL_TARIFFS_2026_2027,
+    tariffs: prices,
     paidOn: todayIso(),
     season: season || COLONIA_SEASON_2026_2027,
   });
@@ -662,9 +671,9 @@ export default function ColoniaTab({
     enrollments,
     charges: seasonCharges,
     payments: seasonPayments,
-    tariffs: COLONIA_OFFICIAL_TARIFFS_2026_2027,
+    tariffs: prices,
     periodicity: season?.promotion_periodicity || null,
-  }), [enrollments, seasonCharges, seasonPayments, season?.promotion_periodicity]);
+  }), [enrollments, seasonCharges, seasonPayments, season?.promotion_periodicity, prices]);
   const accountById = useMemo(
     () => new Map(accountRows.map((row) => [row.enrollment?.id, row])),
     [accountRows],
@@ -692,7 +701,7 @@ export default function ColoniaTab({
       enrollments,
       charges: seasonCharges,
       payments: seasonPayments,
-      tariffs: COLONIA_OFFICIAL_TARIFFS_2026_2027,
+      tariffs: prices,
       periodicity: season?.promotion_periodicity || null,
       monthKey: month.key,
       season: seasonView,
@@ -736,7 +745,7 @@ export default function ColoniaTab({
     planKey,
     memberKind: student.memberKind,
     pupilCount: namedPupils,
-    tariffs: COLONIA_OFFICIAL_TARIFFS_2026_2027,
+    tariffs: prices,
     paidOn: todayIso(),
     season: season || COLONIA_SEASON_2026_2027,
   });
@@ -854,6 +863,9 @@ export default function ColoniaTab({
   if (namedTogether.length > 1 && !coloniaSinPromoEach(student.memberKind, planKey)) {
     const groupProblem = coloniaGroupChargeProblem(namedTogether);
     if (groupProblem) extraProblems.push({ code: 'group_mix', message: groupProblem });
+  }
+  if (prices.inscription == null || planAmountFor(prices, student.memberKind, planKey) == null) {
+    extraProblems.push({code:'tariff', message:'Falta una tarifa vigente para esta inscripción.'});
   }
   const formErrors = [...draftValidation.errors, ...extraProblems];
   const formOk = draftValidation.ok && extraProblems.length === 0;
@@ -1154,7 +1166,7 @@ export default function ColoniaTab({
       enrollment,
       charges: seasonCharges,
       payments: seasonPayments,
-      tariffs: COLONIA_OFFICIAL_TARIFFS_2026_2027,
+      tariffs: prices,
       socioName: socio?.name || enrollment.guardian?.full_name || '',
       socioNumber: socio?.memberNumber || enrollment.student?.member_number || '',
     });
@@ -1217,6 +1229,7 @@ export default function ColoniaTab({
     const need = planChildSlots(nextKey);
     setPlanKey(nextKey);
     setEnrollHold(null);
+    if (filledSiblings >= need) return;
     const pool = householdKids(household, anchorMember, seasonAge.activitiesStartOn);
     const keys = [];
     const seen = new Set();
@@ -1364,7 +1377,9 @@ export default function ColoniaTab({
     let cancelled = false;
     (async () => {
       try {
-        const rows = await repos.listColoniaSeasons();
+        const catalog = await repos.coloniaPortalCatalog();
+        const rows = catalog.seasons || [];
+        if (!cancelled) setTariffRows(catalog.tariffs || []);
         if (cancelled) return;
         setSeasons(rows);
         setSeasonId((prev) => prev || rows[0]?.id || null);
@@ -1482,7 +1497,13 @@ export default function ColoniaTab({
   }
 
   async function refreshAccount(enrollmentId, enrollmentRow = null) {
+    const request = ++accountRequest.current;
+    setPayTarget(null);
+    setPayAmount('');
+    setPayRef('');
+    setAccountError('Cargando la cuenta de Colonia…');
     if (!enrollmentId || !canFinance) {
+      if (request !== accountRequest.current) return;
       setCharges([]);
       setPayments([]);
       return;
@@ -1497,7 +1518,7 @@ export default function ColoniaTab({
         || (selectedEnrollment?.id === enrollmentId ? selectedEnrollment : null);
       const plan = String(enrollment?.plan_key || enrollment?.planKey || '');
       const kind = enrollment?.student?.member_kind || enrollment?.student?.memberKind || 'socio';
-      const amount = plan === 'cuota' ? planAmountFor(COLONIA_OFFICIAL_TARIFFS_2026_2027, kind, 'cuota') : 0;
+      const amount = plan === 'cuota' ? planAmountFor(prices, kind, 'cuota') : 0;
       const nextCharges = plan === 'cuota'
         ? await repos.syncColoniaMonthlyCuotas({
           enrollmentId,
@@ -1506,10 +1527,12 @@ export default function ColoniaTab({
           amount,
         })
         : (c || []);
+      if (request !== accountRequest.current) return;
       setCharges(nextCharges || []);
       setPayments(p || []);
       setAccountError('');
     } catch (err) {
+      if (request !== accountRequest.current) return;
       setAccountError(err?.message || 'No se pudo leer la cuenta de Colonia.');
     }
   }
@@ -1543,6 +1566,7 @@ export default function ColoniaTab({
   }
 
   function clearEnrollmentForm() {
+    counterRequest.current = null;
     setStudent(EMPTY_STUDENT);
     setGuardian(EMPTY_GUARDIAN);
     setPickedMemberLabel('');
@@ -1560,7 +1584,7 @@ export default function ColoniaTab({
     setEnrollPayScope('todo');
   }
 
-  async function createPendingEnrollment() {
+  function counterEnrollmentData() {
     const promo = evaluatePromotionCharge({
       planKey,
       season: { promotionPeriodicity: season?.promotion_periodicity ?? null },
@@ -1580,39 +1604,17 @@ export default function ColoniaTab({
       authorized_pickup: guardian.authorizedPickup || null,
     };
     const pupils = rosterPreview.filter((pupil) => pupil.fullName?.trim());
-    const separate = coloniaSinPromoEach(student.memberKind, planKey) && pupils.length > 1;
-    const batches = separate ? pupils.map((pupil) => [pupil]) : [pupils];
-    const rows = [];
-    for (let batchIndex = 0; batchIndex < batches.length; batchIndex += 1) {
-      try {
-        const enrolled = await repos.coloniaEnrollFamily({
-          seasonId,
-          planKey,
-          guardian: guardianPayload,
-          students: batches[batchIndex].map((pupil) => ({
-            full_name: pupil.fullName.trim(),
-            document_number: pupil.documentNumber || null,
-            birth_date: pupil.birthDate,
-            member_number: pupil.memberNumber || null,
-            shirt_size: pupil.shirtSize || null,
-            notes: pupil === student ? (student.notes || null) : null,
-          })),
-        });
-        const enrolledRows = Array.isArray(enrolled?.enrollments) ? enrolled.enrollments : [];
-        rows.push(...enrolledRows);
-      } catch (err) {
-        if (!rows.length) throw err;
-        const error = new Error(`Quedaron ${rows.length} de ${pupils.length} alumnos en la cuenta, sin promoción. Reintentá el resto: lo ya guardado no se duplica. ${err?.message || ''}`.trim());
-        error.saved = rows;
-        throw error;
-      }
-    }
-    return rows.map((row) => ({
-      id: row.id,
-      amount: Number(row.amount) || 0,
-      interest: Number(row.interest) || 0,
-      enrollment: row,
-    }));
+    return {
+      guardian: guardianPayload,
+      students: pupils.map((pupil) => ({
+        full_name: pupil.fullName.trim(),
+        document_number: pupil.documentNumber || null,
+        birth_date: pupil.birthDate,
+        member_number: pupil.memberNumber || null,
+        shirt_size: pupil.shirtSize || null,
+        notes: pupil === student ? (student.notes || null) : null,
+      })),
+    };
   }
 
   function posFor(ref, amount) {
@@ -1637,7 +1639,7 @@ export default function ColoniaTab({
       setMsg('Seleccioná una temporada publicada en la base.');
       return;
     }
-    if (enrollHold?.ids?.length && enrollHold.payStatus !== 'partial') {
+    if (enrollHold?.ids?.length) {
       setMsg('El pago ya está registrado. Ahora se puede inscribir.');
       return;
     }
@@ -1670,19 +1672,28 @@ export default function ColoniaTab({
     }
     setBusy(true);
     try {
-      const slices = await createPendingEnrollment();
-      const paySlices = slices.map((slice, index) => {
-        const inscriptionPart = inscriptionDue > 0 ? inscriptionDue : 0;
-        const planPart = (billEach || enrollQuote.perPupil || index === 0) ? (Number(enrollQuote.planEach) || 0) : 0;
-        const interest = (billEach || index === 0) && enrollScope !== 'inscripcion' ? (enrollQuote.interest || 0) : 0;
-        const amount = coloniaAmountForPayScope(enrollScope, {
-          inscriptionAmount: inscriptionPart,
-          planAmount: planPart,
-        }) + interest;
-        return { ...slice, amount, interest, inscriptionPart, planPart };
+      const group = counterEnrollmentData();
+      const pupilPrices = group.students.map((_,index) => {
+        const perPupil = billEach || enrollQuote.perPupil;
+        const planPart = perPupil || index === 0 ? Number(enrollQuote.planEach) || 0 : 0;
+        const interest = billEach ? enrollmentInterest / namedPupils : index === 0 ? enrollmentInterest : 0;
+        return {
+          amount:coloniaAmountForPayScope(enrollScope, {inscriptionAmount:inscriptionDue,planAmount:planPart}) + interest,
+          capital:inscriptionDue + planPart,
+        };
       });
+      const posItems = enrollPos ? splitColoniaPosMeta(enrollPos.meta, pupilPrices.map(item => item.amount).filter(value => value > 0)) : [];
+      let posIndex = 0;
+      const form = {
+        ...group, season:seasonId, plan:planKey, scope:enrollScope, method:enrollPayMethod,
+        status:ready.status, reference:enrollPayRef.trim() || null, bank:enrollBankId || null,
+        tenders:pupilPrices.map(item => ({...item, pos:enrollPos && item.amount > 0 ? posItems[posIndex++] : null})),
+      };
+      const signature = JSON.stringify(form);
+      if (counterRequest.current?.signature !== signature) counterRequest.current = {signature,id:crypto.randomUUID()};
+      const paySlices = await repos.coloniaCounterEnroll(counterRequest.current.id,form);
       if (enrollPayMethod === 'mercadopago') {
-        const mpAmount = paySlices[0]?.amount || enrollmentCollectAmount;
+        const mpAmount = enrollmentCollectAmount;
         setEnrollHold({
           ids: paySlices.map((slice) => slice.id),
           primaryId: paySlices[0]?.id,
@@ -1692,57 +1703,6 @@ export default function ColoniaTab({
           method: 'mercadopago',
         });
         setMsg('Falta la confirmación de Mercado Pago. Después se puede inscribir.');
-        await reloadSeasonLists();
-        return;
-      }
-      const dueSlices = paySlices.filter((slice) => slice.amount > 0);
-      const posSlices = enrollPos
-        ? splitColoniaPosMeta(enrollPos.meta, dueSlices.map((slice) => slice.amount))
-        : [];
-      const saved = [];
-      try {
-        for (let index = 0; index < dueSlices.length; index += 1) {
-          const slice = dueSlices[index];
-          const draft = buildColoniaPaymentDraft({
-            enrollmentId: slice.id,
-            seasonId,
-            method: enrollPayMethod,
-            amount: slice.amount,
-            operatorConfirmed: coloniaMethodUsesCard(enrollPayMethod),
-            externalReference: enrollPayRef,
-            bankId: enrollBankId,
-            idempotencyKey: `alta:${slice.id}:${enrollPayMethod}:${enrollScope}:${slice.amount}:${enrollPayRef || 'x'}`,
-          });
-          const result = await repos.coloniaRecordPayment({
-            enrollmentId: draft.enrollmentId,
-            method: draft.method,
-            amount: draft.amount,
-            status: draft.status,
-            externalReference: draft.externalReference,
-            idempotencyKey: draft.idempotencyKey,
-            operatorName: 'Mostrador Colonia',
-            bankId: draft.bankId,
-            pos: enrollPos ? posSlices[index] : null,
-            interest: slice.interest || 0,
-          });
-          const paymentId = result?.payment?.id || result?.id;
-          const concepts = coloniaConceptsForScope(enrollScope, { interest: slice.interest || 0 });
-          if (concepts && paymentId && !result?.duplicate) {
-            await repos.coloniaStampPaymentTarget(paymentId, concepts);
-          }
-          saved.push(slice.id);
-        }
-      } catch (err) {
-        if (!saved.length) throw err;
-        setEnrollHold({
-          ids: saved,
-          primaryId: saved[0],
-          amount: enrollmentCollectAmount,
-          scope: enrollScope,
-          payStatus: 'partial',
-          method: enrollPayMethod,
-        });
-        setMsg(`Se guardó ${saved.length} de ${dueSlices.length} cobros. El resto no se registró. Reintentá: lo ya guardado no se duplica. ${err?.message || ''}`.trim());
         await reloadSeasonLists();
         return;
       }
@@ -1847,6 +1807,16 @@ export default function ColoniaTab({
     }
   }
 
+  function selectPaymentAmount(value, scope = null) {
+    setPayTarget(scope);
+    setPayAmount(String(value));
+  }
+
+  function collectScope(value, scope = null) {
+    if (payMethod === 'mercadopago') selectPaymentAmount(value, scope);
+    else void submitPayment(value, scope);
+  }
+
   async function submitPayment(amountOverride, scope = null) {
     setMsg('');
     if (accountError) {
@@ -1865,7 +1835,7 @@ export default function ColoniaTab({
     const charged = Number(amountOverride) > 0
       ? Number(amountOverride)
       : (Number(payAmount) > 0 ? Number(payAmount) : dueNow);
-    const interest = fichaLateInterest > 0 && (
+    const interest = scope !== 'inscripcion' && fichaLateInterest > 0 && (
       Math.abs(charged - fichaPayable) < 0.5
       || Math.abs(charged - (fichaPlanDue + fichaLateInterest)) < 0.5
     ) ? fichaLateInterest : 0;
@@ -1892,7 +1862,7 @@ export default function ColoniaTab({
         operatorConfirmed: coloniaMethodUsesCard(payMethod),
         externalReference: payRef,
         bankId: payBankId,
-        idempotencyKey: `colonia-${selectedEnrollment.id}-${payMethod}-${charged}-${payRef || 'x'}`,
+        idempotencyKey: `colonia-${selectedEnrollment.id}-${payMethod}-${scope || 'todo'}-${charged}-${payRef || payments[0]?.id || 'inicio'}`,
       });
       const result = await repos.coloniaRecordPayment({
         enrollmentId: draft.enrollmentId,
@@ -1905,12 +1875,9 @@ export default function ColoniaTab({
         bankId: draft.bankId,
         pos: payPos?.meta || null,
         interest,
+        appliesTo: coloniaConceptsForScope(scope, {interest}),
       });
       const payment = result?.payment || result;
-      const concepts = coloniaConceptsForScope(scope, { interest });
-      if (concepts && payment?.id && !result?.duplicate) {
-        await repos.coloniaStampPaymentTarget(payment.id, concepts);
-      }
       if (draft.status === 'confirmed' && payment) {
         setReceiptPreview(buildColoniaReceipt({
           payment,
@@ -2654,7 +2621,7 @@ export default function ColoniaTab({
                       planKey: key,
                       memberKind: student.memberKind,
                       pupilCount: namedPupils,
-                      tariffs: COLONIA_OFFICIAL_TARIFFS_2026_2027,
+                      tariffs: prices,
                       paidOn: todayIso(),
                       season: season || COLONIA_SEASON_2026_2027,
                     });
@@ -2670,7 +2637,7 @@ export default function ColoniaTab({
                               ? '4º hermano'
                               : 'Plan';
                     return offer.choices
-                      .filter((row) => row.key !== 'inscripcion')
+                      .filter((row) => row.key !== 'inscripcion' || key === 'hermano_4')
                       .map((row) => {
                         const kids = namedPupils;
                         const planPart = coloniaSinPromoEach(student.memberKind, key) && !offer.perPupil
@@ -2681,14 +2648,14 @@ export default function ColoniaTab({
                           id: `${key}:${row.key}`,
                           plan: key,
                           scope: row.key,
-                          label: row.key === 'todo' ? `${short} + inscripción` : row.label,
-                          amount: row.key === 'todo'
+                          label: key === 'hermano_4' ? '4º hermano · solo inscripción' : row.key === 'todo' ? `${short} + inscripción` : row.label,
+                          amount: key === 'hermano_4' ? offer.inscription : row.key === 'todo'
                             ? planPart + offer.inscription + interest
                             : planPart + interest,
                         };
                       });
                   }).concat(
-                    enrollOffer.choices.some((row) => row.key === 'inscripcion')
+                    planKey !== 'hermano_4' && enrollOffer.choices.some((row) => row.key === 'inscripcion')
                       ? [{
                         id: 'inscripcion',
                         plan: planKey,
@@ -2698,9 +2665,7 @@ export default function ColoniaTab({
                       }]
                       : [],
                   ).map((row) => {
-                    const on = row.scope === 'inscripcion'
-                      ? enrollScope === 'inscripcion'
-                      : planKey === row.plan && enrollScope === row.scope;
+                    const on = planKey === row.plan && enrollScope === row.scope;
                     return (
                       <button
                         key={row.id}
@@ -2742,6 +2707,7 @@ export default function ColoniaTab({
                     mode="qr"
                     amount={enrollHold.amount}
                     enrollmentId={enrollHold.primaryId}
+                    coloniaScope={enrollScope}
                     memberNumber={student.memberNumber || anchorMember?.memberId || ''}
                     concept={`Colonia de Verano · ${student.fullName || 'inscripción'}`}
                     disabled={busy}
@@ -2770,7 +2736,7 @@ export default function ColoniaTab({
                 <button
                   type="button"
                   className="btn"
-                  disabled={busy || !(enrollmentCollectAmount > 0) || (Boolean(enrollHold) && enrollHold.payStatus !== 'partial')}
+                  disabled={busy || !(enrollmentCollectAmount > 0) || Boolean(enrollHold)}
                   onClick={collectEnrollmentPayment}
                 >
                   Cobrar
@@ -2910,16 +2876,16 @@ export default function ColoniaTab({
                     </p>
                     <div className="colonia-pay-scopes" role="group" aria-label="Cobro separable">
                       {fichaInscriptionDue > 0 ? (
-                        <button type="button" className="btn btn-sm" disabled={busy || payMethod === 'mercadopago'} onClick={() => submitPayment(fichaInscriptionDue, 'inscripcion')}>
+                        <button type="button" className="btn btn-sm" disabled={busy || Boolean(accountError)} onClick={() => collectScope(fichaInscriptionDue, 'inscripcion')}>
                           {`Cobrar inscripción · ${money(fichaInscriptionDue)}`}
                         </button>
                       ) : null}
                       {fichaPlanDue > 0 ? (
-                        <button type="button" className="btn btn-sm" disabled={busy || payMethod === 'mercadopago'} onClick={() => submitPayment(fichaPlanDue + fichaLateInterest, 'plan')}>
+                        <button type="button" className="btn btn-sm" disabled={busy || Boolean(accountError)} onClick={() => collectScope(fichaPlanDue + fichaLateInterest, 'plan')}>
                           {`Cobrar mes/plan · ${money(fichaPlanDue + fichaLateInterest)}`}
                         </button>
                       ) : null}
-                      <button type="button" className="btn btn-sm primary" disabled={busy || payMethod === 'mercadopago'} onClick={() => submitPayment(fichaPayable)}>
+                      <button type="button" className="btn btn-sm primary" disabled={busy || Boolean(accountError)} onClick={() => collectScope(fichaPayable)}>
                         {`Cobrar todo · ${money(fichaPayable)}`}
                       </button>
                     </div>
@@ -2940,7 +2906,8 @@ export default function ColoniaTab({
                       <MercadoPagoCheckout
                         kind="colonia"
                         mode="qr"
-                        amount={fichaPayable}
+                        amount={Number(payAmount) > 0 ? Number(payAmount) : fichaPayable}
+                        coloniaScope={payTarget || 'todo'}
                         enrollmentId={selectedEnrollment.id}
                         memberNumber={fichaSocio?.memberNumber || ''}
                         concept={`Colonia de Verano · ${selectedEnrollment.student?.full_name || ''}`}
@@ -2951,7 +2918,7 @@ export default function ColoniaTab({
                         }}
                       />
                     ) : (
-                      <button type="button" className="btn primary" disabled={busy} onClick={() => submitPayment(fichaPayable)}>
+                      <button type="button" className="btn primary" disabled={busy} onClick={() => collectScope(fichaPayable)}>
                         {`Confirmar cobro · ${money(fichaPayable)}`}
                       </button>
                     )}
@@ -3096,8 +3063,8 @@ export default function ColoniaTab({
                         <button
                           type="button"
                           className="btn btn-sm"
-                          disabled={busy || payMethod === 'mercadopago'}
-                          onClick={() => submitPayment(fichaInscriptionDue, 'inscripcion')}
+                          disabled={busy || Boolean(accountError)}
+                          onClick={() => collectScope(fichaInscriptionDue, 'inscripcion')}
                         >
                           {`Cobrar inscripción · ${money(fichaInscriptionDue)}`}
                         </button>
@@ -3106,8 +3073,8 @@ export default function ColoniaTab({
                         <button
                           type="button"
                           className="btn btn-sm"
-                          disabled={busy || payMethod === 'mercadopago'}
-                          onClick={() => submitPayment(fichaPlanDue + fichaLateInterest, 'plan')}
+                          disabled={busy || Boolean(accountError)}
+                          onClick={() => collectScope(fichaPlanDue + fichaLateInterest, 'plan')}
                         >
                           {`Cobrar mes/plan · ${money(fichaPlanDue + fichaLateInterest)}`}
                         </button>
@@ -3115,8 +3082,8 @@ export default function ColoniaTab({
                       <button
                         type="button"
                         className="btn btn-sm primary"
-                        disabled={busy || payMethod === 'mercadopago'}
-                        onClick={() => submitPayment(fichaPayable)}
+                        disabled={busy || Boolean(accountError)}
+                        onClick={() => collectScope(fichaPayable)}
                       >
                         {`Cobrar todo · ${money(fichaPayable)}`}
                       </button>
@@ -3143,7 +3110,8 @@ export default function ColoniaTab({
                       <MercadoPagoCheckout
                         kind="colonia"
                         mode="qr"
-                        amount={fichaPayable}
+                        amount={Number(payAmount) > 0 ? Number(payAmount) : fichaPayable}
+                        coloniaScope={payTarget || 'todo'}
                         enrollmentId={selectedEnrollment.id}
                         memberNumber={fichaSocio?.memberNumber || ''}
                         concept={`Colonia de Verano · ${selectedEnrollment.student?.full_name || ''}`}
@@ -3154,7 +3122,7 @@ export default function ColoniaTab({
                         }}
                       />
                     ) : (
-                      <button type="button" className="btn primary" disabled={busy} onClick={() => submitPayment(fichaPayable)}>
+                      <button type="button" className="btn primary" disabled={busy} onClick={() => collectScope(fichaPayable)}>
                         {`Confirmar cobro · ${money(fichaPayable)}`}
                       </button>
                     )}
@@ -3437,21 +3405,21 @@ export default function ColoniaTab({
               posRef={payPosRef}
             />
             <label className="colonia-field"><span>Importe</span>
-              <input type="number" min="0" step="1" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} />
+              <input type="number" min="0" step="1" value={payAmount} onChange={(e) => selectPaymentAmount(e.target.value)} />
             </label>
             {selectedEnrollment && fichaDue > 0 ? (
               <div className="colonia-pay-scopes" role="group" aria-label="Cobro separable">
                 {fichaInscriptionDue > 0 ? (
-                  <button type="button" className="btn btn-sm" disabled={busy} onClick={() => setPayAmount(String(fichaInscriptionDue))}>
+                  <button type="button" className="btn btn-sm" disabled={busy} onClick={() => selectPaymentAmount(fichaInscriptionDue, 'inscripcion')}>
                     {`Inscripción · ${money(fichaInscriptionDue)}`}
                   </button>
                 ) : null}
                 {fichaPlanDue > 0 ? (
-                  <button type="button" className="btn btn-sm" disabled={busy} onClick={() => setPayAmount(String(fichaPlanDue + fichaLateInterest))}>
+                  <button type="button" className="btn btn-sm" disabled={busy} onClick={() => selectPaymentAmount(fichaPlanDue + fichaLateInterest, 'plan')}>
                     {`Mes/plan · ${money(fichaPlanDue + fichaLateInterest)}`}
                   </button>
                 ) : null}
-                <button type="button" className="btn btn-sm" disabled={busy} onClick={() => setPayAmount(String(fichaPayable))}>
+                <button type="button" className="btn btn-sm" disabled={busy} onClick={() => selectPaymentAmount(fichaPayable)}>
                   {`Todo · ${money(fichaPayable)}`}
                 </button>
               </div>
@@ -3461,6 +3429,7 @@ export default function ColoniaTab({
                 kind="colonia"
                 mode="qr"
                 amount={Number(payAmount) > 0 ? Number(payAmount) : fichaPayable}
+                coloniaScope={payTarget || 'todo'}
                 enrollmentId={selectedEnrollment?.id}
                 memberNumber={responsibleSocio(selectedEnrollment)?.memberNumber || selectedEnrollment?.student?.member_number || ''}
                 concept={`Colonia de Verano${selectedEnrollment?.student?.full_name ? ` · ${selectedEnrollment.student.full_name}` : ''}`}
@@ -3472,7 +3441,7 @@ export default function ColoniaTab({
                 }}
               />
             ) : (
-              <button type="button" className="btn primary" disabled={busy || !canCollect} onClick={submitPayment}>
+              <button type="button" className="btn primary" disabled={busy || !canCollect} onClick={() => submitPayment(undefined, payTarget)}>
                 Registrar cobro Colonia
               </button>
             )}

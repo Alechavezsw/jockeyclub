@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Baby,
@@ -7,11 +7,12 @@ import {
   Loader2,
   Wallet,
 } from 'lucide-react';
+import { ageYearsOn } from '../domain/colonia/coloniaAge';
 import MercadoPagoCheckout from '../components/MercadoPagoCheckout';
 import { repos } from '../data/bootstrap';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { COLONIA_SEASON_2026_2027, COLONIA_MP_ENABLED } from '../domain/colonia/coloniaConstants';
-import { COLONIA_OFFICIAL_TARIFFS_2026_2027 } from '../domain/colonia/coloniaTariffs';
+import { planAmountFor, seasonTariffAmounts } from '../domain/colonia/coloniaTariffs';
 import {
   buildMemberColoniaHome,
   buildPortalEnrollmentPayload,
@@ -22,7 +23,7 @@ import {
   portalEnabledPlans,
   validatePortalEnrollmentWizard,
 } from '../domain/colonia/coloniaPortal';
-import { quoteColoniaEnrollmentDue, quoteColoniaOpenDue } from '../domain/colonia/coloniaLate';
+import { quoteColoniaEnrollmentDue } from '../domain/colonia/coloniaLate';
 import { coloniaPlanLabel } from '../domain/colonia/coloniaReceipt';
 import { todayISODateAR } from '../lib/arDate';
 
@@ -134,7 +135,11 @@ export default function ColoniaPortalView({
   const [transferRef, setTransferRef] = useState('');
   const [transferAmount, setTransferAmount] = useState('');
 
+  const [accountDetails, setAccountDetails] = useState(null);
+  const accountRead = useRef(0);
   const season = seasons[0] || null;
+  const prices = useMemo(() => seasonTariffAmounts(tariffs, season?.id), [tariffs, season]);
+  const familyEnrollments = enrollments.filter((row) => row.season_id === season?.id && row.status !== 'cancelada');
   const seasonView = season
     ? {
       ...COLONIA_SEASON_2026_2027,
@@ -161,8 +166,7 @@ export default function ColoniaPortalView({
     return (household || []).filter((h) => {
       const birth = h.birthDate || h.birth_date;
       if (!birth) return true;
-      const y = Number(String(birth).slice(0, 4));
-      const age = (seasonView.activitiesStartOn || '2026-11-30').slice(0, 4) - y;
+      const age = ageYearsOn(String(birth).slice(0,10), seasonView.activitiesStartOn);
       return age >= (seasonView.ageMin || 3) && age <= (seasonView.ageMax || 15);
     });
   }, [household, seasonView]);
@@ -177,7 +181,8 @@ export default function ColoniaPortalView({
       setLoading(true);
       setError('');
       try {
-        const seasonsRows = await repos.listColoniaSeasons();
+        const catalog = await repos.coloniaPortalCatalog();
+        const seasonsRows = catalog.seasons;
         if (cancelled) return;
         setSeasons(seasonsRows || []);
         const sid = seasonsRows?.[0]?.id;
@@ -187,7 +192,7 @@ export default function ColoniaPortalView({
           : Promise.resolve(householdProp || []);
         if (sid) {
           const [t, listed, house] = await Promise.all([
-            repos.listColoniaTariffs(sid).catch(() => []),
+            (catalog.tariffs || []).filter((row) => row.season_id === sid),
             repos.coloniaListForMember(member.id),
             householdPromise,
           ]);
@@ -235,21 +240,22 @@ export default function ColoniaPortalView({
       season: seasonView,
       todayIso,
       authorized: true,
-      siblingCount: (enrollments || []).filter((row) => row.status !== 'cancelada').length + 1,
+      siblingCount: familyEnrollments.length + 1,
       memberKinds: [
         portalKind,
-        ...(enrollments || []).map((row) => row.student?.member_kind || row.member_kind).filter(Boolean),
+        ...familyEnrollments.map((row) => row.student?.member_kind || row.member_kind).filter(Boolean),
       ],
     }),
     [step, student, guardian, planKey, seasonView, todayIso, enrollments, portalKind],
   );
 
+  const promoSize = planKey === 'promo_2' ? 2 : planKey === 'promo_3' ? 3 : 0;
   const quote = useMemo(() => {
     const due = quoteColoniaEnrollmentDue({
       planKey,
       memberKind: student.memberKind || 'socio',
-      pupilCount: 1,
-      tariffs: COLONIA_OFFICIAL_TARIFFS_2026_2027,
+      pupilCount: promoSize || 1,
+      tariffs: prices,
       paidOn: todayIso,
       season: seasonView,
     });
@@ -259,21 +265,11 @@ export default function ColoniaPortalView({
       interest: due.interest,
       total: due.total,
     };
-  }, [student.memberKind, planKey, todayIso, seasonView]);
+  }, [student.memberKind, planKey, todayIso, seasonView, prices, promoSize]);
 
-  const portalMpAmount = useMemo(() => {
-    const planKey = (enrollments || []).some((row) => (row.plan_key || row.planKey) === 'cuota')
-      ? 'cuota'
-      : ((enrollments || [])[0]?.plan_key || (enrollments || [])[0]?.planKey || '');
-    return quoteColoniaOpenDue({
-      charges,
-      payments,
-      paidOn: todayISODateAR(),
-      season: seasonView,
-      planKey,
-    }).payable;
-  }, [charges, payments, seasonView, enrollments]);
-  const home = useMemo(() => buildMemberColoniaHome(enrollments), [enrollments]);
+  const tariffAvailable = prices.inscription != null && planAmountFor(prices, student.memberKind, planKey) != null;
+  const portalMpAmount = Number(accountDetails?.quote?.amount) || 0;
+  const home = useMemo(() => buildMemberColoniaHome(enrollments, prices), [enrollments, prices]);
   const { mine, dueTotal, paidTotal, nextLabel } = home;
   const statusParts = home.statusParts.map((part, index) => ({
     ...part,
@@ -288,15 +284,11 @@ export default function ColoniaPortalView({
 
   async function submitEnrollment() {
     if (!season?.id || !member?.id) return;
-    const check = validatePortalEnrollmentWizard({
-      step: 10,
-      student,
-      guardian,
-      planKey,
-      season: seasonView,
-      todayIso,
-      authorized: true,
-    });
+    const check = wizardCheck;
+    if (!tariffAvailable) {
+      setError('Falta la tarifa vigente de esta inscripción. Consultá en Administración.');
+      return;
+    }
     if (!check.ok) {
       setError(check.errors[0]?.message || 'Revisá el formulario.');
       return;
@@ -329,24 +321,33 @@ export default function ColoniaPortalView({
   }
 
   async function openAccount(enrollmentId) {
+    const request = ++accountRead.current;
     setSelectedEnrollmentId(enrollmentId);
     setMode('account');
+    setError('');
     setCharges([]);
     setPayments([]);
+    setTransferRef('');
+    setTransferAmount('');
+    setAccountDetails(null);
     try {
-      const [c, p] = await Promise.all([
-        repos.listColoniaCharges(enrollmentId),
-        repos.listColoniaPayments(enrollmentId),
-      ]);
-      setCharges(c || []);
-      setPayments(p || []);
+      const details = await repos.coloniaCheckoutDetails(member.id, enrollmentId);
+      if (request !== accountRead.current) return;
+      setCharges(details.charges || []);
+      setPayments(details.payments || []);
+      setAccountDetails(details);
     } catch (err) {
-      setError(err?.message || 'No se pudo cargar la cuenta de Colonia.');
+      if (request === accountRead.current) setError(err?.message || 'No se pudo cargar la cuenta de Colonia.');
     }
   }
 
   async function reportTransfer() {
-    if (!selectedEnrollmentId) return;
+    if (!selectedEnrollmentId || !accountDetails?.quote) return;
+    if (!transferRef.trim() || !(Number(transferAmount) > 0) || Number(transferAmount) >
+        accountDetails.quote.amount) {
+      setError('Revisá la referencia y el importe de la transferencia contra el importe disponible.');
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -633,9 +634,9 @@ export default function ColoniaPortalView({
               </select>
               {planKey === 'promo_2' || planKey === 'promo_3' ? (
                 <p className="muted">
-                  {seasonView?.promotion_periodicity === 'monthly'
+                  {seasonView?.promotionPeriodicity === 'monthly'
                     ? 'La promoción se cobra mes a mes.'
-                    : seasonView?.promotion_periodicity === 'season'
+                    : seasonView?.promotionPeriodicity === 'season'
                       ? 'La promoción es de temporada completa.'
                       : 'La periodicidad de la promoción la confirma Administración.'}
                 </p>
@@ -643,12 +644,13 @@ export default function ColoniaPortalView({
             </div>
           ) : null}
 
-          {step === 9 ? (
+          {step >= 9 && !tariffAvailable && <p role="alert">Falta la tarifa vigente. Consultá en Administración.</p>}
+          {step === 9 && tariffAvailable ? (
             <div>
               <p>{planKey === 'hermano_4' ? `Solo inscripción: ${money(quote.inscription)}` : `Inscripción: ${money(quote.inscription)}`}</p>
               {planKey === 'hermano_4' ? <p>Sin cuota ni temporada.</p> : <p>Plan ({planKey}): {money(quote.plan)}</p>}
               {quote.interest > 0 ? <p>Interés 15 % (desde diciembre, cuota después del 10): {money(quote.interest)}</p> : null}
-              <p><strong>Total orientativo: {money(quote.total)}</strong></p>
+              <p><strong>{promoSize ? `Total familiar para ${promoSize} hermanos, con inscripciones` : 'Total orientativo'}: {money(quote.total)}</strong></p>
               <p className="muted">
                 {portalKind === 'no_socio'
                   ? 'Tarifa de no socio. Los cargos definitivos los confirma Administración.'
@@ -661,7 +663,7 @@ export default function ColoniaPortalView({
             <div>
               <p>Alumno: <strong>{student.fullName}</strong></p>
               <p>Responsable: <strong>{guardian.fullName}</strong></p>
-              <p>Plan: <strong>{planKey}</strong> · {money(quote.total)}</p>
+              <p>Plan: <strong>{planKey}</strong>{tariffAvailable && ` · ${money(quote.total)}${promoSize ? ' por todo el grupo, con inscripciones' : ''}`}</p>
               {!wizardCheck.ok ? (
                 <ul className="alert alert-danger">
                   {wizardCheck.errors.map((e) => <li key={e.code}>{e.message}</li>)}
@@ -689,7 +691,7 @@ export default function ColoniaPortalView({
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={busy || !wizardCheck.ok}
+                disabled={busy || !wizardCheck.ok || !tariffAvailable}
                 onClick={submitEnrollment}
               >
                 {busy ? <Loader2 className="spin" size={14} /> : <CheckCircle2 size={14} />}
@@ -705,19 +707,21 @@ export default function ColoniaPortalView({
         <section className="colonia-panel">
           <h3>Tu cuenta de Colonia</h3>
           <p className="muted">Independiente de la cuota social. Los saldos no se compensan entre sí.</p>
+           {accountDetails?.held && <p role="status">Mercado Pago recibió el pago. Administración está conciliando esta inscripción.</p>}
+          {!accountDetails && !error && <p role="status">Cargando cuenta de Colonia…</p>}
           <h4>Cargos</h4>
           <ul>
             {charges.map((c) => (
               <li key={c.id}>{c.concept} · {money(c.amount)} · {c.status}</li>
             ))}
-            {!charges.length ? <li className="muted">Sin cargos aún</li> : null}
+            {accountDetails && !charges.length ? <li className="muted">Sin cargos aún</li> : null}
           </ul>
           <h4>Pagos</h4>
           <ul>
             {payments.map((p) => (
               <li key={p.id}>{p.method} · {money(p.amount)} · {p.status}</li>
             ))}
-            {!payments.length ? <li className="muted">Sin pagos</li> : null}
+            {accountDetails && !payments.length ? <li className="muted">Sin pagos</li> : null}
           </ul>
           {COLONIA_MP_ENABLED && portalMpAmount > 0 ? (
             <MercadoPagoCheckout
@@ -733,7 +737,7 @@ export default function ColoniaPortalView({
           <h4>Informar transferencia</h4>
           <input placeholder="Referencia / Nº operación" value={transferRef} onChange={(e) => setTransferRef(e.target.value)} />
           <input placeholder="Importe" value={transferAmount} onChange={(e) => setTransferAmount(e.target.value)} />
-          <button type="button" className="btn btn-secondary" disabled={busy} onClick={reportTransfer}>
+          <button type="button" className="btn btn-secondary" disabled={busy || !portalMpAmount} onClick={reportTransfer}>
             Enviar aviso (queda pendiente)
           </button>
         </section>

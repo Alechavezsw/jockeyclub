@@ -465,6 +465,7 @@ export async function createMercadoPagoCheckout({
   chargeBreakdown = null,
   creditApplied = 0,
   enrollmentId = null,
+  coloniaScope = 'todo',
   channel,
   origin = typeof window !== 'undefined' ? window.location.origin : '',
 } = {}) {
@@ -482,6 +483,7 @@ export async function createMercadoPagoCheckout({
     chargeBreakdown,
     creditApplied,
     enrollmentId,
+    coloniaScope,
     channel,
     origin,
   }, 'No se pudo abrir Mercado Pago');

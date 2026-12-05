@@ -1,0 +1,39 @@
+# Colonia de Verano 2026/27 · revisión del 5 de diciembre
+
+La rama del PR #158 recorre desde la solicitud de inscripción hasta el cobro, el comprobante, el asiento y la asistencia. La revisión de Connect en producción fue de lectura. Las acreditaciones, anulaciones de cargos y reintentos de prueba se ejecutaron con alumnos ficticios en PostgreSQL descartable y Mercado Pago simulado.
+
+## Qué se verificó
+
+| Circuito | Resultado |
+| --- | --- |
+| Portal y padrón | La familia consulta el catálogo vigente y su propia inscripción. El servidor verifica al responsable y las autorizaciones de pago. Una revocación prevalece sobre el vínculo familiar. La edad se calcula al inicio de la temporada. |
+| Alta, plan y hermanos | Inscripción por alumno. Sin promoción, cada alumno paga su mes o su temporada. El portal conserva el número de hermanos al enviar la solicitud. El cuarto hermano paga únicamente la inscripción cuando cumple la regla. Caja coteja los cargos de cada alumno con el presupuesto antes de guardar el grupo. |
+| Caja | Se puede elegir inscripción, plan o todo. El monto y el destino se guardan juntos. Si falla un alumno, se revierten altas, cargos, pagos y asientos de la operación de mostrador. Un reintento con la misma referencia devuelve el resultado original. El cupón POS conserva su distribución por alumno. |
+| Interés | Para una cuota mensual de Colonia vencida después del día 10, desde diciembre, se calcula el 15 % sobre el capital abierto de ese mes. Un cobro de interés no cancela capital de otro período. Se probó diciembre al 10 y al 11 con enero también cargado. |
+| Transferencias | El aviso del portal reserva sus cargos y queda pendiente de confirmación. Conserva la referencia, el interés y el estado de validación de la inscripción. La confirmación de Caja sigue su circuito de tesorería. |
+| Mercado Pago | El portal y el QR de mostrador toman el importe de la inscripción. Un no socio puede usar el QR sin que el cobro se atribuya al cajero. Se verificaron dos notificaciones simultáneas y el cambio de deuda entre la emisión y la acreditación. En este último caso, el pago aprobado queda identificado para conciliación y se impide volver a cobrar esa inscripción por Caja, portal o QR. |
+| Recibo y contabilidad | Para una acreditación de Colonia por Mercado Pago, el PDF detalla período, capital e interés. El no socio dispone de una copia en Caja. La prueba contable de $207.000 verificó el débito en Mercado Pago y el crédito en Ingresos Colonia. El saldo social de la ficha ficticia se conservó. |
+| Operación diaria | Se revisaron grupo, contactos, ficha de salud, actividades, retiro, portería, asistencia y reportes. Las pruebas del repositorio cubren el recorrido de Administración, los permisos de Caja y profesores, asistencia y exportación. La validación presencial de portería queda pendiente. |
+
+## Tarifario confirmado con el folleto del club
+
+La inscripción de $50.000 por alumno incluye remera. Las promociones son opcionales y se cobran una vez por familia. Los importes de las dos últimas columnas excluyen las inscripciones.
+
+| Condición | Cuota individual | Temporada individual | 2 hermanos, total del grupo | 3 hermanos, total del grupo |
+| --- | ---: | ---: | ---: | ---: |
+| Socio | $150.000 | $390.000 | $280.000 | $410.000 |
+| No socio | $180.000 | $490.000 | $340.000 | $500.000 |
+
+Con todas las inscripciones pendientes, dos no socios pagan $440.000 y tres pagan $650.000. En la prueba de tres hermanos, el alta posterior del cuarto agregó únicamente su inscripción de $50.000. En producción la función de alta todavía repetía la promoción por cada alumno no socio. No había inscripciones activas en esos dos planes de no socios en el corte de la revisión. La migración corrige los nuevos cargos de la temporada 2026/27 y evita asignar el precio de la promoción a un segundo hermano.
+
+## Lo que consta en producción
+
+Al 05/12, Connect registraba 31 inscripciones en el alcance revisado. No se encontraron inscripciones activas duplicadas ni alumnos activos fuera del rango de edad de la temporada. Los 32 pagos confirmados tenían un asiento contabilizado con débitos y créditos iguales. No había transferencias pendientes ni pagos de Colonia confirmados por Mercado Pago en ese corte.
+
+Las diez inscripciones confirmadas figuraban sin grupo asignado y sin registro de ficha de salud. No se encontraron grupos, actividades ni marcas de asistencia de la temporada en Connect. Los responsables de las inscripciones vigentes tenían teléfono cargado. Administración puede cotejar esos faltantes con las planillas de la actividad, asignar los grupos reales y completar las fichas que correspondan.
+
+## Definiciones y límites para la publicación
+
+- **Varios alumnos.** Los medios manuales admiten un alta de grupo y el comprobante de mostrador con desglose. Tesorería conserva un pago y un asiento por alumno con importe, aunque el operador haya recibido una sola transferencia o pasado una sola tarjeta. Quedan pendientes la consolidación de ese ingreso y el QR familiar único.
+- **Otros conceptos.** El cobro individual de Colonia está cubierto. Falta incorporar Colonia al cobro único que reúne prestaciones con cuota social o tenis, manteniendo el desglose contable. Pileta y reservas siguen su propio circuito.
+- **Conciliación.** Un pago aprobado con deuda diferente requiere seguimiento de la operación por Administración. La rama permite identificarlo y evita una segunda acreditación automática. La imputación definitiva o devolución requiere una decisión documentada.

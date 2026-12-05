@@ -1,0 +1,39 @@
+import { expect, it, vi } from 'vitest';
+import { deliverMpReceipt } from '../../../supabase/functions/_shared/mpReceiptDelivery.ts';
+
+it('archiva el recibo de QR del no socio con capital e interés y admite reintentos', async () => {
+  const intent = {
+    id:'fixture-colonia', kind:'colonia', amount:207000, status:'approved', applied_at:'2026-12-11', member_id:null,
+    concept:'Colonia de Verano', meta:{enrollmentId:'inscripcion-ficticia', channel:'onsite', coloniaQuote:{items:[
+      {concept:'colonia_cuota', month:'2026-12', capital:180000, interest:27000},
+    ]}},
+  };
+  const messages = [];
+  const upload = vi.fn(async () => ({}));
+  const admin = {
+    storage:{from:() => ({upload})},
+    from(table) {
+      if (!['mp_intents','messages','colonia_enrollments'].includes(table)) throw new Error(table);
+      return {
+        eq(){return this;}, select(){return this;},
+        maybeSingle:async() => ({data:intent}),
+        insert(message){messages.push(message);return this;},
+        single:async() => ({data:table === 'colonia_enrollments' ? {guardian:{full_name:'Familia de prueba'}} : {id:'aviso-prueba'}}),
+        update({meta}){intent.meta = meta;return this;},
+      };
+    },
+  };
+  expect(await deliverMpReceipt(admin,intent.id,{emailId:'no-email'})).toMatchObject({ok:true,opsNoticeId:'aviso-prueba',messageId:'aviso-prueba'});
+  expect(messages).toHaveLength(1);
+  expect(messages[0]).toMatchObject({recipient_key:'ops',sender_key:null,meta:{kind:'colonia_payment'}});
+  expect(messages[0].body).toContain('QR en el club');
+  expect(messages[0].meta.attachment.path).toBe(upload.mock.calls[0][0]);
+  expect(upload.mock.calls[0][0]).toMatch(/^colonia-inscripcion-ficticia\//);
+  const pdf = new TextDecoder().decode(upload.mock.calls[0][1]);
+  expect(pdf).toMatch(/Cuota Colonia.*2026-12:.*180.000/);
+  expect(pdf).toMatch(/Inter.s Colonia.*2026-12:.*27.000/);
+  expect(pdf).not.toMatch(/Cuota social/);
+  expect(await deliverMpReceipt(admin,intent.id)).toMatchObject({skip:'already'});
+  expect(upload).toHaveBeenCalledTimes(1);
+  expect(messages).toHaveLength(1);
+});

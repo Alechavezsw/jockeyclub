@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Search, Wallet } from 'lucide-react';
 import PaymentMethodTiles, { POOL_METHOD_TILES } from '../PaymentMethodTiles';
+import MercadoPagoCheckout from '../MercadoPagoCheckout';
+import { quoteColoniaOpenDue } from '../../domain/colonia/coloniaLate';
 import ColoniaPosFields from '../admin/ColoniaPosFields';
 import { CLUB_BANK_ACCOUNTS } from '../../domain/members/clubBanks';
 import { repos } from '../../data/bootstrap';
@@ -21,7 +23,7 @@ import {
   coloniaStatusLabel,
 } from '../../domain/colonia/coloniaPortal';
 import { coloniaCollectableScopes, coloniaConceptsForScope, summarizeColoniaAccount } from '../../domain/colonia/coloniaLedger';
-import { COLONIA_OFFICIAL_TARIFFS_2026_2027, planAmountFor } from '../../domain/colonia/coloniaTariffs';
+import { seasonTariffAmounts, planAmountFor } from '../../domain/colonia/coloniaTariffs';
 import { canCollectColonia } from '../../domain/auth/roles';
 
 function money(n) {
@@ -58,6 +60,8 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
   const [bankId, setBankId] = useState(CLUB_BANK_ACCOUNTS[0]?.id || 'macro');
   const posRef = useRef(null);
 
+  const accountRequest = useRef(0);
+  const [tariffs, setTariffs] = useState([]);
   const mpSpec = coloniaMercadoPagoAdapterSpec();
   const account = useMemo(
     () => summarizeColoniaAccount({ charges, payments }),
@@ -73,7 +77,9 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
     let cancelled = false;
     (async () => {
       try {
-        const rows = await repos.listColoniaSeasons();
+        const catalog = await repos.coloniaPortalCatalog();
+        const rows = catalog.seasons;
+        if (!cancelled) setTariffs(catalog.tariffs || []);
         if (cancelled) return;
         setSeasons(rows || []);
         setSeasonId(rows?.[0]?.id || null);
@@ -113,10 +119,13 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
   }, [query, seasonId]);
 
   async function selectEnrollment(row) {
+    const request = ++accountRequest.current;
+    setAmount('');
+    setRef('');
     setSelected(row);
     setMsg('');
     setError('');
-    setAccountError('');
+    setAccountError('Cargando cuenta…');
     setCharges([]);
     setPayments([]);
     setPayScope(null);
@@ -132,20 +141,25 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
           enrollmentId: row.id,
           charges: c || [],
           season: seasons.find((item) => item.id === row.season_id) || COLONIA_SEASON_2026_2027,
-          amount: planAmountFor(COLONIA_OFFICIAL_TARIFFS_2026_2027, kind, 'cuota'),
+          amount: planAmountFor(seasonTariffAmounts(tariffs, row.season_id), kind, 'cuota'),
         })
         : (c || []);
+      if (request !== accountRequest.current) return;
+      setAccountError('');
       setCharges(nextCharges || []);
       setPayments(p || []);
-      setAmount(String(summarizeColoniaAccount({ charges: nextCharges || [], payments: p || [] }).balanceDue || ''));
+      setAmount(String(quoteColoniaOpenDue({charges:nextCharges, payments:p, season:seasons.find((s) => s.id === row.season_id), planKey:plan}).payable || ''));
     } catch (err) {
+      if (request !== accountRequest.current) return;
       setAccountError(err?.message || 'No se pudo abrir la cuenta de Colonia.');
     }
   }
 
+  const due = quoteColoniaOpenDue({charges, payments, season:seasons.find((s) => s.id === selected?.season_id),
+    planKey:selected?.plan_key});
   function chooseScope(scope, value) {
     setPayScope(scope);
-    setAmount(String(value));
+    setAmount(String(value + (scope === 'inscripcion' ? 0 : due.interest)));
   }
 
   async function collect() {
@@ -187,7 +201,7 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
         externalReference: ref,
         bankId,
         operatorName,
-        idempotencyKey: `caja:${selected.id}:${method}:${amount}:${ref || 'x'}`,
+        idempotencyKey: `caja:${selected.id}:${method}:${payScope || 'todo'}:${amount}:${ref || payments[0]?.id || 'inicio'}`,
       });
       const res = await repos.coloniaRecordPayment({
         enrollmentId: draft.enrollmentId,
@@ -197,14 +211,11 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
         externalReference: draft.externalReference,
         idempotencyKey: draft.idempotencyKey,
         operatorName,
+        appliesTo: coloniaConceptsForScope(payScope, {interest:payScope === 'inscripcion' ? 0 : due.interest}),
+        interest: payScope === 'inscripcion' ? 0 : due.interest,
         bankId: draft.bankId,
         pos,
       });
-      const concepts = coloniaConceptsForScope(payScope);
-      const paymentId = res?.payment?.id || res?.id;
-      if (concepts && paymentId && !res?.duplicate) {
-        await repos.coloniaStampPaymentTarget(paymentId, concepts);
-      }
       setMsg(draft.status === 'confirmed'
         ? (res?.cash_movement_id
           ? `Pago Colonia acreditado (${coloniaMethodLabel(draft.method)}). Entró a la caja del día y al asiento. No imputa cuota social.`
@@ -315,7 +326,7 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
           {canCollect ? (
             <div className="colonia-cash-form">
               <PaymentMethodTiles
-                methods={POOL_METHOD_TILES.filter((row) => row.id !== 'mercadopago')}
+                methods={POOL_METHOD_TILES}
                 value={method}
                 onChange={(id) => setMethod(id)}
                 disabled={busy}
@@ -338,12 +349,12 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
                 ) : null}
                 {scopes.canPayPlan ? (
                   <button type="button" className="btn btn-sm" disabled={busy || Boolean(accountError)} aria-pressed={payScope === 'plan'} onClick={() => chooseScope('plan', scopes.planOpen)}>
-                    {`Mes/plan · ${money(scopes.planOpen)}`}
+                    {`Mes/plan · ${money(scopes.planOpen + due.interest)}`}
                   </button>
                 ) : null}
                 {scopes.canPayAll ? (
                   <button type="button" className="btn btn-sm primary" disabled={busy || Boolean(accountError)} aria-pressed={payScope === 'todo'} onClick={() => chooseScope('todo', scopes.totalOpen)}>
-                    {`Todo · ${money(scopes.totalOpen)}`}
+                    {`Todo · ${money(scopes.totalOpen + due.interest)}`}
                   </button>
                 ) : null}
               </div>
@@ -362,9 +373,11 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
                   sessionRef={posRef}
                 />
               ) : null}
-              <button type="button" className="btn btn-primary" disabled={busy || Boolean(accountError)} onClick={collect}>
+              {method === 'mercadopago' ? <MercadoPagoCheckout kind="colonia" mode="qr" amount={Number(amount) || 0}
+                enrollmentId={selected.id} coloniaScope={payScope || 'todo'} disabled={busy || Boolean(accountError)}
+                onApproved={() => { void selectEnrollment(selected); }} /> : <button type="button" className="btn btn-primary" disabled={busy || Boolean(accountError)} onClick={collect}>
                 Registrar cobro Colonia
-              </button>
+              </button>}
             </div>
           ) : (
             <p className="muted">Tu rol no puede cobrar Colonia.</p>
