@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { startEmbeddedPostgres, stopEmbeddedPostgres } from '../../test/embeddedPostgresHarness.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -690,11 +691,12 @@ describe('colonia tesorería', () => {
       ['social',70000,0,0],['tenis',0,12000,0],['ambos',70000,12000,0],['tenis en auxiliar',70000,12000,0],
       ['con crédito',70000,12000,7000],['con mora',70000,0,0],['cambia Colonia',70000,12000,0],['revocación',70000,0,0],
       ['cambia cuota',70000,12000,0],['cambia tenis',0,12000,0],
-      ['hermanos',70000,12000,0],['cambia segundo hermano',70000,12000,0],['revocación de hermano',70000,12000,0],
+      ['hermanos',70000,12000,0],['webhook QR',70000,12000,0],['recuperación QR',70000,12000,0],['cambia segundo hermano',70000,12000,0],['revocación de hermano',70000,12000,0],
     ])('un pago de cuenta y Colonia · %s',async(label,social,tennis,credit)=>{
       const id=randomUUID(),member=randomUUID(),number='M-'+member.slice(0,8);
       const late=label==='con mora', date=late?'2026-12-11':'2026-12-05', dueOn='2026-12-10';
-      const grouped=['hermanos','cambia segundo hermano','revocación de hermano'].includes(label);
+      const groupScenario=['hermanos','cambia segundo hermano','revocación de hermano','webhook QR','recuperación QR'].indexOf(label);
+      const grouped=groupScenario>=0;
       const colony=grouped?440000:late?207000:50000, surcharge=late?7000:0;
       if (late) await query("update public.colonia_charges set status='void' where enrollment_id=$1 and note='Cuota 2027-01'",[enrollment]);
       const items=[];
@@ -704,7 +706,7 @@ describe('colonia tesorería', () => {
       await query("insert into public.members(id,member_number,full_name,status,outstanding_balance,next_due_date,meta) values($1,$2,'Titular ficticio','active',$3,$4,$5)",[member,number,social+tennis-credit,dueOn,{syntheticDuesExempt:!social}]);
       let kids=[enrollment], guardianOfPupils=guardian;
       if (grouped) {
-        const order=randomUUID(), doc=String(99452600+['hermanos','cambia segundo hermano','revocación de hermano'].indexOf(label)*10);
+        const order=randomUUID(), doc=String(99452600+groupScenario*10);
         const form={season,plan:'promo_2',scope:'todo',method:'mercadopago',status:null,
           guardian:{full_name:'Responsable ficticio',document_number:doc},students:[
             {full_name:'Alumna Uno',birth_date:'2015-05-01',document_number:String(Number(doc)+1)},
@@ -754,7 +756,10 @@ describe('colonia tesorería', () => {
       const pendingCapital=()=>query('select sum(pending)::int n from public.fee_ledger_lines where member_number=$1',[number]).then(r=>r.rows[0].n);
       const capitalBefore=await pendingCapital();
       const apply=()=>query("select public.apply_mp_approved_payment($1,$2,'approved',$3) as r",[id,'MP-'+id,cash]);
-      const replies=(await Promise.all([apply(),apply()])).map(r=>r.rows[0].r);
+      const replies=label.endsWith(' QR')
+        ? JSON.parse(execFileSync(process.execPath,['--experimental-strip-types',join(root,'src/test/fixtures/coloniaQrSettlement.mjs'),
+          new URL(pool.options.connectionString).port,id,label==='recuperación QR'?'repair':'notification'],{encoding:'utf8',stdio:['ignore','pipe','pipe']}))
+        : (await Promise.all([apply(),apply()])).map(r=>r.rows[0].r);
       const payments=(await query('select amount,journal_entry_id,meta from public.member_payments where member_id=$1',[member])).rows;
       const colonies=(await query('select amount,journal_entry_id,meta from public.colonia_payments where enrollment_id=any($1::uuid[]) order by amount',[kids])).rows;
       const entries=(await query('select id from public.journal_entries where source_id=$1',[id])).rows;

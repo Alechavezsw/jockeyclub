@@ -110,6 +110,13 @@ describe('colonia administrative journey', () => {
     await query(baseMigration);
     await query(hardenMigration);
     await query(readyMigration);
+    await query(`create schema if not exists app_private;
+      create table public.role_capabilities(capability text,role_key text,primary key(capability,role_key));
+      create function public.club_today() returns date language sql stable as $$select current_setting('fixture.club_day')::date$$;
+      create or replace function public.has_capability(p_cap text) returns boolean language sql stable as $$
+        select public.has_admin_access() or exists(select 1 from public.role_capabilities
+          where capability=p_cap and role_key=current_setting('fixture.role',true))$$;`);
+    await query(readFileSync(join(root,'supabase/migrations/20261205144528_colonia_porteria_identidad.sql'),'utf8'));
     actorId = randomUUID();
 
     const memberId = randomUUID();
@@ -329,4 +336,56 @@ describe('colonia administrative journey', () => {
       client.release();
     }
   });
+  it('portería verifica por DNI, confirma la asistencia de un alumno sin padrón y conserva retiros y justificadas', async()=>{
+    const season=(await query("select id from public.colonia_seasons where code='2026-2027'")).rows[0].id;
+    const guardian=randomUUID(),child=randomUUID(),enrollment=randomUUID(),other=randomUUID(),otherKid=randomUUID();
+    const document='99009941',day='2026-12-07';
+    await query("insert into public.colonia_guardians(id,full_name,document_number) values($1,'Responsable ficticio','99009949')",[guardian]);
+    for(const [kid,id,doc,name,num] of [[child,enrollment,document,'Alumna de prueba','0005101'],[otherKid,other,'99009942','Hermano de prueba','5102']]){
+      await query("insert into public.colonia_students(id,full_name,birth_date,document_number,member_number,member_kind,identity_key) values($1,$2,'2016-01-01',$3,$4,'no_socio',$5)",[kid,name,doc,num,'gate:'+kid]);
+      await query("insert into public.colonia_enrollments(id,season_id,student_id,guardian_id,plan_key,status) values($1,$2,$3,$4,'cuota','confirmada')",[id,season,kid,guardian]);
+    }
+    async function atGate(sql,args,role='gate_operator',today=day){
+      const c=await pool.connect();
+      try{
+        await c.query('begin');
+        await c.query("select set_config('request.jwt.claim.sub',$1,true),set_config('fixture.club_day',$2,true),set_config('fixture.role',$3,true)",[actorId,today,role]);
+        await c.query('set local role authenticated');
+        const result=await c.query(sql,args);
+        await c.query('commit');
+        return result.rows[0].r;
+      } finally {await c.query('rollback');c.release();}
+    }
+    const lookup=(doc,id=null,date=null,role='gate_operator',today=day)=>atGate("select public.colonia_gate_document($1,$2,$3,'Portería de prueba') r",[doc,id,date],role,today);
+    const scan=(number,doc)=>atGate("select public.colonia_mark_present_from_gate(null,$1,$2,null,'Portería de prueba') r",[number,doc]);
+    await expect(lookup(document,null,null,'member')).rejects.toThrow(/permiso/);
+    expect(await lookup('99009949')).toMatchObject({reason:'not_found'});
+    expect(await lookup(document)).toMatchObject({student:'Alumna de prueba',enrollment_id:enrollment,day,marked:false,status:null});
+    expect(await lookup(document,other,day)).toMatchObject({reason:'identity_review'});
+    expect(await lookup(document,enrollment,'2026-12-04')).toMatchObject({reason:'day_changed'});
+    expect(await lookup(document,null,null,'gate_operator','2026-12-06')).toMatchObject({reason:'not_found'});
+    expect(await scan('5102',document)).toMatchObject({reason:'identity_review'});
+    expect((await query('select count(*)::int n from public.colonia_attendance where enrollment_id=any($1::uuid[])',[[enrollment,other]])).rows[0].n).toBe(0);
+    const schedule=await query("select app_private.colonia_gate_during_shift('09:00-13:00',t) active from unnest(array[time '08:59',time '09:00',time '12:59',time '13:00']) t");
+    expect(schedule.rows.map(row=>row.active)).toEqual([false,true,true,false]);
+    await query("update public.colonia_seasons set schedule_hours='00:00-00:00' where id=$1",[season]);
+    expect(await scan('5101',document)).toMatchObject({reason:'outside_shift'});
+    const marks=await Promise.all([lookup(document,enrollment,day),lookup(document,enrollment,day)]);
+    expect(marks.every(row=>row.marked && row.status==='presente')).toBe(true);
+    expect((await query('select operator_id,day::text from public.colonia_attendance where enrollment_id=$1',[enrollment])).rows).toEqual([{operator_id:actorId,day}]);
+    for(const status of ['justificada','retiro_anticipado','ausente']){
+      await query("update public.colonia_attendance set status=$2,note='Coordinación' where enrollment_id=$1",[enrollment,status]);
+      const mark=await lookup(document,enrollment,day);
+      expect(mark).toMatchObject({marked:status==='ausente',status:status==='ausente'?'presente':status});
+      if(status!=='ausente') expect((await query('select note from public.colonia_attendance where enrollment_id=$1',[enrollment])).rows[0].note).toBe('Coordinación');
+    }
+    await query("update public.colonia_students set document_number=$1 where id=$2",[document,otherKid]);
+    expect(await lookup(document)).toMatchObject({reason:'identity_review'});
+    await query("update public.colonia_enrollments set status='cancelada' where id=$1",[other]);
+    expect(await lookup(document)).toMatchObject({enrollment_id:enrollment});
+    await query("update public.colonia_enrollments set status='cancelada' where id=$1",[enrollment]);
+    expect(await lookup(document,enrollment,day)).toMatchObject({reason:'not_found'});
+    expect((await query('select count(*)::int n from public.members where id=any($1::uuid[]) or member_number in ($2,$3)',[[child,otherKid],'5101','5102'])).rows[0].n).toBe(0);
+  });
+
 });

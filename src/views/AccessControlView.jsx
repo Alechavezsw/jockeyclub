@@ -26,7 +26,8 @@ import '../styles/accessGate.css';
 import { clubEntryGate } from '../domain/pool/seasonDuesGate';
 import { familyPrincipalOf, isFamilyDependent, memberNumberOf } from '../domain/members/households';
 import { isOperationalMember } from '../domain/members/operationalVisibility';
-import { shouldMarkColoniaFromGate } from '../domain/colonia/coloniaGateAttendance';
+import ColoniaGateDocument from '../components/ColoniaGateDocument';
+import { shouldMarkColoniaFromGate, coloniaGateStatus } from '../domain/colonia/coloniaGateAttendance';
 import { isActiveReservation, reservationDay } from '../domain/reservations/memberBookings';
 import {
   getGuestPassById,
@@ -268,7 +269,7 @@ export default function AccessControlView({
       ? `Mes en curso pendiente${owed > 0.01 ? ` (${formatCurrency(owed)})` : ''} · puede pasar`
       : 'Al día';
     let coloniaNote = '';
-    if (isAllowed && isSupabaseConfigured && shouldMarkColoniaFromGate(member, coloniaGuestNumbers)) {
+    if (isAllowed && isSupabaseConfigured && shouldMarkColoniaFromGate(member, coloniaGuestNumbers,holder)) {
       try {
         const mark = await coloniaMarkPresentFromGate({
           memberUuid: member.id || null,
@@ -277,9 +278,10 @@ export default function AccessControlView({
           day: clubDay,
           operatorName,
         });
-        if (mark?.marked) coloniaNote = 'Asistencia de Colonia: presente';
+        if (mark?.marked) coloniaNote = 'Colonia · Presente registrado';
+        else if (mark && mark.reason !== 'not_found') coloniaNote = coloniaGateStatus(mark);
       } catch {
-        coloniaNote = '';
+        coloniaNote = 'Asistencia de Colonia pendiente de verificar por DNI.';
       }
     }
     const notes = isSuspended
@@ -925,6 +927,8 @@ export default function AccessControlView({
                 || 'DNI, apellido o número. Con la pistola, Enter verifica solo.'}
             </p>
           </form>
+
+          {isSupabaseConfigured && <ColoniaGateDocument key={clubDay} operatorName={operatorName}/>}
 
           {cameraError ? (
             <p className="access-camera-error" role="alert">{cameraError}</p>
