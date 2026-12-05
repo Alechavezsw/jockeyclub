@@ -15,70 +15,150 @@ function withName(member) {
   return { ...member, name: member.fullName };
 }
 
-function entryMatches(entry, folded, words, digits) {
-  const nameHit = words.length > 0
-    ? words.every((word) => entry.name.includes(word))
-    : /[a-z]/.test(folded) && entry.name.includes(folded);
-  const emailHit = entry.email
-    && (folded.includes('@') || folded.includes('.') || folded.length >= 5)
-    && entry.email.includes(folded);
-  const textHit = folded.length >= 2 && (entry.motivo.includes(folded) || entry.category.includes(folded));
-  const idHit = digits.length >= 2 && (entry.idDigits === digits || entry.idDigits.includes(digits));
-  const dniHit = digits.length >= 3 && (entry.dni === digits || entry.dni.includes(digits));
-  const phoneHit = digits.length >= 6 && entry.phone.includes(digits);
-  return nameHit || emailHit || textHit || idHit || dniHit || phoneHit;
+function lowerBound(list, key, get) {
+  let lo = 0;
+  let hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (get(list[mid]) < key) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
 }
 
-/** Nombre, número y DNI ya normalizados. Se arma una vez por padrón. */
+function walkPrefix(list, key, get, limit, onItem) {
+  if (!key || !list?.length) return;
+  let i = lowerBound(list, key, get);
+  let seen = 0;
+  while (i < list.length && seen < limit) {
+    const value = get(list[i]);
+    if (!value.startsWith(key)) break;
+    onItem(list[i]);
+    i += 1;
+    seen += 1;
+  }
+}
+
+/** Nombre, número y DNI ya ordenados. La tecla no recorre el padrón. */
 export function buildMemberLookupIndex(members) {
   const rows = [];
+  const byId = new Map();
+  const byDni = new Map();
   for (const member of members || []) {
     const row = withName(member);
     const id = String(row?.memberId || '');
     if (!id) continue;
-    rows.push({
+    const entry = {
       row,
       name: foldSearchText(row.name),
       email: foldSearchText(row.email),
-      motivo: foldSearchText([row.bajaMotivo, row.bajaDetail].filter(Boolean).join(' ')),
-      category: foldSearchText(Array.isArray(row.cuotaCategories) ? row.cuotaCategories.filter(Boolean).join(' ') : ''),
       idDigits: id.replace(/\D/g, ''),
       dni: String(row.documentNumber || row.dni || '').replace(/\D/g, ''),
       phone: `${row.phone || ''}${row.phoneAlt || ''}`.replace(/\D/g, ''),
-    });
+    };
+    rows.push(entry);
+    if (entry.idDigits) {
+      const list = byId.get(entry.idDigits);
+      if (list) list.push(entry);
+      else byId.set(entry.idDigits, [entry]);
+    }
+    if (entry.dni) {
+      const list = byDni.get(entry.dni);
+      if (list) list.push(entry);
+      else byDni.set(entry.dni, [entry]);
+    }
   }
-  return rows;
+  const names = rows.toSorted((a, b) => a.name.localeCompare(b.name));
+  const words = [];
+  for (const entry of rows) {
+    for (const word of entry.name.split(/[^a-z0-9]+/)) {
+      if (word.length >= 2) words.push({ word, entry });
+    }
+  }
+  words.sort((a, b) => a.word.localeCompare(b.word));
+  const ids = rows.filter((entry) => entry.idDigits).toSorted((a, b) => a.idDigits.localeCompare(b.idDigits));
+  const dnis = rows.filter((entry) => entry.dni).toSorted((a, b) => a.dni.localeCompare(b.dni));
+  const phones = rows.filter((entry) => entry.phone.length >= 6).toSorted((a, b) => a.phone.localeCompare(b.phone));
+  const emails = rows.filter((entry) => entry.email).toSorted((a, b) => a.email.localeCompare(b.email));
+  return {
+    count: rows.length,
+    byId,
+    byDni,
+    names,
+    words,
+    ids,
+    dnis,
+    phones,
+    emails,
+  };
 }
 
 /**
  * Cruza el índice local con el lookup del servidor.
  * Vacío o por debajo del umbral: nada. Nunca el padrón entero.
  */
+function remember(found, entry, rank) {
+  const id = String(entry?.row?.memberId || '');
+  if (!id) return;
+  const prev = found.get(id);
+  if (!prev || rank < prev.rank) found.set(id, { row: entry.row, rank, name: entry.name || '' });
+}
+
 export function searchMemberLookup(index, remoteRows, raw) {
   const query = String(raw || '').trim();
-  if (!directoryQueryReady(query)) return [];
+  if (!directoryQueryReady(query) || !index || Array.isArray(index)) return [];
   const folded = foldSearchText(query);
   const words = folded.split(/[^a-z0-9]+/).filter((word) => word.length >= 2 && /[a-z]/.test(word));
   const digits = query.replace(/\D/g, '');
-  const byId = new Map();
-  for (const entry of index || []) {
-    if (!entry.row || !entryMatches(entry, folded, words, digits)) continue;
-    const id = String(entry.row.memberId);
-    if (!byId.has(id)) byId.set(id, entry.row);
+  const letters = /[a-z]/.test(folded);
+  const found = new Map();
+  const pool = 24;
+
+  if (digits && !letters) {
+    for (const entry of index.byId.get(digits) || []) remember(found, entry, 0);
+    for (const entry of index.byDni.get(digits) || []) remember(found, entry, 0);
+    walkDigits(index.ids, digits, (entry) => entry.idDigits, found);
+    walkDigits(index.dnis, digits, (entry) => entry.dni, found);
+    if (digits.length >= 6) walkDigits(index.phones, digits, (entry) => entry.phone, found);
+  } else {
+    const first = words[0] || folded;
+    const bucket = [];
+    walkPrefix(index.names, first, (entry) => entry.name, pool, (entry) => bucket.push(entry));
+    walkPrefix(index.words, first, (item) => item.word, pool, (item) => bucket.push(item.entry));
+    for (const entry of bucket) {
+      if (words.length > 1 && !words.every((word) => entry.name.includes(word))) continue;
+      const rank = entry.name === folded ? 1 : entry.name.startsWith(folded) ? 2 : 3;
+      remember(found, entry, rank);
+    }
+    if (folded.includes('@') || (folded.includes('.') && folded.length >= 5)) {
+      walkPrefix(index.emails, folded, (entry) => entry.email, pool, (entry) => remember(found, entry, 8));
+    }
   }
+
   for (const member of remoteRows || []) {
     const row = withName(member);
     const id = String(row?.memberId || '');
-    if (!id || byId.has(id) || !memberMatchesDirectoryQuery(row, query)) continue;
-    byId.set(id, row);
+    if (!id || found.has(id) || !memberMatchesDirectoryQuery(row, query)) continue;
+    found.set(id, { row, rank: rankMemberSearchHit(row, query), name: foldSearchText(row.name) });
   }
-  return filterOperationalSearchHits([...byId.values()], query)
+
+  return filterOperationalSearchHits([...found.values()].map((item) => item.row), query)
     .toSorted((a, b) => {
-      const rank = rankMemberSearchHit(a, query) - rankMemberSearchHit(b, query);
+      const left = found.get(String(a.memberId));
+      const right = found.get(String(b.memberId));
+      const rank = (left?.rank ?? 20) - (right?.rank ?? 20);
       if (rank !== 0) return rank;
-      return String(a.name || '').localeCompare(String(b.name || ''), 'es');
+      return String(left?.name || '').localeCompare(String(right?.name || ''));
     })
     .slice(0, MEMBER_LOOKUP_CAP);
+}
+
+function walkDigits(list, digits, get, found) {
+  walkPrefix(list, digits, get, 24, (entry) => {
+    const value = get(entry);
+    const rank = value === digits ? 0 : 12;
+    remember(found, entry, rank);
+  });
 }
 
 export function combineMemberLookup(localMembers, remoteRows, raw) {
