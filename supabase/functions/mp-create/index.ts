@@ -43,6 +43,24 @@ function json(status: number, body: Record<string, unknown>) {
   });
 }
 
+type CheckoutReceipt = {
+  id: string; kind: string; amount: number; status: string;
+  applied_at?: string | null; provider_payment_id?: string | null;
+  meta?: { reconciliationState?: string; reservation_id?: string; coloniaFamilyId?: string } | null;
+};
+
+function receivedPayment(row: CheckoutReceipt, channel: string, relatedPayment = false) {
+  return json(200, {
+    id: row.id, kind: row.kind, channel, status: row.status, amount: row.amount,
+    ...(relatedPayment ? { relatedPayment: true } : {}),
+    appliedAt: row.applied_at || null, providerPaymentId: row.provider_payment_id || null,
+    reconciliationPending: !row.applied_at && row.meta?.reconciliationState === "pending",
+    reservationId: row.meta?.reservation_id || null, initPoint: null, qrData: null,
+  });
+}
+
+const receiptFields = "id,kind,amount,status,applied_at,provider_payment_id,meta";
+
 function money(value: unknown) {
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0;
@@ -371,6 +389,14 @@ Deno.serve(async (req) => {
         p_member_id: payer, p_enrollment_id: enrollmentId, p_scope: coloniaScope, p_amount: amount,
       });
     }
+    // El identificador proviene de la consulta autorizada por inscripción o grupo.
+    async function existingColoniaReceipt(id: string) {
+      const {data, error} = await admin.from("mp_intents").select(receiptFields).eq("id",id).maybeSingle();
+      if (error || !data || (data.status !== "approved" && !data.applied_at)) {
+        return json(503,{error:"No se pudo confirmar el estado del pago anterior. Volvé a consultarlo."});
+      }
+      return receivedPayment(data, channel, !familyId || data.meta?.coloniaFamilyId !== familyId);
+    }
     if (kind === "colonia" && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(enrollmentId)) {
       return json(400, { error: "Falta la inscripción de Colonia." });
     }
@@ -380,14 +406,14 @@ Deno.serve(async (req) => {
         ? await userClient.rpc("colonia_family_checkout", {p_order:familyId, p_enrollment:enrollmentId, p_scope:coloniaScope, p_amount:amount})
         : await coloniaDetails(null);
       if (familyId && !error) {
-        if (data?.existing) return json(200, {id:data.existing, kind, channel, amount, status:"approved", reconciliationPending:!data.applied});
+        if (data?.existing) return await existingColoniaReceipt(data.existing);
         if (!data?.ticket) return json(409, {error:"No se pudo verificar la operación familiar."});
         familyTicket = data.ticket;
         familyQuoteStale = data.stale === true;
         familyGuardianId = data.guardianId || null;
       }
       if (error) return json(409, { error: error.message });
-      if (data?.held) return json(200, { id: data.held, kind, status: "approved", reconciliationPending: true });
+      if (data?.held) return await existingColoniaReceipt(data.held);
       coloniaQuote = data?.quote;
       if (data?.payer) {
         const result = await admin.from("members").select(memberSelect()).eq("id", data.payer).single();
@@ -470,7 +496,7 @@ Deno.serve(async (req) => {
       if (!coloniaDesk) {
         const { data, error } = await coloniaDetails(member?.id);
         if (error) return json(409, { error: error.message });
-        if (data?.held) return json(200, { id: data.held, kind, status: "approved", reconciliationPending: true });
+        if (data?.held) return await existingColoniaReceipt(data.held);
         coloniaQuote = data?.quote;
       }
       if (!coloniaQuote || Number(coloniaQuote.amount) !== amount || !Array.isArray(coloniaQuote.items)) {
@@ -664,7 +690,7 @@ Deno.serve(async (req) => {
       const existing = (held || []).find((row) => overlapsMpReconciliation(row.breakdown?.items, items));
       if (existing) return json(200, {
         id: existing.id, kind, status: "approved", amount: existing.amount,
-        providerPaymentId: existing.provider_payment_id, reconciliationPending: true,
+        providerPaymentId: existing.provider_payment_id, reconciliationPending: true, relatedPayment: true,
       });
     }
     if (requestingBreakdown) {
@@ -919,13 +945,12 @@ Deno.serve(async (req) => {
       return json(409,{error:intent ? "La emisión del QR requiere verificación en Mercado Pago." : staleMessage});
     }
     if (accountTicket && intent && !intentErr) {
-      if (intent.applied_at || intent.status==="approved") return json(200,{kind,channel,amount,id:intent.id,status:intent.status,
-        appliedAt:intent.applied_at,reconciliationPending:intent.meta?.reconciliationState==="pending"});
+      if (intent.applied_at || intent.status==="approved") return receivedPayment(intent,channel);
       if (intent.init_point) return json(200,{kind,channel,amount,id:intent.id,status:"pending",initPoint:intent.init_point,qrData:null});
     }
     if ((familyTicket || accountDesk) && intent?.preference_id && !intentErr) {
       if (intent.applied_at || intent.status === "approved") {
-        return json(200,{id:intent.id,kind,channel,amount,status:intent.status,appliedAt:intent.applied_at,reconciliationPending:intent.meta?.reconciliationState==="pending"});
+        return receivedPayment(intent,channel);
       }
       const previous = await mpJson("/v1/orders/"+encodeURIComponent(intent.preference_id),token);
       if (String(previous.external_reference) !== String(intent.id)) return json(409,{error:"La orden QR no corresponde al cobro familiar."});
@@ -1060,10 +1085,10 @@ Deno.serve(async (req) => {
     if (accountTicket) {
       const {error} = await save.is("preference_id",null);
       if (error) return json(503,{error:"No se pudo guardar el enlace del pago conjunto."});
-      const {data:stored} = await admin.from("mp_intents").select("init_point,status,applied_at,meta").eq("id",intent.id).single();
+      const {data:stored} = await admin.from("mp_intents").select(receiptFields+",init_point").eq("id",intent.id).single();
+      if (stored && (stored.applied_at || stored.status==="approved")) return receivedPayment(stored,channel);
       if (!stored?.init_point) return json(503,{error:"Reintentá para recuperar el enlace del pago conjunto."});
-      return json(200,{id:intent.id,kind,channel,amount,status:stored.status,appliedAt:stored.applied_at,
-        reconciliationPending:stored.meta?.reconciliationState==="pending",initPoint:stored.init_point,qrData:null});
+      return json(200,{id:intent.id,kind,channel,amount,status:stored.status,initPoint:stored.init_point,qrData:null});
     }
     await save;
 

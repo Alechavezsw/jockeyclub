@@ -15,7 +15,7 @@ const sibling=randomUUID(), ids=[enrollmentId,sibling].sort();
 const intents=new Map(), orders=new Map(), tickets=new Map();
 const reservationId=randomUUID();
 const bookingQuote={reservationId,settleBalance:true,facilityId:'salon',date:'2026-12-20',time:'18:00',estimatedPrice:60000,chargedPrice:30000,amount:30000};
-let slotOccupied=false;
+let slotOccupied=false, receiveDuringPreference=false;
 let staff=false, mayCollect=true, delegated=true, loseResponse=false;
 let handler,allowed=true,hold=false,external=0,charge;
 globalThis.Deno={env:{get:key=>key==='SITE_URL'?'https://example.invalid':'fixture'},serve:fn=>{handler=fn;}};
@@ -109,6 +109,11 @@ globalThis.fetch=async(url,opts)=>{
   assert.ok(url.endsWith('/checkout/preferences'));
   external++;
   charge=JSON.parse(opts.body);
+  if (receiveDuringPreference) {
+    const row=intents.get(charge.external_reference);
+    Object.assign(row,{status:'approved',provider_payment_id:'MP-RESERVA',applied_at:'2026-12-05T12:00:00Z'});
+    row.meta.reservation_id=reservationId;
+  }
   assert.equal(opts.headers['X-Idempotency-Key'],charge.external_reference);
   return Response.json({id:'preferencia',init_point:'https://example.invalid/preferencia'});
 };
@@ -225,3 +230,24 @@ mayCollect=true;
 const completa=await checkout(mostrador);
 assert.equal(completa.status,200,JSON.stringify(completa));
 assert.equal(intents.get(completa.body.id).meta.booking.payFull,true);
+
+staff=false;
+receiveDuringPreference=true;
+const acreditada=await checkout({...saldo,booking:{...turno,requestId:randomUUID()}});
+assert.equal(acreditada.status,200);
+assert.equal(acreditada.body.reservationId,reservationId);
+assert.equal(acreditada.body.providerPaymentId,'MP-RESERVA');
+assert.equal(acreditada.body.initPoint,null);
+
+hold=true;
+const callsBefore=external;
+const consulta={kind:'colonia',chargeScope:null,chargeBreakdown:null,amount:50000,enrollmentId};
+assert.equal((await checkout(consulta)).status,503);
+intents.set('retention',{id:'retention',kind:'dues',amount:132000,status:'approved',applied_at:null,
+  provider_payment_id:'MP-COLONIA',meta:{reconciliationState:'pending'}});
+const retenido=await checkout(consulta);
+assert.equal(retenido.status,200);
+assert.equal(retenido.body.amount,132000);
+assert.equal(retenido.body.providerPaymentId,'MP-COLONIA');
+assert.equal(retenido.body.relatedPayment,true);
+assert.equal(external,callsBefore);

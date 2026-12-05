@@ -13,6 +13,7 @@ registerHooks({
 const family=randomUUID(), enrollment=randomUUID(), amount=440000;
 const quote={amount,items:[{student:'Alumna Uno',capital:390000},{student:'Alumno Dos',capital:50000}]};
 const intents=new Map(), orders=new Map();
+let existing=null;
 let ticket=randomUUID(), stale=false, failOnce=true, handler, lastKey, staff=true;
 globalThis.Deno={env:{get:key => key==='SITE_URL'?'https://example.invalid':'fixture'},serve:fn => { handler=fn; }};
 globalThis.fixtureDb={
@@ -23,7 +24,7 @@ globalThis.fixtureDb={
       case 'colonia_family_checkout':
         assert.equal(params.p_order,family);
         assert.equal(params.p_enrollment,enrollment);
-        return {data:{ticket,stale,quote}};
+        return {data:existing ? {existing, applied:false} : {ticket,stale,quote}};
       case 'colonia_store_family_qr': {
         const row=intents.get(params.p_intent);
         row.preference_id=params.p_provider_order;
@@ -104,4 +105,25 @@ stale=true;
 assert.equal((await checkout()).status,409);
 orders.get(ticket).status='canceled';
 assert.deepEqual((await checkout({releaseFamilyDraft:true})).data,{released:true});
+assert.equal(orders.size,2);
+
+// El conflicto puede pertenecer a un pago anterior por otro importe.
+existing=randomUUID();
+intents.set(existing,{id:existing,kind:'colonia',status:'approved',amount:50000.75,applied_at:null,
+  provider_payment_id:'MP-ANTERIOR',meta:{reconciliationState:'pending'}});
+const received=await checkout();
+assert.equal(received.status,200);
+assert.equal(received.data.amount,50000.75);
+assert.equal(received.data.providerPaymentId,'MP-ANTERIOR');
+assert.equal(received.data.reconciliationPending,true);
+assert.equal(received.data.relatedPayment,true);
+assert.ok(!received.data.qrData && !received.data.initPoint);
+assert.equal(orders.size,2);
+
+const sameFamily = intents.get(existing);
+sameFamily.meta = {coloniaFamilyId:family};
+sameFamily.applied_at = '2026-12-05';
+const posted = await checkout();
+assert.equal(posted.data.appliedAt,sameFamily.applied_at);
+assert.ok(!posted.data.relatedPayment);
 assert.equal(orders.size,2);

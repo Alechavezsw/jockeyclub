@@ -11,6 +11,7 @@ function formatCurrency(amount) {
     style: 'currency',
     currency: 'ARS',
     minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
   }).format(Number(amount) || 0);
 }
 
@@ -45,39 +46,50 @@ export default function MercadoPagoCheckout({
   const [error, setError] = useState('');
   const [checkout, setCheckout] = useState(null);
   const bookingRequest = useRef(null);
+  const receiptRevision = useRef(0);
   const approvedRef = useRef(onApproved);
   useEffect(() => {
     approvedRef.current = onApproved;
   }, [onApproved]);
 
+  const relatedPayment = checkout?.relatedPayment === true;
+  const id = checkout?.id;
   useEffect(() => {
-    if (!checkout?.id || !isSupabaseConfigured) return undefined;
+    if (!id || !isSupabaseConfigured) return undefined;
     let cancelled = false;
-    let done = false;
-    const tick = async () => {
-      if (done) return;
+    let timer;
+    async function poll() {
+      let delay = 2800;
       try {
-        const next = await getMercadoPagoIntent(checkout.id);
-        if (cancelled || !next) return;
-        if (next.reconciliationPending) {
-          done = true;
-          setCheckout((prev) => ({ ...prev, ...next }));
-        } else if (isMpPaidStatus(next.status) && next.appliedAt) {
-          done = true;
-          setCheckout((prev) => ({ ...prev, ...next }));
-          approvedRef.current?.(next);
+        const next = await getMercadoPagoIntent(id);
+        if (cancelled) return;
+        if (next?.id === id && (next.reconciliationPending || isMpPaidStatus(next.status))) {
+          receiptRevision.current += 1;
+          setError('');
+          setCheckout(prev => prev?.id === id ? { ...prev, ...next } : prev);
+          if (next.appliedAt && !next.reconciliationPending) {
+            if (!relatedPayment) {
+              try {
+                await approvedRef.current?.(next);
+              } catch {
+                if (!cancelled) setError('El pago quedó acreditado. Actualizá la vista para consultar el comprobante.');
+              }
+            }
+            return;
+          }
+          if (next.reconciliationPending) delay = 15000;
         }
       } catch {
-        /* el webhook puede tardar */
+        /* El próximo intento consulta la misma operación. */
       }
-    };
-    const timer = window.setInterval(() => { void tick(); }, 2800);
-    void tick();
+      if (!cancelled) timer = window.setTimeout(poll, delay);
+    }
+    void poll();
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
     };
-  }, [checkout?.id]);
+  }, [id, relatedPayment]);
 
   const renewableQr = coloniaFamilyId || ((chargeScope === 'cuenta_colonia' || poolNumbers) && mode === 'qr');
   const start = async (nextKind = kind, releaseFamilyDraft = false) => {
@@ -103,6 +115,7 @@ export default function MercadoPagoCheckout({
       setError('Mercado Pago necesita el libro conectado.');
       return;
     }
+    const revision = receiptRevision.current;
     setBusy(true);
     setError('');
     try {
@@ -133,6 +146,7 @@ export default function MercadoPagoCheckout({
         releaseFamilyDraft,
         channel: mpChannelFor({ kind: nextKind, mode, subscribe }),
       });
+      if (revision !== receiptRevision.current) return;
       if (created.released) {
         setCheckout(null);
         onFamilyReleased?.();
@@ -140,6 +154,7 @@ export default function MercadoPagoCheckout({
         setCheckout(created);
       }
     } catch (err) {
+      if (revision !== receiptRevision.current) return;
       if (renewableQr) setCheckout(prev => prev && {...prev,qrData:null});
       setError(err.message || 'No se pudo abrir Mercado Pago.');
     } finally {
@@ -147,8 +162,10 @@ export default function MercadoPagoCheckout({
     }
   };
 
-  const paid = isMpPaidStatus(checkout?.status) && checkout?.appliedAt;
-  const reviewing = checkout?.reconciliationPending;
+  const reviewing = Boolean(checkout?.reconciliationPending);
+  const received = reviewing || isMpPaidStatus(checkout?.status);
+  const paid = received && !reviewing && checkout?.appliedAt;
+  const receivedAmount = Number(checkout?.amount) > 0 ? formatCurrency(checkout.amount) : null;
   const onsite = mode === 'qr' && !subscribe;
   const payload = checkout?.qrData || checkout?.initPoint || '';
   const action = subscribe
@@ -171,7 +188,7 @@ export default function MercadoPagoCheckout({
         </button>
       ) : null}
 
-      {payload && !paid && !reviewing ? (
+      {payload && !received ? (
         <div className="mp-box-wait">
           <div className="mp-box-qr">
             <QRCodeSVG value={payload} size={168} level="M" includeMargin />
@@ -194,27 +211,32 @@ export default function MercadoPagoCheckout({
         </div>
       ) : null}
 
-      {checkout?.awaitingConfirmation && !paid && !reviewing && <p className="mp-box-hint" role="status">
+      {checkout?.awaitingConfirmation && !received && <p className="mp-box-hint" role="status">
         Mercado Pago está procesando la orden. Esperá la confirmación del pago.
       </p>}
-      {reviewing ? (
+      {received && !paid && (
         <p className="mp-box-hint" role="status">
-          Mercado Pago recibió {formatCurrency(checkout.amount)}. Administración está conciliando la operación
-          {' '}{checkout.providerPaymentId}. Ya pagaste.
+          Mercado Pago recibió {receivedAmount || 'el pago'}.
+          {checkout.providerPaymentId && <> Referencia {checkout.providerPaymentId}.</>}
+          {relatedPayment
+            ? ' Este importe corresponde a un pago anterior. Consultá el saldo cuando se acredite.'
+            : reviewing ? ' Administración está conciliando la operación. Ya pagaste.' : ' Connect está acreditando el pago.'}
         </p>
-      ) : null}
-      {renewableQr && checkout && !paid && !reviewing ? (
+      )}
+      {renewableQr && checkout && !received ? (
         <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => start(kind)}>
           {coloniaFamilyId ? 'Consultar o renovar QR familiar' : 'Consultar o renovar QR del titular'}
         </button>
       ) : null}
-      {coloniaFamilyId && onFamilyReleased && !paid && !reviewing &&
+      {coloniaFamilyId && onFamilyReleased && !received &&
         <button type="button" className="btn btn-secondary btn-sm" disabled={disabled || busy} onClick={() => start(kind,true)}>
           Liberar selección sin cobro
         </button>}
-      {paid ? <p className="mp-box-ok">Pago acreditado.</p> : null}
+      {paid ? <p className="mp-box-ok">{relatedPayment
+        ? 'El pago anterior quedó acreditado. Actualizá la cuenta para consultar el saldo.'
+        : 'Pago acreditado.'}</p> : null}
       {error ? <p className="mp-box-err" role="alert">{error}</p> : null}
-      {checkout && !paid && !reviewing ? (
+      {checkout && !received ? (
         <p className="mp-box-hint">
           <RefreshCw size={12} /> Esperando la confirmación de Mercado Pago…
         </p>
