@@ -27,6 +27,7 @@ import { applyDuesPartsDelta } from '../accounting/currentAccountBalances';
 import { journalAccountForPayment } from './clubBanks';
 import { nowTimeAR, todayISODateAR } from '../../lib/arDate';
 import { money } from '../money';
+import { combinedChargeJournalCredits } from './combinedChargeAllocation';
 import {
   detectFeeLedgerFichaAnomalies,
   shouldBlockLedgerOnlyCollection,
@@ -476,6 +477,7 @@ export function normalizePaymentSplits(raw = [], {
 export function buildDuesCollectionJournalLines({
   cashReceived,
   socialIncome,
+  tennisIncome = 0,
   discount = 0,
   cashAccount = 'Caja General',
   mixedSplits = null,
@@ -485,6 +487,13 @@ export function buildDuesCollectionJournalLines({
   const cash = money(cashReceived);
   const disc = money(discount);
   const income = money(socialIncome != null ? socialIncome : cash + disc);
+  const tennis = money(tennisIncome);
+  if (tennis > income + 0.01 || tennis < 0) {
+    throw new Error('La cuota social y el tenis no cierran con el total del ingreso.');
+  }
+  const conceptCredits = combinedChargeJournalCredits({
+    socialAmount: money(income - tennis), tennisAmount: tennis,
+  });
   const discountLine = disc > 0.009
     ? [{ account: DUES_DISCOUNT_ACCOUNT, type: 'debit', amount: disc }]
     : [];
@@ -514,7 +523,7 @@ export function buildDuesCollectionJournalLines({
     const built = [
       ...lines,
       ...discountLine,
-      { account: POS_DUES_INCOME_ACCOUNT, type: 'credit', amount: income },
+      ...conceptCredits,
       ...(financingCredit > 0.009
         ? [{ account: POS_FINANCING_INCOME_ACCOUNT, type: 'credit', amount: financingCredit }]
         : []),
@@ -533,13 +542,20 @@ export function buildDuesCollectionJournalLines({
       cardAccount: cashAccount || POS_CARD_RECEIVABLE_ACCOUNT,
       discountAccount: DUES_DISCOUNT_ACCOUNT,
     });
-    return pos.lines;
+    if (!(tennis > 0.009)) return pos.lines;
+    const splitLines = pos.lines.flatMap((line) => (
+      line.account === POS_DUES_INCOME_ACCOUNT && line.type === 'credit'
+        ? conceptCredits
+        : [line]
+    ));
+    assertJournalLinesBalanced(splitLines);
+    return splitLines;
   }
 
   const plain = [
     ...(cash > 0.009 ? [{ account: cashAccount, type: 'debit', amount: cash }] : []),
     ...discountLine,
-    { account: POS_DUES_INCOME_ACCOUNT, type: 'credit', amount: income },
+    ...conceptCredits,
   ];
   assertJournalLinesBalanced(plain);
   return plain;
