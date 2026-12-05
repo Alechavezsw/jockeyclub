@@ -22,7 +22,7 @@ const dateKey = (raw) => {
 export const MP_COMBINED_SCOPE = 'social_tenis';
 
 /** Arma un desglose de conceptos en centavos; no recibe dos medios como dos cobros. */
-export function normalizeMpCombinedCharge(input, { amount, discount = 0 } = {}) {
+export function normalizeMpCombinedCharge(input, { amount, discount = 0, creditApplied = 0 } = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new Error('Falta el desglose de los conceptos de este cobro.');
   }
@@ -61,15 +61,16 @@ export function normalizeMpCombinedCharge(input, { amount, discount = 0 } = {}) 
   }
   const cashCents = roundCents(amount);
   const discountCents = roundCents(discount);
-  if (cashCents == null || discountCents == null || cashCents <= 0) {
+  const creditCents = roundCents(creditApplied);
+  if (cashCents == null || discountCents == null || creditCents == null || cashCents <= 0) {
     throw new Error('El importe del pago es inválido.');
   }
   const dueCents = socialCents + tennisCents + surchargeCents;
-  if (cashCents + discountCents !== dueCents) {
+  if (cashCents + discountCents + creditCents !== dueCents) {
     throw new Error('El cobro no coincide con el desglose de cuota social y tenis.');
   }
-  if (discountCents > socialCents + surchargeCents) {
-    throw new Error('El descuento no puede afectar el saldo de tenis.');
+  if (discountCents + creditCents > socialCents + surchargeCents) {
+    throw new Error('El descuento o el crédito social no puede afectar el saldo de tenis.');
   }
   const items = [...selected.values()].sort((a, b) =>
     a.dueOn.localeCompare(b.dueOn) || a.scope.localeCompare(b.scope));
@@ -82,6 +83,7 @@ export function normalizeMpCombinedCharge(input, { amount, discount = 0 } = {}) 
     tennisAmount: tennisCents / CENTS,
     amount: cashCents / CENTS,
     discount: discountCents / CENTS,
+    creditApplied: creditCents / CENTS,
   };
 }
 
@@ -121,7 +123,11 @@ export function intentHasValidatedCombinedCharge(intent) {
   const meta = intent?.meta || {};
   if (String(intent?.kind || '') !== 'dues' || meta.chargeScope !== MP_COMBINED_SCOPE) return false;
   try {
-    normalizeMpCombinedCharge(meta.chargeBreakdown, { amount: intent.amount, discount: meta.discount || 0 });
+    normalizeMpCombinedCharge(meta.chargeBreakdown, {
+      amount: intent.amount,
+      discount: meta.discount || 0,
+      creditApplied: meta.creditApplied || 0,
+    });
     return meta.combinedQuoteValidated === true;
   } catch {
     return false;
