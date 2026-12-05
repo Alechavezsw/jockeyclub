@@ -99,12 +99,12 @@ as $ready$
     exists (
       select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
       where n.nspname='public' and p.proname='apply_mp_approved_payment'
-        and position('MP_MULTI_CONCEPT_V1' in pg_get_functiondef(p.oid))>0
+        and position('MP_COMBINED_ATOMIC_V1' in pg_get_functiondef(p.oid))>0
     )
     and exists (
       select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
       where n.nspname='public' and p.proname='member_payment_posts_dues'
-        and position('v_joint_capital' in pg_get_functiondef(p.oid))>0
+        and position('jockey.internal_mp_combined' in pg_get_functiondef(p.oid))>0
     )
     and exists (
       select 1 from public.chart_of_accounts
