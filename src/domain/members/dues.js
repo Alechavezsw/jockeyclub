@@ -2553,7 +2553,9 @@ function baseCollectionPeriodChoices(member, today = new Date(), { chargeScope =
   const hasLedger = Array.isArray(member?.feeLedgerLines) && member.feeLedgerLines.length > 0;
   if ((scope === 'social' || scope === 'all') && fichaBalance > 0.01 && hasLedger) {
     const ledgerChoices = collectionChoicesFromFeeLedger(member, paidOn, {
-      chargeScope: 'social',
+      // 'all' permite una sola operación con cuota + tenis sin sumar mora a tenis.
+      // 'social' se conserva para cotizaciones de cuota social exclusivamente.
+      chargeScope: scope === 'all' ? 'all' : 'social',
       // La fecha del período identifica el mes y su vencimiento.
       // La tarifa es la del día del cobro: la del mes puede ser la histórica.
       tariffOf: () => duesCurrentTariffForCollection(member, paidOn, { chargeScope: 'social' }),
