@@ -65,6 +65,17 @@ describe('Caja: un concepto por recibo', () => {
     });
   });
 
+  it('no ofrece QR de Mercado Pago para tenis hasta que tenga circuito propio', async () => {
+    render(<CollectDuesModal
+      member={fixture()} onClose={() => {}} onConfirm={async () => {}} formatCurrency={fmt}
+    />);
+    await screen.findByText(/^Meses del recibo$/i);
+    fireEvent.click(periods().tennis);
+    fireEvent.click(screen.getByRole('radio', { name: /^MP$/i }));
+    expect(screen.getByRole('alert').textContent).toMatch(/QR de tenis no está habilitado/i);
+    expect(screen.queryByRole('button', { name: /Cobrar.*con QR/i })).toBeNull();
+  });
+
   it('al registrar tenis envía solo abono_tenis y su período', async () => {
     const onConfirm = vi.fn(async () => {});
     render(<CollectDuesModal
