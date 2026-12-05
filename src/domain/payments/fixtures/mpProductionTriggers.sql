@@ -208,3 +208,29 @@ create trigger trg_zz_sync_member_due_dates_from_receipt
 create trigger journal_lines_balance_trg
   after insert or delete or update on public.journal_lines
   for each row execute function public.assert_journal_balanced();
+
+CREATE OR REPLACE FUNCTION public.assert_entry_balanced_on_post()
+ RETURNS trigger
+ LANGUAGE plpgsql
+AS $function$
+declare v_debit numeric(14,2); v_credit numeric(14,2); v_closed boolean;
+begin
+  if new.status = 'posted' and old.status is distinct from 'posted' then
+    select coalesce(sum(debit),0), coalesce(sum(credit),0) into v_debit, v_credit
+    from public.journal_lines where journal_entry_id = new.id;
+    if v_debit = 0 or v_debit <> v_credit then
+      raise exception 'No se puede publicar un asiento desbalanceado (debe %, haber %)', v_debit, v_credit;
+    end if;
+    select is_closed into v_closed from public.fiscal_periods where id = new.fiscal_period_id;
+    if v_closed then raise exception 'El período fiscal está cerrado'; end if;
+    new.posted_at := coalesce(new.posted_at, now());
+  end if;
+  if old.status = 'posted' and new.status = 'draft' then
+    raise exception 'Un asiento publicado no puede volver a borrador; anúlelo (void)';
+  end if;
+  return new;
+end; $function$
+
+create trigger journal_entries_post_trg
+  before update on public.journal_entries
+  for each row execute function public.assert_entry_balanced_on_post();
