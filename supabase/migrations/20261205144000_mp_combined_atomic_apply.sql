@@ -469,7 +469,12 @@ begin
 
   if v_intent.kind in ('dues', 'subscription')
      and lower(coalesce(v_intent.concept, '') || ' ' || coalesce(v_intent.meta->>'chargeScope', ''))
-         ~* '(abono[_ -]*tenis|(^|[^a-z])tenis([^a-z]|$))' then
+         ~* '(abono[_ -]*tenis|(^|[^a-z])tenis([^a-z]|$))'
+     and not (
+       v_intent.kind='dues'
+       and v_intent.meta->>'chargeScope'='social_tenis'
+       and v_intent.meta->>'combinedQuoteValidated'='true'
+     ) then
     raise exception 'El cobro de tenis no se imputa como cuota social.';
   end if;
 
