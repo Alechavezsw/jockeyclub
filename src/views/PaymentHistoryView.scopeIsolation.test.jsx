@@ -75,12 +75,15 @@ describe('Portal del socio: cobrar solo cuota social', () => {
     // En el período sintético (todavía sin vencer) lateBase puede ser 0:
     // lo que protege esta prueba es no sumar el abono de tenis al cronograma social.
     expect(schedule).toEqual([expect.objectContaining({ dueOn, capital: 70000 })]);
-    expect(screen.getByTestId('checkout-subscription').dataset.amount).toBe('70000');
+    // La adhesión se habilita recién cuando pague la cuota social.
+    expect(screen.queryByTestId('checkout-subscription')).toBeNull();
   });
 
   it('si solo quedan $12.000 de tenis, no ofrece QR de cuota social', () => {
     standin(fixture({ socialPending: 0 }));
     expect(screen.queryByTestId('checkout-dues')).toBeNull();
+    // Un débito de tenis pendiente no debe impedir la adhesión a cuota social.
+    expect(screen.getByTestId('checkout-subscription').dataset.amount).toBe('70000');
   });
 
   it('si falta el libro por concepto, bloquea el pago y no inventa importes', () => {
