@@ -32,6 +32,8 @@ create table public.mp_intents(
   applied_at timestamptz,meta jsonb not null default '{}'::jsonb,
   created_at timestamptz default now(),updated_at timestamptz default now()
 );
+create unique index mp_intents_provider_payment_uidx
+  on public.mp_intents(provider_payment_id) where provider_payment_id is not null;
 create table public.member_payments(
   id uuid primary key default gen_random_uuid(),member_id uuid not null,
   amount numeric not null,paid_at date not null,method text,concept text,
