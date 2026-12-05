@@ -53,7 +53,7 @@ describe('Mercado Pago: una operación, conceptos separados', () => {
     expect(quote.amount + quote.discount).toBe(82000);
     expect(() => normalizeMpCombinedCharge({
       items: [{ ...items[0], capital: 1000 }, items[1]],
-    }, { amount: 1000, discount: 12000 })).toThrow(/descuento no puede afectar/i);
+    }, { amount: 1000, discount: 12000 })).toThrow(/descuento o el crédito social no puede afectar/i);
   });
 
   it('rechaza diferencia de centavos y conceptos repetidos', () => {
