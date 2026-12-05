@@ -2173,7 +2173,7 @@ export function recordTennisAbonoCollection(member, {
             amount: value,
           })),
           ...discountLine,
-          { account: 'Cuotas Sociales', type: 'credit', amount: income },
+          { account: 'Abonos de Tenis', type: 'credit', amount: income },
         ],
         sourceModule: 'cuotas',
         sourceId: paymentWithBalance.id,
@@ -2188,7 +2188,7 @@ export function recordTennisAbonoCollection(member, {
             ? [{ account: cashAccount, type: 'debit', amount: paymentWithBalance.amount }]
             : []),
           ...discountLine,
-          { account: 'Cuotas Sociales', type: 'credit', amount: income },
+          { account: 'Abonos de Tenis', type: 'credit', amount: income },
         ],
         sourceModule: 'cuotas',
         sourceId: paymentWithBalance.id,
