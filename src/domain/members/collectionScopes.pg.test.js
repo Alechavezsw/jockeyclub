@@ -17,7 +17,7 @@ const migration = readFileSync(
 // Probar el guard que se instala en la última migración: cobro junto permitido.
 const guard = migration.match(/new_guard constant text := \$newguard\$([\s\S]*?)\$newguard\$;/)?.[1];
 const liquidationSql = readFileSync(
-  join(root, 'supabase/migrations/20261205091000_liquidacion_credito_y_saldo.sql'),
+  join(root, 'supabase/migrations/20261205091729_preserve_future_credit_across_monthly_dues_and_fix_open_capital_snapshot_20261205.sql'),
   'utf8',
 );
 const liquidationGuard = liquidationSql.match(/new_guard constant text := \$guard\$([\s\S]*?)\$guard\$;/)?.[1];

@@ -1,3 +1,4 @@
+import { addDaysISODate } from '../../lib/arDate.js';
 import * as M from '../mappers';
 import { unwrap, reservationSlotTakenMessage, DbError } from '../errors';
 import { sb, audit } from './shared.js';
@@ -31,9 +32,9 @@ export async function getPaidReservation(intent, memberNumber) {
 export async function listReservationOccupancy({ limit, fromDate } = {}) {
   let q = sb()
     .from('reservation_occupancy')
-    .select('id, facility_id, reservation_date, time_slot, status, guests, created_at')
+    .select('*')
     .order('reservation_date', { ascending: false });
-  if (fromDate) q = q.gte('reservation_date', fromDate);
+  if (fromDate) q = q.gte('reservation_date', addDaysISODate(fromDate, -1));
   if (limit && Number(limit) > 0) q = q.limit(Number(limit));
   const rows = await unwrap(q, 'No se pudo cargar la ocupación de canchas');
   return (rows || []).map(M.reservationOccupancyFromRow);

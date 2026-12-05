@@ -103,18 +103,15 @@ export function addDaysIso(iso, days) {
 }
 
 export function facilityTurns(facility) {
-  if (Array.isArray(facility?.turns) && facility.turns.length) {
-    return facility.turns.map((turn) => ({
-      time: turn.time,
-      endTime: turn.endTime || null,
-      label: turn.label || turn.time,
-      openDay: turn.openDay === true,
-      endsNextDay: turn.endsNextDay === true
-        || (Boolean(turn.endTime)
-          && parseInt(String(turn.endTime).slice(0, 2), 10) < parseInt(String(turn.time).slice(0, 2), 10)),
-    }));
-  }
-  return (facility?.slots || []).map((time) => ({ time, endTime: null, label: time }));
+  const turns = facility?.turns?.length ? facility.turns : (facility?.slots || []).map(time => ({ time }));
+  const duration = Math.round((Number(facility?.rules?.slotDurationHours) || 1.5) * 60);
+  return turns.map(turn => {
+    const [hour, minute] = turn.time.split(':').map(Number);
+    const end = (hour * 60 + minute + duration) % 1440;
+    const endTime = turn.endTime || [Math.floor(end / 60), end % 60].map(n => String(n).padStart(2, '0')).join(':');
+    return { time: turn.time, endTime, label: turn.label || turn.time, openDay: turn.openDay === true,
+      endsNextDay: turn.endsNextDay === true || endTime <= turn.time };
+  });
 }
 
 export function turnByTime(facility, time) {
@@ -238,7 +235,7 @@ export function validateMemberBooking({
 
   const taken = openDay
     ? facilityDayTaken(reservations, { facilityId: facility.id, date: day })
-    : hasReservationConflict(reservations, { facilityId: facility.id, date: day, time: turn.time });
+    : hasReservationConflict(reservations, { facilityId: facility.id, date: day, time: turn.time, endTime: turn.endTime });
   if (taken) {
     return { ok: false, error: 'Ese turno ya está reservado.' };
   }

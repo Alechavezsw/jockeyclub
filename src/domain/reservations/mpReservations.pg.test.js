@@ -29,10 +29,13 @@ beforeAll(async () => {
   const ops = sql('20260726150000_ops_modules');
   await query(ops.slice(ops.indexOf('create table if not exists public.facilities'),ops.indexOf('create table if not exists public.reservation_waitlist')));
   await query(sql('20261103160000_reservation_slot_unique'));
-  await query(`alter table public.members add full_name text default 'Socio de prueba';
+  await query(`alter table public.members add full_name text default 'Socio de prueba', add tier text;
+    create table public.app_settings(key text primary key, value jsonb);
+    insert into public.app_settings values('facility_catalog','[{"id":"salon","category":"salon","name":"Salón","defaultPrice":60000,"turns":[
+      {"time":"18:00","endTime":"22:00"},{"time":"20:00","endTime":"03:30"},{"time":"02:00","endTime":"04:00"},{"time":"03:30","endTime":"05:00"}]}]');
     create schema auth;
     create function auth.uid() returns uuid language sql as $$ select '00000000-0000-4000-8000-000000000001'::uuid $$;
-    create function public.has_staff_access() returns boolean language sql as $$select true$$;
+    create function public.has_staff_access() returns boolean language sql as $$select coalesce(current_setting('test.rol',true),'') <> 'socio'$$;
     create function public.member_is_operational(m public.members) returns boolean language sql as $$select m.status='active'$$;
     create function public.member_is_dues_exempt(m public.members) returns boolean language sql as $$select false$$;
     insert into public.chart_of_accounts(code,name) values('4.1.02','Reservas e Instalaciones'),('1.1.01','Caja');
@@ -86,6 +89,65 @@ describe('Reservas, Caja y acreditación de Mercado Pago', () => {
     const winner = results.findIndex(r=>r.applied);
     expect((await query("select member_id,meta->>'mpIntentId' as intent from public.reservations")).rows)
       .toEqual([{member_id:[member,other][winner],intent:ids[winner]}]);
+    expect(await scalar('select count(*)::int from public.journal_entries')).toBe(1);
+  });
+  const cotizar = (time, day='2026-12-20', space='salon') => scalar(
+    'select public.mp_reservation_deposit_quote($1,$2,$3,$4)',[member,space,day,time]);
+  it('valida la tarifa del catálogo, el total de Anhelo y la exención de comisión', async () => {
+    expect(await cotizar('18:00')).toMatchObject({estimatedPrice:60000,depositAmount:30000,endTime:'22:00'});
+    await query("insert into public.facilities(id,name) values('salon_anhelo','Anhelo')");
+    expect(await cotizar('20:00',slot.date,'salon_anhelo')).toMatchObject({estimatedPrice:200000,depositAmount:200000,status:'pending'});
+    await query("update public.members set tier='comision' where id=$1",[member]);
+    try { expect((await cotizar('18:00')).depositAmount).toBe(0); }
+    finally { await query('update public.members set tier=null where id=$1',[member]); }
+    await expect(cotizar('05:00')).rejects.toThrow(/disponible/);
+    expect(await scalar("select has_function_privilege('authenticated','public.mp_reservation_deposit_quote(uuid,text,date,text,boolean)','execute')")).toBe(false);
+  });
+  it('deja en conciliación una seña si el catálogo cambió desde el checkout', async () => {
+    const reference=await cotizar('18:00');
+    const payment=await intent(reference,reference.depositAmount,member,'Seña');
+    await query(`update public.app_settings set value=jsonb_set(value,'{0,defaultPrice}','64000')`);
+    try {
+      expect((await apply(payment,30000)).reconciliationPending).toBe(true);
+      expect(await scalar('select count(*)::int from public.reservations')).toBe(0);
+      expect(await scalar('select count(*)::int from public.journal_entries')).toBe(0);
+    } finally { await query(`update public.app_settings set value=jsonb_set(value,'{0,defaultPrice}','60000')`); }
+  });
+  it('dos señas simultáneas en horarios distintos que se cruzan generan un solo asiento', async () => {
+    const slots=await Promise.all([cotizar('18:00'),cotizar('20:00')]);
+    const ids=await Promise.all(slots.map((b,i)=>intent(b,30000,i===0?member:other,'Seña')));
+    const results=await Promise.all(ids.map(id=>apply(id,30000)));
+    expect(results.filter(r=>r.applied)).toHaveLength(1);
+    expect(results.filter(r=>r.reconciliationPending)).toHaveLength(1);
+    expect(await scalar('select count(*)::int from public.journal_entries')).toBe(1);
+  });
+  it('un turno nocturno ocupa la madrugada siguiente y libera el salón a la hora de fin', async () => {
+    const night=await cotizar('20:00');
+    expect((await apply(await intent(night,30000,member,'Seña'),30000)).applied).toBe(true);
+    await expect(cotizar('02:00','2026-12-21')).rejects.toThrow(/superpone/);
+    expect((await cotizar('02:00')).time).toBe('02:00');
+    expect((await cotizar('03:30','2026-12-21')).time).toBe('03:30');
+    await query("update public.reservations set status='rejected'");
+    expect((await apply(await intent(night,30000,other,'Seña'),30000)).applied).toBe(true);
+  });
+  it('el alta desde el portal por transferencia valida el mismo precio y el mismo turno', async () => {
+    const client=await db.pool.connect();
+    try {
+      await client.query("set test.rol='socio'");
+      const insert=(amount)=>client.query(`insert into public.reservations(facility_id,member_id,member_name,reservation_date,time_slot,meta)
+        values('salon',$1,'Socio ficticio','2026-12-20','18:00',jsonb_build_object('estimatedPrice',$2::numeric,'depositAmount',30000,'paymentMethod','transferencia'))`,[member,amount]);
+      await expect(insert(30000)).rejects.toThrow(/tarifa/);
+      await insert(60000);
+      await expect(cotizar('20:00')).rejects.toThrow(/superpone/);
+    } finally {await client.query('reset test.rol');client.release();}
+  });
+  it('el QR de Caja permite pagar el alquiler completo y acredita una sola reserva', async () => {
+    const booking={...await cotizar('18:00'),payFull:true};
+    const id=await intent(booking,60000,member,'Total reserva');
+    await query(`update public.mp_intents set meta=jsonb_set(meta,'{channel}','"onsite"') where id=$1`,[id]);
+    expect((await apply(id,60000)).applied).toBe(true);
+    await apply(id,60000);
+    expect(await scalar('select meta from public.reservations')).toMatchObject({paidInFull:true,depositAmount:30000,chargedPrice:60000});
     expect(await scalar('select count(*)::int from public.journal_entries')).toBe(1);
   });
   it('una orden de resto histórica que perdió el identificador nunca abre otro turno', async () => {

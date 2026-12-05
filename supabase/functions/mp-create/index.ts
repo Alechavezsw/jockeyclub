@@ -778,6 +778,7 @@ Deno.serve(async (req) => {
       ? (body.booking as Record<string, unknown>)
       : null;
     let balanceQuote = null;
+    let depositQuote = null;
     if (booking && ("settleBalance" in booking || "reservationId" in booking)) {
       if (kind !== "booking" || channel !== "online" || booking.settleBalance !== true ||
           typeof booking.reservationId !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(booking.reservationId)) {
@@ -792,15 +793,33 @@ Deno.serve(async (req) => {
       concept = ("Resto reserva · " + data.facilityId + " · " + data.date + " " + data.time).slice(0,240);
     }
     if (kind === "booking" && channel === "subscription") return json(400, {error:"La reserva requiere un pago único."});
-    if (kind === "booking" && channel === "online" && !balanceQuote) {
-      if (!booking || /^resto\s+(de\s+)?reserva/i.test(concept) || typeof booking.facilityId !== "string" || !booking.facilityId.trim() ||
-          typeof booking.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(booking.date) ||
-          typeof booking.time !== "string" || !booking.time.trim() || money(booking.depositAmount) !== amount || money(booking.estimatedPrice) < amount) {
-        return json(400, {error:"Verificá el turno y el importe de la reserva antes de pagar."});
+    if (kind === "booking" && !balanceQuote) {
+      const desk = channel === "onsite";
+      if (!booking || /^resto\s+(de\s+)?reserva/i.test(concept) || typeof booking.facilityId !== "string" ||
+          !booking.facilityId.trim() || typeof booking.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(booking.date) ||
+          typeof booking.time !== "string" || !booking.time.trim()) {
+        return json(400, {error:"Verificá el turno antes de pagar la reserva."});
       }
-      const occupied = await admin.from("reservations").select("id").eq("facility_id", booking.facilityId)
-        .eq("reservation_date", booking.date).eq("time_slot", booking.time).neq("status","cancelled").limit(1);
-      if (occupied.error || occupied.data?.length) return json(409, {error:"No se pudo confirmar que el turno siga libre."});
+      if (!member || (wantedNumber && wantedNumber !== member.member_number) ||
+          (!desk && isStaff && member.profile_id !== user.id)) {
+        return json(403, {error:"Seleccioná al titular de la reserva."});
+      }
+      if (desk) {
+        if (!isStaff || !wantedNumber) return json(403,{error:"Seleccioná al titular en Caja."});
+        const access = await userClient.rpc("has_capability",{p_capability:"payments.collect"});
+        if (access.error || access.data !== true) return json(403,{error:"Falta el permiso para cobrar en Caja."});
+      }
+      const {data, error} = await admin.rpc("mp_reservation_deposit_quote", {
+        p_member:member.id, p_facility:booking.facilityId, p_day:booking.date, p_time:booking.time,
+      });
+      const payFull = desk && booking.payFull === true;
+      if (error || !data || Number(payFull ? data.estimatedPrice : data.depositAmount) !== amount ||
+          Number(data.estimatedPrice) !== Number(booking.estimatedPrice) ||
+          Number(data.depositAmount) !== Number(booking.depositAmount) ||
+          (booking.endTime && booking.endTime !== data.endTime)) {
+        return json(409, {error:error?.message || "Cambió la tarifa o el turno. Actualizá la reserva."});
+      }
+      depositQuote = desk ? {...data, payFull, status:"confirmed", notes:String(booking.notes || "").slice(0,500)} : data;
     }
     const bookingMeta = balanceQuote ?? (booking && (kind === "booking" || kind === "reservation")
       ? {
@@ -814,6 +833,7 @@ Deno.serve(async (req) => {
         estimatedPrice: Number(booking.estimatedPrice) || undefined,
         depositAmount: Number(booking.depositAmount) || undefined,
         status: String(booking.status || "confirmed").slice(0, 32) || "confirmed",
+        ...depositQuote,
       }
       : null);
     const rawPos = String(mpSet.posId || "jcsjcaja").trim().slice(0, 40) || "jcsjcaja";
@@ -865,6 +885,12 @@ Deno.serve(async (req) => {
       MP_COLONIA_ACCOUNT_SCOPE,member?.id,enrollmentId,accountColoniaProof,combinedQuote,discountAuthorization || null,...(accountDesk ? ["onsite"] : []),
     ]) : poolSeason ? await accountIntentId(["pileta_temporada",kind,member?.id,poolQuote,poolAccountProof,combinedQuote,discountAuthorization || null,channel]) : "";
     let accountTicket = balanceQuote ? await accountIntentId(["saldo_reserva", member?.id, balanceQuote]) : accountKey;
+    if (depositQuote && booking?.requestId) {
+      if (typeof booking.requestId !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(booking.requestId)) {
+        return json(400,{error:"Volvé a seleccionar el turno."});
+      }
+      accountTicket = await accountIntentId(["reserva",member?.id,channel,amount,bookingMeta,booking.requestId]);
+    }
     if (accountDesk) {
       const {data,error} = await admin.rpc("mp_colonia_desk_ticket",{p_key:accountKey});
       if (error || !data) return json(503,{error:"No se pudo recuperar la operación de Caja."});
@@ -875,7 +901,7 @@ Deno.serve(async (req) => {
         ...intentFields, ...(ticket ? {id:ticket, external_reference:ticket} : {}),
       }).select("*").single();
       if (!ticket || inserted.error?.code !== "23505") return inserted;
-      if (poolSeason || balanceQuote) return await admin.from("mp_intents").select("*").eq("id",ticket).eq("member_id",member?.id).eq("kind",kind).single();
+      if (poolSeason || balanceQuote || depositQuote) return await admin.from("mp_intents").select("*").eq("id",ticket).eq("member_id",member?.id).eq("kind",kind).single();
       if (withColonia) return await admin.from("mp_intents").select("*").eq("id",ticket)
         .eq("member_id",member?.id).eq("meta->>chargeScope",MP_COLONIA_ACCOUNT_SCOPE).single();
       return await admin.from("mp_intents").select("*").eq("id",ticket).eq("kind","colonia")
@@ -963,7 +989,7 @@ Deno.serve(async (req) => {
       await ensureCashRegister(token, posId);
       const created = await mpJson("/v1/orders", token, {
         method: "POST",
-        ...((familyTicket || accountDesk) ? {idempotencyKey:intent.id} : {}),
+        ...((familyTicket || accountDesk || depositQuote) ? {idempotencyKey:intent.id} : {}),
         body: {
           type: "qr",
           total_amount: moneyText(amount),

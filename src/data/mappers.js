@@ -318,7 +318,7 @@ export function reservationOccupancyFromRow(row) {
     memberName: null,
     date: row.reservation_date,
     time: row.time_slot,
-    endTime: null,
+    endTime: row.end_time || null,
     guests: row.guests || 0,
     guestNames: '',
     status: row.status || 'confirmed',

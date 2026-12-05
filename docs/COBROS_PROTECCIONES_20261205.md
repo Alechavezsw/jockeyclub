@@ -14,9 +14,9 @@ no se duplican los ingresos. Recargos sólo sobre cuota social.
 
 ## Estado real y seguridad
 
-- Las migraciones `20261205090000`, `20261205091000` y
-  `20261205092000` reflejan guardas **ya instaladas** en producción.
-  La `092000` incluye la prohibición anterior de operar cuota+tenis en
+- Las migraciones `20261205010429`, `20261205091729` y
+  `20261205095211` reflejan guardas **ya instaladas** en producción.
+  La tercera incluye la prohibición anterior de operar cuota+tenis en
   el mismo comprobante: **esa prohibición debe sustituirse**, no mantene­rse
   como requisito comercial.
 - `20261205130000_abonos_tenis_cuenta_separada.sql` propone la cuenta
@@ -56,7 +56,9 @@ El botón **Pagar resto** enviaba el identificador de la reserva y la función d
 - **Saldo de una reserva.** Connect consulta el titular, el turno, el precio y lo abonado antes de emitir el enlace y vuelve a comprobarlos al acreditar. Ante una aprobación tardía con la reserva cancelada, saldada o modificada, el importe y la referencia de Mercado Pago quedan en conciliación. Las órdenes históricas de resto que perdieron el identificador requieren revisión.
 - **Seña del portal.** Un turno ocupado impide abrir el enlace. Si dos personas pagan antes de que llegue la primera acreditación para el mismo horario, se confirma una reserva y el otro pago se deriva a Administración. El portal recarga la reserva creada por el servidor.
 - **Caja y portal.** Anotar una seña en cuenta corriente conserva el importe pendiente hasta que se registre un pago. El saldo conserva sus centavos. Para una reserva de $60.000 con $30.000 abonados, PostgreSQL registró un débito de $30.000 en Mercado Pago y un crédito de $30.000 en Reservas e Instalaciones. Un segundo aviso conservó ese único asiento.
-- **Alcance de esta prueba.** Se comprobó el turno con el mismo espacio, fecha y hora de inicio. Quedan la validación de la tarifa de una reserva nueva desde el catálogo del servidor, los turnos con horarios superpuestos y el cobro conjunto con cuota y tenis. El despliegue requiere instalar primero la migración y después la función y la interfaz compatibles.
+- **Reservas nuevas.** Caja y el portal consultan al servidor por el espacio, el turno y el importe antes de iniciar Mercado Pago. Se conserva el pago completo de Anhelo, la seña ordinaria del 50 %, la opción de pago completo en Caja y la exención de comisión. La acreditación vuelve a cotizar y deja en conciliación un pago aprobado si cambió la tarifa o el turno.
+- **Disponibilidad.** Los horarios se comprueban por intervalo. Una reserva nocturna ocupa la madrugada siguiente hasta la hora de fin. El servidor serializa las altas del mismo espacio, incluidas las de Caja. La vista de ocupación comparte el horario de fin con el portal.
+- **Publicación.** El historial del PR usa los tres identificadores ya registrados por Connect. Aplicar primero las migraciones pendientes, después las funciones compatibles y finalmente la interfaz. El carrito conjunto de reservas con cuota y tenis sigue pendiente.
 
 ## Criterios de aceptación
 
@@ -75,7 +77,7 @@ El botón **Pagar resto** enviaba el identificador de la reserva y la función d
 
 ## Publicación
 
-El PR permanece en borrador, sin merge ni despliegue. Para publicar deben
+El PR permanece en borrador, pendiente de integración y despliegue. Para publicar deben
 aprobar pruebas de Caja, MP, POS, cuotas, tenis, pileta y Colonia,
 y comprobarse que la versión de servidor es compatible con el frontend.
 El usuario no autorizó staging de Supabase con costo recurrente.

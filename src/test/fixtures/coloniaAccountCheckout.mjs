@@ -26,6 +26,10 @@ globalThis.fixtureDb={
       case 'has_staff_access': return {data:staff};
       case 'has_capability': return {data:mayCollect};
       case 'member_id_is_dues_exempt': return {data:false};
+      case 'mp_reservation_deposit_quote':
+        assert.equal(params.p_member,member.id);
+        return slotOccupied ? {error:{message:'El turno se superpone'}} :
+          {data:{facilityId:'salon',facilityName:'Salón',date:'2026-12-20',time:'18:00',endTime:'22:00',status:'pending',estimatedPrice:60000,depositAmount:30000}};
       case 'mp_reservation_balance_quote':
         assert.equal(params.p_member,member.id);
         return params.p_reservation===reservationId ? {data:bookingQuote} : {error:{message:'Reserva ajena'}};
@@ -76,6 +80,7 @@ globalThis.fixtureDb={
       assert.equal(table,'mp_intents');
       if(filterHeld)return {data:[]};
       if(insert){
+        insert.id ??= randomUUID();
         if(intents.has(insert.id))return {error:{code:'23505'}};
         intents.set(insert.id,insert);
         return {data:insert};
@@ -202,3 +207,21 @@ assert.equal(balance.status,200,JSON.stringify(balance));
 assert.deepEqual(intents.get(balance.body.id).meta.booking,bookingQuote);
 assert.equal((await checkout(saldo)).body.id,balance.body.id);
 assert.equal(external,initialCount+1);
+
+slotOccupied=false;
+const turno={requestId:randomUUID(),facilityId:'salon',date:'2026-12-20',time:'18:00',estimatedPrice:60000,depositAmount:30000};
+const pre=external;
+assert.equal((await checkout({...saldo,booking:{...turno,estimatedPrice:55000}})).status,409);
+assert.equal(external,pre);
+const sena=await checkout({...saldo,booking:turno});
+assert.equal(sena.status,200,JSON.stringify(sena));
+assert.equal(intents.get(sena.body.id).meta.booking.status,'pending');
+assert.equal((await checkout({...saldo,booking:turno})).body.id,sena.body.id);
+staff=true;
+const mostrador={...saldo,memberNumber:member.member_number,channel:'onsite',amount:60000,booking:{...turno,payFull:true}};
+mayCollect=false;
+assert.equal((await checkout(mostrador)).status,403);
+mayCollect=true;
+const completa=await checkout(mostrador);
+assert.equal(completa.status,200,JSON.stringify(completa));
+assert.equal(intents.get(completa.body.id).meta.booking.payFull,true);

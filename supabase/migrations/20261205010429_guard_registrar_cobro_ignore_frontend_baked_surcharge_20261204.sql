@@ -18,7 +18,8 @@ BEGIN
   FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
   WHERE n.nspname = 'public' AND p.proname = 'registrar_cobro';
 
-  IF md5(current_definition) = after_hash THEN
+  -- La guarda posterior de separación también contiene esta protección.
+  IF md5(current_definition) IN (after_hash, '7a74a1157c025bf5ff1d48db36377796') THEN
     RAISE NOTICE 'registrar_cobro: protección bakedSurcharge ya instalada';
     RETURN;
   END IF;

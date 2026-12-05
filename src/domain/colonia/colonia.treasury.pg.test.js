@@ -470,7 +470,9 @@ describe('colonia tesorería', () => {
       await query(migration('20260927190000_pool_accesses'));
       await query("insert into public.chart_of_accounts(code,name,account_type) values('4.1.02','Reservas e Instalaciones','income') on conflict do nothing");
       await query(migration('20261205150805_mp_pileta_temporada'));
-      await query('alter table public.reservations add member_number text, add facility_id text, add time_slot text, add reservation_date date');
+      const ops = migration('20260726150000_ops_modules');
+      await query(ops.slice(ops.indexOf('create table if not exists public.facilities'),ops.indexOf('create table if not exists public.reservations')));
+      await query('alter table public.reservations add member_number text, add facility_id text, add time_slot text, add reservation_date date, add guests integer, add created_at timestamptz, add status text, add meta jsonb');
       const cashBalance = migration('20261118230000_pago_pos_tarjetas_a_cobrar');
       await query(cashBalance.slice(cashBalance.indexOf('create or replace function public.completar_pago_reserva')));
       await query(migration('20261205161000_mp_reserva_saldo'));

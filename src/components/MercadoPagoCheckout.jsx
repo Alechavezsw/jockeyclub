@@ -44,6 +44,7 @@ export default function MercadoPagoCheckout({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [checkout, setCheckout] = useState(null);
+  const bookingRequest = useRef(null);
   const approvedRef = useRef(onApproved);
   useEffect(() => {
     approvedRef.current = onApproved;
@@ -110,6 +111,7 @@ export default function MercadoPagoCheckout({
         const prepared = await beforeStart();
         if (prepared?.memberId) number = String(prepared.memberId);
       }
+      if (booking && !booking.settleBalance && !bookingRequest.current) bookingRequest.current = crypto.randomUUID();
       const created = await createMercadoPagoCheckout({
         kind: nextKind,
         amount,
@@ -122,7 +124,7 @@ export default function MercadoPagoCheckout({
         concept,
         guestName,
         ...(poolNumbers ? {poolNumbers} : {}),
-        booking,
+        booking: booking && !booking.settleBalance ? { ...booking, requestId: bookingRequest.current } : booking,
         schedule,
         enrollmentId,
         ...(enrollmentIds ? {enrollmentIds} : {}),

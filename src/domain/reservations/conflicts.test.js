@@ -40,6 +40,7 @@ describe('hasReservationConflict', () => {
         status: 'confirmed',
       },
     ];
+    expect(hasReservationConflict(salonDay, { facilityId: 'salon_anhelo', date: '2026-08-30', time: '10:00', endTime: '12:00' })).toBe(true);
     expect(hasReservationConflict(salonDay, { facilityId: 'salon_anhelo', date: '2026-08-30', time: '11:00' })).toBe(true);
     expect(hasReservationConflict(salonDay, { facilityId: 'salon_anhelo', date: '2026-08-30', time: '14:00' })).toBe(true);
     expect(hasReservationConflict(salonDay, { facilityId: 'salon_anhelo', date: '2026-08-30', time: '18:30' })).toBe(true);
@@ -60,8 +61,9 @@ describe('hasReservationConflict', () => {
     ];
     expect(hasReservationConflict(salonNight, { facilityId: 'salon_bustos', date: '2026-08-30', time: '20:00' })).toBe(true);
     expect(hasReservationConflict(salonNight, { facilityId: 'salon_bustos', date: '2026-08-30', time: '23:00' })).toBe(true);
-    expect(hasReservationConflict(salonNight, { facilityId: 'salon_bustos', date: '2026-08-30', time: '02:00' })).toBe(true);
-    expect(hasReservationConflict(salonNight, { facilityId: 'salon_bustos', date: '2026-08-30', time: '03:30' })).toBe(false);
+    expect(hasReservationConflict(salonNight, { facilityId: 'salon_bustos', date: '2026-08-30', time: '02:00' })).toBe(false);
+    expect(hasReservationConflict(salonNight, { facilityId: 'salon_bustos', date: '2026-08-31', time: '02:00' })).toBe(true);
+    expect(hasReservationConflict(salonNight, { facilityId: 'salon_bustos', date: '2026-08-31', time: '03:30' })).toBe(false);
     expect(hasReservationConflict(salonNight, { facilityId: 'salon_bustos', date: '2026-08-30', time: '11:00' })).toBe(false);
   });
 });

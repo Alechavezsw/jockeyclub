@@ -106,7 +106,7 @@ function buildMonthCells(viewMonth) {
 
 function slotIsTaken(reservations, facilityId, dateStr, slot) {
   if (slot?.openDay) return facilityDayTaken(reservations, { facilityId, date: dateStr });
-  return hasReservationConflict(reservations, { facilityId, date: dateStr, time: slot?.time });
+  return hasReservationConflict(reservations, { facilityId, date: dateStr, time: slot?.time, endTime: slot?.endTime });
 }
 
 function freeSlotsForFacility(facility, dateStr, reservations, { isZondaActive, now }) {
@@ -1071,6 +1071,7 @@ export default function MemberFacilitiesBooking({
                     </select>
                     {payMethod !== 'transferencia' ? (
                       <MercadoPagoCheckout
+                        key={JSON.stringify([member?.memberId,selectedFacility?.id,selectedDate,time,depositDue])}
                         kind="booking"
                         amount={depositDue}
                         memberNumber={member?.memberId}

@@ -204,8 +204,8 @@ begin
     into strict v_sql;
   select pg_get_functiondef('public.registrar_cobro_pos(uuid,numeric,jsonb,text,jsonb)'::regprocedure)
     into strict v_pos;
-  if strpos(v_sql, 'Un cobro único puede contener cuota social y tenis') > 0
-     and strpos(v_pos, 'Contabilización del mismo pago en dos haberes') > 0 then
+  if strpos(v_sql, new_guard)>0 and strpos(v_sql,new_meta)>0 and strpos(v_sql,new_fee)>0
+     and strpos(v_pos,new_pos)>0 then
     raise notice 'Cobro único con contabilidad separada ya aplicado';
     return;
   end if;
@@ -220,10 +220,9 @@ begin
   v_pos := replace(v_pos,old_pos,new_pos);
   execute v_sql;
   execute v_pos;
-  if strpos(pg_get_functiondef('public.registrar_cobro(uuid,numeric,jsonb,text)'::regprocedure),
-            'Un cobro único puede contener cuota social y tenis')=0
-     or strpos(pg_get_functiondef('public.registrar_cobro_pos(uuid,numeric,jsonb,text,jsonb)'::regprocedure),
-            'Contabilización del mismo pago en dos haberes')=0 then
+  select pg_get_functiondef('public.registrar_cobro(uuid,numeric,jsonb,text)'::regprocedure) into v_sql;
+  select pg_get_functiondef('public.registrar_cobro_pos(uuid,numeric,jsonb,text,jsonb)'::regprocedure) into v_pos;
+  if strpos(v_sql,new_guard)=0 or strpos(v_sql,new_meta)=0 or strpos(v_sql,new_fee)=0 or strpos(v_pos,new_pos)=0 then
     raise exception 'Postcondición: falta separación contable en backend';
   end if;
 end
