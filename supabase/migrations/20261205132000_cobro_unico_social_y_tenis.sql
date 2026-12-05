@@ -26,19 +26,38 @@ declare
   end if;
 
 $oldguard$;
-  new_guard constant text := $newguard$  -- Un cobro único puede contener cuota social y tenis, con imputaciones separadas.
-  -- Solo se controla el desglose de la operación, nunca se bloquea por dos conceptos.
-  if jsonb_typeof(p_periodos) = 'object'
-     and coalesce(nullif(p_periodos->>'socialAmount', '')::numeric, 0) > 0.009
-     and coalesce(nullif(p_periodos->>'tennisAmount', '')::numeric, 0) > 0.009 then
-    if abs(round(
-      coalesce((p_periodos->>'socialAmount')::numeric, 0)
-      + coalesce((p_periodos->>'tennisAmount')::numeric, 0)
-      - p_importe
-      - coalesce(nullif(p_periodos->>'discount', '')::numeric, 0)
-      - coalesce(nullif(p_periodos->>'creditApplied', '')::numeric, 0)
-    ,2)) > 0.01 then
-      raise exception 'El total del cobro debe coincidir con la suma de cuota social y tenis.';
+  new_guard constant text := $newguard$  -- Cuota social y tenis se cobran juntos con dos destinos contables.
+  -- Otros servicios siguen en sus módulos hasta habilitar el pago agrupador.
+  if jsonb_typeof(p_periodos)='object' then
+    if lower(btrim(coalesce(p_periodos->>'chargeScope',''))) in
+      ('colonia','pileta','reserva','reservas','concesion','concesiones',
+       'actividad','actividades','otros','otro') then
+      raise exception 'Este servicio necesita su imputación de origen, no un cobro social.';
+    end if;
+    if coalesce(nullif(p_periodos->>'socialAmount','')::numeric,0)>0.009
+       and coalesce(nullif(p_periodos->>'tennisAmount','')::numeric,0)>0.009 then
+      if lower(btrim(coalesce(p_periodos->>'chargeScope',''))) not in
+         ('all','social_tenis') then
+        raise exception 'Un cobro conjunto requiere identificar ambos conceptos.';
+      end if;
+      if jsonb_typeof(p_periodos->'tennisPeriodDueOns') is distinct from 'array'
+         or jsonb_array_length(p_periodos->'tennisPeriodDueOns')=0 then
+        raise exception 'Falta desglosar los meses de tenis del cobro único.';
+      end if;
+      if abs(round(
+        (p_periodos->>'socialAmount')::numeric
+        + (p_periodos->>'tennisAmount')::numeric
+        - p_importe
+        - coalesce(nullif(p_periodos->>'discount','')::numeric,0)
+        - coalesce(nullif(p_periodos->>'creditApplied','')::numeric,0)
+      ,2))>0.01 then
+        raise exception 'El total del cobro debe coincidir con social y tenis.';
+      end if;
+    elsif jsonb_typeof(p_periodos->'tennisPeriodDueOns')='array'
+       and jsonb_array_length(p_periodos->'tennisPeriodDueOns')>0
+       and lower(btrim(coalesce(p_periodos->>'chargeScope','social'))) not in
+          ('abono_tenis','addon','tenis') then
+      raise exception 'La cuota social y tenis requieren un desglose conjunto.';
     end if;
   end if;
 
