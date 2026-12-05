@@ -341,7 +341,7 @@ export async function deliverMpReceipt(
     const proof = meta.accountColoniaProof as {student?:string;colonia?:unknown} | undefined;
     const quote = (withColonia ? proof?.colonia : meta.coloniaQuote) as {items?: {concept:string;month:string;capital:number;interest:number;student?:string}[]} | undefined;
     for (const item of quote?.items || []) {
-      const name = withColonia ? proof?.student : item.student;
+      const name = item.student || (withColonia ? proof?.student : "");
       const pupil = name ? name + " · " : "";
       serviceLines.push({label:pupil + (labels[item.concept] || "Colonia") + " · " + item.month, value:mpReceiptMoney(item.capital)});
       if (item.interest > 0) serviceLines.push({label:pupil + "Interés Colonia · " + item.month, value:mpReceiptMoney(item.interest)});

@@ -11,14 +11,36 @@ const member={id:randomUUID(),member_number:'PRUEBA',status:'active'}, enrollmen
 const colony={enrollment:enrollmentId,scope:'todo',date:'2026-12-05',amount:50000,items:[{concept:'colonia_inscripcion',capital:50000,interest:0,month:'2026-12'}]};
 const items=[{scope:'cuota_social',capital:70000,surcharge:0,dueOn:'2026-12-10'},
   {scope:'abono_tenis',capital:12000,surcharge:0,dueOn:'2026-12-10'}];
-const intents=new Map();
+const sibling=randomUUID(), ids=[enrollmentId,sibling].sort();
+const intents=new Map(), orders=new Map(), tickets=new Map();
+let staff=false, mayCollect=true, delegated=true, loseResponse=false;
 let handler,allowed=true,hold=false,external=0,charge;
 globalThis.Deno={env:{get:key=>key==='SITE_URL'?'https://example.invalid':'fixture'},serve:fn=>{handler=fn;}};
 globalThis.fixtureDb={
   auth:{getUser:async()=>({data:{user:{id:randomUUID()}}})},
   async rpc(name,params) {
     switch(name) {
-      case 'has_staff_access': case 'member_id_is_dues_exempt': return {data:false};
+      case 'has_staff_access': return {data:staff};
+      case 'has_capability': return {data:mayCollect};
+      case 'member_id_is_dues_exempt': return {data:false};
+      case 'mp_colonia_account_students':
+        return {data:{students:(delegated?ids:[ids[0]]).map(id=>({id}))}};
+      case 'mp_cuenta_colonia_group_quote': {
+        const selected=params.p_enrollments;
+        assert.deepEqual(selected,[...selected].sort());
+        return {data:{colonia:{...colony,enrollment:selected[0],amount:50000*selected.length},
+          pupils:selected.map(id=>({colonia:{...colony,enrollment:id}})),periods:[],tennis:{months:[]}}};
+      }
+      case 'mp_colonia_desk_ticket':
+        if(params.p_previous) assert.equal(orders.get(params.p_previous).id,params.p_provider_order);
+        if(!tickets.has(params.p_key) || tickets.get(params.p_key)===params.p_previous) tickets.set(params.p_key,randomUUID());
+        return {data:tickets.get(params.p_key)};
+      case 'colonia_store_family_qr': {
+        const row=intents.get(params.p_intent);
+        row.preference_id=params.p_provider_order;
+        row.meta.qr_data=params.p_qr;
+        return {};
+      }
       case 'colonia_checkout_details':
         assert.equal(params.p_member_id,member.id);
         return allowed ? {data:{payer:member.id,quote:colony,held:hold?'retention':null}} : {error:{message:'Acceso denegado'}};
@@ -54,6 +76,17 @@ globalThis.fixtureDb={
   },
 };
 globalThis.fetch=async(url,opts)=>{
+  const path=new URL(url).pathname;
+  if(path==='/pos') return Response.json({results:[{id:'fixture-pos'}]});
+  if(path==='/v1/orders') {
+    const row=JSON.parse(opts.body), key=opts.headers['X-Idempotency-Key'];
+    assert.equal(key,row.external_reference);
+    assert.equal(row.total_amount,'182000.00');
+    if(!orders.has(key)) orders.set(key,{id:'order-'+key,external_reference:key,status:'created',type_response:{qr_data:'qr-'+key}});
+    if(loseResponse){loseResponse=false;return Response.json({message:'Respuesta perdida'},{status:503});}
+    return Response.json(orders.get(key));
+  }
+  if(path.startsWith('/v1/orders/'))return Response.json([...orders.values()].find(row=>path==='/v1/orders/'+row.id));
   assert.ok(url.endsWith('/checkout/preferences'));
   external++;
   charge=JSON.parse(opts.body);
@@ -83,3 +116,34 @@ assert.equal(intents.size,1);
 assert.equal(external,1);
 assert.equal(charge.external_reference,first.body.id);
 assert.deepEqual(charge.items,[{title:'Colonia de Verano · Cuota social · Abono tenis',quantity:1,unit_price:132000,currency_id:'ARS'}]);
+
+const family={amount:182000,enrollmentIds:ids,enrollmentId:ids[1],chargeBreakdown:{items,coloniaAmount:100000}};
+const desk={...family,channel:'onsite',memberNumber:member.member_number};
+assert.equal((await checkout({...family,enrollmentIds:[sibling,sibling]})).status,400);
+assert.equal((await checkout(desk)).status,403);
+staff=true;mayCollect=false;
+assert.equal((await checkout(desk)).status,403);
+mayCollect=true;delegated=false;
+assert.equal((await checkout(desk)).status,403);
+delegated=true;
+assert.equal((await checkout({...desk,amount:132000,chargeBreakdown:{items,coloniaAmount:50000}})).status,409);
+const portalGroup=await checkout(family);
+assert.equal(portalGroup.status,200,JSON.stringify(portalGroup));
+assert.equal(orders.size,0);
+loseResponse=true;
+assert.ok((await checkout(desk)).status>=500);
+const recovered=await checkout({...desk,enrollmentId:ids[0],enrollmentIds:[...ids].reverse()});
+assert.equal(recovered.status,200,JSON.stringify(recovered));
+assert.equal(recovered.body.qrData,'qr-'+recovered.body.id);
+assert.notEqual(recovered.body.id,portalGroup.body.id);
+assert.equal(orders.size,1);
+const active=await checkout(desk);
+assert.equal(active.body.qrData,recovered.body.qrData);
+const order=orders.get(active.body.id);
+order.status='processed';
+assert.equal((await checkout(desk)).body.awaitingConfirmation,true);
+order.status='expired';
+const renewed=await checkout(desk);
+assert.equal(renewed.body.qrData,'qr-'+renewed.body.id);
+assert.notEqual(renewed.body.id,active.body.id);
+assert.equal(orders.size,2);

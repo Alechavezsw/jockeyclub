@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Search, Wallet } from 'lucide-react';
 import PaymentMethodTiles, { POOL_METHOD_TILES } from '../PaymentMethodTiles';
 import MercadoPagoCheckout from '../MercadoPagoCheckout';
+import ColoniaAccountCheckout from '../ColoniaAccountCheckout';
 import ColoniaFamilyQr from './ColoniaFamilyQr';
 import { buildColoniaFamilyReceipt, downloadColoniaEnrollmentReceipt } from '../../domain/colonia/coloniaReceipt';
 import { quoteColoniaOpenDue } from '../../domain/colonia/coloniaLate';
@@ -395,6 +396,9 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
               {method === 'mercadopago' && !accountError && !['open','review'].includes(family?.state) &&
                 <ColoniaFamilyQr key={selected.id + (payScope || 'todo')} enrollmentId={selected.id}
                   scope={payScope || 'todo'} onApproved={() => selectEnrollment(selected)} />}
+              {method === 'mercadopago' && !accountError && !['open','review'].includes(family?.state) &&
+                <ColoniaAccountCheckout key={selected.id + (payScope || 'todo') + payments.length} enrollmentId={selected.id}
+                  scope={payScope || 'todo'} mode="qr" onApproved={() => selectEnrollment(selected)} />}
               {method === 'mercadopago' ? <MercadoPagoCheckout kind="colonia" mode="qr" amount={Number(amount) || 0}
                 enrollmentId={selected.id} coloniaScope={payScope || 'todo'} disabled={busy || Boolean(accountError)}
                 onApproved={() => { void selectEnrollment(selected); }} /> : <button type="button" className="btn btn-primary" disabled={busy || Boolean(accountError)} onClick={collect}>

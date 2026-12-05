@@ -319,7 +319,7 @@ Deno.serve(async (req) => {
       return json(400, { error: "Colonia no se debita junto con la cuota social." });
     }
 
-    if (withColonia && channel !== "online") return json(400,{error:"El pago de cuenta y Colonia se inicia desde el portal."});
+    const accountDesk = withColonia && channel === "onsite";
     if (requestingBreakdown && (kind !== "dues" || channel === "subscription")) {
       return json(400, { error: "El abono de tenis requiere un pago único." });
     }
@@ -336,7 +336,23 @@ Deno.serve(async (req) => {
     let concept = String(body?.concept || titleOf(kind)).slice(0, 240);
     if (kind === "colonia" && channel === "subscription") return json(400, { error: "Colonia admite pagos individuales por portal o QR." });
     const coloniaDesk = kind === "colonia" && channel === "onsite" && isStaff === true;
-    const enrollmentId = String(body?.enrollmentId || "").trim();
+    let enrollmentId = String(body?.enrollmentId || "").trim();
+    const enrollmentIds: string[] = [];
+    if (withColonia) {
+      const selected = body?.enrollmentIds ?? [enrollmentId];
+      const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if (!Array.isArray(selected) || selected.length < 1 || selected.length > 4 ||
+        selected.some(id => typeof id !== "string" || !uuid.test(id))) return json(400,{error:"Elegí de una a cuatro inscripciones válidas."});
+      enrollmentIds.push(...selected.map(id => id.toLowerCase()).sort());
+      if (new Set(enrollmentIds).size !== enrollmentIds.length || !enrollmentIds.includes(enrollmentId.toLowerCase()))
+        return json(400,{error:"La selección de alumnos no coincide con la inscripción."});
+      enrollmentId = enrollmentIds[0];
+      if (accountDesk) {
+        if (isStaff !== true || !wantedNumber) return json(403,{error:"Seleccioná al titular en Caja para emitir el QR."});
+        const permission = await userClient.rpc("has_capability",{p_capability:"payments.collect"});
+        if (permission.error || permission.data !== true) return json(403,{error:"Falta el permiso para cobrar la cuenta del titular."});
+      }
+    }
     const coloniaScope = String(body?.coloniaScope || "todo");
     if (enrollmentId && kind==="dues" && !withColonia) return json(400,{error:"La inscripción requiere un cobro de Colonia con su desglose."});
     const familyId = String(body?.coloniaFamilyId || "").trim();
@@ -381,6 +397,7 @@ Deno.serve(async (req) => {
         .eq("member_number", wantedNumber)
         .maybeSingle();
       member = data;
+      if (withColonia && !member) return json(400,{error:"No se encontró al titular seleccionado."});
     }
     if (!member && !coloniaDesk) {
       const { data } = await admin
@@ -405,6 +422,14 @@ Deno.serve(async (req) => {
     if (!member && !coloniaDesk) return json(400, { error: "No encontramos la ficha del socio." });
     if (member && !memberMayOperate(member)) {
       return json(400, { error: "El socio está inactivo y no puede generar un cobro." });
+    }
+
+    if (withColonia && member && (accountDesk || (isStaff && member.profile_id !== user.id))) {
+      const {data:authorized,error:accessError} = await userClient.rpc("mp_colonia_account_students",{
+        p_member:member.id,p_enrollment:enrollmentId,p_scope:coloniaScope,p_desk:accountDesk,
+      });
+      if (accessError || !enrollmentIds.every(id => authorized?.students?.some((row:{id:string}) => row.id===id)))
+        return json(403,{error:"La selección requiere permiso de cobro y un responsable autorizado para cada alumno."});
     }
 
     if (kind === "colonia") {
@@ -617,12 +642,13 @@ Deno.serve(async (req) => {
           });
           if (error || account?.payer !== member.id) return json(403,{error:"No se pudo verificar al responsable de la inscripción."});
           if (account?.held) return json(409,{error:"Hay un pago aprobado de Colonia en conciliación."});
-          if (!account?.quote?.amount || Number(body?.chargeBreakdown?.coloniaAmount)!==Number(account.quote.amount))
-            return json(409,{error:"Cambió el importe de Colonia. Actualizá la cuenta."});
-          const snapshot = await admin.rpc("mp_cuenta_colonia_quote",{
-            p_member:member.id,p_enrollment:enrollmentId,p_scope:coloniaScope,p_items:body.chargeBreakdown.items,p_day:account.quote.date,
+          if (!account?.quote?.amount) return json(409,{error:"La inscripción ya no tiene saldo disponible."});
+          const groupQuote = enrollmentIds.length > 1 || accountDesk;
+          const snapshot = await admin.rpc(groupQuote ? "mp_cuenta_colonia_group_quote" : "mp_cuenta_colonia_quote",{
+            p_member:member.id,...(groupQuote ? {p_enrollments:enrollmentIds} : {p_enrollment:enrollmentId}),
+            p_scope:coloniaScope,p_items:body.chargeBreakdown.items,p_day:account.quote.date,
           });
-          if (snapshot.error || !snapshot.data || Number(snapshot.data.colonia?.amount)!==Number(account.quote.amount))
+          if (snapshot.error || !snapshot.data || Number(snapshot.data.colonia?.amount)!==Number(body?.chargeBreakdown?.coloniaAmount))
             return json(409,{error:snapshot.error?.message || "El cobro conjunto de Colonia aún no está disponible."});
           accountColoniaProof=snapshot.data;
         }
@@ -754,7 +780,7 @@ Deno.serve(async (req) => {
           ...(combinedQuote ? {
             chargeScope: combinedQuote.chargeScope,
             ...(tennisOnly ? { tennisLedgerQuote } : {}),
-            ...(withColonia ? {accountColoniaProof,enrollmentId,coloniaAmount:combinedQuote.coloniaAmount} : {}),
+            ...(withColonia ? {accountColoniaProof,enrollmentId,...(enrollmentIds.length>1 ? {enrollmentIds} : {}),coloniaAmount:combinedQuote.coloniaAmount} : {}),
             chargeBreakdown: combinedQuote,
             combinedQuoteValidated: true,
             socialAmount: combinedQuote.socialAmount,
@@ -774,9 +800,15 @@ Deno.serve(async (req) => {
           ...(kind === "subscription" ? { billingDay: subscriptionBillingDay(member) } : {}),
         },
       };
-    const accountTicket = withColonia ? await accountIntentId([
-      MP_COLONIA_ACCOUNT_SCOPE,member?.id,enrollmentId,accountColoniaProof,combinedQuote,discountAuthorization || null,
+    const accountKey = withColonia ? await accountIntentId([
+      MP_COLONIA_ACCOUNT_SCOPE,member?.id,enrollmentId,accountColoniaProof,combinedQuote,discountAuthorization || null,...(accountDesk ? ["onsite"] : []),
     ]) : "";
+    let accountTicket = accountKey;
+    if (accountDesk) {
+      const {data,error} = await admin.rpc("mp_colonia_desk_ticket",{p_key:accountKey});
+      if (error || !data) return json(503,{error:"No se pudo recuperar la operación de Caja."});
+      accountTicket = data;
+    }
     async function getOrCreateIntent(ticket: string) {
       const inserted = await admin.from("mp_intents").insert({
         ...intentFields, ...(ticket ? {id:ticket, external_reference:ticket} : {}),
@@ -803,22 +835,25 @@ Deno.serve(async (req) => {
         appliedAt:intent.applied_at,reconciliationPending:intent.meta?.reconciliationState==="pending"});
       if (intent.init_point) return json(200,{kind,channel,amount,id:intent.id,status:"pending",initPoint:intent.init_point,qrData:null});
     }
-    if (familyTicket && intent?.preference_id && !intentErr) {
+    if ((familyTicket || accountDesk) && intent?.preference_id && !intentErr) {
       if (intent.applied_at || intent.status === "approved") {
         return json(200,{id:intent.id,kind,channel,amount,status:intent.status,appliedAt:intent.applied_at,reconciliationPending:intent.meta?.reconciliationState==="pending"});
       }
       const previous = await mpJson("/v1/orders/"+encodeURIComponent(intent.preference_id),token);
       if (String(previous.external_reference) !== String(intent.id)) return json(409,{error:"La orden QR no corresponde al cobro familiar."});
       if (["expired","canceled"].includes(String(previous.status))) {
-        const rotated = await admin.rpc("colonia_rotate_family_qr",{p_order:familyId,p_ticket:familyTicket,p_provider_order:intent.preference_id});
+        const rotated = accountDesk
+          ? await admin.rpc("mp_colonia_desk_ticket",{p_key:accountKey,p_previous:accountTicket,p_provider_order:intent.preference_id})
+          : await admin.rpc("colonia_rotate_family_qr",{p_order:familyId,p_ticket:familyTicket,p_provider_order:intent.preference_id});
         if (rotated.error || !rotated.data) return json(409,{error:"La orden familiar cambió. Volvé a consultar."});
         if (releaseDraft) {
           const released = await userClient.rpc("colonia_release_family_draft",{p_order:familyId});
           return released.error ? json(409,{error:released.error.message}) : json(200,{released:true});
         }
         if (familyQuoteStale) return json(409,{error:staleMessage});
-        familyTicket = rotated.data;
-        ({data:intent,error:intentErr} = await getOrCreateIntent(familyTicket));
+        if (accountDesk) accountTicket = rotated.data;
+        else familyTicket = rotated.data;
+        ({data:intent,error:intentErr} = await getOrCreateIntent(rotated.data));
       } else {
         if (releaseDraft) return json(409,{error:"Mercado Pago todavía tiene una orden activa o en procesamiento."});
         if (familyQuoteStale && previous.status === "created") return json(409,{error:staleMessage});
@@ -866,7 +901,7 @@ Deno.serve(async (req) => {
       await ensureCashRegister(token, posId);
       const created = await mpJson("/v1/orders", token, {
         method: "POST",
-        ...(familyTicket ? {idempotencyKey:familyTicket} : {}),
+        ...((familyTicket || accountDesk) ? {idempotencyKey:intent.id} : {}),
         body: {
           type: "qr",
           total_amount: moneyText(amount),
@@ -886,7 +921,7 @@ Deno.serve(async (req) => {
       const typeResponse = created.type_response as { qr_data?: string } | undefined;
       const qrData = String(typeResponse?.qr_data || "");
       if (!qrData) return json(502, { error: "Mercado Pago no devolvió el QR de mostrador." });
-      if (familyTicket) {
+      if (familyTicket || accountDesk) {
         const {error} = await admin.rpc("colonia_store_family_qr",{p_intent:intent.id,p_provider_order:String(created.id || ""),p_qr:qrData});
         if (error) return json(503,{error:"No se pudo guardar el QR. Reintentá la misma operación."});
       } else {

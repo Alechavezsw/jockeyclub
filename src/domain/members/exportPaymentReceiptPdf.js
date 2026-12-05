@@ -115,7 +115,7 @@ export function receiptChargeLines(payment) {
       return item.surcharge>0 ? [capital,{dueOn:item.dueOn,detail:'Recargo social · '+duesMonthLabel(item.dueOn),payable:item.surcharge}] : [capital];
     });
     for (const item of payment.coloniaQuote?.items || []) {
-      const pupil = [payment.coloniaStudent,item.month].filter(Boolean).join(' · ');
+      const pupil = [item.student || payment.coloniaStudent,item.month].filter(Boolean).join(' · ');
       rows.push({detail:'Colonia · '+(labels[item.concept] || 'Servicio')+' · '+pupil,payable:item.capital});
       if (item.interest>0) rows.push({detail:'Interés Colonia · '+pupil,payable:item.interest});
     }

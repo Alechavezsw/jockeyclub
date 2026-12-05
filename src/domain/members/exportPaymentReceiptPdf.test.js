@@ -309,3 +309,15 @@ it('el mismo comprobante desglosa Colonia y cuenta sin cubrir otro mes social co
   expect([...memberCoveredDueOns({paymentHistory:[payment]},{chargeScope:'social'})]).toEqual(['2026-11-10']);
   expect([...memberCoveredDueOns({paymentHistory:[payment]},{chargeScope:'addon'})]).toEqual(['2026-12-10']);
 });
+
+it('identifica en el recibo familiar al alumno de cada cargo y de cada interés', () => {
+  const payment={chargeScope:'cuenta_colonia',coloniaQuote:{items:[
+    {student:'Alumna Uno',month:'2026-12',concept:'colonia_inscripcion',capital:50000,interest:0},
+    {student:'Alumno Dos',month:'2026-12',concept:'colonia_cuota',capital:180000,interest:27000},
+  ]}};
+  expect(receiptChargeLines(payment).map(row=>[row.detail,row.payable])).toEqual([
+    ['Colonia · Inscripción · Alumna Uno · 2026-12',50000],
+    ['Colonia · Cuota · Alumno Dos · 2026-12',180000],
+    ['Interés Colonia · Alumno Dos · 2026-12',27000],
+  ]);
+});

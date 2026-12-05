@@ -198,6 +198,13 @@ export async function coloniaEnrollFamily({ seasonId, planKey, guardian, student
   return data;
 }
 
+export async function coloniaAccountStudents(memberId, enrollmentId, scope) {
+  requireCloud();
+  const {data,error} = await sb().rpc('mp_colonia_account_students',{p_member:memberId,p_enrollment:enrollmentId,p_scope:scope});
+  if (error) mapRpcMissing(error, 'No se pudo consultar la cuenta familiar');
+  return data;
+}
+
 export async function coloniaAccountReceipt(intentId) {
   requireCloud();
   const {data,error} = await sb().rpc('mp_colonia_receipt',{p_intent:intentId});

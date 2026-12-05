@@ -460,6 +460,7 @@ describe('colonia tesorería', () => {
       await query(notices.slice(0,notices.indexOf('drop trigger')));
       await query(atomic.slice(atomic.indexOf('do $ops$')));
       await query(migration('20261205144100_mp_cuenta_colonia'));
+      await query(migration('20261205144200_mp_cuenta_colonia_grupo'));
       await query("update public.colonia_seasons set promotion_periodicity='season' where code='2026-2027'");
       season = (await query("select id from public.colonia_seasons where code='2026-2027'")).rows[0].id;
       await query("insert into public.members(id,member_number,profile_id,outstanding_balance) values ($1,'TEST-COLONIA',$2,70000)",[payerId,actorId]);
@@ -607,6 +608,24 @@ describe('colonia tesorería', () => {
       await expect(issue()).rejects.toThrow(/selección familiar cambió/);
       expect((await prepare([second,enrollment],100000)).rows[0].r.id).not.toBe(id);
     });
+    it('dos cajas comparten el QR mixto y sólo renuevan una orden vencida identificada',async()=>{
+      const key=randomUUID();
+      const ticket=async(previous=null,order=null)=>(await query('select public.mp_colonia_desk_ticket($1,$2,$3) as id',[key,previous,order])).rows[0].id;
+      const [first,repeat]=await Promise.all([ticket(),ticket()]);
+      expect(repeat).toBe(first);
+      const meta={channel:'onsite',chargeScope:'cuenta_colonia'};
+      await query("insert into public.mp_intents(id,kind,status,meta) values($1,'dues','pending',$2)",[first,meta]);
+      await query("select public.colonia_store_family_qr($1,'qr-vencido','qr-ficticio')",[first]);
+      await expect(ticket(first,'orden-distinta')).rejects.toThrow();
+      const [renewed,again]=await Promise.all([ticket(first,'qr-vencido'),ticket(first,'qr-vencido')]);
+      expect(renewed).not.toBe(first);
+      expect(again).toBe(renewed);
+      expect((await query('select status from public.mp_intents where id=$1',[first])).rows[0].status).toBe('cancelled');
+      await query("insert into public.mp_intents(id,kind,status,meta,preference_id) values($1,'dues','approved',$2,'orden-pagada')",[renewed,meta]);
+      await expect(ticket(renewed,'orden-pagada')).rejects.toThrow(/verificación/);
+      const grants=await query("select has_function_privilege('authenticated','public.mp_colonia_desk_ticket(uuid,uuid,text)','EXECUTE') as rotate,has_function_privilege('authenticated','public.mp_cuenta_colonia_group_quote(uuid,uuid[],text,jsonb,date)','EXECUTE') as quote");
+      expect(grants.rows[0]).toEqual({rotate:false,quote:false});
+    });
     it.each(['sin cambios','cambia el segundo alumno'])('QR familiar con dos hermanos cuando %s',async (scenario)=>{
       const order=randomUUID();
       const doc=scenario==='sin cambios'?'995511':'995522';
@@ -670,17 +689,32 @@ describe('colonia tesorería', () => {
       ['social',70000,0,0],['tenis',0,12000,0],['ambos',70000,12000,0],['tenis en auxiliar',70000,12000,0],
       ['con crédito',70000,12000,7000],['con mora',70000,0,0],['cambia Colonia',70000,12000,0],['revocación',70000,0,0],
       ['cambia cuota',70000,12000,0],['cambia tenis',0,12000,0],
+      ['hermanos',70000,12000,0],['cambia segundo hermano',70000,12000,0],['revocación de hermano',70000,12000,0],
     ])('un pago de cuenta y Colonia · %s',async(label,social,tennis,credit)=>{
       const id=randomUUID(),member=randomUUID(),number='M-'+member.slice(0,8);
       const late=label==='con mora', date=late?'2026-12-11':'2026-12-05', dueOn='2026-12-10';
-      const colony=late?207000:50000, surcharge=late?7000:0;
+      const grouped=['hermanos','cambia segundo hermano','revocación de hermano'].includes(label);
+      const colony=grouped?440000:late?207000:50000, surcharge=late?7000:0;
       if (late) await query("update public.colonia_charges set status='void' where enrollment_id=$1 and note='Cuota 2027-01'",[enrollment]);
       const items=[];
       if (social) items.push({scope:'cuota_social',capital:social,surcharge,dueOn});
       if (tennis) items.push({scope:'abono_tenis',capital:tennis,surcharge:0,dueOn});
       const cash=colony+social+surcharge+tennis-credit;
       await query("insert into public.members(id,member_number,full_name,status,outstanding_balance,next_due_date,meta) values($1,$2,'Titular ficticio','active',$3,$4,$5)",[member,number,social+tennis-credit,dueOn,{syntheticDuesExempt:!social}]);
-      await query("update public.colonia_guardians set member_id=$1 where id=$2",[member,guardian]);
+      let kids=[enrollment], guardianOfPupils=guardian;
+      if (grouped) {
+        const order=randomUUID(), doc=String(99452600+['hermanos','cambia segundo hermano','revocación de hermano'].indexOf(label)*10);
+        const form={season,plan:'promo_2',scope:'todo',method:'mercadopago',status:null,
+          guardian:{full_name:'Responsable ficticio',document_number:doc},students:[
+            {full_name:'Alumna Uno',birth_date:'2015-05-01',document_number:String(Number(doc)+1)},
+            {full_name:'Alumno Dos',birth_date:'2016-05-01',document_number:String(Number(doc)+2)}],
+          tenders:[{amount:390000,capital:390000},{amount:50000,capital:50000}]};
+        const rows=await asAdmin(c=>c.query('select public.colonia_counter_enroll($1,$2::jsonb) as r',[order,JSON.stringify(form)]));
+        kids=rows.rows[0].r.map(row=>row.id);
+        await asAdmin(c=>c.query('select public.colonia_release_family_draft($1)',[order]));
+        guardianOfPupils=(await query('select guardian_id from public.colonia_enrollments where id=$1',[kids[0]])).rows[0].guardian_id;
+      }
+      await query("update public.colonia_guardians set member_id=$1 where id=$2",[member,guardianOfPupils]);
       for (const item of items) {
         await query("insert into public.fee_ledger_lines(id,member_number,line_date,type_label,pending) values($1,$2,'2026-12-01',$3,$4)",
           [id+item.scope,number,item.scope==='cuota_social'?'SOCIO FAMILIAR':'ABONO TENIS',item.capital]);
@@ -690,34 +724,58 @@ describe('colonia tesorería', () => {
       if(credit) await query("insert into public.member_dues_entries(member_id,amount,kind,source,charge_scope) values($1,$2,'opening',$3,'cuota_social')",[member,-credit,'credit-'+id]);
       const periodCapital=social+(label==='tenis en auxiliar'?0:tennis);
       await query('insert into public.member_dues_periods(member_id,due_on,capital,capital_open,late_base) values($1,$2,$3,$3,$4)',[member,dueOn,periodCapital,social]);
-      const getProof=payer=>query("select public.mp_cuenta_colonia_quote($1,$2,$5,$3,$4) as r",[payer,enrollment,JSON.stringify(items),date,late?'plan':'inscripcion']);
+      const groupProof=(payer,ids)=>query("select public.mp_cuenta_colonia_group_quote($1,$2,'todo',$3,$4) as r",[payer,ids,JSON.stringify(items),date]);
+      const getProof=payer=>grouped?groupProof(payer,kids):query("select public.mp_cuenta_colonia_quote($1,$2,$5,$3,$4) as r",[payer,enrollment,JSON.stringify(items),date,late?'plan':'inscripcion']);
       await expect(getProof(payerId)).rejects.toThrow(/autorización/);
       const proof=(await getProof(member)).rows[0].r;
+      if(grouped){
+        expect((await groupProof(member,[...kids].reverse())).rows[0].r).toEqual(proof);
+        await expect(groupProof(member,[kids[0],kids[0]])).rejects.toThrow(/diferentes/);
+        await expect(groupProof(member,[kids[0],enrollment])).rejects.toThrow(/familia|autorización/);
+        const lookup=await asAdmin(c=>c.query("select public.mp_colonia_account_students(null,$1,'todo') as r",[kids[0]]));
+        expect(lookup.rows[0].r.member).toMatchObject({id:member,memberId:number});
+        expect(lookup.rows[0].r.students.map(row=>row.amount).sort((x,y)=>x-y)).toEqual([50000,390000]);
+        await expect(query("select public.mp_colonia_account_students($1,$2,'todo')",[member,kids[0]])).rejects.toThrow(/Ingresá|permiso/);
+      }
       const chargeBreakdown={items,chargeScope:'cuenta_colonia',socialCapital:social,socialAmount:social+surcharge,socialSurcharge:surcharge,
         tennisAmount:tennis,coloniaAmount:colony,amount:cash,creditApplied:credit};
       await query("insert into public.mp_intents(id,member_id,member_number,kind,status,amount,currency,concept,meta) values($1,$2,$3,'dues','pending',$4,'ARS','Colonia y cuenta',$5)",
-        [id,member,number,cash,{chargeScope:'cuenta_colonia',combinedQuoteValidated:true,chargeBreakdown,accountColoniaProof:proof,enrollmentId:enrollment,socialAmount:social+surcharge,tennisAmount:tennis,creditApplied:credit}]);
+        [id,member,number,cash,{chargeScope:'cuenta_colonia',combinedQuoteValidated:true,chargeBreakdown,accountColoniaProof:proof,enrollmentId:proof.colonia.enrollment,...(grouped?{enrollmentIds:kids,channel:'onsite'}:{}),socialAmount:social+surcharge,tennisAmount:tennis,creditApplied:credit}]);
+      if(label==='cambia segundo hermano') await query("update public.colonia_charges set status='void' where enrollment_id=$1 and concept='colonia_inscripcion'",[kids[1]]);
+      if(label==='revocación de hermano') {
+        await query("insert into public.colonia_guardian_authorizations(member_id,student_id,relationship,can_pay,revoked_at) select $1,student_id,'tutor',false,now() from public.colonia_enrollments where id=$2",[member,kids[1]]);
+        const available=await asAdmin(c=>c.query("select public.mp_colonia_account_students($1,$2,'todo') as r",[member,kids[0]]));
+        expect(available.rows[0].r.students.map(row=>row.id)).toEqual([kids[0]]);
+      }
       if(label==='cambia Colonia') await query("update public.colonia_charges set status='void' where enrollment_id=$1 and concept='colonia_inscripcion'",[enrollment]);
       if(label==='revocación') await query("insert into public.colonia_guardian_authorizations(member_id,student_id,relationship,can_pay,revoked_at) values($1,$2,'tutor',false,now())",[member,child]);
       if(label==='cambia cuota' || label==='cambia tenis') await query("update public.fee_ledger_lines set pending=pending-1000 where id=$1",[id+(label==='cambia cuota'?'cuota_social':'abono_tenis')]);
+      const pendingCapital=()=>query('select sum(pending)::int n from public.fee_ledger_lines where member_number=$1',[number]).then(r=>r.rows[0].n);
+      const capitalBefore=await pendingCapital();
       const apply=()=>query("select public.apply_mp_approved_payment($1,$2,'approved',$3) as r",[id,'MP-'+id,cash]);
       const replies=(await Promise.all([apply(),apply()])).map(r=>r.rows[0].r);
       const payments=(await query('select amount,journal_entry_id,meta from public.member_payments where member_id=$1',[member])).rows;
-      const colonies=(await query('select amount,journal_entry_id from public.colonia_payments where enrollment_id=$1',[enrollment])).rows;
+      const colonies=(await query('select amount,journal_entry_id,meta from public.colonia_payments where enrollment_id=any($1::uuid[]) order by amount',[kids])).rows;
       const entries=(await query('select id from public.journal_entries where source_id=$1',[id])).rows;
-      if (label.startsWith('cambia') || label==='revocación') {
+      if (label.startsWith('cambia') || label.startsWith('revocación')) {
         expect(replies.every(row=>row.reconciliationPending)).toBe(true);
         expect([payments.length,colonies.length,entries.length]).toEqual([0,0,0]);
-        expect((await query('select app_private.colonia_family_hold($1) as id',[enrollment])).rows[0].id).toBe(id);
+        expect((await query('select app_private.colonia_family_hold(e) as id from unnest($1::uuid[]) e',[kids])).rows.map(row=>row.id)).toEqual(kids.map(()=>id));
+        expect(await pendingCapital()).toBe(capitalBefore);
         return;
       }
       expect(replies.filter(row=>row.applied)).toHaveLength(1);
-      expect([payments.length,colonies.length,entries.length]).toEqual([1,1,1]);
+      expect([payments.length,colonies.length,entries.length]).toEqual([1,kids.length,1]);
       const printed=(await asAdmin(c=>c.query('select public.mp_colonia_receipt($1) as r',[id]))).rows[0].r;
       expect(printed.payment).toMatchObject({receipt_number:'MP-'+id,amount:cash,meta:{coloniaAmount:colony}});
       await expect(query('select public.mp_colonia_receipt($1)',[id])).rejects.toThrow(/permiso/);
       expect(Number(payments[0].amount)).toBe(cash);
-      expect(Number(colonies[0].amount)).toBe(colony);
+      expect(colonies.reduce((total,row)=>total+Number(row.amount),0)).toBe(colony);
+      if(grouped){
+        expect(colonies.map(row=>Number(row.amount))).toEqual([50000,390000]);
+        expect(colonies.every(row=>row.meta.accountReceiptId===id && row.journal_entry_id===entries[0].id)).toBe(true);
+        expect(printed.payment.meta.coloniaQuote.items.map(item=>item.student).sort()).toEqual(['Alumna Uno','Alumna Uno','Alumno Dos']);
+      }
       if (late) {
         expect(proof.colonia.interest).toBe(27000);
         expect((await query("select amount::int n from public.colonia_charges where enrollment_id=$1 and concept='colonia_interes'",[enrollment])).rows).toEqual([{n:27000}]);

@@ -28,6 +28,7 @@ export default function MercadoPagoCheckout({
   chargeBreakdown = null,
   creditApplied = 0,
   enrollmentId = null,
+  enrollmentIds = null,
   coloniaScope = 'todo',
   coloniaFamilyId = null,
   onFamilyReleased,
@@ -76,6 +77,7 @@ export default function MercadoPagoCheckout({
     };
   }, [checkout?.id]);
 
+  const renewableQr = coloniaFamilyId || (chargeScope === 'cuenta_colonia' && mode === 'qr');
   const start = async (nextKind = kind, releaseFamilyDraft = false) => {
     if (disabled || busy || amount <= 0) return;
     if (member && (nextKind === 'dues' || nextKind === 'subscription')) {
@@ -121,6 +123,7 @@ export default function MercadoPagoCheckout({
         booking,
         schedule,
         enrollmentId,
+        ...(enrollmentIds ? {enrollmentIds} : {}),
         coloniaScope,
         coloniaFamilyId,
         releaseFamilyDraft,
@@ -133,7 +136,7 @@ export default function MercadoPagoCheckout({
         setCheckout(created);
       }
     } catch (err) {
-      if (coloniaFamilyId) setCheckout(prev => prev && {...prev,qrData:null});
+      if (renewableQr) setCheckout(prev => prev && {...prev,qrData:null});
       setError(err.message || 'No se pudo abrir Mercado Pago.');
     } finally {
       setBusy(false);
@@ -193,9 +196,9 @@ export default function MercadoPagoCheckout({
           {' '}{checkout.providerPaymentId}. Ya pagaste.
         </p>
       ) : null}
-      {coloniaFamilyId && checkout && !paid && !reviewing ? (
+      {renewableQr && checkout && !paid && !reviewing ? (
         <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => start(kind)}>
-          Consultar o renovar QR familiar
+          {coloniaFamilyId ? 'Consultar o renovar QR familiar' : 'Consultar o renovar QR del titular'}
         </button>
       ) : null}
       {coloniaFamilyId && onFamilyReleased && !paid && !reviewing &&
