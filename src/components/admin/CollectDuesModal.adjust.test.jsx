@@ -65,7 +65,7 @@ describe('Cobrar cuota · ajuste administrativo', () => {
     render(
       <CollectDuesModal member={member} onClose={() => {}} onConfirm={async () => {}} formatCurrency={money} canAdjustDues={false} />,
     );
-    await screen.findByText(/Meses del recibo/i);
+    await screen.findByText(/^Meses del recibo$/i);
     expect(screen.queryByRole('button', { name: /Corregir meses y montos/i })).toBeNull();
   });
 
@@ -73,7 +73,7 @@ describe('Cobrar cuota · ajuste administrativo', () => {
     render(
       <CollectDuesModal member={member} onClose={() => {}} onConfirm={async () => {}} formatCurrency={money} />,
     );
-    await screen.findByText(/Meses del recibo/i);
+    await screen.findByText(/^Meses del recibo$/i);
     expect(screen.queryByRole('button', { name: /Corregir meses y montos/i })).toBeNull();
   });
 });
