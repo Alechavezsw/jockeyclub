@@ -22,6 +22,7 @@ export default function MercadoPagoCheckout({
   memberNumber,
   concept,
   guestName,
+  poolNumbers = null,
   booking = null,
   schedule = null,
   chargeScope = null,
@@ -77,7 +78,7 @@ export default function MercadoPagoCheckout({
     };
   }, [checkout?.id]);
 
-  const renewableQr = coloniaFamilyId || (chargeScope === 'cuenta_colonia' && mode === 'qr');
+  const renewableQr = coloniaFamilyId || ((chargeScope === 'cuenta_colonia' || poolNumbers) && mode === 'qr');
   const start = async (nextKind = kind, releaseFamilyDraft = false) => {
     if (disabled || busy || amount <= 0) return;
     if (member && (nextKind === 'dues' || nextKind === 'subscription')) {
@@ -120,6 +121,7 @@ export default function MercadoPagoCheckout({
         memberNumber: number,
         concept,
         guestName,
+        ...(poolNumbers ? {poolNumbers} : {}),
         booking,
         schedule,
         enrollmentId,

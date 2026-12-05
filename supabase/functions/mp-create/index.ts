@@ -4,6 +4,7 @@ import { memberMayOperate } from "../_shared/operationalMember.ts";
 import { authorizeMpCounterDiscount, isTennisCharge } from "../_shared/mpSettlement.js";
 import {
   MP_COMBINED_SCOPE,
+  MP_POOL_ACCOUNT_SCOPE,
   MP_COLONIA_ACCOUNT_SCOPE,
   MP_TENNIS_SCOPE,
   normalizeMpCombinedCharge,
@@ -297,9 +298,12 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => ({}));
     const kind = String(body?.kind || "dues");
     const withColonia = body?.chargeScope === MP_COLONIA_ACCOUNT_SCOPE;
-    const tennisOnly = body?.chargeScope === MP_TENNIS_SCOPE || (withColonia &&
+    const withPool = body?.chargeScope === MP_POOL_ACCOUNT_SCOPE;
+    const poolSeason = withPool || (kind === "pool" && !String(body?.guestName || "").trim());
+    const tennisOnly = body?.chargeScope === MP_TENNIS_SCOPE || ((withColonia || withPool) &&
       Array.isArray(body?.chargeBreakdown?.items) && body.chargeBreakdown.items.every((item: {scope?:string}) => item?.scope === MP_TENNIS_SCOPE));
-    const requestingBreakdown = withColonia || tennisOnly || body?.chargeScope === MP_COMBINED_SCOPE;
+    if (body?.poolNumbers && !poolSeason) return json(400,{error:"Los beneficiarios corresponden al pase de temporada."});
+    const requestingBreakdown = withColonia || withPool || tennisOnly || body?.chargeScope === MP_COMBINED_SCOPE;
     if (!["dues", "pool", "subscription", "booking", "reservation", "colonia"].includes(kind)) {
       return json(400, { error: "Tipo de cobro inválido." });
     }
@@ -319,7 +323,7 @@ Deno.serve(async (req) => {
       return json(400, { error: "Colonia no se debita junto con la cuota social." });
     }
 
-    const accountDesk = withColonia && channel === "onsite";
+    const accountDesk = (withColonia || poolSeason) && channel === "onsite";
     if (requestingBreakdown && (kind !== "dues" || channel === "subscription")) {
       return json(400, { error: "El abono de tenis requiere un pago único." });
     }
@@ -422,6 +426,36 @@ Deno.serve(async (req) => {
     if (!member && !coloniaDesk) return json(400, { error: "No encontramos la ficha del socio." });
     if (member && !memberMayOperate(member)) {
       return json(400, { error: "El socio está inactivo y no puede generar un cobro." });
+    }
+
+    let poolQuote = null;
+    let poolAccountProof = null;
+    let poolNumbers: string[] = [];
+    if (poolSeason) {
+      if (!member || (wantedNumber && wantedNumber !== member.member_number) || channel === "subscription" ||
+          (body?.guestName || enrollmentId || familyId)) return json(400,{error:"Revisá el titular y los conceptos del pase de pileta."});
+      if (accountDesk) {
+        const access = await userClient.rpc("has_capability",{p_capability:"pool.operate"});
+        if (isStaff !== true || !wantedNumber || access.error || access.data !== true) return json(403,{error:"Falta el permiso de Caja de Pileta."});
+        if (withPool) {
+          const access = await userClient.rpc("has_capability",{p_capability:"payments.collect"});
+          if (access.error || access.data !== true) return json(403,{error:"Falta el permiso para cobrar la cuenta del titular."});
+        }
+      } else if (isStaff && member.profile_id !== user.id) return json(403,{error:"Para un cobro de terceros usá Caja de Pileta."});
+      const selected = body?.poolNumbers;
+      if (!Array.isArray(selected) || !selected.length || selected.some(n => typeof n!=="string" || !/^\d+$/.test(n)) ||
+          new Set(selected).size !== selected.length) return json(400,{error:"Elegí los beneficiarios de pileta sin repetir."});
+      poolNumbers = [...selected].sort();
+      const quote = await admin.rpc(withPool ? "mp_pool_account_quote" : "mp_pool_checkout_quote",{
+        p_member:member.id,p_numbers:poolNumbers,...(withPool ? {p_items:body?.chargeBreakdown?.items} : {}),
+      });
+      if (quote.error) return json(quote.error.code==="JC001" ? 409 : 503,{error:quote.error.message});
+      poolQuote = withPool ? quote.data?.pool : quote.data;
+      if (!poolQuote?.people?.length || poolQuote.payer !== member.id ||
+          Number(poolQuote.amount) !== (withPool ? Number(body?.chargeBreakdown?.poolAmount) : amount))
+        return json(409,{error:"Cambió el importe del derecho a pileta. Actualizá la selección."});
+      if (withPool) poolAccountProof = quote.data;
+      concept = "Derecho a pileta temporada · " + poolNumbers.join(", ");
     }
 
     if (withColonia && member && (accountDesk || (isStaff && member.profile_id !== user.id))) {
@@ -598,7 +632,7 @@ Deno.serve(async (req) => {
     }
 
     const origin = kind === "pool" ? originOf(body?.origin, site) : accountOrigin(originOf(body?.origin, site));
-    const backPath = kind === "pool"
+    const backPath = kind === "pool" && channel === "onsite"
       ? "/entrada-pileta"
       : kind === "colonia"
         ? "/cuenta/colonia"
@@ -610,8 +644,8 @@ Deno.serve(async (req) => {
     const pending = `${origin}${backPath}?mp=pending`;
     const notify = `${supabaseUrl}/functions/v1/mp-webhook`;
     const { data: profile } = await admin.from("profiles").select("document_number, email").eq("id", user.id).maybeSingle();
-    const email = coloniaDesk ? firstDeliverableEmail(member?.email) : firstDeliverableEmail(member?.email, profile?.email, user.email);
-    const dni = dniOf(member?.document_number) || (coloniaDesk ? "" : dniOf(profile?.document_number));
+    const email = (coloniaDesk || accountDesk) ? firstDeliverableEmail(member?.email) : firstDeliverableEmail(member?.email, profile?.email, user.email);
+    const dni = dniOf(member?.document_number) || ((coloniaDesk || accountDesk) ? "" : dniOf(profile?.document_number));
 
     // El socio paga una sola vez: el servicio coteja cada concepto contra el
     // auxiliar vigente antes de crear el intent. Nunca se confía en el browser.
@@ -729,6 +763,7 @@ Deno.serve(async (req) => {
         if (withColonia) {
           concept = ["Colonia de Verano",quote.socialAmount > 0 ? "Cuota social" : "",quote.tennisAmount > 0 ? "Abono tenis" : ""].filter(Boolean).join(" · ");
         }
+        if (withPool) concept = ["Derecho a pileta temporada",quote.socialAmount ? "Cuota social" : "",quote.tennisAmount ? "Abono tenis" : ""].filter(Boolean).join(" · ");
         combinedQuote = quote;
       } catch (err) {
         return json(400, { error: err instanceof Error ? err.message : "Desglose del cobro inválido." });
@@ -772,6 +807,7 @@ Deno.serve(async (req) => {
         external_reference: familyTicket || crypto.randomUUID(),
         meta: {
           guestName: guestName || undefined,
+          ...(poolQuote ? {poolNumbers,poolQuote,...(poolAccountProof ? {poolAccountProof} : {})} : {}),
           channel,
           ...(discount > 0 && (kind === "dues" || kind === "subscription")
             ? { discount, discountDetail, discountAuthorization }
@@ -802,7 +838,7 @@ Deno.serve(async (req) => {
       };
     const accountKey = withColonia ? await accountIntentId([
       MP_COLONIA_ACCOUNT_SCOPE,member?.id,enrollmentId,accountColoniaProof,combinedQuote,discountAuthorization || null,...(accountDesk ? ["onsite"] : []),
-    ]) : "";
+    ]) : poolSeason ? await accountIntentId(["pileta_temporada",kind,member?.id,poolQuote,poolAccountProof,combinedQuote,discountAuthorization || null,channel]) : "";
     let accountTicket = accountKey;
     if (accountDesk) {
       const {data,error} = await admin.rpc("mp_colonia_desk_ticket",{p_key:accountKey});
@@ -814,6 +850,7 @@ Deno.serve(async (req) => {
         ...intentFields, ...(ticket ? {id:ticket, external_reference:ticket} : {}),
       }).select("*").single();
       if (!ticket || inserted.error?.code !== "23505") return inserted;
+      if (poolSeason) return await admin.from("mp_intents").select("*").eq("id",ticket).eq("member_id",member?.id).eq("kind",kind).single();
       if (withColonia) return await admin.from("mp_intents").select("*").eq("id",ticket)
         .eq("member_id",member?.id).eq("meta->>chargeScope",MP_COLONIA_ACCOUNT_SCOPE).single();
       return await admin.from("mp_intents").select("*").eq("id",ticket).eq("kind","colonia")

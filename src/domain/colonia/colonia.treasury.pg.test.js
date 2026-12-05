@@ -463,6 +463,13 @@ describe('colonia tesorería', () => {
       await query(migration('20261205144100_mp_cuenta_colonia'));
       await query(migration('20261205144200_mp_cuenta_colonia_grupo'));
       await query(migration('20261205144300_colonia_conciliacion_mostrador'));
+      await query("alter table public.members add birth_date date, add tier text; create table if not exists public.app_settings(key text primary key,value jsonb)");
+      const commission = migration('20261203110000_comision_hogar_sin_cuota');
+      await query(commission.slice(0,commission.indexOf('insert into public.member_dues_entries')));
+      await query("create function public.has_staff_access() returns boolean language sql as $$ select public.has_admin_access() $$");
+      await query(migration('20260927190000_pool_accesses'));
+      await query("insert into public.chart_of_accounts(code,name,account_type) values('4.1.02','Reservas e Instalaciones','income') on conflict do nothing");
+      await query(migration('20261205150805_mp_pileta_temporada'));
       await query("update public.colonia_seasons set promotion_periodicity='season' where code='2026-2027'");
       season = (await query("select id from public.colonia_seasons where code='2026-2027'")).rows[0].id;
       await query("insert into public.members(id,member_number,profile_id,outstanding_balance) values ($1,'TEST-COLONIA',$2,70000)",[payerId,actorId]);
@@ -493,6 +500,116 @@ describe('colonia tesorería', () => {
         return result.rows[0].account;
       } finally { await c.query('rollback'); c.release(); }
     }
+    describe('pileta de temporada por Mercado Pago', () => {
+      let sequence = 0;
+      async function family() {
+        const payer = randomUUID(), child = randomUUID();
+        const number = String(984100 + sequence++ * 2), other = String(Number(number)+1);
+        await query("insert into public.members(id,member_number,full_name,status,birth_date,meta,next_due_date) values($1,$2,'Titular ficticio','active','1980-01-01','{}','2026-12-10'),($3,$4,'Familiar ficticio','active','2014-02-01',$5,null)",
+          [payer,number,child,other,{familyPrincipalNumber:number}]);
+        return {payer,number,child,other};
+      }
+
+      it.each(['pileta','pileta y cuenta','pileta con crédito','pileta y tenis','pase pagado después','cambia la cuota','cambia la tarifa'])('%s', async scenario => {
+        const {payer,number,child,other} = await family();
+        const social = ['pileta y cuenta','pileta con crédito','cambia la cuota'].includes(scenario) ? 70000 : 0;
+        const tennis = social || scenario==='pileta y tenis' ? 12000 : 0;
+        const credit = scenario==='pileta con crédito' ? 5000 : 0;
+        const items = [];
+        if (social) items.push({scope:'cuota_social',dueOn:'2026-12-10',capital:social,surcharge:0});
+        if (tennis) items.push({scope:'abono_tenis',dueOn:'2026-12-10',capital:tennis,surcharge:0});
+        const mixed = items.length>0;
+        const id=randomUUID(), numbers=[number,other];
+        if (mixed) {
+          for (const item of items) {
+            await query("insert into public.fee_ledger_lines(id,member_number,line_date,type_label,pending) values($1,$2,'2026-12-01',$3,$4)",
+              [id+item.scope,number,item.scope==='cuota_social'?'SOCIO FAMILIAR':'ABONO TENIS',item.capital]);
+            await query("insert into public.member_dues_entries(member_id,amount,kind,source,charge_scope) values($1,$2,'opening',$3,$4)",[payer,item.capital,id+item.scope,item.scope]);
+          }
+          if (credit) await query("insert into public.member_dues_entries(member_id,amount,kind,source,charge_scope) values($1,$2,'opening',$3,'cuota_social')",[payer,-credit,id+'credit']);
+          await query("insert into public.member_dues_periods(member_id,due_on,capital,capital_open,late_base) values($1,'2026-12-10',$2,$2,$3)",[payer,social+tennis,social]);
+          await query("update public.members set outstanding_balance=$2 where id=$1",[payer,social+tennis-credit]);
+        }
+        const quote = (await query(mixed ? 'select public.mp_pool_account_quote($1,$2,$3) q' : 'select public.mp_pool_checkout_quote($1,$2,$3) q',
+          [payer,[other,number],JSON.stringify(items)])).rows[0].q;
+        const poolQuote=mixed ? quote.pool : quote;
+        expect(poolQuote).toMatchObject({payer,endsOn:'2027-03-31',amount:180000,people:[{id:payer,amount:90000},{id:child,amount:90000}]});
+        const amount=180000+social+tennis-credit;
+        const meta={channel:"onsite",poolNumbers:numbers,poolQuote,...(mixed?{poolAccountProof:quote,chargeScope:'cuenta_pileta',socialAmount:social,tennisAmount:tennis,creditApplied:credit,
+          combinedQuoteValidated:true,chargeBreakdown:{items,poolAmount:180000,chargeScope:'cuenta_pileta',amount,socialAmount:social,socialCapital:social,socialSurcharge:0,tennisAmount:tennis,creditApplied:credit}}:{})};
+        await query("insert into public.mp_intents(id,member_id,member_number,kind,status,amount,currency,concept,meta) values($1,$2,$3,$4,'pending',$5,'ARS','Pileta de prueba',$6)",
+          [id,payer,number,mixed?'dues':'pool',amount,meta]);
+        if (scenario==='pase pagado después') await query("insert into public.pool_accesses(access_date,kind,member_id,member_number,payment_amount,payment_concept) values('2026-12-05','member',$1,$2,90000,'Temporada')",[child,other]);
+        if (scenario==='cambia la cuota') await query("update public.fee_ledger_lines set pending=60000 where id=$1",[id+'cuota_social']);
+        if (scenario==='cambia la tarifa') await query("insert into public.app_settings(key,value) values('pool','{\"memberSeasonFee\":95000}') on conflict(key) do update set value=excluded.value");
+        try {
+          const settle=()=>query("select public.apply_mp_approved_payment($1,$2,'approved',$3) r",[id,'pool-'+id,amount]);
+          if (scenario==='pileta y cuenta') {
+            execFileSync(process.execPath,['--experimental-strip-types',join(root,'src/test/fixtures/coloniaQrSettlement.mjs'),
+              new URL(pool.options.connectionString).port,id,'notification'],{stdio:'pipe'});
+          }
+          const results=await Promise.all([settle(),settle()]);
+          const passes=(await query("select member_id,payment_amount::int amount,meta from public.pool_accesses where meta->>'mp_intent_id'=$1 order by member_number",[id])).rows;
+          const entries=(await query("select id from public.journal_entries where source_id=$1",[id])).rows;
+          const payments=(await query("select amount::int amount,meta from public.member_payments where member_id=$1",[payer])).rows;
+          if (!['pase pagado después','cambia la cuota','cambia la tarifa'].includes(scenario)) {
+            expect(entries).toHaveLength(1);
+            expect(passes.map(p=>[p.member_id,p.amount,p.meta.entered])).toEqual([[payer,90000,false],[child,90000,false]]);
+            expect(payments).toHaveLength(mixed?1:0);
+            const lines=(await query('select a.code,l.debit::int debit,l.credit::int credit from public.journal_lines l join public.chart_of_accounts a on a.id=l.account_id where l.journal_entry_id=$1',[entries[0].id])).rows;
+            expect(lines).toContainEqual({code:'4.1.02',debit:0,credit:180000});
+            expect(lines).toContainEqual({code:'1.1.08',debit:amount,credit:0});
+            if(mixed) {
+              if (social) expect(lines).toContainEqual({code:'4.1.01',debit:0,credit:social});
+              if (credit) expect(lines).toContainEqual({code:'2.1.08',debit:credit,credit:0});
+              expect(lines).toContainEqual({code:'4.1.07',debit:0,credit:12000});
+              expect(payments[0]).toMatchObject({amount,meta:{chargeScope:'cuenta_pileta',poolQuote}});
+            }
+          } else {
+            expect(results.every(r=>r.rows[0].r.reconciliationPending)).toBe(true);
+            expect([entries.length,passes.length,payments.length]).toEqual([0,0,0]);
+            if(mixed) expect((await query('select capital_open::int n from public.member_dues_periods where member_id=$1',[payer])).rows[0].n).toBe(82000);
+          }
+        } finally {
+          if(scenario==='cambia la tarifa') await query("delete from public.app_settings where key='pool'");
+        }
+      });
+
+      it('conserva para conciliación un QR de temporada anterior sin beneficiarios confirmados',async () => {
+        const {payer,number}=await family(), id=randomUUID();
+        await query("insert into public.mp_intents(id,member_id,member_number,kind,amount,status,currency,concept) values($1,$2,$3,'pool',90000,'pending','ARS','Derecho a pileta temporada')",[id,payer,number]);
+        const result=await query("select public.apply_mp_approved_payment($1,$2,'approved',90000) r",[id,'anterior-'+id]);
+        expect(result.rows[0].r.reconciliationPending).toBe(true);
+        expect((await query('select id from public.journal_entries where source_id=$1',[id])).rowCount).toBe(0);
+        expect((await query('select id from public.pool_accesses where member_id=$1',[payer])).rowCount).toBe(0);
+      });
+
+      it('exige toda la cuota vencida y permite cancelar el capital social aunque tenis quede pendiente', async () => {
+        const {payer,number}=await family(), due='2026-11-10';
+        await query("insert into public.member_dues_periods(member_id,due_on,capital,capital_open,late_base) values($1,$2,82000,82000,70000)",[payer,due]);
+        const ledgerKey=randomUUID();
+        await query("insert into public.fee_ledger_lines(id,member_number,line_date,type_label,pending) values($1,$2,$4,'SOCIO FAMILIAR',70000),($3,$2,$4,'ABONO TENIS',12000)",[ledgerKey,number,ledgerKey+'t',due]);
+        const check=capital=>query('select public.mp_pool_checkout_quote($1,$2,$3) q',
+          [payer,[number],JSON.stringify(capital ? [{scope:'cuota_social',capital,dueOn:due}] : [])]);
+        await expect(check(0)).rejects.toThrow(/vencida/);
+        await expect(check(60000)).rejects.toThrow(/vencida/);
+        expect((await check(70000)).rows[0].q.amount).toBe(90000);
+      });
+
+      it('valida la pertenencia, edad, exención y estado de cada beneficiario', async () => {
+        const {payer,number,other,child}=await family();
+        const foreign=await family();
+        const quote=numbers=>query('select public.mp_pool_checkout_quote($1,$2)',[payer,numbers]);
+        await expect(quote([foreign.other])).rejects.toThrow(/hogar/);
+        await expect(quote([other,other])).rejects.toThrow(/una sola vez/);
+        await query("update public.members set birth_date='2024-01-01' where id=$1",[child]);
+        await expect(quote([number,other])).rejects.toThrow(/exento/);
+        await query("update public.members set birth_date='2010-01-01',meta=meta||'{\"poolCanonExempt\":true}' where id=$1",[child]);
+        await expect(quote([other])).rejects.toThrow(/exento/);
+        await query("update public.members set status='inactive',meta=meta-'poolCanonExempt' where id=$1",[child]);
+        await expect(quote([other])).rejects.toThrow(/habilitado/);
+      });
+    });
     it('muestra el catálogo y sólo la cuenta autorizada, incluso con tablas privadas al socio',async()=>{
       expect((await query('select public.colonia_portal_catalog() as c')).rows[0].c.seasons[0].id).toBe(season);
       expect((await ownAccount()).charges).toHaveLength(3);

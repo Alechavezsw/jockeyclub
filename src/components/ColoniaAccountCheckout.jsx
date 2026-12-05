@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMemberDuesStanding } from '../hooks/useMemberDuesStanding';
-import { coloniaAccountChoices } from '../domain/payments/portalCombinedCheckout';
+import { accountCheckoutChoices } from '../domain/payments/portalCombinedCheckout';
 import { coloniaAccountStudents } from '../data/repos/colonia';
 import MercadoPagoCheckout from './MercadoPagoCheckout';
 
@@ -31,7 +31,7 @@ export default function ColoniaAccountCheckout({member,enrollmentId,coloniaAmoun
   const lookup = label => <button type="button" className="btn btn-sm" disabled={busy} onClick={loadFamily}>{label}</button>;
   if (mode==='qr' && !family) return <div>{lookup('Sumar cuota o tenis del titular al QR')}{error && <p role="alert">{error}</p>}</div>;
   if (standing.pending || standing.loading || !payer?.id) return null;
-  const {social,tennis,credit} = coloniaAccountChoices(standing.member || payer);
+  const {social,tennis,credit} = accountCheckoutChoices(standing.member || payer);
   if (!social.length && !tennis.length) return mode==='qr' ? <p>El titular no tiene cuota ni tenis disponibles para este cobro.</p> : null;
   const items = [...(includeSocial ? social : []),...(includeTennis ? tennis : [])];
   const applied = includeSocial && social.length ? credit : 0;

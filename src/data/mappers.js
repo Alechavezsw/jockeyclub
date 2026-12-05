@@ -242,7 +242,8 @@ export function paymentFromRow(row) {
     periodDueOns: Array.isArray(meta.periodDueOns) ? meta.periodDueOns : [],
     // Ajustes administrativos por período que cubre el cobro (los escribe el servidor).
     periodAdjustments: Array.isArray(meta.periodAdjustments) ? meta.periodAdjustments : [],
-    ...(meta.chargeScope === 'cuenta_colonia' ? {
+    ...(['cuenta_colonia','cuenta_pileta'].includes(meta.chargeScope) ? {
+      poolQuote:meta.poolQuote,
       chargeBreakdown:meta.chargeBreakdown, coloniaQuote:meta.coloniaQuote, coloniaStudent:meta.coloniaStudent,
       creditApplied:Number(meta.creditApplied)||0, addonPeriodDueOns:meta.addonPeriodDueOns || [],
     } : {}),

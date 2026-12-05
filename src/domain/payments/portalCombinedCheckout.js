@@ -94,7 +94,7 @@ export function memberTennisMpCheckout(member, today = new Date()) {
 
 
 /** Sólo ofrece meses exigibles cuyo capital está respaldado por el auxiliar. */
-export function coloniaAccountChoices(member, today = new Date()) {
+export function accountCheckoutChoices(member, today = new Date()) {
   const pending = duesOpenPeriodsFromFeeLedger(member || {}, {chargeScope:'social'});
   const byMonth = new Map(pending.map(row => [row.dueOn.slice(0,7),money(row.capitalOpen)]));
   const social = !member || !byMonth.size || isDuesExemptMember(member) ? [] :

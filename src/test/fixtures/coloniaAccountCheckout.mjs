@@ -7,7 +7,7 @@ registerHooks({resolve(specifier,context,next) {
   if (specifier.startsWith('npm:')) return {url:'data:text/javascript,export const createClient=()=>globalThis.fixtureDb',shortCircuit:true};
   return next(specifier,context);
 }});
-const member={id:randomUUID(),member_number:'PRUEBA',status:'active'}, enrollmentId=randomUUID();
+const member={id:randomUUID(),member_number:'987001',status:'active'}, enrollmentId=randomUUID();
 const colony={enrollment:enrollmentId,scope:'todo',date:'2026-12-05',amount:50000,items:[{concept:'colonia_inscripcion',capital:50000,interest:0,month:'2026-12'}]};
 const items=[{scope:'cuota_social',capital:70000,surcharge:0,dueOn:'2026-12-10'},
   {scope:'abono_tenis',capital:12000,surcharge:0,dueOn:'2026-12-10'}];
@@ -23,6 +23,13 @@ globalThis.fixtureDb={
       case 'has_staff_access': return {data:staff};
       case 'has_capability': return {data:mayCollect};
       case 'member_id_is_dues_exempt': return {data:false};
+      case 'mp_pool_checkout_quote':
+      case 'mp_pool_account_quote': {
+        assert.deepEqual(params.p_numbers,[...params.p_numbers].sort());
+        if (params.p_numbers.some(n => !['987001','987002'].includes(n))) return {error:{code:'JC001',message:'Beneficiario fuera del hogar'}};
+        const pool={payer:member.id,people:params.p_numbers.map(number=>({number,amount:90000})),amount:90000*params.p_numbers.length};
+        return {data:name==='mp_pool_account_quote' ? {pool,periods:[],tennis:{months:[]}} : pool};
+      }
       case 'mp_colonia_account_students':
         return {data:{students:(delegated?ids:[ids[0]]).map(id=>({id}))}};
       case 'mp_cuenta_colonia_group_quote': {
@@ -81,7 +88,7 @@ globalThis.fetch=async(url,opts)=>{
   if(path==='/v1/orders') {
     const row=JSON.parse(opts.body), key=opts.headers['X-Idempotency-Key'];
     assert.equal(key,row.external_reference);
-    assert.equal(row.total_amount,'182000.00');
+    assert.equal(row.total_amount,Number(intents.get(key).amount).toFixed(2));
     if(!orders.has(key)) orders.set(key,{id:'order-'+key,external_reference:key,status:'created',type_response:{qr_data:'qr-'+key}});
     if(loseResponse){loseResponse=false;return Response.json({message:'Respuesta perdida'},{status:503});}
     return Response.json(orders.get(key));
@@ -147,3 +154,26 @@ const renewed=await checkout(desk);
 assert.equal(renewed.body.qrData,'qr-'+renewed.body.id);
 assert.notEqual(renewed.body.id,active.body.id);
 assert.equal(orders.size,2);
+
+
+const poolSelection={enrollmentId:null,chargeScope:'cuenta_pileta',channel:'onsite',memberNumber:member.member_number,
+  poolNumbers:['987002','987001'],amount:262000,chargeBreakdown:{items,poolAmount:180000}};
+mayCollect=false;
+assert.equal((await checkout(poolSelection)).status,403);
+mayCollect=true;
+const before=orders.size;
+assert.equal((await checkout({...poolSelection,poolNumbers:['987001','999999']})).status,409);
+assert.equal((await checkout({...poolSelection,amount:172000,chargeBreakdown:{items,poolAmount:90000}})).status,409);
+assert.equal(orders.size,before);
+const poolQr=await checkout(poolSelection);
+assert.equal(poolQr.status,200,JSON.stringify(poolQr));
+assert.equal((await checkout({...poolSelection,poolNumbers:[...poolSelection.poolNumbers].reverse()})).body.id,poolQr.body.id);
+assert.equal(orders.size,before+1);
+assert.deepEqual(intents.get(poolQr.body.id).meta.poolNumbers,['987001','987002']);
+const poolOnly={...poolSelection,kind:'pool',chargeScope:null,chargeBreakdown:null,amount:180000};
+assert.equal((await checkout(poolOnly)).status,200);
+staff=false;
+const online=await checkout({...poolSelection,channel:'online'});
+assert.equal(online.status,200,JSON.stringify(online));
+assert.equal(charge.items[0].unit_price,262000);
+assert.notEqual(online.body.id,poolQr.body.id);

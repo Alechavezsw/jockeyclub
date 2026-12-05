@@ -89,4 +89,17 @@ describe('grupo familiar de pileta', () => {
     expect(matias.checked).toBe(false);
     expect(screen.getByRole('button', { name: /Cobrar 4/ }).textContent).toContain('360.000');
   });
+  it('el QR sigue a los familiares marcados aunque la búsqueda abra otra ficha', () => {
+    const members = [person('980100','Titular ficticio','1980-01-01','980100'),
+      person('980101','Familiar mayor','2002-01-01','980100'), person('980102','Familiar menor','2009-01-01','980100')];
+    render(<MemoryRouter><PoolTab members={members} formatCurrency={formatCurrency} dayCashOpen
+      poolAccesses={[]} paymentPlans={[]} /></MemoryRouter>);
+    fireEvent.change(screen.getByRole('textbox',{name:'Buscar socio de pileta'}),{target:{value:'980102'}});
+    fireEvent.click(screen.getByRole('button',{name:/Familiar menor/}));
+    fireEvent.click(checkbox('Familiar menor'));
+    fireEvent.click(screen.getByRole('radio',{name:'MP'}));
+    expect(screen.getByRole('button',{name:/Cobrar.*180.000.*QR/})).toBeTruthy();
+    expect(screen.getByText(/Pileta · N.º 980100, N.º 980101/)).toBeTruthy();
+  });
+
 });

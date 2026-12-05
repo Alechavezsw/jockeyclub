@@ -40,8 +40,10 @@ globalThis.fixtureAdmin={
     return {data:result.rows[0].r};
   },
 };
-const payment={id:payId,status:'processed',status_detail:'accredited',amount:'522000.00',paid_amount:'522000.00'};
-const order={id:orderId,type:'qr',external_reference:intentId,total_amount:'522000.00',total_paid_amount:'522000.00',
+const intent = (await db.query('select amount from public.mp_intents where id=$1',[intentId])).rows[0];
+const approvedAmount = Number(intent.amount).toFixed(2);
+const payment={id:payId,status:'processed',status_detail:'accredited',amount:approvedAmount,paid_amount:approvedAmount};
+const order={id:orderId,type:'qr',external_reference:intentId,total_amount:approvedAmount,total_paid_amount:approvedAmount,
   currency:'ARS',status:'processed',status_detail:'accredited',transactions:{payments:[payment]}};
 let remote=order;
 globalThis.fetch=async url=>{

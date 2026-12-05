@@ -182,7 +182,7 @@ export function socialAndTennisReceiptParts(payment, member) {
   if (storedSocial > 0.009 && storedTennis > 0.009) {
     return { social: money(storedSocial), tennis: money(storedTennis) };
   }
-  if (!member || explicitScope === 'cuenta_colonia') return null;
+  if (!member || ['cuenta_colonia','cuenta_pileta'].includes(explicitScope)) return null;
   const when = payment.paidAt || payment.date || new Date();
   const dueOn = Array.isArray(payment.periodDueOns) && payment.periodDueOns.length === 1
     ? payment.periodDueOns[0]
@@ -816,7 +816,7 @@ export function isVerifiedDuesPaymentRow(row) {
   }
   const amount = Number(row.amount) || 0;
   if (amount <= 0.01) return false;
-  if ((row.chargeScope || row.meta?.chargeScope)==='cuenta_colonia') return Number(row.socialAmount ?? row.meta?.socialAmount)>0;
+  if (['cuenta_colonia','cuenta_pileta'].includes(row.chargeScope || row.meta?.chargeScope)) return Number(row.socialAmount ?? row.meta?.socialAmount)>0;
   const concept = String(row.concept || row.periodLabel || row.chargeScope || '').toLowerCase();
   if (/evento|reserva|inscrip/.test(concept)) return false;
   if (/abono.?tenis|tenis/.test(concept) && !/cuota/.test(concept)) return false;
@@ -832,7 +832,7 @@ export function paymentCoveredDueOns(payment) {
     const due = asDueOnStamp(value);
     if (due && !out.includes(due)) out.push(due);
   };
-  if ((payment.chargeScope || payment.meta?.chargeScope)==='cuenta_colonia') {
+  if (['cuenta_colonia','cuenta_pileta'].includes(payment.chargeScope || payment.meta?.chargeScope)) {
     for (const item of (payment.chargeBreakdown || payment.meta?.chargeBreakdown)?.items || []) {
       if (item.scope==='cuota_social') push(item.dueOn);
     }
@@ -861,7 +861,7 @@ export function paymentAmountTowardDueOn(payment, dueOn) {
   const target = asDueOnStamp(dueOn);
   if (!target) return 0;
 
-  if ((payment.chargeScope || payment.meta?.chargeScope) === 'cuenta_colonia') {
+  if (['cuenta_colonia','cuenta_pileta'].includes(payment.chargeScope || payment.meta?.chargeScope)) {
     const rows = (payment.chargeBreakdown || payment.meta?.chargeBreakdown)?.items || [];
     return money(rows.filter(item => item.scope==='cuota_social' && asDueOnStamp(item.dueOn)===target)
       .reduce((sum,item)=>sum+Number(item.capital),0));
@@ -1833,7 +1833,7 @@ export function memberCoveredDueOns(member, { chargeScope = 'all' } = {}) {
     ) {
       continue;
     }
-    if ((payment.chargeScope || payment.meta?.chargeScope)==='cuenta_colonia') {
+    if (['cuenta_colonia','cuenta_pileta'].includes(payment.chargeScope || payment.meta?.chargeScope)) {
       for (const item of (payment.chargeBreakdown || payment.meta?.chargeBreakdown)?.items || []) {
         if (scope==='all' || item.scope===(scope==='addon'?'abono_tenis':'cuota_social')) push(item.dueOn);
       }

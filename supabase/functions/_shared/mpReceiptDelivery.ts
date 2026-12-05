@@ -278,7 +278,8 @@ export async function deliverMpReceipt(
 
   const meta = (intent.meta || {}) as Record<string, unknown>;
   const withColonia = meta.chargeScope === "cuenta_colonia" && intentHasValidatedCombinedCharge(intent);
-  const tennisOnly = (meta.chargeScope === "abono_tenis" || (withColonia && Number(meta.socialAmount)===0)) && intentHasValidatedCombinedCharge(intent);
+  const withPool = meta.chargeScope === "cuenta_pileta" && intentHasValidatedCombinedCharge(intent);
+  const tennisOnly = (meta.chargeScope === "abono_tenis" || ((withColonia || withPool) && Number(meta.socialAmount)===0)) && intentHasValidatedCombinedCharge(intent);
   if (!tennisOnly && (intentKind === "dues" || intentKind === "subscription") && intent.member_id) {
     const { data: exempt } = await admin.rpc("member_id_is_dues_exempt", { mid: intent.member_id });
     if (exempt === true) return { skip: "dues-exempt" };
@@ -315,7 +316,7 @@ export async function deliverMpReceipt(
     .select("id, amount, paid_at, receipt_number, concept, period_label, meta")
     .eq("member_id", intent.member_id).eq("meta->>mp_intent_id", String(intent.id)).limit(1).maybeSingle();
 
-  const receiptNumber = isColonia && meta.coloniaFamilyId ? `COL-${meta.coloniaFamilyId}` : String(payment?.receipt_number || `MP-${String(intent.id).slice(0, 8)}`);
+  const receiptNumber = isColonia && meta.coloniaFamilyId ? `COL-${meta.coloniaFamilyId}` : String(payment?.receipt_number || `MP-${intentKind === "pool" && meta.poolQuote ? intent.id : String(intent.id).slice(0, 8)}`);
   const payMeta = (payment?.meta || {}) as Record<string, unknown>;
   const amount = Number(payment?.amount || intent.amount || 0);
   const discount = Number(payMeta.discount || meta.discount || 0);
@@ -329,13 +330,17 @@ export async function deliverMpReceipt(
   const labels: Record<string,string> = { colonia_inscripcion:"Inscripción", colonia_cuota:"Cuota Colonia",
     colonia_temporada:"Temporada", colonia_promocion:"Promoción" };
   const serviceLines: {label:string;value:string}[] = [];
-  if (withColonia) {
+  if (withColonia || withPool) {
     const detail = meta.chargeBreakdown as {items:{scope:string;dueOn:string;capital:number;surcharge?:number}[]};
     for (const item of detail.items) {
       const month=item.dueOn.slice(5,7)+"/"+item.dueOn.slice(0,4);
       serviceLines.push({label:(item.scope==="cuota_social" ? "Capital social" : "Abono tenis")+" · "+month,value:mpReceiptMoney(item.capital)});
       if (item.surcharge) serviceLines.push({label:"Recargo social · "+month,value:mpReceiptMoney(item.surcharge)});
     }
+  }
+  if (withPool || (intentKind === "pool" && meta.poolQuote)) {
+    const pool = meta.poolQuote as {people:{number:string;name:string;amount:number}[]};
+    for (const person of pool.people) serviceLines.push({label:"Derecho a pileta · "+person.name+" · Nº "+person.number,value:mpReceiptMoney(person.amount)});
   }
   if (isColonia || withColonia) {
     const proof = meta.accountColoniaProof as {student?:string;colonia?:unknown} | undefined;
@@ -347,7 +352,7 @@ export async function deliverMpReceipt(
       if (item.interest > 0) serviceLines.push({label:pupil + "Interés Colonia · " + item.month, value:mpReceiptMoney(item.interest)});
     }
   }
-  const breakdown = ["social_tenis", "abono_tenis", "cuenta_colonia"].includes(String(meta.chargeScope)) && meta.combinedQuoteValidated === true
+  const breakdown = ["social_tenis", "abono_tenis", "cuenta_colonia", "cuenta_pileta"].includes(String(meta.chargeScope)) && meta.combinedQuoteValidated === true
     ? meta.chargeBreakdown as { socialAmount?: number; socialSurcharge?: number; tennisAmount?: number; creditApplied?: number } | null
     : null;
   const copy = receiptCopy({
@@ -373,7 +378,7 @@ export async function deliverMpReceipt(
   const filename = `recibo-${receiptNumber}.pdf`;
 
   if (!alreadyMessage || !alreadyEmail) {
-    const tennisMonths = tennisOnly && !withColonia ? (meta.chargeBreakdown as {
+    const tennisMonths = tennisOnly && !withColonia && !withPool ? (meta.chargeBreakdown as {
       items: { dueOn: string; capital: number }[]
     }).items : [];
     const pdf = buildReceiptPdf([
@@ -486,6 +491,7 @@ export async function deliverMpReceipt(
       ? "Operación Mercado Pago · Colonia acreditada"
       : opsKind === "booking_payment"
         ? "Operación Mercado Pago · reserva acreditada"
+        : withPool ? "Operación Mercado Pago · cuenta y pileta acreditadas"
         : withColonia ? "Operación Mercado Pago · cuenta y Colonia acreditadas"
         : meta.chargeScope === "abono_tenis" ? "Operación Mercado Pago · tenis acreditado"
         : "Operación Mercado Pago · cuota acreditada";

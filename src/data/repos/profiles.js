@@ -451,6 +451,10 @@ async function invokeFunction(name, body, fallback) {
   return data;
 }
 
+export function myPoolSeasonQuote(items) {
+  return unwrap(sb().rpc('my_pool_season_quote',{p_items:items}), 'No se pudo consultar el derecho a pileta.');
+}
+
 export async function createMercadoPagoCheckout({
   kind = 'dues',
   amount,
@@ -459,6 +463,7 @@ export async function createMercadoPagoCheckout({
   memberNumber,
   concept,
   guestName,
+  poolNumbers = null,
   booking = null,
   schedule = null,
   chargeScope = null,
@@ -480,6 +485,7 @@ export async function createMercadoPagoCheckout({
     memberNumber,
     concept,
     guestName,
+    ...(poolNumbers ? {poolNumbers} : {}),
     booking,
     schedule,
     chargeScope,

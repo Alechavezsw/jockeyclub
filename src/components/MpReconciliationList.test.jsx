@@ -36,5 +36,5 @@ it('muestra una operación de Colonia de un no socio en conciliación', async ()
   select.range.mockResolvedValue({data:[{id:'guest', kind:'colonia', amount:50000, provider_payment_id:'PRUEBA', reason:'Cargo anulado'}]});
   render(<MpReconciliationList staff formatCurrency={String} />);
   expect((await screen.findByRole('listitem')).textContent).toBe('Colonia · 50000 · Operación PRUEBA · Cargo anulado');
-  expect(select.in).toHaveBeenCalledWith('kind',['dues','colonia']);
+  expect(select.in).toHaveBeenCalledWith('kind',['dues','colonia','pool']);
 });

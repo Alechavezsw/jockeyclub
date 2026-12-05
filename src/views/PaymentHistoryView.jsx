@@ -25,6 +25,7 @@ import { todayISODateAR } from '../lib/arDate';
 import { duesPaymentNotice } from '../domain/members/duesPaymentNotice';
 import { uploadDuesReceipt } from '../data/storage';
 import MpReconciliationList from '../components/MpReconciliationList';
+import PoolSeasonCheckout from '../components/PoolSeasonCheckout';
 import MercadoPagoCheckout from '../components/MercadoPagoCheckout';
 import { formatPaymentWhen } from '../domain/members/paymentHistory';
 import { isMpAdhered, isMpPaidStatus, mpPayNowAmount, mpSubscribeAmount } from '../domain/payments/mercadoPago';
@@ -454,6 +455,9 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
           ) : null}
         </article>
       </section>
+
+      {isSupabaseConfigured && profile?.id && !standingPending && <PoolSeasonCheckout
+        key={profile.id} member={profile} onApproved={() => setMessage('Pago de pileta acreditado.')} />}
 
       {tennisCheckout && (
         <article className="pay-hist-mp-card" aria-label="Abono de tenis pendiente">

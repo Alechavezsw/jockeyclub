@@ -37,6 +37,7 @@ import { verifyPoolCanonCircle } from '../../domain/pool/poolCircle';
 import { deliverPaymentReceipt } from '../../domain/payments/deliverPaymentReceipt';
 import { downloadPaymentReceiptPdf } from '../../domain/members/exportPaymentReceiptPdf';
 import { sayPoolFee } from '../../domain/pool/poolAccess';
+import { isOperationalMember } from '../../domain/members/operationalVisibility';
 import { familyPrincipalOf, memberNumberOf } from '../../domain/members/households';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { listHouseholdByPrincipal, listPoolAccesses } from '../../data/repos';
@@ -51,6 +52,7 @@ import {
 import { poolIngressToAccessLog } from '../../domain/credentials/accessLog';
 import { CLUB_BANK_ACCOUNTS } from '../../domain/members/clubBanks';
 import { todayISODateAR } from '../../lib/arDate';
+import { PoolDeskCheckout } from '../PoolSeasonCheckout';
 import MercadoPagoCheckout from '../MercadoPagoCheckout';
 import ModalDialog from '../ModalDialog';
 import CollectMethodForm from '../CollectMethodForm';
@@ -255,7 +257,7 @@ export default function PoolTab({
   const canonFee = Number(settings.memberSeasonFee) || 0;
   const canonCap = Number(settings.maxPayingPerHousehold) || 0;
   const freeUnder = Number(settings.freeUnderAgeYears) || 0;
-  const canonChoice = (person, snap) => householdCanonSelectable(
+  const canonChoice = (person, snap) => isOperationalMember(person) && householdCanonSelectable(
     quoteById.get(String(person.memberId)),
     { payBlocked: snap.payBlocked, duesBlocked: snap.duesBlocked, freeUnderAgeYears: freeUnder },
   );
@@ -311,6 +313,11 @@ export default function PoolTab({
   const householdPrincipal = selected
     ? (familyPrincipalOf(selected) || memberNumberOf(selected) || '')
     : '';
+  const poolPayer = roster.find(person => String(person.memberId) === String(householdPrincipal));
+  const refreshPaidPasses = async () => {
+    setPoolAccesses(await listPoolAccesses());
+    showFlash('Derechos de pileta acreditados por Mercado Pago');
+  };
   // Lo que dice la base manda: el operario de pileta no puede leer las sesiones de caja y
   // deducirlo de ellas lo mostraría cerrado después de recargar.
   const dayCashOpen = typeof dayCashOpenProp === 'boolean'
@@ -1113,10 +1120,17 @@ export default function PoolTab({
               ) : null}
 
               {eval_.payBlocked && !eval_.alreadyIn ? (
-                <p className="pool-mora-lock" role="status">
-                  <AlertTriangle size={16} aria-hidden />
-                  En mora. No puede pagar pileta hasta regularizar la cuota social.
-                </p>
+                <>
+                  <p className="pool-mora-lock" role="status">
+                    <AlertTriangle size={16} aria-hidden />
+                    Para pagar pileta hay que regularizar la cuota social del titular.
+                  </p>
+                  {poolPayer && isOperationalMember(selected) && canonFee > 0 && slotsLeft !== 0 && householdCanonSelectable(
+                    quoteById.get(String(selected.memberId)), {freeUnderAgeYears:freeUnder},
+                  ) && <PoolDeskCheckout key={selected.memberId} payer={poolPayer} requireSocial
+                    poolNumbers={[String(selected.memberId)]} poolAmount={canonFee}
+                    onApproved={refreshPaidPasses} disabled={busy} />}
+                </>
               ) : !eval_.alreadyIn && !showCanonDone ? (
                 <div className="pool-pay">
                   {paying.length > 0 ? (
@@ -1139,18 +1153,13 @@ export default function PoolTab({
                           if (draft.bankId) setPayBankId(draft.bankId);
                         }}
                         mercadoPago={payMethod === 'mercadopago' ? (
-                        <MercadoPagoCheckout
-                          kind="pool"
-                          mode="qr"
-                          amount={Number(eval_.seasonAmountDue) || 0}
-                          memberNumber={selected.memberId}
-                          concept={`Derecho a pileta temporada · ${selected.name}`}
-                          disabled={busy || !eval_.canPayCanon}
-                          onApproved={async () => {
-                            const rows = await listPoolAccesses();
-                            setPoolAccesses(rows);
-                            showFlash(`Pago Mercado Pago · ${selected.name}`);
-                          }}
+                        <PoolDeskCheckout
+                          key={JSON.stringify([householdPrincipal,paying.map(row => row.person.memberId)])}
+                          payer={poolPayer}
+                          poolNumbers={paying.map(row => String(row.person.memberId))}
+                          poolAmount={payingTotal}
+                          disabled={busy || paying.length === 0}
+                          onApproved={refreshPaidPasses}
                         />
                       ) : null}
                       />
