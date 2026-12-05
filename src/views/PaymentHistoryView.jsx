@@ -1,3 +1,4 @@
+import { macroSandboxEnabled, macroSandboxPath } from '../app/macroSandbox';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
@@ -385,6 +386,7 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
             Cuota social · {profile?.name}
           </p>
           <p className="page-subtitle" style={{ margin: '0.35rem 0 0' }}>
+            {macroSandboxEnabled && <a className="btn btn-secondary btn-sm" href={macroSandboxPath}>Probar Macro</a>}
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => setCurrentView?.('colonia')}>
               Colonia de Verano (cuenta aparte)
             </button>
