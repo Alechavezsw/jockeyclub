@@ -172,6 +172,11 @@ export function duesTennisAbonoAmountForAccount(member, on = new Date()) {
  */
 export function socialAndTennisReceiptParts(payment, member) {
   if (!payment || paymentIsTennisAbonoOnly(payment)) return null;
+  // Un recibo marcado explícitamente como cuota social nunca se
+  // reinterpreta como "cuota + tenis" por coincidencia del importe.
+  // Los recibos históricos sin scope conservan su evidencia original.
+  const explicitScope = String(payment.chargeScope || payment.meta?.chargeScope || '').toLowerCase();
+  if (['social', 'cuota_social', 'cuota', 'quota'].includes(explicitScope)) return null;
   const storedSocial = Number(payment.socialAmount ?? payment.meta?.socialAmount);
   const storedTennis = Number(payment.tennisAmount ?? payment.meta?.tennisAmount);
   if (storedSocial > 0.009 && storedTennis > 0.009) {
