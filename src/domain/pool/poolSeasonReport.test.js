@@ -66,8 +66,8 @@ describe('buildPoolSeasonReport', () => {
         payment: { amount: 90000, method: 'tarjeta', scope: 'season', concept: 'Canon pileta temporada' },
       }],
     });
-    expect(canonOnly.days[0]).toMatchObject({ date: '2026-12-01', people: 1, amount: 90000 });
-    expect(canonOnly.weekdays[1]).toMatchObject({ label: 'Martes', people: 1, amount: 90000 });
+    expect(canonOnly.days[0]).toMatchObject({ date: '2026-12-01', people: 0, amount: 90000 });
+    expect(canonOnly.weekdays[1]).toMatchObject({ label: 'Martes', people: 0, amount: 90000 });
     expect(report.ages.find((band) => band.id === '0-3').free).toBe(1);
     expect(report.ages.find((band) => band.id === '40-59').paid).toBe(1);
     expect(report.ages.find((band) => band.id === '18-39').unpaid).toBe(1);

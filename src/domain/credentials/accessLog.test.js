@@ -136,6 +136,30 @@ describe('dedupeAccessLogs', () => {
 });
 
 describe('mergeAccessLogsWithPool', () => {
+  it('el cobro sin ingreso y sus copias históricas se excluyen conservando la asistencia real', () => {
+    const charge = {
+      id: 'cargo-en-base', clientId: 'cargo-local', memberId: '42', memberName: 'Socia',
+      kind: 'member', status: 'active', date: '2026-12-05', entered: false,
+      payment: { method: 'efectivo', scope: 'season', amount: 90000 },
+    };
+    const attendance = {
+      ...charge, id: 'asistencia-en-base', clientId: 'asistencia-local', entered: true,
+      source: 'attendance', payment: { method: 'asistencia', amount: 0 },
+    };
+    const oldLog = {
+      id: 'registro-historico', clientId: 'pool-log-cargo-local', memberId: '42',
+      memberName: 'Socia', date: charge.date, source: 'pool', activity: 'Ingreso pileta',
+      status: 'granted',
+    };
+    const gate = { ...oldLog, id: 'puerta', clientId: 'lector', source: 'access_gate', activity: 'Ingreso sede' };
+    expect(poolIngressToAccessLog(charge)).toBeNull();
+    expect(mergeAccessLogsWithPool([oldLog, gate], [charge])).toEqual([gate]);
+    expect(mergeAccessLogsWithPool([{ ...oldLog, clientId: 'pool-log-cargo-en-base' }], [charge])).toEqual([]);
+    expect(mergeAccessLogsWithPool([gate, oldLog], [charge, attendance]))
+      .toEqual([poolIngressToAccessLog(attendance), gate]);
+    expect(mergeAccessLogsWithPool([oldLog], [])).toEqual([oldLog]);
+  });
+
   it('suma ingresos de pileta a los del molinete sin duplicar', () => {
     const gate = buildAccessLogEntry({
       memberName: 'Ana',

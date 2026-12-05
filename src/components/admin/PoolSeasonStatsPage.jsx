@@ -111,7 +111,7 @@ export default function PoolSeasonStatsPage({
                   {report.days.slice(0, 6).map((day) => (
                     <li key={day.date}>
                       <span>{shortDate(day.date)}</span>
-                      <strong>{day.people} {day.people === 1 ? 'persona' : 'personas'}</strong>
+                      <strong>{day.people} {day.people === 1 ? 'asistente' : 'asistentes'}</strong>
                       <em>{day.amount > 0 ? money(day.amount) : '—'}</em>
                     </li>
                   ))}

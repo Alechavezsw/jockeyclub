@@ -481,7 +481,8 @@ export function enableMemberPoolAccess({
       scope: isSeasonCharge ? 'season' : 'day',
     },
     medicalExpiresAt: eval_.medical?.expiresAt || null,
-    entered: eval_.medical?.ok === true,
+    // Caja puede cobrar por adelantado, incluso con apto vigente.
+    entered: requireMedical && eval_.medical?.ok === true,
     enabledAt: new Date().toISOString(),
     enabledBy: actorName || null,
     status: 'active',
@@ -496,9 +497,11 @@ export function recordPoolAttendance({
   actorName = '',
   today = todayISO(),
   members = [],
+  settings = DEFAULT_POOL_SETTINGS,
 } = {}) {
   if (!member?.memberId) throw new Error('Seleccioná un socio.');
-  const eval_ = evaluatePoolAccess(member, { accesses, today, members });
+  if (!isOperationalMember(member)) throw new Error('Solo socios activos pueden ingresar a pileta.');
+  const eval_ = evaluatePoolAccess(member, { accesses, today, settings, members });
   if (eval_.payBlocked || eval_.duesBlocked) {
     throw new Error(eval_.duesGate?.reason || 'En mora · regularizá la cuota para ingresar.');
   }

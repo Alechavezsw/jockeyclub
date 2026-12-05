@@ -502,7 +502,7 @@ export default function PoolTab({
     }
   };
 
-  const settleCanon = async (person, accesses, { deliver = true, amount, splits = null } = {}) => {
+  const settleCanon = async (person, accesses, { deliver = true, amount, splits = null, admit = false } = {}) => {
     const draft = canonDraftRef.current || {};
     const slice = Array.isArray(splits) ? splits.filter((row) => Number(row?.amount) > 0.009) : null;
     const method = slice?.length === 1
@@ -517,7 +517,7 @@ export default function PoolTab({
       settings,
       actorName,
       members: roster,
-      requireMedical: false,
+      requireMedical: admit,
     });
     const amountDue = Number(entry.payment?.amount) || 0;
     if (amountDue <= 0) {
@@ -684,7 +684,7 @@ export default function PoolTab({
     setError('');
     try {
       if ((Number(snap.seasonAmountDue) || 0) > 0) {
-        const settled = await settleCanon(member, poolAccesses);
+        const settled = await settleCanon(member, poolAccesses, { admit: true });
         setPoolAccesses(settled.accesses);
         showFlash(`Habilitado · ${member.name}`);
         return;
