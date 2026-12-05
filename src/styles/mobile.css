@@ -1075,3 +1075,50 @@
     transition: none;
   }
 }
+
+/* El inicio en el celular: Pulso e IA no tapan el desglose, y el buscador entra. */
+@media (max-width: 860px) {
+  .app-container:has(.admin-dock) .main-content {
+    padding-bottom: calc(9.4rem + env(safe-area-inset-bottom));
+  }
+
+  .jev-float {
+    right: 0.55rem;
+    bottom: calc(4.65rem + env(safe-area-inset-bottom));
+  }
+
+  .members-search-icon {
+    left: 0.75rem;
+  }
+
+  .members-search-input {
+    padding-left: 2.55rem;
+    padding-right: 2.45rem;
+  }
+
+  .due-collect-lines {
+    width: 100%;
+    max-width: none;
+  }
+
+  .due-collect-lines li {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.08rem;
+  }
+
+  .due-collect-lines b {
+    font-size: 1rem;
+  }
+
+  .member-lookup .payment-receipts-hit {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    min-height: 3.25rem;
+  }
+
+  .member-lookup .payment-receipts-hit-cta,
+  .member-lookup .member-lookup-balance {
+    margin-left: auto;
+  }
+}

@@ -86,7 +86,7 @@ export default function MemberLookupPanel({
             id={inputId}
             type="search"
             className="members-search-input"
-            placeholder="Nombre, Nº de socio, DNI, email o teléfono…"
+            placeholder="Nombre, Nº, DNI o teléfono"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
