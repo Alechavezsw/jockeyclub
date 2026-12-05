@@ -1,3 +1,4 @@
+import { macroSandboxEnabled } from './app/macroSandbox';
 import { useState, useEffect, useRef, useCallback, useMemo, startTransition } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { keepPageAtTop } from './lib/scrollPage';
@@ -63,7 +64,7 @@ import { todayAR } from './lib/arDate';
 // embebido en el chunk de entrada. loadDatitaReservas() lo pide solo en modo local, que
 // en producción no existe: sin la guarda de DEV, un build hecho en una máquina que tiene
 // el archivo lo publicaba como chunk descargable.
-const _seedMod = import.meta.env.DEV ? import.meta.glob('./data/seedDatitaReservas.js') : {};
+const _seedMod = import.meta.env.DEV && !macroSandboxEnabled ? import.meta.glob('./data/seedDatitaReservas.js') : {};
 let datitaReservasPromise = null;
 function loadDatitaReservas() {
   if (!datitaReservasPromise) {

@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:macro": "node --use-env-proxy scripts/macro-sandbox/dev.mjs",
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",

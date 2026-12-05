@@ -166,18 +166,35 @@ export function duesTennisAbonoAmountForAccount(member, on = new Date()) {
   return total;
 }
 
+/** Tenis ya liquidado que Caja no puede asociar al abono del titular o su familia. */
+export function tennisBalanceForReview(member, on = new Date()) {
+  if (!(Number(member?.outstandingBalance) > 0.009)) return 0;
+  const periods = tennisLedgerByDueOn(member);
+  if (!periods.size || duesTennisAbonoAmountForAccount(member, on) > 0.009) return 0;
+  let total = 0;
+  for (const { pending } of periods.values()) {
+    if (pending > 0.009) total += pending;
+  }
+  return money(total);
+}
+
 /**
  * Un cobro del mes que junta la cuota social y el abono de tenis.
  * Devuelve los dos importes, o null si es solo cuota o solo tenis.
  */
 export function socialAndTennisReceiptParts(payment, member) {
   if (!payment || paymentIsTennisAbonoOnly(payment)) return null;
+  // Un recibo marcado explícitamente como cuota social nunca se
+  // reinterpreta como "cuota + tenis" por coincidencia del importe.
+  // Los recibos históricos sin scope conservan su evidencia original.
+  const explicitScope = String(payment.chargeScope || payment.meta?.chargeScope || '').toLowerCase();
+  if (['social', 'cuota_social', 'cuota', 'quota'].includes(explicitScope)) return null;
   const storedSocial = Number(payment.socialAmount ?? payment.meta?.socialAmount);
   const storedTennis = Number(payment.tennisAmount ?? payment.meta?.tennisAmount);
   if (storedSocial > 0.009 && storedTennis > 0.009) {
     return { social: money(storedSocial), tennis: money(storedTennis) };
   }
-  if (!member) return null;
+  if (!member || ['cuenta_colonia','cuenta_pileta'].includes(explicitScope)) return null;
   const when = payment.paidAt || payment.date || new Date();
   const dueOn = Array.isArray(payment.periodDueOns) && payment.periodDueOns.length === 1
     ? payment.periodDueOns[0]
@@ -811,6 +828,7 @@ export function isVerifiedDuesPaymentRow(row) {
   }
   const amount = Number(row.amount) || 0;
   if (amount <= 0.01) return false;
+  if (['cuenta_colonia','cuenta_pileta'].includes(row.chargeScope || row.meta?.chargeScope)) return Number(row.socialAmount ?? row.meta?.socialAmount)>0;
   const concept = String(row.concept || row.periodLabel || row.chargeScope || '').toLowerCase();
   if (/evento|reserva|inscrip/.test(concept)) return false;
   if (/abono.?tenis|tenis/.test(concept) && !/cuota/.test(concept)) return false;
@@ -826,6 +844,12 @@ export function paymentCoveredDueOns(payment) {
     const due = asDueOnStamp(value);
     if (due && !out.includes(due)) out.push(due);
   };
+  if (['cuenta_colonia','cuenta_pileta'].includes(payment.chargeScope || payment.meta?.chargeScope)) {
+    for (const item of (payment.chargeBreakdown || payment.meta?.chargeBreakdown)?.items || []) {
+      if (item.scope==='cuota_social') push(item.dueOn);
+    }
+    return out;
+  }
   for (const due of payment?.periodDueOns || []) push(due);
   for (const row of payment?.imputations || []) push(row?.dueOn || row?.due_on);
   for (const row of payment?.meta?.imputations || []) push(row?.dueOn || row?.due_on);
@@ -849,6 +873,11 @@ export function paymentAmountTowardDueOn(payment, dueOn) {
   const target = asDueOnStamp(dueOn);
   if (!target) return 0;
 
+  if (['cuenta_colonia','cuenta_pileta'].includes(payment.chargeScope || payment.meta?.chargeScope)) {
+    const rows = (payment.chargeBreakdown || payment.meta?.chargeBreakdown)?.items || [];
+    return money(rows.filter(item => item.scope==='cuota_social' && asDueOnStamp(item.dueOn)===target)
+      .reduce((sum,item)=>sum+Number(item.capital),0));
+  }
   let imputed = 0;
   let hasImputation = false;
   for (const row of paymentImputationRows(payment)) {
@@ -1816,6 +1845,12 @@ export function memberCoveredDueOns(member, { chargeScope = 'all' } = {}) {
     ) {
       continue;
     }
+    if (['cuenta_colonia','cuenta_pileta'].includes(payment.chargeScope || payment.meta?.chargeScope)) {
+      for (const item of (payment.chargeBreakdown || payment.meta?.chargeBreakdown)?.items || []) {
+        if (scope==='all' || item.scope===(scope==='addon'?'abono_tenis':'cuota_social')) push(item.dueOn);
+      }
+      continue;
+    }
     const payScope = normalizeDuesChargeScope(
       payment?.chargeScope || payment?.meta?.chargeScope || 'all',
     );
@@ -2548,10 +2583,13 @@ function baseCollectionPeriodChoices(member, today = new Date(), { chargeScope =
   const hasLedger = Array.isArray(member?.feeLedgerLines) && member.feeLedgerLines.length > 0;
   if ((scope === 'social' || scope === 'all') && fichaBalance > 0.01 && hasLedger) {
     const ledgerChoices = collectionChoicesFromFeeLedger(member, paidOn, {
-      chargeScope: 'social',
+      // 'all' permite una sola operación con cuota + tenis sin sumar mora a tenis.
+      // 'social' se conserva para cotizaciones de cuota social exclusivamente.
+      chargeScope: scope === 'all' ? 'all' : 'social',
       // La fecha del período identifica el mes y su vencimiento.
       // La tarifa es la del día del cobro: la del mes puede ser la histórica.
-      tariffOf: () => duesCurrentTariffForCollection(member, paidOn, { chargeScope: 'social' }),
+      tariffOf: scope === 'all' ? null
+        : () => duesCurrentTariffForCollection(member, paidOn, { chargeScope: 'social' }),
     });
     const filtered = (ledgerChoices || []).filter((row) => !dueOnAlreadyCovered(row.dueOn, paidSet));
     // El libro dice qué meses existen. Lo que no tiene mes no se convierte en cuotas.

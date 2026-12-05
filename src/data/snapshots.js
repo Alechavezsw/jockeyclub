@@ -15,13 +15,14 @@
  * requireSnapshots().
  */
 
+import { macroSandboxEnabled } from '../app/macroSandbox';
 import { SNAPSHOT_BUCKET, SNAPSHOT_LABELS, SNAPSHOT_NAMES } from './snapshotCatalog';
 
 export { SNAPSHOT_BUCKET, SNAPSHOT_LABELS, SNAPSHOT_NAMES };
 
 const KNOWN = new Set(SNAPSHOT_NAMES);
 
-const LOCAL_SEEDS = import.meta.env.DEV ? import.meta.glob('./seed/*.js') : {};
+const LOCAL_SEEDS = import.meta.env.DEV && !macroSandboxEnabled ? import.meta.glob('./seed/*.js') : {};
 
 const loaded = new Map();
 const errors = new Map();
@@ -431,6 +432,7 @@ export function snapshotPayloadReplaces(name, previous, next) {
  * en 'error' (un nuevo pedido reintenta). Solo rechaza ante un nombre desconocido.
  */
 export function loadSnapshot(name, { force = false } = {}) {
+  if (macroSandboxEnabled) return Promise.resolve(null);
   if (!KNOWN.has(name)) {
     const err = new Error(`Snapshot desconocido: ${name}`);
     errors.set(name, err);

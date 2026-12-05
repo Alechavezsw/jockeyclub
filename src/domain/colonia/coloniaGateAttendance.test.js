@@ -17,6 +17,12 @@ describe('asistencia de Colonia desde portería', () => {
     }, guestNumbers)).toBe(true);
   });
 
+  it('reconoce al titular de Colonia recuperado al leer una credencial fuera del padrón en memoria',()=>{
+    const child={memberId:'5002',familyPrincipalNumber:'5001',tier:'grupo_familiar'};
+    expect(shouldMarkColoniaFromGate(child,new Set(),{memberId:'5001',tier:'colonia_no_socio'})).toBe(true);
+    expect(shouldMarkColoniaFromGate(child,new Set(),{memberId:'5010',tier:'colonia_no_socio'})).toBe(false);
+  });
+
   it('no pide el presente para un socio del club', () => {
     expect(shouldMarkColoniaFromGate({
       memberId: '10613',

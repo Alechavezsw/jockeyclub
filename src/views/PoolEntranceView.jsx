@@ -248,6 +248,7 @@ export default function PoolEntranceView({
         today,
         actorName,
         members: roster,
+        settings,
       });
       setPoolAccesses(accesses);
       if (typeof setEntryLogs === 'function') {

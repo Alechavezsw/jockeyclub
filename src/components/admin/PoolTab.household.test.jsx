@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import PoolTab from './PoolTab';
+import PoolEntranceView from '../../views/PoolEntranceView';
+import { downloadPaymentReceiptPdf } from '../../domain/members/exportPaymentReceiptPdf';
 
 vi.mock('../../context/AuthContext', () => ({
   useAuth: () => ({ user: { fullName: 'Caja' }, role: 'admin' }),
@@ -16,6 +18,13 @@ vi.mock('../../lib/supabase', () => ({
 vi.mock('../../data/repos', () => ({
   listHouseholdByPrincipal: vi.fn(async () => []),
   listPoolAccesses: vi.fn(async () => []),
+}));
+
+vi.mock('../../domain/members/exportPaymentReceiptPdf', () => ({
+  downloadPaymentReceiptPdf: vi.fn(async () => {}),
+}));
+vi.mock('../../domain/payments/deliverPaymentReceipt', () => ({
+  deliverPaymentReceipt: vi.fn(async () => {}),
 }));
 
 function person(memberId, name, birthDate, principal = '10809') {
@@ -52,6 +61,39 @@ afterEach(() => {
 });
 
 describe('grupo familiar de pileta', () => {
+  it('cobra el canon con apto y confirma la asistencia en la puerta por separado', async () => {
+    const member = {
+      ...person('980777', 'Socia de prueba', '1990-01-01', '980777'),
+      id: '22222222-2222-4222-8222-222222222222', poolMedicalExpiresAt: '2099-03-31',
+    };
+    const savePasses = vi.fn();
+    const saveLogs = vi.fn();
+    const charge = vi.fn(async () => ({
+      journalEntry: { id: '33333333-3333-4333-8333-333333333333' },
+      movement: { id: '44444444-4444-4444-8444-444444444444' },
+    }));
+    const props = { members: [member], formatCurrency, setPoolAccesses: savePasses, setEntryLogs: saveLogs };
+    const desk = render(<MemoryRouter><PoolTab {...props} poolAccesses={[]} dayCashOpen recordPoolCanon={charge} /></MemoryRouter>);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Buscar socio de pileta' }), { target: { value: member.memberId } });
+    fireEvent.click(screen.getByRole('button', { name: /Socia de prueba/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Cobrar.*90.000/ }));
+    await waitFor(() => expect(downloadPaymentReceiptPdf).toHaveBeenCalled());
+    expect(charge).toHaveBeenCalledTimes(1);
+    const passes = savePasses.mock.lastCall[0];
+    expect(passes[0]).toMatchObject({ entered: false, payment: { amount: 90000 } });
+    expect(saveLogs).not.toHaveBeenCalled();
+    desk.unmount();
+
+    render(<MemoryRouter><PoolEntranceView {...props} poolAccesses={passes} /></MemoryRouter>);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Buscar socio' }), { target: { value: member.memberId } });
+    fireEvent.click(screen.getByRole('button', { name: /Socia de prueba/ }));
+    expect(screen.getByText('PUEDE INGRESAR')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Habilitar ingreso' }));
+    expect(savePasses.mock.lastCall[0][0]).toMatchObject({ entered: true, payment: { amount: 0 } });
+    expect(saveLogs.mock.lastCall[0]([])[0].activity).toBe('Ingreso pileta');
+    expect(charge).toHaveBeenCalledTimes(1);
+  });
+
   it('deja marcar a cualquier adulto aunque el tope automático ya esté lleno', () => {
     render(
       <MemoryRouter>
@@ -89,4 +131,17 @@ describe('grupo familiar de pileta', () => {
     expect(matias.checked).toBe(false);
     expect(screen.getByRole('button', { name: /Cobrar 4/ }).textContent).toContain('360.000');
   });
+  it('el QR sigue a los familiares marcados aunque la búsqueda abra otra ficha', () => {
+    const members = [person('980100','Titular ficticio','1980-01-01','980100'),
+      person('980101','Familiar mayor','2002-01-01','980100'), person('980102','Familiar menor','2009-01-01','980100')];
+    render(<MemoryRouter><PoolTab members={members} formatCurrency={formatCurrency} dayCashOpen
+      poolAccesses={[]} paymentPlans={[]} /></MemoryRouter>);
+    fireEvent.change(screen.getByRole('textbox',{name:'Buscar socio de pileta'}),{target:{value:'980102'}});
+    fireEvent.click(screen.getByRole('button',{name:/Familiar menor/}));
+    fireEvent.click(checkbox('Familiar menor'));
+    fireEvent.click(screen.getByRole('radio',{name:'MP'}));
+    expect(screen.getByRole('button',{name:/Cobrar.*180.000.*QR/})).toBeTruthy();
+    expect(screen.getByText(/Pileta · N.º 980100, N.º 980101/)).toBeTruthy();
+  });
+
 });

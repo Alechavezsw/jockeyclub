@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  authorizeMpCounterDiscount,
   currencyIsArs,
   isApprovedCreditStatus,
   isTennisCharge,
@@ -36,5 +37,20 @@ describe('acreditación de Mercado Pago', () => {
     expect(isTennisCharge('Cuota social', 'abono_tenis')).toBe(true);
     expect(isTennisCharge('Cuota social · Noviembre de 2026', 'cuota_social')).toBe(false);
     expect(isTennisCharge('Seña salón Anhelo', '')).toBe(false);
+  });
+});
+
+describe('autorización del descuento de mostrador', () => {
+  const request = { discount:5000, detail:'Convenio administrativo', kind:'dues', userId:'operador', memberId:'socio' };
+
+  it('un socio puede pagar el neto liquidado y no autoriza una bonificación adicional', async () => {
+    const hasCapability = async () => false;
+    await expect(authorizeMpCounterDiscount({ ...request, hasCapability })).rejects.toThrow(/operador habilitado/i);
+    expect(await authorizeMpCounterDiscount({ ...request, discount:0, hasCapability })).toBeNull();
+  });
+
+  it.each(['payments.collect', 'members.write'])('vincula la decisión de %s con el operador, socio e importe', async (allowed) => {
+    const result = await authorizeMpCounterDiscount({ ...request, hasCapability: async (key) => key === allowed });
+    expect(result).toEqual({ approvedBy:'operador', memberId:'socio', amount:5000 });
   });
 });

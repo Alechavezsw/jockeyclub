@@ -17,6 +17,8 @@ export function isTennisAbonoPayment(payment) {
 }
 
 export function receiptDuesKindLabel(payment) {
+  if (payment?.chargeScope==='cuenta_pileta') return 'Cuenta y pileta';
+  if (payment?.chargeScope==='cuenta_colonia') return 'Cuenta y Colonia';
   if (paymentCoversSocialAndTennis(payment)) return 'Cuota y tenis';
   return paymentIsTennisAbonoOnly(payment) ? 'Abono tenis' : 'Cuota social';
 }
@@ -106,6 +108,23 @@ function chargeLineFromImputation(row) {
 
 /** Una línea por mes: capital e intereses, o el mes sin intereses. Sin saldo anterior. */
 export function receiptChargeLines(payment) {
+  if (['cuenta_colonia','cuenta_pileta'].includes(payment?.chargeScope)) {
+    const labels = {colonia_inscripcion:'Inscripción',colonia_promocion:'Promoción',colonia_temporada:'Temporada',colonia_cuota:'Cuota'};
+    const rows = (payment.chargeBreakdown?.items || []).flatMap(item => {
+      const detail = duesPaymentDescription(item.dueOn,{tennis:item.scope==='abono_tenis'});
+      const capital = {dueOn:item.dueOn,detail,payable:item.capital};
+      return item.surcharge>0 ? [capital,{dueOn:item.dueOn,detail:'Recargo social · '+duesMonthLabel(item.dueOn),payable:item.surcharge}] : [capital];
+    });
+    for (const person of payment.poolQuote?.people || []) {
+      rows.push({detail:'Derecho a pileta · '+person.name+' · N.º '+person.number,payable:person.amount});
+    }
+    for (const item of payment.coloniaQuote?.items || []) {
+      const pupil = [item.student || payment.coloniaStudent,item.month].filter(Boolean).join(' · ');
+      rows.push({detail:'Colonia · '+(labels[item.concept] || 'Servicio')+' · '+pupil,payable:item.capital});
+      if (item.interest>0) rows.push({detail:'Interés Colonia · '+pupil,payable:item.interest});
+    }
+    return rows;
+  }
   const tennis = paymentIsTennisAbonoOnly(payment);
   const imputations = Array.isArray(payment?.imputations)
     ? payment.imputations.filter((row) => row && !row.voidedAt && !isOpeningDue(row.dueOn))
@@ -216,6 +235,7 @@ export function receiptAdjustmentLines(payment) {
  * Sin mezclar el medio de pago (eso va en TIPO).
  */
 export function paymentCorrespondsTo(payment, { isBooking = false } = {}) {
+  if (['cuenta_colonia','cuenta_pileta'].includes(payment?.chargeScope)) return payment.concept;
   if (isBooking) {
     const space = String(payment?.facilityName || '').trim();
     const scope = payment?.bookingScope === 'deposit'
@@ -494,6 +514,7 @@ export function accountLabel(payment) {
 }
 
 function stampReceiptPayment(payment, member) {
+  if (['cuenta_colonia','cuenta_pileta'].includes(payment?.chargeScope)) return payment;
   const parts = socialAndTennisReceiptParts(payment, member);
   if (!parts) return payment;
   const concept = String(payment?.concept || '');
@@ -698,7 +719,8 @@ async function buildPaymentReceiptDoc({ member, payment: sourcePayment, kind = '
     }
   }
   if (Number.isFinite(creditApplied) && creditApplied > 0.01 && !onAccount) {
-    bodyRows.push(['', 'Saldo a favor imputado', formatCurrency(creditApplied), formatCurrency(creditApplied)]);
+    const creditLine = ['cuenta_colonia','cuenta_pileta'].includes(payment.chargeScope) ? -creditApplied : creditApplied;
+    bodyRows.push(['', 'Saldo a favor imputado', formatCurrency(creditLine), formatCurrency(creditLine)]);
   }
   if (creditLeftover > 0.01 && !onAccount) {
     bodyRows.push(['', 'Saldo a favor / adelanto', formatCurrency(creditLeftover), formatCurrency(creditLeftover)]);

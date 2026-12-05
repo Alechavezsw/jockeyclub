@@ -1008,6 +1008,7 @@ export default function DashboardView({
       {addReservation && !activityGuest && (
         <div style={{ marginBottom: '1.75rem' }}>
           <MemberFacilitiesBooking
+            setReservations={setReservations}
             member={member}
             reservations={reservations}
             addReservation={addReservation}

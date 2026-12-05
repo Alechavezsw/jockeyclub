@@ -242,6 +242,11 @@ export function paymentFromRow(row) {
     periodDueOns: Array.isArray(meta.periodDueOns) ? meta.periodDueOns : [],
     // Ajustes administrativos por período que cubre el cobro (los escribe el servidor).
     periodAdjustments: Array.isArray(meta.periodAdjustments) ? meta.periodAdjustments : [],
+    ...(['cuenta_colonia','cuenta_pileta'].includes(meta.chargeScope) ? {
+      poolQuote:meta.poolQuote,
+      chargeBreakdown:meta.chargeBreakdown, coloniaQuote:meta.coloniaQuote, coloniaStudent:meta.coloniaStudent,
+      creditApplied:Number(meta.creditApplied)||0, addonPeriodDueOns:meta.addonPeriodDueOns || [],
+    } : {}),
     chargeScope: meta.chargeScope || null,
     socialAmount: meta.socialAmount != null ? Number(meta.socialAmount) : undefined,
     tennisAmount: meta.tennisAmount != null ? Number(meta.tennisAmount) : undefined,
@@ -313,7 +318,7 @@ export function reservationOccupancyFromRow(row) {
     memberName: null,
     date: row.reservation_date,
     time: row.time_slot,
-    endTime: null,
+    endTime: row.end_time || null,
     guests: row.guests || 0,
     guestNames: '',
     status: row.status || 'confirmed',

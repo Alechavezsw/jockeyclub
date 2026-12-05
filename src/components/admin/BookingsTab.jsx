@@ -2173,6 +2173,7 @@ export default function BookingsTab({
         addReservation={addReservation}
         onSendMessage={onSendMessage}
         onCreated={(saved) => {
+          if (saved?.mpIntentId && saved.id) setReservations?.(prev => [saved, ...(prev || []).filter(row => row.id !== saved.id)]);
           const day = String(saved?.date || '').slice(0, 10);
           if (/^\d{4}-\d{2}-\d{2}$/.test(day)) {
             const d = new Date(`${day}T12:00:00`);

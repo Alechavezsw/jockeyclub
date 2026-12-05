@@ -451,6 +451,10 @@ async function invokeFunction(name, body, fallback) {
   return data;
 }
 
+export function myPoolSeasonQuote(items) {
+  return unwrap(sb().rpc('my_pool_season_quote',{p_items:items}), 'No se pudo consultar el derecho a pileta.');
+}
+
 export async function createMercadoPagoCheckout({
   kind = 'dues',
   amount,
@@ -459,9 +463,17 @@ export async function createMercadoPagoCheckout({
   memberNumber,
   concept,
   guestName,
+  poolNumbers = null,
   booking = null,
   schedule = null,
+  chargeScope = null,
+  chargeBreakdown = null,
+  creditApplied = 0,
   enrollmentId = null,
+  enrollmentIds = null,
+  coloniaScope = 'todo',
+  coloniaFamilyId = null,
+  releaseFamilyDraft = false,
   channel,
   origin = typeof window !== 'undefined' ? window.location.origin : '',
 } = {}) {
@@ -473,9 +485,17 @@ export async function createMercadoPagoCheckout({
     memberNumber,
     concept,
     guestName,
+    ...(poolNumbers ? {poolNumbers} : {}),
     booking,
     schedule,
+    chargeScope,
+    chargeBreakdown,
+    creditApplied,
     enrollmentId,
+    ...(enrollmentIds ? {enrollmentIds} : {}),
+    coloniaScope,
+    coloniaFamilyId,
+    ...(releaseFamilyDraft ? {releaseFamilyDraft:true} : {}),
     channel,
     origin,
   }, 'No se pudo abrir Mercado Pago');
@@ -552,6 +572,9 @@ export async function getMercadoPagoIntent(id) {
     initPoint: row.init_point || row.sandbox_init_point || '',
     qrData: row.meta?.qr_data || '',
     appliedAt: row.applied_at || null,
+    reservationId: row.meta?.reservation_id || null,
+    reconciliationPending: !row.applied_at && row.meta?.reconciliationState === 'pending',
+    providerPaymentId: row.provider_payment_id,
     memberNumber: row.member_number,
   };
 }

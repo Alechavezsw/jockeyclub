@@ -13,6 +13,7 @@ import pg from 'pg';
 
 export const EMBEDDED_PG_BUSY_CODES = new Set(['EBUSY', 'EPERM', 'ENOTEMPTY', 'EACCES']);
 const BUSY = EMBEDDED_PG_BUSY_CODES;
+const closingClientsByPool = new WeakMap();
 
 export async function reserveLocalPort() {
   return new Promise((resolve, reject) => {
@@ -68,6 +69,8 @@ export async function stopEmbeddedPostgres({
   if (pool) {
     try {
       await pool.end();
+      // pg-pool puede resolver end() antes de que el socket confirme el cierre.
+      await Promise.all(closingClientsByPool.get(pool) || []);
     } catch (error) {
       notes.push(`pool.end: ${error instanceof Error ? error.message : error}`);
     }
@@ -120,6 +123,13 @@ export async function startEmbeddedPostgres({
   const pool = new pg.Pool({
     connectionString: `postgres://${user}:${password}@127.0.0.1:${port}/postgres`,
     max: poolMax,
+  });
+  const closingClients = new Set();
+  closingClientsByPool.set(pool, closingClients);
+  pool.on('connect', client => {
+    const closed = new Promise(resolve => client.once('end', resolve));
+    closingClients.add(closed);
+    closed.then(() => closingClients.delete(closed));
   });
   return {
     cluster,

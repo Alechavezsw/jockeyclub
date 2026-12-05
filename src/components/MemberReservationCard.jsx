@@ -14,7 +14,7 @@ function money(value) {
   return new Intl.NumberFormat('es-AR', {
     style: 'currency',
     currency: 'ARS',
-    maximumFractionDigits: 0,
+    maximumFractionDigits: 2,
   }).format(Number(value) || 0);
 }
 
@@ -59,7 +59,7 @@ export default function MemberReservationCard({
   /** Seña (50 %) o sin cobro: se puede anular. Alquiler ya saldado, no. */
   const canCancel = typeof onCancel === 'function' && (depositOnly || paid <= 0 || total <= 0);
   const bank = CLUB_BANK_ACCOUNTS[0];
-  const showPayRest = balance > 0 && canPay && total > 0;
+  const showPayRest = balance > 0 && canPay && total > 0 && reservation.status === 'confirmed';
 
   const handleReceipt = (event) => {
     const file = event.target.files?.[0] || null;
@@ -73,7 +73,7 @@ export default function MemberReservationCard({
   const handleTransferBalance = async () => {
     if (!sendMessage || payingTransfer || !(balance > 0)) return;
     if (!receiptFile) {
-      setPayError('Adjuntá el comprobante del resto (50 %).');
+      setPayError('Adjuntá el comprobante del importe pendiente.');
       return;
     }
     setPayingTransfer(true);
@@ -84,7 +84,7 @@ export default function MemberReservationCard({
       await sendMessage(bookingPaymentNotice({
         memberName: member?.name,
         memberId: member?.memberId,
-        amountLabel: `${money(balance)} (resto · seña ya abonada ${money(paid)} · total ${money(total)})`,
+        amountLabel: `${money(balance)} (pendiente · abonado ${money(paid)} · total ${money(total)})`,
         facilityName: reservation.facilityName,
         dateLabel: when,
         time: reservation.time,
@@ -145,7 +145,7 @@ export default function MemberReservationCard({
         <dl style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.45rem', margin: 0 }}>
           {[
             ['Total', money(total)],
-            ['Seña', money(Math.min(paid, total))],
+            ['Abonado', money(Math.min(paid, total))],
             ['Resto', balance > 0 ? money(balance) : 'Saldado'],
           ].map(([label, value]) => (
             <div key={label} style={{ padding: '0.45rem 0.55rem', borderRadius: 10, background: 'var(--surface-soft)' }}>
@@ -159,7 +159,7 @@ export default function MemberReservationCard({
       {showPayRest ? (
         <div className="mfb-res-pay">
           <p className="mfb-res-pay-title">
-            Seña abonada · pagá el resto ({money(balance)})
+            {paid > 0 ? 'Seña abonada · pagá el resto' : 'Pagá el alquiler'} ({money(balance)})
           </p>
           <label className="mfb-res-pay-method">
             <span>Medio</span>
@@ -193,8 +193,12 @@ export default function MemberReservationCard({
                 estimatedPrice: total,
                 depositAmount: paid,
               }}
-              label={`Pagar resto ${money(balance)}`}
-              onApproved={() => {
+              label={`${paid > 0 ? 'Pagar resto' : 'Pagar alquiler'} ${money(balance)}`}
+              onApproved={intent => {
+                if (intent?.reservationId !== reservation.id) {
+                  setPayError('Actualizá Mis reservas para verificar la acreditación.');
+                  return;
+                }
                 setSettled(true);
                 onSettled?.({
                   ...reservation,

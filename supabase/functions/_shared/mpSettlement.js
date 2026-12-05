@@ -27,6 +27,18 @@ export function moneyCentsEqual(left, right) {
   return a != null && b != null && a > 0 && a === b;
 }
 
+/** Bonificación puntual de Caja. Las reglas ya liquidadas están en el neto del libro. */
+export async function authorizeMpCounterDiscount({ discount, detail, kind, userId, memberId, hasCapability }) {
+  if (discount === 0) return null;
+  if (!['dues', 'subscription'].includes(kind) || !userId || !memberId || detail.length < 3) {
+    throw new Error('El descuento necesita un cobro de cuota y un motivo documentado.');
+  }
+  if (!(await hasCapability('payments.collect')) && !(await hasCapability('members.write'))) {
+    throw new Error('Solo un operador habilitado para cobrar puede autorizar un descuento de mostrador.');
+  }
+  return { approvedBy: userId, memberId, amount: discount };
+}
+
 /** Cuota social / débito de cuota no puede cubrir el abono de tenis. */
 export function isTennisCharge(concept, chargeScope) {
   const text = `${concept || ''} ${chargeScope || ''}`.toLowerCase();

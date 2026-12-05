@@ -1,3 +1,5 @@
+import { allocateColoniaPayments, moneyArs } from './coloniaAllocation';
+export { coloniaPaymentCapital } from './coloniaAllocation';
 /**
  * Interés de la cuota de Colonia.
  * El capital queda en el cargo. El 15 % corre desde diciembre: el 10 de ese mes
@@ -10,12 +12,6 @@ import { coloniaPlanChargedPerPupil, inscriptionAmount, planAmountFor } from './
 
 export const COLONIA_CUOTA_LATE_RATE = 0.15;
 export const COLONIA_CUOTA_DUE_DAY = 10;
-
-function moneyArs(value) {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return 0;
-  return Math.round(n * 100) / 100;
-}
 
 export function coloniaPaidOnIso(paidOn = new Date()) {
   if (paidOn instanceof Date) return todayISODateAR(paidOn);
@@ -124,33 +120,6 @@ export function coloniaEnrollPayChoices(args = {}) {
   return { ...quote, planScopeLabel, choices };
 }
 
-/** Parte del cobro que baja el saldo de capital. El interés no adelanta el mes siguiente. */
-export function coloniaPaymentCapital(payment) {
-  const amount = moneyArs(payment?.amount);
-  const raw = payment?.meta?.interestAmount
-    ?? payment?.interestAmount
-    ?? payment?.interest_amount
-    ?? 0;
-  const interest = moneyArs(raw);
-  if (!(interest > 0)) return amount;
-  return moneyArs(Math.max(0, amount - Math.min(amount, interest)));
-}
-
-function chargeAmount(charges, concept) {
-  return moneyArs((charges || [])
-    .filter((row) => String(row.status || 'posted') !== 'void' && String(row.concept || '') === concept)
-    .reduce((sum, row) => sum + moneyArs(row.amount), 0));
-}
-
-function applyPaid(buckets, paid) {
-  let left = moneyArs(paid);
-  return buckets.map((bucket) => {
-    const used = Math.min(bucket, left);
-    left = moneyArs(left - used);
-    return moneyArs(bucket - used);
-  });
-}
-
 /**
  * Capital todavía sin cobrar. El interés no está en el saldo:
  * se calcula aparte, solo sobre la cuota, si el mes ya pasó el 10.
@@ -162,42 +131,19 @@ export function quoteColoniaOpenDue({
   season,
   planKey,
 } = {}) {
-  const live = (charges || []).filter((row) => String(row.status || 'posted') !== 'void');
-  const inscription = chargeAmount(live, 'colonia_inscripcion');
-  const cuota = chargeAmount(live, 'colonia_cuota');
-  const other = moneyArs(live
-    .filter((row) => !['colonia_inscripcion', 'colonia_cuota', 'colonia_interes'].includes(String(row.concept || '')))
-    .reduce((sum, row) => sum + moneyArs(row.amount), 0));
-  const confirmed = (payments || [])
-    .filter((row) => {
-      const status = String(row.status || '');
-      return status === 'confirmed' || status === 'confirmado';
-    })
-    .reduce((sum, row) => sum + coloniaPaymentCapital(row), 0);
-  const pending = (payments || [])
-    .filter((row) => String(row.status || '') === 'pending')
-    .reduce((sum, row) => sum + coloniaPaymentCapital(row), 0);
-  const [inscriptionLeft, cuotaLeft, otherLeft] = applyPaid(
-    applyPaid([inscription, cuota, other], confirmed),
-    pending,
-  );
-  const cuotaCharge = live.find((row) => String(row.concept || '') === 'colonia_cuota');
-  const fromCharge = String(cuotaCharge?.created_at || cuotaCharge?.createdAt || '').slice(0, 7);
-  const monthKey = /^\d{4}-\d{2}$/.test(fromCharge)
-    ? fromCharge
-    : coloniaCuotaMonthKey(paidOn, season);
-  const monthly = !planKey || String(planKey) === 'cuota';
-  const interest = monthly ? coloniaCuotaInterest(cuotaLeft, monthKey, paidOn, season) : 0;
-  const capital = moneyArs(inscriptionLeft + cuotaLeft + otherLeft);
-  return {
-    inscription: inscriptionLeft,
-    cuota: cuotaLeft,
-    other: otherLeft,
-    capital,
-    interest,
-    payable: moneyArs(capital + interest),
-    monthKey,
-    late: interest > 0,
-    rate: COLONIA_CUOTA_LATE_RATE,
-  };
+  const rows = allocateColoniaPayments({ charges, payments, includePending: true });
+  let inscription = 0, cuota = 0, other = 0, interest = 0;
+  const currentMonth = coloniaCuotaMonthKey(paidOn, season);
+  let monthKey = currentMonth;
+  for (const row of rows) {
+    if (row.concept === 'colonia_inscripcion') inscription += row.open;
+    else if (row.concept === 'colonia_cuota') {
+      cuota += row.open;
+      monthKey = row.month || currentMonth;
+      if (!planKey || planKey === 'cuota') interest += coloniaCuotaInterest(row.open, monthKey, paidOn, season);
+    } else if (row.concept !== 'colonia_interes') other += row.open;
+  }
+  const capital = moneyArs(inscription + cuota + other);
+  return { inscription, cuota, other, capital, interest:moneyArs(interest), payable:moneyArs(capital+interest),
+    monthKey, late:interest>0, rate:COLONIA_CUOTA_LATE_RATE };
 }
