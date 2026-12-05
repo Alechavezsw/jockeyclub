@@ -98,6 +98,7 @@ function receiptCopy(input: {
   period: string;
   discount?: number;
   discountDetail?: string;
+  breakdown?: { socialAmount?: number; socialSurcharge?: number; tennisAmount?: number; creditApplied?: number } | null;
 }) {
   const who = String(input.name || "socio").trim() || "socio";
   const via = mpReceiptChannelLabel(input.channel);
@@ -108,6 +109,13 @@ function receiptCopy(input: {
   const discountNote = String(input.discountDetail || "").trim();
   const discountLabel = cut > 0.009 ? `Descuento · ${discountNote || "mostrador"}` : "";
   const discountMoney = discountLabel ? mpReceiptMoney(cut) : "";
+  const joint = input.breakdown;
+  const socialLabel = joint && Number(joint.socialAmount)>0
+    ? mpReceiptMoney(Number(joint.socialAmount)) : "";
+  const tennisLabel = joint && Number(joint.tennisAmount)>0
+    ? mpReceiptMoney(Number(joint.tennisAmount)) : "";
+  const creditLabel = joint && Number(joint.creditApplied)>0
+    ? mpReceiptMoney(Number(joint.creditApplied)) : "";
   const number = String(input.memberNumber || "").trim();
   const subject = "Comprobante de pago · Jockey Club San Juan";
   const greeting = `Hola ${who},`;
@@ -118,7 +126,10 @@ function receiptCopy(input: {
     lead,
     "",
     `Comprobante: ${receipt}`,
-    `Importe: ${money}`,
+    `Importe acreditado: ${money}`,
+    socialLabel ? `Cuota social: ${socialLabel}` : "",
+    tennisLabel ? `Abono tenis: ${tennisLabel}` : "",
+    creditLabel ? `Crédito social aplicado: ${creditLabel}` : "",
     discountLabel ? `${discountLabel}: ${discountMoney}` : "",
     input.date ? `Fecha: ${input.date}` : "",
     input.period ? `Período: ${input.period}` : "",
@@ -155,7 +166,10 @@ function receiptCopy(input: {
             <p style="margin:0 0 18px;font-size:15px;line-height:1.55;color:#3f3830;">${escapeHtml(lead)}</p>
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid #eadcc0;border-bottom:1px solid #eadcc0;margin:0 0 22px;">
               ${row("Comprobante", receipt)}
-              ${row("Importe", money)}
+              ${row("Importe acreditado", money)}
+              ${row("Cuota social", socialLabel)}
+              ${row("Abono tenis", tennisLabel)}
+              ${row("Crédito social aplicado", creditLabel)}
               ${row(discountLabel, discountMoney)}
               ${row("Concepto", conceptLabel)}
               ${row("Medio", `Mercado Pago · ${via}`)}
@@ -181,7 +195,8 @@ function receiptCopy(input: {
 </body>
 </html>`;
 
-  return { subject, text, html, kind: "dues_receipt", receiptNumber: receipt, money, via, lead };
+  return { subject, text, html, kind: "dues_receipt", receiptNumber: receipt, money, via, lead,
+    socialLabel, tennisLabel, creditLabel };
 }
 
 function buildReceiptPdf(lines: string[]) {
@@ -297,6 +312,9 @@ export async function deliverMpReceipt(
   const channel = mpReceiptChannelOf(meta);
   const memberNumber = String(member?.member_number || intent.member_number || "");
   const name = String(member?.full_name || "socio");
+  const breakdown = meta.chargeScope === "social_tenis" && meta.combinedQuoteValidated === true
+    ? meta.chargeBreakdown as { socialAmount?: number; socialSurcharge?: number; tennisAmount?: number; creditApplied?: number } | null
+    : null;
   const copy = receiptCopy({
     name,
     memberNumber,
@@ -308,6 +326,7 @@ export async function deliverMpReceipt(
     period,
     discount,
     discountDetail,
+    breakdown,
   });
 
   let messageId = String(meta.receipt_message_id || prior.messageId || "");
@@ -322,6 +341,9 @@ export async function deliverMpReceipt(
       copy.lead,
       `Comprobante: ${receiptNumber}`,
       `Importe: ${copy.money}`,
+      copy.socialLabel ? `Cuota social: ${copy.socialLabel}` : "",
+      copy.tennisLabel ? `Abono tenis: ${copy.tennisLabel}` : "",
+      copy.creditLabel ? `Crédito social aplicado: ${copy.creditLabel}` : "",
       discount > 0.009 ? `Descuento: ${mpReceiptMoney(discount)} ${discountDetail}`.trim() : "",
       `Concepto: ${concept}`,
       `Medio: Mercado Pago · ${copy.via}`,
