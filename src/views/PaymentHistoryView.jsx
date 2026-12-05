@@ -320,8 +320,15 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
     monthsBehind: separateTennis ? (socialRows.some((row) => row.kind === 'overdue') ? 1 : 0) : monthsLate,
     payable,
   });
+  // mp-create desplegado todavía exige members.outstanding_balance = 0.
+  // Una ficha cuyo único pendiente es tenis no puede adherirse hasta
+  // que el servidor valide el saldo social por concepto.
+  const subscriptionBackendBlockedByCombinedBalance = separateTennis
+    && socialCashVerified <= 0.01
+    && Number(profile?.outstandingBalance) > 0.01;
   const canStartSubscription = !subscribed && !subscriptionPending
-    && !owesBeforeSubscribe && !socialQuoteUnverified;
+    && !owesBeforeSubscribe && !socialQuoteUnverified
+    && !subscriptionBackendBlockedByCombinedBalance;
 
   if (!membersCanViewCurrentAccounts) {
     return (
@@ -552,14 +559,18 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
             <p>
               {subscribed
                 ? `Ya estás adherido. Mercado Pago cobra la cuota el día ${dueDay}.`
-                : owesBeforeSubscribe
-                  ? `Para adherirte al débito tenés que estar al día. Primero regularizá la deuda${debtAmount > 0 ? ` (${formatCurrency(debtAmount)})` : ''}.`
+                : subscriptionBackendBlockedByCombinedBalance
+                  ? 'Tu cuota social está al día, pero la adhesión todavía verifica el saldo global (incluido tenis). No se puede iniciar hasta separar esa validación en el servidor.'
+                  : owesBeforeSubscribe
+                    ? `Para adherirte al débito tenés que estar al día. Primero regularizá la deuda${debtAmount > 0 ? ` (${formatCurrency(debtAmount)})` : ''}.`
                   : subscriptionPending
                     ? `Adhesión en curso (${subscriptionStatusLabel(openSubscription?.status)}). Solo se puede adherir una vez.`
                     : `${formatCurrency(subscribeAmount)} el día ${dueDay}. Solo si estás al día. Una adhesión por socio.`}
             </p>
             {subscribed ? (
               <p className="pay-hist-note">Adhesión activa. No hace falta volver a suscribirte.</p>
+            ) : subscriptionBackendBlockedByCombinedBalance ? (
+              <p className="pay-hist-note">Administración debe verificar la adhesión de cuota social separada del abono de tenis. No hace falta volver a pagar la cuota social.</p>
             ) : owesBeforeSubscribe ? (
               <p className="pay-hist-note">Pagá la deuda arriba (Mercado Pago o transferencia) y después podés adherirte.</p>
             ) : subscriptionPending ? (
