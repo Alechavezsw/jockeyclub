@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { intentHasValidatedCombinedCharge } from "../_shared/mpCombinedCharge.js";
 import {
   currencyIsArs,
   isApprovedCreditStatus,
@@ -140,6 +141,7 @@ async function applyCheckoutPayment(
   if (
     socialKinds.has(String(intent.kind || "").toLowerCase())
     && isTennisCharge(intent.concept, intentMeta.chargeScope)
+    && !intentHasValidatedCombinedCharge(intent)
   ) {
     return {
       error: "Un cobro de cuota social no puede imputar el abono de tenis.",
