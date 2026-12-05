@@ -3,6 +3,11 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { memberMayOperate } from "../_shared/operationalMember.ts";
 import { isTennisCharge } from "../_shared/mpSettlement.js";
 import {
+  MP_COMBINED_SCOPE,
+  normalizeMpCombinedCharge,
+  assertMpCombinedAgainstLedger,
+} from "../_shared/mpCombinedCharge.js";
+import {
   confirmedPreapprovalAmount,
   preapprovalAmountUpdate,
   preapprovalOwnedByIntent,
@@ -513,8 +518,59 @@ Deno.serve(async (req) => {
     const email = firstDeliverableEmail(member.email, profile?.email, user.email);
     const dni = dniOf(member.document_number) || dniOf(profile?.document_number);
     const concept = String(body?.concept || titleOf(kind)).slice(0, 240);
-    if ((kind === "dues" || kind === "subscription") && isTennisCharge(concept, body?.chargeScope)) {
-      return json(400, { error: "El abono de tenis no se cobra como cuota social." });
+
+    // El socio paga una sola vez: el servicio coteja cada concepto contra el
+    // auxiliar vigente antes de crear el intent. Nunca se confía en el browser.
+    let combinedQuote: ReturnType<typeof normalizeMpCombinedCharge> | null = null;
+    const requestingCombined = String(body?.chargeScope || "") === MP_COMBINED_SCOPE;
+    if (requestingCombined) {
+      if (kind !== "dues" || channel === "subscription") {
+        return json(400, { error: "Este desglose corresponde a un cobro único, no a una adhesión." });
+      }
+      try {
+        const quote = normalizeMpCombinedCharge(body?.chargeBreakdown, {
+          amount, discount, creditApplied: body?.creditApplied ?? 0,
+        });
+        const { data: lines, error: ledgerError } = await admin.from("fee_ledger_lines")
+          .select("line_date,type_label,pending")
+          .eq("member_number", String(member.member_number))
+          .gt("pending", 0)
+          .limit(1000);
+        if (ledgerError) return json(500, { error: "No se pudo revisar la deuda de Connect." });
+        assertMpCombinedAgainstLedger(quote, lines || []);
+        if (quote.creditApplied > Math.max(0, -(Number(member.outstanding_balance) || 0)) + 0.01) {
+          return json(400, { error: "El saldo a favor social ya no alcanza para el cobro." });
+        }
+        const today = new Intl.DateTimeFormat("en-CA", {
+          timeZone: "America/Argentina/Buenos_Aires",
+          year: "numeric", month: "2-digit", day: "2-digit",
+        }).format(new Date());
+        for (const item of quote.items) {
+          if (item.scope !== "cuota_social") continue;
+          const { data: surcharge, error: surchargeError } = await admin.rpc(
+            "cobro_period_surcharge_open",
+            {
+              p_member_id: member.id,
+              p_due: item.dueOn,
+              p_late_base: item.capital,
+              p_capital_open: item.capital,
+              p_today: today,
+            },
+          );
+          if (surchargeError) return json(500, { error: "No se pudo validar la mora social." });
+          if (Math.abs(Math.round((Number(surcharge) || 0) * 100)
+            - Math.round(item.surcharge * 100)) > 1) {
+            return json(400, { error: "El importe de mora social cambió. Volvé a cargar el cobro." });
+          }
+        }
+        combinedQuote = quote;
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : "Desglose del cobro inválido." });
+      }
+    }
+    if ((kind === "dues" || kind === "subscription")
+       && isTennisCharge(concept, body?.chargeScope) && !combinedQuote) {
+      return json(400, { error: "El pago necesita el desglose de cuota social y tenis." });
     }
     const guestName = String(body?.guestName || "").trim().slice(0, 80);
     const booking = body?.booking && typeof body.booking === "object"
@@ -557,8 +613,18 @@ Deno.serve(async (req) => {
             ? { discount, discountDetail }
             : {}),
           ...(kind === "dues" ? { schedule: duesScheduleOf(body?.schedule) } : {}),
+          ...(combinedQuote ? {
+            chargeScope: MP_COMBINED_SCOPE,
+            chargeBreakdown: combinedQuote,
+            combinedQuoteValidated: true,
+            socialAmount: combinedQuote.socialAmount,
+            socialCapital: combinedQuote.socialCapital,
+            socialSurcharge: combinedQuote.socialSurcharge,
+            tennisAmount: combinedQuote.tennisAmount,
+            creditApplied: combinedQuote.creditApplied,
+          } : {}),
           ...(bookingMeta ? { booking: bookingMeta } : {}),
-          ...((kind === "dues" || kind === "subscription") ? { chargeScope: "cuota_social" } : {}),
+          ...((kind === "dues" || kind === "subscription") && !combinedQuote ? { chargeScope: "cuota_social" } : {}),
           ...(kind === "colonia" && coloniaQuote ? {
             enrollmentId: coloniaQuote.enrollmentId,
             chargeScope: "colonia",
