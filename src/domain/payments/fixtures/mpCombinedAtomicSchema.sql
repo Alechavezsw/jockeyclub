@@ -5,6 +5,7 @@ do $$begin create role authenticated nologin; exception when duplicate_object th
 do $$begin create role service_role nologin; exception when duplicate_object then null;end$$;
 create schema app_private;
 grant usage on schema app_private to service_role;
+create type public.entry_status as enum('draft','posted','void');
 create table public.chart_of_accounts(
   id uuid primary key default gen_random_uuid(),code text unique not null,name text unique not null,
   account_type text not null default 'income',parent_id uuid,level smallint not null default 3,
@@ -55,11 +56,11 @@ create table public.dues_imputations(
 );
 create table public.fee_ledger_lines(
   id text primary key,member_number text,line_date date,type_label text,
-  pending numeric,collected numeric default 0,collected_at date,collected_at_label text
+  amount numeric,account_id text,pending numeric,collected numeric default 0,collected_at date,collected_at_label text
 );
 create table public.journal_entries(
   id uuid primary key default gen_random_uuid(),fiscal_period_id uuid,
-  entry_date date,concept text,status text,source_module text,
+  entry_date date,concept text,status public.entry_status,source_module text,
   source_id uuid,voided_at timestamptz,posted_at timestamptz
 );
 create table public.journal_lines(
