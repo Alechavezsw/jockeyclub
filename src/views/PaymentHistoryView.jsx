@@ -14,10 +14,11 @@ import {
 import { downloadPaymentReceiptPdf } from '../domain/members/exportPaymentReceiptPdf';
 import { useMemberDuesStanding } from '../hooks/useMemberDuesStanding';
 import { CLUB_BANK_ACCOUNTS } from '../domain/members/clubBanks';
-import { advanceSocialPeriodChoices, collectionPeriodChoices, duesAmountForMember, duesDueDayForMember, isDuesExemptMember, quotaHeadline } from '../domain/members/dues';
+import { advanceSocialPeriodChoices, collectionPeriodChoices, duesAmountForMember, duesDueDayForMember, isDuesExemptMember, memberHasSeparableAddOn, quotaHeadline } from '../domain/members/dues';
 import { duesChargeConcept, duesMonthLabel, duesMonthsPhrase } from '../domain/members/duesImputations';
 import { duesMonthBreakdown } from '../domain/accounting/appMonthlyDebts';
-import { accountPaymentPlan, duesPaymentSchedule } from '../domain/members/memberPayments';
+import { accountPaymentPlan, collectionPreview, duesPaymentSchedule } from '../domain/members/memberPayments';
+import { feeLedgerPendingCapital } from '../domain/members/duesCollectObligations';
 import { money } from '../domain/money';
 import { todayISODateAR } from '../lib/arDate';
 import { duesPaymentNotice } from '../domain/members/duesPaymentNotice';
@@ -74,8 +75,13 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
   const monthsLate = summary.monthsBehind || 0;
   const quota = quotaHeadline(profile);
   const duesExempt = isDuesExemptMember(profile) || !quota.billing;
-  const alDia = !standingPending && !behind;
-  const monthly = duesExempt ? 0 : duesAmountForMember(profile);
+  // El portal de cuota social no cobra ni calcula una tarifa que incluya tenis.
+  const monthly = duesExempt ? 0 : duesAmountForMember(profile, new Date(), { chargeScope: 'social' });
+  const separateTennis = memberHasSeparableAddOn(profile)
+    || feeLedgerPendingCapital(profile, { chargeScope: 'abono_tenis' }) > 0.01;
+  // Sin libro por concepto no hay monto social confiable para un cobro automático.
+  const socialQuoteUnverified = separateTennis
+    && !(Array.isArray(profile?.feeLedgerLines) && profile.feeLedgerLines.length > 0);
   const dueDay = summary.dueDay || duesDueDayForMember(profile);
   const dueDayLabel = `la cuota vence el ${dueDay} de cada mes`;
   const standingForCharge = duesExempt ? profile : {
@@ -84,13 +90,23 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
     lastPaymentDate: summary.lastDuesDate || profile?.lastPaymentDate,
     outstandingBalance: summary.outstanding != null ? summary.outstanding : profile?.outstandingBalance,
   };
-  const surcharge = duesExempt || alDia ? 0 : (Number(summary.surcharge) || 0);
-  const quotaDue = duesExempt ? 0 : (Number(summary.quota) || Number(summary.outstanding) || 0);
-  const payable = duesExempt
+  const socialPreview = collectionPreview(standingForCharge, new Date(), { chargeScope: 'social' });
+  const socialRows = collectionPeriodChoices(standingForCharge, new Date(), { chargeScope: 'social' });
+  const alDia = !standingPending && !socialQuoteUnverified && (
+    separateTennis ? !socialRows.some((row) => row.kind === 'overdue') : !behind
+  );
+  const surcharge = duesExempt || alDia ? 0
+    : separateTennis ? (Number(socialPreview.surcharge) || 0) : (Number(summary.surcharge) || 0);
+  const quotaDue = duesExempt ? 0
+    : separateTennis ? (Number(socialPreview.quota) || 0)
+      : (Number(summary.quota) || Number(summary.outstanding) || 0);
+  const payable = duesExempt || socialQuoteUnverified
     ? 0
-    : (Number(summary.nextAmount) > 0
-      ? Number(summary.nextAmount)
-      : mpPayNowAmount(summary.outstanding, monthly));
+    : separateTennis
+      ? money(Number(socialPreview.cash) || 0)
+      : (Number(summary.nextAmount) > 0
+        ? Number(summary.nextAmount)
+        : mpPayNowAmount(summary.outstanding, monthly));
   const [accountInput, setAccountInput] = useState('');
   const accountCharge = useMemo(() => {
     const text = accountInput.trim().replace(',', '.');
@@ -106,22 +122,22 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
     return { amount: cash, error: '' };
   }, [accountInput, payable]);
   const payAmount = accountCharge.amount;
-  const advanceChoices = duesExempt ? [] : advanceSocialPeriodChoices(standingForCharge);
+  const advanceChoices = duesExempt || socialQuoteUnverified ? [] : advanceSocialPeriodChoices(standingForCharge);
   const [advanceDueOns, setAdvanceDueOns] = useState([]);
   const selectedAdvance = advanceChoices.filter((row) => advanceDueOns.includes(String(row.dueOn).slice(0, 10)));
   const advanceCapital = money(selectedAdvance.reduce((sum, row) => sum + (Number(row.capital) || 0), 0));
   const checkoutAmount = money(payAmount + advanceCapital);
   const accountPlan = !duesExempt && payAmount > 0
-    ? accountPaymentPlan(standingForCharge, payAmount)
+    ? accountPaymentPlan(standingForCharge, payAmount, new Date(), null, { chargeScope: 'social' })
     : null;
   const checkoutMonths = [
     ...(accountPlan?.partial
       ? (accountPlan.touched || []).map((row) => row.dueOn)
-      : collectionPeriodChoices(standingForCharge).map((row) => row.dueOn)),
+      : socialRows.map((row) => row.dueOn)),
     ...selectedAdvance.map((row) => row.dueOn),
   ];
   const checkoutSchedule = [
-    ...(payable > 0 ? duesPaymentSchedule(standingForCharge) : []),
+    ...(payable > 0 ? duesPaymentSchedule(standingForCharge, new Date(), null, { chargeScope: 'social' }) : []),
     ...selectedAdvance.map((row) => ({
       dueOn: String(row.dueOn).slice(0, 10),
       capital: money(row.capital),
@@ -136,11 +152,13 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
   const nextAccountDue = summary.nextAccountDue || profile?.nextDueDate || summary.nextDue;
   const dueIsPast = Boolean(chargeDue && String(chargeDue).slice(0, 10) < todayIso);
   const dueVerb = dueIsPast ? 'Venció' : 'Vence';
-  const debtAmount = payable > 0 ? payable : (Number(summary.outstanding) || 0);
+  const debtAmount = separateTennis ? payable : (payable > 0 ? payable : (Number(summary.outstanding) || 0));
   const debtMonthsLabel = duesMonthsPhrase(
     (summary.debtMonths || []).map((row) => row.dueOn),
   );
-  const debtBreakdown = duesMonthBreakdown(summary.debtMonths, formatCurrency).join(' · ');
+  const debtBreakdown = separateTennis
+    ? (socialPreview.periods || []).map((row) => `${duesMonthLabel(row.dueOn)}: ${formatCurrency(row.payable ?? row.capital)}`).join(' · ')
+    : duesMonthBreakdown(summary.debtMonths, formatCurrency).join(' · ');
   const debtHint = !duesExempt && !alDia && !standingPending
     ? [
       debtBreakdown || debtMonthsLabel || null,
@@ -152,7 +170,7 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
       debtBreakdown || !(surcharge > 0)
         ? null
         : `(capital ${formatCurrency(quotaDue)} + recargo ${formatCurrency(surcharge)})`,
-      Number(summary.unallocated) > 0
+      !separateTennis && Number(summary.unallocated) > 0
         ? `sin imputar ${formatCurrency(summary.unallocated)}`
         : null,
       nextAccountDue && (!chargeDue || String(nextAccountDue).slice(0, 10) !== String(chargeDue).slice(0, 10))
@@ -209,7 +227,10 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
   };
 
   const handleNotify = async () => {
-    if (standingPending) return;
+    if (standingPending || socialQuoteUnverified) {
+      setError('Falta conciliar el desglose de cuota social y tenis en esta cuenta. Administración debe verificarlo antes de cobrar.');
+      return;
+    }
     if (accountCharge.error) {
       setError(accountCharge.error);
       return;
@@ -236,11 +257,11 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
         ? await uploadDuesReceipt(receiptFile, user?.id)
         : null;
       const periodDueOns = [
-        ...(summary.debtMonths || []).map((row) => String(row?.dueOn || '').slice(0, 10)),
+        ...(separateTennis ? socialRows : (summary.debtMonths || [])).map((row) => String(row?.dueOn || '').slice(0, 10)),
         ...selectedAdvance.map((row) => String(row.dueOn).slice(0, 10)),
       ].filter(Boolean);
       const choiceDueOns = [
-        ...collectionPeriodChoices(standingForCharge, new Date()).map((row) => String(row?.dueOn || '').slice(0, 10)),
+        ...socialRows.map((row) => String(row?.dueOn || '').slice(0, 10)),
         ...selectedAdvance.map((row) => String(row.dueOn).slice(0, 10)),
       ].filter(Boolean);
       const notice = duesPaymentNotice({
@@ -249,7 +270,7 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
         amountLabel: formatCurrency(charge),
         amount: charge,
         periodDueOns: periodDueOns.length ? periodDueOns : choiceDueOns,
-        debtMonths: summary.debtMonths || [],
+        debtMonths: separateTennis ? socialPreview.periods || [] : summary.debtMonths || [],
         chargeDue: summary.chargeDue || null,
         // Próximo de cuenta: informativo. Nunca como vencimiento del período pagado.
         nextAccountDueDate: summary.nextAccountDue || profile?.nextDueDate || null,
@@ -338,6 +359,12 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
           </p>
         </div>
       </header>
+
+      {socialQuoteUnverified ? (
+        <p role="alert" className="pay-hist-alert is-late">
+          La cuenta combina cuota social y tenis, pero falta el desglose del libro. El pago desde la app se bloquea hasta que Administración verifique el importe social, sin tocar la deuda registrada.
+        </p>
+      ) : null}
 
       <section className="pay-hist-summary" aria-label="Cuentas separadas">
         <article className="pay-hist-kpi">
@@ -501,7 +528,7 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
                 prefix: accountPlan?.partial ? 'Cuota social · Pago a cuenta' : 'Cuota social',
                 empty: `Cuota social · ${profile?.name || 'socio'}`,
               })}
-              disabled={standingPending || checkoutAmount <= 0 || Boolean(accountCharge.error)}
+              disabled={standingPending || socialQuoteUnverified || checkoutAmount <= 0 || Boolean(accountCharge.error)}
               onApproved={() => setMessage('Pago acreditado. Ya figura en tu cuenta.')}
             />
           </article>
@@ -537,7 +564,7 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
                 amount={subscribeAmount}
                 memberNumber={profile?.memberId}
                 concept={`Suscripción cuota social · ${profile?.name || 'socio'}`}
-                disabled={standingPending || subscribeAmount <= 0 || !canStartSubscription}
+                disabled={standingPending || socialQuoteUnverified || subscribeAmount <= 0 || !canStartSubscription}
                 onApproved={() => setMessage(`Adhesión lista. Mercado Pago debitará la cuota cada mes, el día ${dueDay}.`)}
               />
             )}
@@ -560,7 +587,7 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
               <button
                 type="button"
                 className="btn btn-secondary"
-                disabled={standingPending || paying || checkoutAmount <= 0 || Boolean(accountCharge.error) || notifiedKey === noticeKey}
+                disabled={standingPending || socialQuoteUnverified || paying || checkoutAmount <= 0 || Boolean(accountCharge.error) || notifiedKey === noticeKey}
                 onClick={() => {
                   setMethod('transferencia');
                   void handleNotify();
