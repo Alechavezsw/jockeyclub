@@ -2571,7 +2571,14 @@ export default function CollectDuesModal({
           </div>
         ) : null}
 
-        {method === 'mercadopago' && (
+        {method === 'mercadopago' && (tennisOnly || selectedTennisOnly) ? (
+          <p role="alert" style={{ marginBottom: '1rem', color: 'var(--text-gold)', fontSize: '0.86rem' }}>
+            El QR de tenis no está habilitado: Mercado Pago lo rechaza cuando se presenta como cuota social.
+            Elegí otro medio de Caja para cobrar el abono con su comprobante independiente.
+          </p>
+        ) : null}
+
+        {method === 'mercadopago' && !tennisOnly && !selectedTennisOnly && (
           <div style={{ marginBottom: '1rem' }}>
             {discountValue > 0.009 && discountDetail.trim().length < 3 ? (
               <p style={{ margin: '0 0 0.6rem', fontSize: '0.84rem', color: 'var(--text-gold)' }}>
