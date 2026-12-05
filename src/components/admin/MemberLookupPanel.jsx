@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { startTransition, useEffect, useMemo, useState } from 'react';
 import { Loader2, Search, X } from 'lucide-react';
 import { memberNumberOf } from '../../domain/members/households';
 import { peekMembersDirectory, searchMembersDirectory } from '../../data/repos';
@@ -7,12 +7,14 @@ import { buildMemberLookupIndex, directoryQueryReady, MEMBER_LOOKUP_CAP, searchM
 
 const REMOTE_LIMIT = 40;
 
+const moneyFormat = new Intl.NumberFormat('es-AR', {
+  style: 'currency',
+  currency: 'ARS',
+  minimumFractionDigits: 0,
+});
+
 function formatArs(amount) {
-  return new Intl.NumberFormat('es-AR', {
-    style: 'currency',
-    currency: 'ARS',
-    minimumFractionDigits: 0,
-  }).format(Number(amount) || 0);
+  return moneyFormat.format(Number(amount) || 0);
 }
 
 export default function MemberLookupPanel({
@@ -23,12 +25,14 @@ export default function MemberLookupPanel({
   inputId = 'member-lookup-input',
   className = '',
 }) {
+  const [text, setText] = useState('');
   const [query, setQuery] = useState('');
   const [remote, setRemote] = useState({ query: '', rows: [] });
   const [busy, setBusy] = useState(false);
   const shown = query.trim();
-  const ready = directoryQueryReady(shown);
+  const ready = directoryQueryReady(text.trim());
   const index = useMemo(() => buildMemberLookupIndex(members), [members]);
+  const localPadron = index.count >= 80;
 
   const hits = useMemo(() => {
     const remoteRows = remote.query === shown ? remote.rows : [];
@@ -37,7 +41,7 @@ export default function MemberLookupPanel({
 
   useEffect(() => {
     const raw = query.trim();
-    if (!directoryQueryReady(raw) || !isSupabaseConfigured) {
+    if (!directoryQueryReady(raw) || !isSupabaseConfigured || localPadron) {
       setRemote({ query: raw, rows: [] });
       setBusy(false);
       return undefined;
@@ -69,7 +73,7 @@ export default function MemberLookupPanel({
       clearTimeout(timer);
       ctrl.abort();
     };
-  }, [query]);
+  }, [query, localPadron]);
 
   function openHit(member) {
     const id = member?.memberId;
@@ -90,8 +94,12 @@ export default function MemberLookupPanel({
             type="search"
             className="members-search-input"
             placeholder="Nombre, Nº, DNI o teléfono"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            value={text}
+            onChange={(e) => {
+              const value = e.target.value;
+              setText(value);
+              startTransition(() => setQuery(value));
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && hits[0]) {
                 e.preventDefault();
@@ -102,11 +110,14 @@ export default function MemberLookupPanel({
             autoComplete="off"
             enterKeyHint="search"
           />
-          {query ? (
+          {text ? (
             <button
               type="button"
               className="members-search-clear"
-              onClick={() => setQuery('')}
+              onClick={() => {
+                setText('');
+                startTransition(() => setQuery(''));
+              }}
               aria-label="Limpiar búsqueda"
             >
               <X size={16} />
