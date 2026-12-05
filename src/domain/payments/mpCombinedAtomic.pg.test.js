@@ -143,6 +143,30 @@ describe('Acreditación completa MP cuota + tenis, atómica',()=>{
     expect((await snapshot(x.member,x.intent)).payments).toBe(0);
   });
 
+  it('el mismo identificador de MP no puede acreditar dos socios',async()=>{
+    const first=await fixtureMember({number:'10007',
+      intent:'88888888-8888-4888-8888-888888888888'});
+    const second=await fixtureMember({number:'10008',
+      intent:'99999999-9999-4999-8999-999999999999'});
+    expect((await approve(first.intent,82000,'same-provider-1')).applied).toBe(true);
+    await expect(approve(second.intent,82000,'same-provider-1'))
+      .rejects.toThrow(/otro cobro|duplicate key|unique/i);
+    expect(await snapshot(second.member,second.intent)).toMatchObject({
+      payments:0,balance:82000,open:82000,applied:false,
+    });
+    expect((await snapshot(first.member,first.intent)).payments).toBe(1);
+  });
+
+  it('el RPC privado de aplicación no puede ejecutarse como socio/anon',async()=>{
+    const p=await query(`
+      select
+        has_function_privilege('anon','app_private.apply_mp_combined_charge(uuid,text,numeric)','execute') as anon,
+        has_function_privilege('authenticated','app_private.apply_mp_combined_charge(uuid,text,numeric)','execute') as authenticated,
+        has_function_privilege('service_role','app_private.apply_mp_combined_charge(uuid,text,numeric)','execute') as service
+    `);
+    expect(p.rows[0]).toEqual({anon:false,authenticated:false,service:true});
+  });
+
   it('descuento de cuota documentado, un único débito de MP',async()=>{
     const x=await fixtureMember({number:'10005',amount:77000,discount:5000,
       intent:'66666666-6666-4666-8666-666666666666'});
