@@ -44,7 +44,9 @@ beforeAll(async () => {
   await query(sql('20261205144000_mp_combined_atomic_apply').match(/execute \$apply\$([\s\S]*?)\$apply\$/)[1]);
   const caja = sql('20261118230000_pago_pos_tarjetas_a_cobrar');
   await query(caja.slice(caja.indexOf('create or replace function public.completar_pago_reserva')));
+  await query(sql('20261115130000_registrar_cobro_inicial_reserva'));
   await query(sql('20261205161000_mp_reserva_saldo'));
+  await query(sql('20261206132554_reservas_importes_comprobados'));
 },180000);
 beforeEach(async () => {
   await query('truncate public.reservations,public.mp_intents,public.journal_lines,public.journal_entries,public.audit_logs');

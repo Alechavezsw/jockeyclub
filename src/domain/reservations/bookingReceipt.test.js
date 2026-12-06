@@ -69,9 +69,17 @@ describe('buildBookingPaymentReceipt', () => {
       date: '2026-11-22',
       time: '20:00',
       estimatedPrice: 200000,
+      chargedPrice: 200000,
     }, { payFull: true });
     expect(total.amount).toBe(200000);
     expect(total.balanceRemaining).toBe(0);
+  });
+
+  it('conserva los centavos realmente cobrados y solo reimprime pagos documentados', () => {
+    const row = { estimatedPrice: 200.51, depositAmount: 100.26, chargedPrice: 100.26 };
+    expect(buildBookingReceiptFromReservation(row)).toMatchObject({ amount: 100.26, balanceRemaining: 100.25 });
+    expect(() => buildBookingReceiptFromReservation(row, { payFull: true })).toThrow(/todavía/);
+    expect(() => buildBookingReceiptFromReservation({ estimatedPrice: 200, paymentMethod: 'cuenta' })).toThrow();
   });
 
   it('detecta pago total vs seña', () => {

@@ -53,6 +53,7 @@ export function quoteColoniaEnrollmentDue({
   planKey,
   memberKind,
   pupilCount = 1,
+  priorPupils = 0,
   tariffs,
   paidOn,
   season,
@@ -63,7 +64,9 @@ export function quoteColoniaEnrollmentDue({
   const listed = plan === 'hermano_4' ? 0 : moneyArs(planAmountFor(tariffs, memberKind, plan) || 0);
   const perPupil = coloniaPlanChargedPerPupil(memberKind, plan);
   const planEach = listed;
-  const planCapital = perPupil ? moneyArs(planEach * kids) : planEach;
+  const fourthIndex = 3 - priorPupils;
+  const paidPupils = perPupil && fourthIndex >= 0 && fourthIndex < kids ? kids - 1 : kids;
+  const planCapital = perPupil ? moneyArs(planEach * paidPupils) : planEach;
   const monthKey = plan === 'cuota' ? coloniaCuotaMonthKey(paidOn, season) : null;
   const interest = plan === 'cuota' ? coloniaCuotaInterest(planCapital, monthKey, paidOn, season) : 0;
   const inscription = moneyArs(inscriptionEach * kids);
@@ -71,6 +74,8 @@ export function quoteColoniaEnrollmentDue({
     inscription,
     inscriptionEach: moneyArs(inscriptionEach),
     planEach,
+    paidPupils,
+    fourthIndex,
     perPupil,
     planCapital,
     interest,
