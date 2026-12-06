@@ -669,6 +669,12 @@
     cursor: pointer;
   }
 
+  .ops-dash .due-collect-money,
+  .ops-dash .ops-today,
+  .ops-dash .ops-tile--money {
+    display: none;
+  }
+
   .admin-shell.is-rail-open .admin-rail-nav {
     display: flex;
     position: fixed;

@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Gauge, X } from 'lucide-react';
 import { incomePulse } from '../../domain/accounting/incomePulse';
 import { todayISODateAR } from '../../lib/arDate';
@@ -63,6 +64,7 @@ export default function IncomePulse({
   chartOfAccounts = [],
   cashMovements = [],
   formatCurrency,
+  dock = false,
 }) {
   const [open, setOpen] = useState(false);
   const [scope, setScope] = useState('day');
@@ -87,6 +89,62 @@ export default function IncomePulse({
       ? 'Según la caja'
       : '';
 
+  const sheet = open ? (
+    <div className="income-pulse-layer" role="presentation">
+      <button type="button" className="income-pulse-backdrop" aria-label="Cerrar resumen" onClick={() => setOpen(false)} />
+      <section className="income-pulse-sheet" role="dialog" aria-modal="true" aria-label="Resumen de ingresos">
+        <header className="income-pulse-head">
+          <div>
+            <p className="income-pulse-kicker">Dinero que entró</p>
+            <h2>{title}</h2>
+          </div>
+          <button type="button" className="income-pulse-close" onClick={() => setOpen(false)} aria-label="Cerrar">
+            <X size={18} />
+          </button>
+        </header>
+        <div className="income-pulse-switch" role="group" aria-label="Período">
+          <button type="button" className={scope === 'day' ? 'is-on' : ''} onClick={() => setScope('day')}>Día</button>
+          <button type="button" className={scope === 'month' ? 'is-on' : ''} onClick={() => setScope('month')}>Mes</button>
+        </div>
+        <GaugeDial pulse={pulse} />
+        <p className="income-pulse-total tabular-nums">{money(pulse.total)}</p>
+        {source ? <p className="income-pulse-source">{source}</p> : null}
+        {pulse.parts.length ? (
+          <ul className="income-pulse-parts">
+            {pulse.parts.map((part) => (
+              <li key={part.id}>
+                <i style={{ background: COLOR[part.id] || COLOR.otros }} />
+                <span>{part.label}</span>
+                <b className="tabular-nums">{money(part.amount)}</b>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="income-pulse-empty">Todavía no entró dinero en este período.</p>
+        )}
+      </section>
+    </div>
+  ) : null;
+
+  if (dock) {
+    return (
+      <>
+        <button
+          type="button"
+          className="admin-dock-btn"
+          onClick={() => setOpen(true)}
+          aria-haspopup="dialog"
+        >
+          <span className="admin-dock-icon" aria-hidden="true">
+            <Gauge size={18} strokeWidth={2} />
+          </span>
+          <span>Pulso</span>
+        </button>
+        {sheet ? createPortal(sheet, document.body) : null}
+      </>
+    );
+  }
+
   return (
     <>
       <button
@@ -98,42 +156,7 @@ export default function IncomePulse({
         <Gauge size={18} aria-hidden="true" />
         <span>Pulso</span>
       </button>
-      {open ? (
-        <div className="income-pulse-layer" role="presentation">
-          <button type="button" className="income-pulse-backdrop" aria-label="Cerrar resumen" onClick={() => setOpen(false)} />
-          <section className="income-pulse-sheet" role="dialog" aria-modal="true" aria-label="Resumen de ingresos">
-            <header className="income-pulse-head">
-              <div>
-                <p className="income-pulse-kicker">Dinero que entró</p>
-                <h2>{title}</h2>
-              </div>
-              <button type="button" className="income-pulse-close" onClick={() => setOpen(false)} aria-label="Cerrar">
-                <X size={18} />
-              </button>
-            </header>
-            <div className="income-pulse-switch" role="group" aria-label="Período">
-              <button type="button" className={scope === 'day' ? 'is-on' : ''} onClick={() => setScope('day')}>Día</button>
-              <button type="button" className={scope === 'month' ? 'is-on' : ''} onClick={() => setScope('month')}>Mes</button>
-            </div>
-            <GaugeDial pulse={pulse} />
-            <p className="income-pulse-total tabular-nums">{money(pulse.total)}</p>
-            {source ? <p className="income-pulse-source">{source}</p> : null}
-            {pulse.parts.length ? (
-              <ul className="income-pulse-parts">
-                {pulse.parts.map((part) => (
-                  <li key={part.id}>
-                    <i style={{ background: COLOR[part.id] || COLOR.otros }} />
-                    <span>{part.label}</span>
-                    <b className="tabular-nums">{money(part.amount)}</b>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="income-pulse-empty">Todavía no entró dinero en este período.</p>
-            )}
-          </section>
-        </div>
-      ) : null}
+      {sheet}
     </>
   );
 }
