@@ -3,6 +3,7 @@
  * hasta N personas pagan; menores de `freeUnderAgeYears` no pagan.
  */
 
+import { isOperationalMember } from '../members/operationalVisibility';
 import { ageYearsOn } from '../members/memberStats';
 import {
   familyPrincipalOf,
@@ -28,6 +29,11 @@ const BILLING_DEFAULTS = {
   freeUnderAgeYears: 4,
 };
 
+export function householdSeasonCap(value) {
+  const cap = Number(value ?? BILLING_DEFAULTS.maxPayingPerHousehold);
+  return Number.isFinite(cap) ? Math.max(0, Math.min(4, Math.trunc(cap))) : 4;
+}
+
 function billingCfg(settings = {}) {
   const raw = settings && typeof settings === 'object' ? settings : {};
   const season = raw.memberSeasonFee != null
@@ -35,12 +41,9 @@ function billingCfg(settings = {}) {
     : (raw.memberDayFee != null ? Number(raw.memberDayFee) : BILLING_DEFAULTS.memberSeasonFee);
   return {
     memberSeasonFee: Math.max(0, Number.isFinite(season) ? season : BILLING_DEFAULTS.memberSeasonFee),
-    maxPayingPerHousehold: Math.max(
-      0,
-      Number(raw.maxPayingPerHousehold ?? BILLING_DEFAULTS.maxPayingPerHousehold) || 0,
-    ),
+    maxPayingPerHousehold: householdSeasonCap(raw.maxPayingPerHousehold),
     freeUnderAgeYears: Math.max(
-      0,
+      4,
       Number(raw.freeUnderAgeYears ?? BILLING_DEFAULTS.freeUnderAgeYears) || 0,
     ),
   };
@@ -73,7 +76,7 @@ export function listPoolSeasonHousehold(member, members = []) {
   const extras = listHouseholdIntegrantes(list, principalId);
   const out = [];
   const seen = new Set();
-  for (const row of [titular, ...extras]) {
+  for (const row of [titular, ...extras, member]) {
     const id = memberNumberOf(row) || String(row?.memberId || '');
     if (!id || seen.has(id)) continue;
     seen.add(id);
@@ -131,36 +134,39 @@ export function quoteHouseholdPoolSeason(member, {
     household.find((person) => !isFamilyDependent(person)) || member,
     household,
   );
-  let payingSlots = 0;
+  const householdIds = new Set(ranked.map(memberNumberOf));
+  const passIds = new Set();
+  const paidIds = new Set();
+  for (const access of accesses) {
+    const id = String(access?.memberId || '');
+    if (!householdIds.has(id) || !isSeasonPass(access, today, fee)) continue;
+    passIds.add(id);
+    if (Number(access.payment?.amount) > 0 || access.payment?.previouslyConfirmed === true) paidIds.add(id);
+  }
+  const slotsLeft = Math.max(0, maxPaying - paidIds.size);
+  let suggested = 0;
   const people = ranked.map((person) => {
     const id = memberNumberOf(person) || String(person.memberId || '');
     const age = ageYearsOn(person?.birthDate || person?.birth_date, today);
-    const alreadyPaid = memberHasPoolSeasonPass(accesses, id, today, cfg);
-    let amount = fee;
-    let reason = 'paga temporada';
-    let pays = true;
+    const alreadyPaid = passIds.has(id);
+    const coveredByHousehold = !alreadyPaid && slotsLeft === 0;
+    let amount = 0;
+    let reason = 'Temporada ya abonada';
+    let pays = paidIds.has(id);
+    let canChoose = false;
 
-    if (commissionHome || isCommissionMember(person)) {
-      amount = 0;
-      pays = false;
-      reason = 'Comisión · sin canon de pileta';
-    } else if (poolCanonExemptMember(person)) {
-      amount = 0;
-      pays = false;
-      reason = POOL_CANON_EXEMPT_REASON;
-    } else if (age != null && age < freeUnder) {
-      amount = 0;
-      pays = false;
-      reason = `Menor de ${freeUnder} años · sin cargo`;
-    } else if (payingSlots >= maxPaying) {
-      amount = 0;
-      pays = false;
-      reason = `Tope ${maxPaying} personas por grupo · sin cargo`;
-    } else {
-      payingSlots += 1;
-      if (alreadyPaid) {
-        amount = 0;
-        reason = 'Temporada ya abonada';
+    if (!alreadyPaid) {
+      if (person.status && !isOperationalMember(person, today)) reason = 'Ficha no habilitada';
+      else if (commissionHome || isCommissionMember(person)) reason = 'Comisión · sin canon de pileta';
+      else if (poolCanonExemptMember(person)) reason = POOL_CANON_EXEMPT_REASON;
+      else if (age != null && age < freeUnder) reason = `Menor de ${freeUnder} años · sin cargo`;
+      else if (coveredByHousehold) reason = 'Sin cargo · tope familiar cubierto';
+      else {
+        canChoose = true;
+        pays = suggested < slotsLeft;
+        if (pays) suggested += 1;
+        amount = pays ? fee : 0;
+        reason = pays ? 'Paga temporada' : `Tope ${maxPaying} personas por grupo`;
       }
     }
 
@@ -173,6 +179,8 @@ export function quoteHouseholdPoolSeason(member, {
       pays,
       reason,
       alreadyPaid,
+      canChoose,
+      coveredByHousehold,
       isTitular: id === String(principalId || ''),
     };
   });
@@ -185,6 +193,8 @@ export function quoteHouseholdPoolSeason(member, {
     total,
     feePerPerson: fee,
     maxPaying,
+    paidCount: paidIds.size,
+    slotsLeft,
     freeUnderAgeYears: freeUnder,
     seasonKey,
     open: win.open,
@@ -202,7 +212,7 @@ export function selectHouseholdCanonIds(snaps = [], cap = 4) {
   const ids = [];
   for (const row of snaps) {
     if (!row?.snap?.canPayCanon) continue;
-    if (limit && ids.length >= limit) break;
+    if (ids.length >= limit) break;
     const id = String(row?.person?.memberId || row?.memberId || '');
     if (!id) continue;
     ids.push(id);
@@ -222,11 +232,11 @@ export function householdCanonSelectable(personQuote, {
 } = {}) {
   if (payBlocked || duesBlocked) return false;
   if (!personQuote) return false;
-  if (personQuote.alreadyPaid) return false;
+  if (personQuote.alreadyPaid || personQuote.canChoose === false) return false;
   if (/sin canon/i.test(String(personQuote.reason || ''))) return false;
   if (/^Menor de/i.test(String(personQuote.reason || ''))) return false;
   const age = personQuote.age;
-  const freeUnder = Math.max(0, Number(freeUnderAgeYears) || 0);
+  const freeUnder = Math.max(4, Number(freeUnderAgeYears) || 4);
   if (age != null && age < freeUnder) return false;
   return true;
 }
@@ -247,8 +257,7 @@ export function chosenCanonAmount(personQuote, {
 
 /**
  * Suma o saca un socio de la selección.
- * `cap == null` no limita. Con tope lleno, el clic reemplaza al primero
- * marcado para que la lista no quede sorda. `cap === 0` no agrega.
+ * Al llegar al tope se conserva la selección hasta que el operador libere un lugar.
  */
 export function toggleHouseholdCanonSelection(current, id, cap = null) {
   const ids = (Array.isArray(current) ? current : []).map(String).filter(Boolean);
@@ -258,10 +267,7 @@ export function toggleHouseholdCanonSelection(current, id, cap = null) {
   if (cap == null) return [...ids, key];
   const limit = Number(cap);
   if (!Number.isFinite(limit) || limit < 0) return [...ids, key];
-  if (ids.length >= limit) {
-    if (limit <= 0 || ids.length === 0) return ids;
-    return [...ids.slice(1), key];
-  }
+  if (ids.length >= limit) return ids;
   return [...ids, key];
 }
 
@@ -270,6 +276,7 @@ export function quotePersonPoolSeason(member, opts = {}) {
   const quote = quoteHouseholdPoolSeason(member, opts);
   const id = memberNumberOf(member) || String(member?.memberId || '');
   const row = quote.people.find((p) => String(p.memberId) === String(id));
+  if (row?.canChoose && !row.pays) return { ...row, amount: quote.feePerPerson, reason: 'Paga temporada' };
   if (row) return row;
   const commission = isCommissionMember(member) || householdHasCommissionMember(member, opts.members);
   const exempt = poolCanonExemptMember(member);
@@ -290,19 +297,14 @@ export function memberHasPoolSeasonPass(accesses = [], memberId, today, settings
   const id = String(memberId || '').replace(/\D/g, '') || String(memberId || '');
   if (!id) return false;
   const fee = billingCfg(settings).memberSeasonFee;
-  return (accesses || []).some((row) => {
-    if (row?.status === 'revoked') return false;
-    if (row?.kind && row.kind !== 'member') return false;
-    const mid = String(row?.memberId || '').replace(/\D/g, '') || String(row?.memberId || '');
-    if (mid !== id) return false;
-    const date = String(row?.date || '').slice(0, 10);
-    if (!poolSeasonCanonDateCounts(date, today)) return false;
-    const pay = row?.payment || {};
-    if (pay.scope === 'season') return true;
-    if (/temporada/i.test(String(pay.concept || ''))) return true;
-    const amount = Number(pay.amount) || 0;
-    // Cobro de temporada (no asistencia ni pases a $0).
-    if (fee > 0 && amount + 0.01 >= fee) return true;
-    return false;
-  });
+  return (accesses || []).some(row => String(row?.memberId || '').replace(/\D/g, '') === id
+    && isSeasonPass(row, today, fee));
+}
+
+function isSeasonPass(row, today, fee) {
+  if (row?.status === 'revoked' || (row?.kind && row.kind !== 'member')) return false;
+  if (!poolSeasonCanonDateCounts(row?.date, today)) return false;
+  const pay = row.payment || {};
+  return pay.scope === 'season' || /temporada/i.test(String(pay.concept || ''))
+    || (fee > 0 && Number(pay.amount) >= fee);
 }

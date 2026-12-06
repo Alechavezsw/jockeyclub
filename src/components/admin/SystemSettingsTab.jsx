@@ -198,8 +198,8 @@ export default function SystemSettingsTab({
       guestBookWithPoolFee: Math.max(0, Number(poolDraft.guestBookWithPoolFee) || 0),
       guestBookWithoutPoolFee: Math.max(0, Number(poolDraft.guestBookWithoutPoolFee) || 0),
       guestBookSize: Math.max(1, Number(poolDraft.guestBookSize) || 10),
-      maxPayingPerHousehold: Math.max(0, Number(poolDraft.maxPayingPerHousehold) || 0),
-      freeUnderAgeYears: Math.max(0, Number(poolDraft.freeUnderAgeYears) || 0),
+      maxPayingPerHousehold: Math.min(4, Math.max(0, Number(poolDraft.maxPayingPerHousehold) || 0)),
+      freeUnderAgeYears: Math.max(4, Number(poolDraft.freeUnderAgeYears) || 4),
       medicalValidityDays: Math.max(1, Number(poolDraft.medicalValidityDays) || 365),
       maxGuestsPerMember: Math.max(0, Number(poolDraft.maxGuestsPerMember) || 0),
       seasonLabel: poolDraft.seasonLabel,
@@ -449,10 +449,10 @@ export default function SystemSettingsTab({
               <input className="form-input" type="number" min={0} value={poolDraft.memberSeasonFee} onChange={(e) => setPoolDraft((p) => ({ ...p, memberSeasonFee: e.target.value }))} />
             </Field>
             <Field label="Máx. personas que pagan por grupo">
-              <input className="form-input" type="number" min={0} value={poolDraft.maxPayingPerHousehold} onChange={(e) => setPoolDraft((p) => ({ ...p, maxPayingPerHousehold: e.target.value }))} />
+              <input className="form-input" type="number" min={0} max={4} value={poolDraft.maxPayingPerHousehold} onChange={(e) => setPoolDraft((p) => ({ ...p, maxPayingPerHousehold: e.target.value }))} />
             </Field>
             <Field label="Menores de (años) no pagan">
-              <input className="form-input" type="number" min={0} value={poolDraft.freeUnderAgeYears} onChange={(e) => setPoolDraft((p) => ({ ...p, freeUnderAgeYears: e.target.value }))} />
+              <input className="form-input" type="number" min={4} value={poolDraft.freeUnderAgeYears} onChange={(e) => setPoolDraft((p) => ({ ...p, freeUnderAgeYears: e.target.value }))} />
             </Field>
             <Field label="Invitado con pileta">
               <input className="form-input" type="number" min={0} value={poolDraft.guestWithPoolFee} onChange={(e) => setPoolDraft((p) => ({ ...p, guestWithPoolFee: e.target.value, guestDayFee: e.target.value }))} />

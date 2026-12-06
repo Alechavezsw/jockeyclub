@@ -9,7 +9,7 @@ import {
   chosenCanonAmount,
   toggleHouseholdCanonSelection,
 } from './poolSeasonBilling';
-import { mergePoolSettings } from './poolAccess';
+import { attachPoolMedical, evaluatePoolAccess, mergePoolSettings, poolEntranceVerdict, recordPoolAttendance } from './poolAccess';
 
 const settings = mergePoolSettings({});
 
@@ -107,6 +107,39 @@ describe('quoteHouseholdPoolSeason', () => {
     expect(payers).toHaveLength(4);
     expect(freeCap.length).toBeGreaterThanOrEqual(1);
     expect(quote.total).toBe(360000);
+  });
+
+  it('acumula cuatro personas distintas, aunque paguen en otro orden o en otra tanda', () => {
+    const today = '2026-12-15';
+    const extra = { ...adulto, memberId: '106' };
+    const members = [titular, adulto, chico, quinto, extra, bebe];
+    const pass = (person, payment = { amount: 90000, scope: 'season' }) => ({
+      memberId: person.memberId, date: '2026-11-30', kind: 'member', status: 'active', payment,
+    });
+    const accesses = [pass(extra), pass(extra), pass(chico), pass(quinto, { scope: 'season', amount: 0, previouslyConfirmed: true }),
+      pass(bebe, { amount: 0, scope: 'season' }), { ...pass(titular), status: 'revoked' },
+      { ...pass(titular), date: '2026-03-31' }];
+    const opts = { members, today, settings: { ...settings, maxPayingPerHousehold: 8 }, accesses };
+    expect(quoteHouseholdPoolSeason(titular, opts)).toMatchObject({ paidCount: 3, slotsLeft: 1, total: 90000 });
+    expect(quotePersonPoolSeason(adulto, opts).amount).toBe(90000);
+    const medical = attachPoolMedical(titular, { talonario: '9', uploadedAt: '2026-12-01T12:00:00Z' });
+    expect(() => recordPoolAttendance({ member: medical, ...opts })).toThrow(/canon/);
+    accesses.push(pass(adulto));
+    expect(quoteHouseholdPoolSeason(titular, opts)).toMatchObject({ paidCount: 4, slotsLeft: 0, total: 0 });
+    expect(householdCanonSelectable(quotePersonPoolSeason(titular, opts))).toBe(false);
+    expect(poolEntranceVerdict(medical, evaluatePoolAccess(medical, opts)).title).toBe('PUEDE INGRESAR');
+    expect(recordPoolAttendance({ member: medical, ...opts }).entry.payment.amount).toBe(0);
+  });
+
+  it('un menor pasa sin canon hasta el día anterior a cumplir cuatro, sin consumir un lugar', () => {
+    const child = attachPoolMedical({ ...bebe, birthDate: '2022-12-16' }, {
+      talonario: '2', uploadedAt: '2026-12-01T12:00:00Z',
+    });
+    const opts = { members: [titular, child], settings: { freeUnderAgeYears: 1 }, today: '2026-12-15' };
+    expect(quoteHouseholdPoolSeason(titular, opts)).toMatchObject({ paidCount: 0, payingCount: 1 });
+    expect(poolEntranceVerdict(child, evaluatePoolAccess(child, opts)).title).toBe('PUEDE INGRESAR');
+    expect(recordPoolAttendance({ member: child, ...opts }).entry.payment.amount).toBe(0);
+    expect(quotePersonPoolSeason(child, { ...opts, today: '2026-12-16' }).amount).toBe(90000);
   });
 
   it('comisión y su grupo familiar no pagan canon de pileta', () => {
@@ -262,8 +295,8 @@ describe('elección manual del canon', () => {
     expect(chosenCanonAmount(capped, { selected: false, fee: 90000, freeUnderAgeYears: 4 })).toBe(0);
   });
 
-  it('con el tope lleno el clic cambia la selección y no se queda quieto', () => {
-    expect(toggleHouseholdCanonSelection(['1', '2', '3', '4'], '5', 4)).toEqual(['2', '3', '4', '5']);
+  it('con el tope lleno conserva los nombres hasta desmarcar uno', () => {
+    expect(toggleHouseholdCanonSelection(['1', '2', '3', '4'], '5', 4)).toEqual(['1', '2', '3', '4']);
     expect(toggleHouseholdCanonSelection(['2', '3', '4', '5'], '2', 4)).toEqual(['3', '4', '5']);
     expect(toggleHouseholdCanonSelection([], '5', 0)).toEqual([]);
   });

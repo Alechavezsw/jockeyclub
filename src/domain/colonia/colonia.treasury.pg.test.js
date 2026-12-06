@@ -474,6 +474,7 @@ describe('colonia tesorería', () => {
       await query(posAuthority.slice(posAuthority.indexOf('create or replace function public.payment_plans_catalog'),
         posAuthority.indexOf('grant execute on function public.authorize_pos_card_financing')));
       await query(migration('20261206092732_pileta_cobro_familiar_atomico'));
+      await query(migration('20261206122537_pileta_tope_familiar_temporada'));
       await query("alter table public.fee_ledger_lines add column description text default ''");
       const clear = migration('20261122153000_registrar_cobro_reject_ineligible_due_ons');
       await query(clear.slice(clear.indexOf('create or replace function public.cobro_admin_clear_rows'),
@@ -537,6 +538,38 @@ describe('colonia tesorería', () => {
               '2027-03-31', balance])).rows[0].sale;
         });
       }
+
+      it('cuenta pagos por persona entre tandas, conserva anticipos confirmados y exime al menor de cuatro', async () => {
+        const f = await family();
+        const add = async (suffix, birthday) => {
+          const n = f.number + suffix;
+          await query("insert into public.members(id,member_number,full_name,status,birth_date,meta) values($1,$2,'Familiar de prueba','active',$3,$4)",
+            [randomUUID(),n,birthday,{familyPrincipalNumber:f.number}]);
+          return n;
+        };
+        const day = (await query("select club_today()::text as day")).rows[0].day;
+        const birth = (await query("select (club_today()-interval '4 years'+interval '1 day')::date::text as day")).rows[0].day;
+        const third = await add('1','2000-01-01'), fourth = await add('2','2001-01-01');
+        const fifth = await add('3','2002-01-01'), baby = await add('4',birth);
+        const original = (await query("select value from app_settings where key='pool'")).rows[0];
+        try {
+          await query("insert into app_settings(key,value) values('pool',$1) on conflict(key) do update set value=excluded.value",
+            [{...original?.value, maxPayingPerHousehold:8,freeUnderAgeYears:1}]);
+          await expect(counter(f,{numbers:[baby]})).rejects.toThrow(/Menor de 4/);
+          const prior = (n,meta)=>query("insert into public.pool_accesses(access_date,kind,member_number,payment_amount,meta) values($1,'member',$2,0,$3)",
+            [day,n,{paymentScope:'season',...meta}]);
+          await prior(baby,{});
+          await prior(third,{paymentPreviouslyConfirmed:true});
+          await prior(third,{paymentPreviouslyConfirmed:true});
+          await counter(f,{numbers:[fourth,f.other]});
+          await counter(f,{numbers:[f.number]});
+          await expect(counter(f,{numbers:[fifth]})).rejects.toThrow(/grupo ya está cubierto/);
+          expect((await query('select count(*)::int n from pool_accesses where member_number=$1',[fifth])).rows[0].n).toBe(0);
+        } finally {
+          if (original) await query("update app_settings set value=$1 where key='pool'",[original.value]);
+          else await query("delete from app_settings where key='pool'");
+        }
+      });
 
       it('dos cajas simultáneas y un reintento generan un solo asiento y dos pases con el mixto exacto', async () => {
         const f = await family(), requests = [randomUUID(), randomUUID()];
