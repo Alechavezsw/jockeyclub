@@ -204,16 +204,26 @@ describe('clubEntryGate', () => {
     expect(gate.title).toMatch(/DEUDA/i);
   });
 
-  it('si solo debe el mes corriente (vencido) sí ingresa', () => {
-    const gate = clubEntryGate({
-      ...familiar,
-      outstandingBalance: 70000,
-      nextDueDate: '2026-10-10',
-      lastPaymentDate: '2026-09-10',
-    }, { today: '2026-10-15' });
-    expect(gate.blocked).toBe(false);
-    expect(gate.hasDebt).toBe(false);
-    expect(gate.currentMonthOnly).toBe(true);
+  it('bloquea todo el año aunque esté desactivado el control de pileta', () => {
+    const opts = { settings: { seasonBlocksUnpaidDues: false } };
+    const pending = { ...familiar, nextDueDate: '2026-10-10' };
+    expect(clubEntryGate(pending, { ...opts, today: new Date('2026-10-11T02:59:59Z') }).blocked).toBe(false);
+    expect(clubEntryGate(pending, { ...opts, today: new Date('2026-10-11T03:00:00Z') }).blocked).toBe(true);
+  });
+
+  it('no bloquea por fecha vieja con saldo cero ni por un período futuro', () => {
+    const opts = { today: '2026-12-11' };
+    expect(clubEntryGate({ ...familiar, outstandingBalance: 0, nextDueDate: '2026-10-10' }, opts).blocked).toBe(false);
+    expect(clubEntryGate({ ...familiar, duesOpenPeriods: [{ dueOn: '2027-01-10', capital: 70000 }] }, opts).blocked).toBe(false);
+  });
+
+  it('un mes anterior regularizado no adelanta el corte del mes corriente', () => {
+    const member = { ...familiar, nextDueDate: '2026-11-10',
+      duesOpenPeriods: [{ dueOn: '2026-11-10', capital: 70000 }, { dueOn: '2026-12-10', capital: 70000 }],
+      duesEntries: [{ adminRegularization: true, periodDueOns: ['2026-11-10'], amount: -70000 }],
+    };
+    expect(clubEntryGate(member, { today: '2026-12-10' }).blocked).toBe(false);
+    expect(clubEntryGate(member, { today: '2026-12-11' }).blocked).toBe(true);
   });
 
   it('en temporada, desde el 11 la mora del mes corriente cierra la sede', () => {
@@ -394,7 +404,7 @@ describe('AMET vence el 18', () => {
     name: 'Julia Rivas',
     status: 'active',
     tier: 'socio_individual_amet',
-    outstandingBalance: 0,
+    outstandingBalance: 68250,
     lastPaymentDate: '2026-11-18',
     nextDueDate: '2026-12-18',
   };
@@ -405,6 +415,8 @@ describe('AMET vence el 18', () => {
   });
 
   it('el día 18 todavía puede pagar al día; desde el 19 sin pagar, sí mora', () => {
+    expect(clubEntryGate(amet, { today: '2026-12-18' }).blocked).toBe(false);
+    expect(clubEntryGate(amet, { today: '2026-12-19' }).blocked).toBe(true);
     expect(isCurrentMonthDuesUnpaid(amet, '2026-12-18')).toBe(false);
     expect(isCurrentMonthDuesUnpaid(amet, '2026-12-19')).toBe(true);
     expect(seasonDuesGate(amet, { today: '2026-12-19' }).blocked).toBe(true);

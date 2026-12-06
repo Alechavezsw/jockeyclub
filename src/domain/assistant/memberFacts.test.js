@@ -77,8 +77,8 @@ describe('memberFacts', () => {
     expect(facts.charge.surcharge).toBeGreaterThan(0);
     expect(facts.canPayPool).toBe(false);
     expect(facts.poolReason).toMatch(/mora/i);
-    // Fuera de temporada: solo el mes corriente no cierra la sede
-    expect(facts.canEnterToday).toBe(true);
+    // La cuota vencida también bloquea fuera de temporada.
+    expect(facts.canEnterToday).toBe(false);
   });
 
   it('con deuda de meses anteriores no ingresa a la sede', () => {

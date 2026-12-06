@@ -189,7 +189,7 @@ export default function Navbar({
             className="nav-brand-btn"
           >
             <img
-              src="/logo-jockey-club.png?v=clavos-blancos"
+              src="/escudo-connect-384.webp"
               alt="Escudo Jockey Club San Juan"
               width={64}
               height={64}

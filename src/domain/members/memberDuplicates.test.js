@@ -58,6 +58,16 @@ describe('memberDuplicates', () => {
     })).toBe(false);
   });
 
+  it('filtra por las claves activas sin ocultar nombres distintos que comparten apellido', () => {
+    const live = { memberId: '1100', status: 'active', name: 'Ana Pérez', documentNumber: '30.111.222' };
+    const byName = { memberId: '2010', status:'inactive', name:'Ana Perez' };
+    const byDocument = { memberId:'2020', status:'inactive', documentNumber:'30111222' };
+    const other = { memberId:'2030', status:'inactive', name:'Luz Pérez' };
+    const rows = [byName, byDocument, live, other];
+    expect(filterOperationalSearchHits(rows, 'pérez')).toEqual([live, other]);
+    expect(filterOperationalSearchHits(rows, '2020')).toEqual([byDocument, live, other]);
+  });
+
   it('agrupa duplicados sin inventar deuda transferida', () => {
     const groups = findDuplicateMemberGroups([rutActive, rutInactive, yashira]);
     expect(groups).toHaveLength(1);

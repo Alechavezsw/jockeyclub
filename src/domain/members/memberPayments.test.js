@@ -147,7 +147,9 @@ describe('payMemberDues', () => {
       ]);
       expect(periods.schedule.map((row) => row.capital)).toEqual([40000, 40000, 40000]);
       expect(periods.schedule.map((row) => row.lateBase)).toEqual([0, 40000, 40000]);
-      expect(periods.bakedSurcharge).toBe(3600);
+      // Los $3.600 de diferencia entre ficha y cuotas no prueban una mora.
+      // Nunca deben autorizar una quita de saldo en el servidor.
+      expect(periods).not.toHaveProperty('bakedSurcharge');
       expect(periods.surcharge).toBe(4000);
     } finally {
       setRuntimeTierCatalog(null);
@@ -1552,6 +1554,53 @@ describe('financiación POS núcleo', () => {
     expect(() => voidMemberDuesPayment(member, 'pay-1', {
       reason: 'Chargeback del adquirente',
     })).toThrow(/no soportada/i);
+  });
+
+  it('cobra cuota social y tenis en una única operación con dos haberes', () => {
+    const dueOn = '2026-12-10';
+    const member = {
+      memberId: 'isolation-1',
+      name: 'Socio sintético con cuota y tenis',
+      tier: 'socio_familiar',
+      status: 'active',
+      cuotaCategories: ['SOCIO FAMILIAR', 'ABONO TENIS'],
+      outstandingBalance: 82000,
+      nextDueDate: dueOn,
+      duesOpenPeriods: [{ dueOn, capital: 82000, capitalOpen: 82000, lateBase: 0 }],
+      feeLedgerLines: [
+        { date: '2026-12-01', type: 'Cuota (SOCIO FAMILIAR)', amount: 70000, pending: 70000, collected: 0 },
+        { date: '2026-12-01', type: 'Cuota (ABONO TENIS)', amount: 12000, pending: 12000, collected: 0 },
+      ],
+      paymentHistory: [],
+    };
+    setRuntimeTierCatalog([
+      { id: 'socio_familiar', name: 'SOCIO FAMILIAR', monthlyDues: 70000, sortOrder: 1 },
+      { id: 'abono_tenis', name: 'ABONO TENIS', monthlyDues: 12000, sortOrder: 2 },
+    ]);
+    try {
+      const result = recordDuesCollection(member, {
+        method: 'efectivo',
+        amount: 82000,
+        periodDueOns: [dueOn],
+        tennisPeriodDueOns: [dueOn],
+        chargeScope: 'all',
+        today: new Date('2026-12-05T12:00:00-03:00'),
+      });
+      expect(result.also).toBeUndefined();
+      expect(result.payment.amount).toBe(82000);
+      expect(result.payment.socialAmount).toBe(70000);
+      expect(result.payment.tennisAmount).toBe(12000);
+      expect(result.payment.chargeScope).toBe('all');
+      const credits = (result.journalEntry?.lines || []).filter((line) => line.type === 'credit');
+      expect(credits).toContainEqual({ account: 'Cuotas Sociales', type: 'credit', amount: 70000 });
+      expect(credits).toContainEqual({ account: 'Abonos de Tenis', type: 'credit', amount: 12000 });
+      const debits = result.journalEntry.lines.filter((line) => line.type === 'debit');
+      expect(debits.reduce((total, line) => total + line.amount, 0)).toBe(82000);
+      expect(member.paymentHistory).toEqual([]);
+      expect(member.outstandingBalance).toBe(82000);
+    } finally {
+      setRuntimeTierCatalog(null);
+    }
   });
 
   it('cobroPeriods incluye cardFinancing y voucherAmount', () => {

@@ -106,3 +106,15 @@ El script toma `SUPABASE_SERVICE_ROLE_KEY` del entorno, o `JC_ADMIN_EMAIL` y
 | `/reservas` | Reservas de instalaciones |
 | `/revista` | Revista / noticias |
 | `/panel/:tab?` | ERP interno (según rol) |
+
+### Probar Macro desde el portal del socio
+
+Con Node.js 24.5 o posterior, abrí **probar-macro.cmd** en la rama de pruebas de Connect. Seleccioná el correo original del sandbox de Macro (.eml o .txt) guardado fuera del repositorio. El lanzador instala las dependencias si hacen falta. Si ya tenés Connect instalado, también podés iniciar desde la terminal de Windows.
+
+```powershell
+npm run dev:macro -- "C:\ruta\correo-de-Macro.txt"
+```
+
+El lanzador abre **http://127.0.0.1:4381/pruebas/macro**. También podés entrar por **Estado Contable → Probar Macro** en el portal local. Elegí **Preparar orden de prueba**, abrí el formulario de Macro y volvé a Connect para **Consultar estado en Macro**. Guardá la URL con la referencia si necesitás consultar la misma orden más tarde.
+
+El importe ficticio está fijado en $100,01 ARS. La confirmación se consulta desde el servidor con la referencia, la moneda y el importe originales. Para probar la aprobación usá un medio de homologación autorizado por Macro. Este modo funciona con los datos de demostración de Connect y no acredita deudas. Las claves se leen en memoria. El inicio habitual y la compilación de producción excluyen la herramienta.

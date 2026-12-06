@@ -38,7 +38,9 @@ export default defineConfig({
               priority: 30,
               includeDependenciesRecursively: false,
             },
-            { name: 'vendor', test: /[\\/]node_modules[\\/]/, priority: 10 },
+            // Solo el motor de la interfaz se comparte con el ingreso público.
+            // Lectores QR, códigos de barras y dependencias de exportación quedan en sus módulos.
+            { name: 'vendor', test: /[\\/]node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/, priority: 10 },
           ],
         },
       },

@@ -131,8 +131,8 @@ export function buildPoolSeasonReport({
     if (visit) {
       if (row.kind === 'guest') guestVisits += 1;
       else memberVisits += 1;
+      countPerson(date, row);
     }
-    if (visit || amount > 0) countPerson(date, row);
     if (amount > 0) {
       collected += amount;
       const index = weekdayIndex(date);

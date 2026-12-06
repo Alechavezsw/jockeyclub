@@ -51,8 +51,18 @@ export function planAmountFor(tariffs, memberKind, planKey) {
   return Number(table[plan]);
 }
 
+export function seasonTariffAmounts(rows, seasonId) {
+  const catalog = { inscription: null, socio: {}, no_socio: {} };
+  for (const row of rows || []) {
+    if (row.season_id !== seasonId || row.amount == null) continue;
+    if (row.plan_key === 'inscripcion' && row.member_kind === 'any') catalog.inscription = Number(row.amount);
+    else if (['socio','no_socio'].includes(row.member_kind)) catalog[row.member_kind][row.plan_key] = Number(row.amount);
+  }
+  return catalog;
+}
+
 export function inscriptionAmount(tariffs = COLONIA_OFFICIAL_TARIFFS_2026_2027) {
-  return Number(tariffs?.inscription ?? COLONIA_OFFICIAL_TARIFFS_2026_2027.inscription) || 0;
+  return Number(tariffs?.inscription) || 0;
 }
 
 /** Socio y no socio, sin promoción: cada chico lleva su inscripción y su plan a la cuenta. */
@@ -63,14 +73,17 @@ export function coloniaSinPromoEach(memberKind, planKey) {
 }
 
 /** Con un chico: mes o temporada. Al sumar, aparece la promo que corresponde. */
-export function coloniaVisibleEnrollPlans({ pupilCount = 1 } = {}) {
+export function coloniaVisibleEnrollPlans({ pupilCount = 1, fourthEligible = false } = {}) {
   const kids = Math.max(1, Number(pupilCount) || 1);
   const plans = [
     { key: 'cuota', label: 'Mes' },
     { key: 'temporada', label: 'Temporada' },
   ];
   const notes = [];
-  if (kids < 2) {
+  if (kids === 1 && fourthEligible) {
+    plans.push({ key: 'hermano_4', label: '4º hermano' });
+    notes.push('Ya hay tres hermanos inscriptos. El cuarto paga solo su inscripción.');
+  } else if (kids < 2) {
     notes.push('Con un solo chico se anota sin promoción: mes o temporada.');
   } else if (kids === 2) {
     plans.push({ key: 'promo_2', label: 'Promo 2 hermanos' });
@@ -79,8 +92,7 @@ export function coloniaVisibleEnrollPlans({ pupilCount = 1 } = {}) {
     plans.push({ key: 'promo_3', label: 'Promo 3 hermanos' });
     notes.push('Con 3 chicos el importe sube y podés pagar la promo de 3 hermanos.');
   } else if (kids === 4) {
-    plans.push({ key: 'hermano_4', label: '4º hermano' });
-    notes.push('El cuarto hermano solo paga la inscripción.');
+    notes.push('Para usar la promoción, inscribí primero a los tres hermanos y luego al cuarto con solo inscripción.');
   } else {
     notes.push('No hay tarifa para el quinto chico o más.');
   }
@@ -89,10 +101,7 @@ export function coloniaVisibleEnrollPlans({ pupilCount = 1 } = {}) {
 
 /** No socio: la temporada se cobra por chico. La promo de hermanos es un importe del grupo. El cuarto no lleva plan. */
 export function coloniaPlanChargedPerPupil(memberKind, planKey) {
-  const kind = normalizeMemberKind(memberKind);
-  const plan = String(planKey || '').toLowerCase();
-  if (kind !== 'no_socio') return false;
-  return plan === COLONIA_PLAN_KEYS.temporada;
+  return coloniaSinPromoEach(memberKind, planKey);
 }
 
 /**
@@ -141,7 +150,7 @@ export function evaluatePromotionCharge({
   }
 
   const kinds = [...new Set((memberKinds || []).map(normalizeMemberKind).filter(Boolean))];
-  if (kinds.length > 1) {
+  if (kinds.length > 1 && (AMBIGUOUS_PROMO_PLANS.has(plan) || plan === COLONIA_PLAN_KEYS.hermano_4)) {
     errors.push({
       code: 'mixed_member_kinds',
       message: 'Hay un socio y un no socio en el mismo grupo. No hay una tarifa para eso. Anotá cada condición por separado.',

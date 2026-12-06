@@ -117,7 +117,7 @@ export function buildReactivacionCertificate({
   const monto = formatBajaMoney(amount);
   const meses = String(owedMonthsLabel || '').trim();
   const bajaMotivo = String(member.bajaMotivo || member.meta?.bajaMotivo || '').trim();
-  const bajaCuando = formatBajaLongDate(member.bajaPresentada || member.meta?.bajaPresentada || member.bajaFecha || '');
+  const bajaCuando = formatBajaLongDate(member.bajaPresentada || member.meta?.bajaPresentada || member.bajaFecha || member.meta?.lastLifecycle?.previousBajaFecha || '');
   const quien = String(
     actorName
     || member.reactivateActorName

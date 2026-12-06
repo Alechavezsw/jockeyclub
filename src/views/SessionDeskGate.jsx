@@ -10,7 +10,7 @@ export default function SessionDeskGate() {
     <div className="fade-in login-shell session-desk-gate">
       <section className="login-brand-panel" style={{ padding: '0.5rem 0.25rem' }}>
         <img
-          src="/logo-jockey-club.png?v=clavos-blancos"
+          src="/escudo-connect-384.webp"
           alt="Escudo Jockey Club San Juan"
           className="club-mark session-desk-mark"
           width={112}

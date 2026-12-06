@@ -13,7 +13,7 @@ export function JoinClubPlaqueSheet({ url }) {
   return (
     <article className="join-plaque-sheet" aria-label="Placa para asociarse">
       <header className="join-plaque-top">
-        <img src="/logo-jockey-club.png" alt="" className="join-plaque-mark" />
+        <img src="/escudo-connect-384.webp" alt="" className="join-plaque-mark" />
         <p className="join-plaque-kicker">Jockey Club San Juan</p>
       </header>
       <div className="join-plaque-copy">

@@ -12,6 +12,7 @@ export default function PoolControlView({
   updateMember = null,
   formatCurrency,
   recordPoolCanon,
+  recordPoolSeasonSale,
   onUpsertMemberAccountEntry = null,
   cashSessions = [],
   cashRegisters = [],
@@ -32,7 +33,7 @@ export default function PoolControlView({
     <div className="pool-gate">
       <header className="pool-gate-header">
         <div className="pool-gate-brand">
-          <img className="club-mark" src="/logo-jockey-club.png?v=clavos-blancos" alt="Jockey Club" />
+          <img className="club-mark" src="/escudo-connect-384.webp" alt="Jockey Club" />
           <div>
             <div className="serif-font pool-gate-title">Pileta</div>
             <div className="pool-gate-sub">Sede Rivadavia · Canon de temporada, apto y puerta</div>
@@ -62,6 +63,7 @@ export default function PoolControlView({
         updateMember={updateMember}
         formatCurrency={formatCurrency}
         recordPoolCanon={recordPoolCanon}
+        recordPoolSeasonSale={recordPoolSeasonSale}
         onUpsertMemberAccountEntry={onUpsertMemberAccountEntry}
         cashSessions={cashSessions}
         cashRegisters={cashRegisters}

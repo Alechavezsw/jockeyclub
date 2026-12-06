@@ -248,6 +248,7 @@ export default function PoolEntranceView({
         today,
         actorName,
         members: roster,
+        settings,
       });
       setPoolAccesses(accesses);
       if (typeof setEntryLogs === 'function') {
@@ -298,7 +299,7 @@ export default function PoolEntranceView({
     <div className="pool-entrance">
       <header className="pool-entrance-header">
         <div className="pool-entrance-brand">
-          <img className="club-mark" src="/logo-jockey-club.png?v=clavos-blancos" alt="Jockey Club" />
+          <img className="club-mark" src="/escudo-connect-384.webp" alt="Jockey Club" />
           <div>
             <div className="serif-font pool-entrance-title">Entrada pileta</div>
             <div className="pool-entrance-sub">

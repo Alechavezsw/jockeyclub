@@ -75,7 +75,7 @@ export function duesRuleSentences() {
     exemptLine: 'Vitalicio, fundador y comisión no abonan cuota social: sin mora, sin avisos ni Mercado Pago de cuota. Si tienen abono de tenis, ese abono sí se liquida y se cobra (aparte, sin el 10 %).',
     householdLine: 'En un grupo familiar la cuota es una sola, la del titular. El adherente no tiene cuenta propia. Un abono de tenis de un integrante sí se suma a la cuenta del titular, y se puede cobrar aparte de la cuota social.',
     joinLine: `La cuota de alta es la tarifa de la categoría, una sola vez: socio individual ${new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 0 }).format(40000)} y socio familiar ${new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 0 }).format(70000)}. No es un mes de cuota social y no lleva el recargo del ${late}. El mes siguiente ya es la cuota social.`,
-    groupMoraLine: 'La deuda del titular alcanza al grupo: si debe meses anteriores, el adherente no entra a la sede. En temporada de pileta, desde el día 11 sin la cuota del mes tampoco. Fuera de temporada, si solo debe el mes en curso, sí puede pasar. Pileta sigue la mora del titular.',
+    groupMoraLine: 'La deuda de cuota del titular alcanza al grupo. Un mes anterior pendiente bloquea el ingreso. La cuota del mes bloquea desde el 11, o desde el 19 para AMET.',
     paymentLine: `Un pago cubre el mes en que se hizo: si el último pago fue en agosto, el próximo vencimiento es el ${DUES_DUE_DAY} de septiembre.`,
     deskLine: 'El recargo se cobra siempre. Un administrador puede borrarlo después en la ficha: el importe cobrado queda y el recargo pasa a saldo a favor.',
     creditLine: 'El saldo a favor se descuenta solo en el próximo cobro. Si cubre la cuota, lo que sobra queda para el siguiente.',
@@ -87,8 +87,8 @@ export function duesRuleSentences() {
     glossaryAmet: `AMET: categoría que vence el ${DUES_AMET_DUE_DAY}, con la cuota en base menos ${ametCut}; ese ${ametCut} es tarifa. No entra en mora y no lleva el recargo del ${late}.`,
     glossaryMora: `Mora: cuota vencida y sin pagar, desde el día siguiente al vencimiento. Recargo: ${late} de la cuota de cada mes vencido, por separado, solo familiar e individual.`,
     controlMora: `Desde el día siguiente al vencimiento corre el recargo del ${late} (familiar e individual).`,
-    gateMora: `ACCESO DENEGADO · DEUDA: si debe meses anteriores de cuota social, no ingresa (todo el año). ACCESO DENEGADO · MORA: en temporada de pileta (dic–mar), desde el día 11 sin la cuota del mes, no ingresa al club ni a pileta. Fuera de temporada, si solo debe el mes en curso —aunque ya venció el ${DUES_DUE_DAY}— sí puede pasar. Un adherente queda igual que su titular.`,
-    gateReason: `ACCESO DENEGADO · DEUDA: tiene deuda de meses anteriores. Que regularice en Caja o en Mi Cuenta; cuando se acredita, pasa. ACCESO DENEGADO · MORA: en temporada de pileta, desde el día 11 sin la cuota del mes no entra hasta regularizar. Fuera de temporada, si solo debe el mes en curso (vencido o no), la puerta lo deja entrar.`,
+    gateMora: 'ACCESO DENEGADO · DEUDA indica meses anteriores de cuota social. ACCESO DENEGADO · MORA indica cuota del mes pendiente desde el 11, o desde el 19 para AMET. Rige todo el año. El adherente se evalúa con su titular.',
+    gateReason: 'Quien deba cuota vencida puede regularizar en Caja o en Mi Cuenta. Cuando se acredita el pago y la cuenta queda al día, puede volver a presentar la credencial.',
     poolMora: `Un socio en mora (desde el día 11, o con saldo de meses anteriores) no puede pagar pileta hasta regularizar la cuota. La ficha lo dice: Puede pagar pileta / No puede pagar pileta.`,
     inicio: `Vencimiento del mes (${DUES_DUE_DAY}; AMET, ${DUES_AMET_DUE_DAY}), recaudado del mes con su cobrabilidad, caja y alertas vivas.`,
     configDue: `Cuotas: Vence el día (1 al 28; hoy el ${DUES_DUE_DAY}), tolerancia de pago, gracia de la credencial, deuda máxima, cuenta protegida y si los socios ven su cuenta corriente. AMET vence el ${DUES_AMET_DUE_DAY} por regla de la categoría, no por este campo.`,
@@ -101,7 +101,7 @@ export function duesRuleSentences() {
       const ametUpcoming = DUES_AMET_DUE_DAY - advanceDays;
       return `Avisos reales, uno de cada etapa por socio: desde ${advanceDays} días antes del vencimiento, el día que vence y desde el día siguiente (mora). Para socio familiar e individual eso es desde el ${upcoming}, el ${DUES_DUE_DAY} y desde el ${moraDay}. AMET avisa desde el ${ametUpcoming} y el ${DUES_AMET_DUE_DAY}; no tiene etapa mora. Llegan por mensaje interno y mail. La regla está en Configuración.`;
     },
-    poolGate: `Pileta: canon de temporada $90.000/persona (máx. 4 por grupo; menores de 4 libres), invitado del día, apto médico, y desde el día 11 (después del ${DUES_DUE_DAY}) la mora bloquea sede y pileta en temporada dic–mar. Fuera de temporada la sede solo corta deuda de meses anteriores.`,
+    poolGate: 'Pileta: canon de temporada $90.000/persona (máx. 4 por grupo; menores de 4 libres), invitado del día y apto médico. El molinete del club controla la cuota social todo el año, desde el día 11 (AMET, desde el 19).',
   };
 }
 
@@ -166,18 +166,35 @@ export function duesTennisAbonoAmountForAccount(member, on = new Date()) {
   return total;
 }
 
+/** Tenis ya liquidado que Caja no puede asociar al abono del titular o su familia. */
+export function tennisBalanceForReview(member, on = new Date()) {
+  if (!(Number(member?.outstandingBalance) > 0.009)) return 0;
+  const periods = tennisLedgerByDueOn(member);
+  if (!periods.size || duesTennisAbonoAmountForAccount(member, on) > 0.009) return 0;
+  let total = 0;
+  for (const { pending } of periods.values()) {
+    if (pending > 0.009) total += pending;
+  }
+  return money(total);
+}
+
 /**
  * Un cobro del mes que junta la cuota social y el abono de tenis.
  * Devuelve los dos importes, o null si es solo cuota o solo tenis.
  */
 export function socialAndTennisReceiptParts(payment, member) {
   if (!payment || paymentIsTennisAbonoOnly(payment)) return null;
+  // Un recibo marcado explícitamente como cuota social nunca se
+  // reinterpreta como "cuota + tenis" por coincidencia del importe.
+  // Los recibos históricos sin scope conservan su evidencia original.
+  const explicitScope = String(payment.chargeScope || payment.meta?.chargeScope || '').toLowerCase();
+  if (['social', 'cuota_social', 'cuota', 'quota'].includes(explicitScope)) return null;
   const storedSocial = Number(payment.socialAmount ?? payment.meta?.socialAmount);
   const storedTennis = Number(payment.tennisAmount ?? payment.meta?.tennisAmount);
   if (storedSocial > 0.009 && storedTennis > 0.009) {
     return { social: money(storedSocial), tennis: money(storedTennis) };
   }
-  if (!member) return null;
+  if (!member || ['cuenta_colonia','cuenta_pileta'].includes(explicitScope)) return null;
   const when = payment.paidAt || payment.date || new Date();
   const dueOn = Array.isArray(payment.periodDueOns) && payment.periodDueOns.length === 1
     ? payment.periodDueOns[0]
@@ -811,6 +828,7 @@ export function isVerifiedDuesPaymentRow(row) {
   }
   const amount = Number(row.amount) || 0;
   if (amount <= 0.01) return false;
+  if (['cuenta_colonia','cuenta_pileta'].includes(row.chargeScope || row.meta?.chargeScope)) return Number(row.socialAmount ?? row.meta?.socialAmount)>0;
   const concept = String(row.concept || row.periodLabel || row.chargeScope || '').toLowerCase();
   if (/evento|reserva|inscrip/.test(concept)) return false;
   if (/abono.?tenis|tenis/.test(concept) && !/cuota/.test(concept)) return false;
@@ -826,6 +844,12 @@ export function paymentCoveredDueOns(payment) {
     const due = asDueOnStamp(value);
     if (due && !out.includes(due)) out.push(due);
   };
+  if (['cuenta_colonia','cuenta_pileta'].includes(payment.chargeScope || payment.meta?.chargeScope)) {
+    for (const item of (payment.chargeBreakdown || payment.meta?.chargeBreakdown)?.items || []) {
+      if (item.scope==='cuota_social') push(item.dueOn);
+    }
+    return out;
+  }
   for (const due of payment?.periodDueOns || []) push(due);
   for (const row of payment?.imputations || []) push(row?.dueOn || row?.due_on);
   for (const row of payment?.meta?.imputations || []) push(row?.dueOn || row?.due_on);
@@ -849,6 +873,11 @@ export function paymentAmountTowardDueOn(payment, dueOn) {
   const target = asDueOnStamp(dueOn);
   if (!target) return 0;
 
+  if (['cuenta_colonia','cuenta_pileta'].includes(payment.chargeScope || payment.meta?.chargeScope)) {
+    const rows = (payment.chargeBreakdown || payment.meta?.chargeBreakdown)?.items || [];
+    return money(rows.filter(item => item.scope==='cuota_social' && asDueOnStamp(item.dueOn)===target)
+      .reduce((sum,item)=>sum+Number(item.capital),0));
+  }
   let imputed = 0;
   let hasImputation = false;
   for (const row of paymentImputationRows(payment)) {
@@ -1816,6 +1845,12 @@ export function memberCoveredDueOns(member, { chargeScope = 'all' } = {}) {
     ) {
       continue;
     }
+    if (['cuenta_colonia','cuenta_pileta'].includes(payment.chargeScope || payment.meta?.chargeScope)) {
+      for (const item of (payment.chargeBreakdown || payment.meta?.chargeBreakdown)?.items || []) {
+        if (scope==='all' || item.scope===(scope==='addon'?'abono_tenis':'cuota_social')) push(item.dueOn);
+      }
+      continue;
+    }
     const payScope = normalizeDuesChargeScope(
       payment?.chargeScope || payment?.meta?.chargeScope || 'all',
     );
@@ -2548,10 +2583,13 @@ function baseCollectionPeriodChoices(member, today = new Date(), { chargeScope =
   const hasLedger = Array.isArray(member?.feeLedgerLines) && member.feeLedgerLines.length > 0;
   if ((scope === 'social' || scope === 'all') && fichaBalance > 0.01 && hasLedger) {
     const ledgerChoices = collectionChoicesFromFeeLedger(member, paidOn, {
-      chargeScope: 'social',
+      // 'all' permite una sola operación con cuota + tenis sin sumar mora a tenis.
+      // 'social' se conserva para cotizaciones de cuota social exclusivamente.
+      chargeScope: scope === 'all' ? 'all' : 'social',
       // La fecha del período identifica el mes y su vencimiento.
       // La tarifa es la del día del cobro: la del mes puede ser la histórica.
-      tariffOf: () => duesCurrentTariffForCollection(member, paidOn, { chargeScope: 'social' }),
+      tariffOf: scope === 'all' ? null
+        : () => duesCurrentTariffForCollection(member, paidOn, { chargeScope: 'social' }),
     });
     const filtered = (ledgerChoices || []).filter((row) => !dueOnAlreadyCovered(row.dueOn, paidSet));
     // El libro dice qué meses existen. Lo que no tiene mes no se convierte en cuotas.

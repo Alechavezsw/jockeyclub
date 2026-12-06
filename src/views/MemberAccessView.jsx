@@ -284,7 +284,7 @@ export default function MemberAccessView() {
     <div className="join-page">
       <header className="join-hero">
         <img
-          src="/logo-jockey-club.png?v=clavos-blancos"
+          src="/escudo-connect-384.webp"
           alt="Jockey Club San Juan"
           className="club-mark join-hero__logo"
           width={112}

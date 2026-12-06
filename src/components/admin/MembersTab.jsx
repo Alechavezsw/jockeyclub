@@ -9,7 +9,7 @@ import { exportMembersExcel } from '../../domain/members/exportMembersExcel';
 import { exportMembersPdf } from '../../domain/members/exportMembersPdf';
 import { DISCIPLINE_OPTIONS } from '../../domain/sports/disciplines';
 import { findTier, getActiveTiers, getTierOptionLabel, getTierDisplayName, householdIntegranteTierFor, splitTierDisplayName, titularTierCarriesFamilyGroup, tierChipVars } from '../../domain/members/tiers';
-import { filterOperationalMembers } from '../../domain/members/operationalVisibility';
+import { filterOperationalMembers, isOperationalMember } from '../../domain/members/operationalVisibility';
 import {
   bajaEffectiveOn,
   buildLifecycleMeta,
@@ -43,12 +43,14 @@ import {
 } from '../../domain/members/selfService';
 import { memberMoveKey, membershipMovesSeed, uniqueBajas } from '../../domain/members/membershipMoves';
 import { filterOperationalSearchHits } from '../../domain/members/memberDuplicates';
+import { useMemberDirectorySearch } from '../../hooks/useMemberDirectorySearch';
 import { useSnapshotSeed } from '../../hooks/useSnapshots';
 import VirtualCard from '../VirtualCard';
 import CollectDuesModal from './CollectDuesModal';
 import ModalDialog from '../ModalDialog';
 import FoldableSection from './FoldableSection';
 import FamilyGroupsPadron from './FamilyGroupsPadron';
+import FamilyReinstatementAudit from './FamilyReinstatementAudit';
 import HouseholdIntegrityPanel from './HouseholdIntegrityPanel';
 import MemberTiersPanel from './MemberTiersPanel';
 import MembershipMovesSection from './MembershipMovesSection';
@@ -61,7 +63,7 @@ import { scanPadronHouseholdIssues } from '../../domain/members/householdIntegri
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { repos } from '../../data/bootstrap';
 import { useAuth } from '../../context/AuthContext';
-import { canOperateInactiveReinstatement } from '../../domain/auth/roles';
+import { canChangeHouseholdTitularidad, canOperateInactiveReinstatement } from '../../domain/auth/roles';
 
 function emptyMemberForm() {
   const joinDate = todayISODateAR();
@@ -1041,8 +1043,7 @@ export default function MembersTab({
   const [membersPanel, setMembersPanel] = useState(() => readMembersPanel('titulares'));
   const [searchQuery, setSearchQuery] = useState('');
   const [requestFocus, setRequestFocus] = useState(null);
-  const [remoteHits, setRemoteHits] = useState([]);
-  const [remoteSearching, setRemoteSearching] = useState(false);
+  const { rows: remoteHits, busy: remoteSearching, refresh: refreshSearch } = useMemberDirectorySearch(searchQuery);
   const [page, setPage] = useState(1);
   const [showAddForm, setShowAddForm] = useState(false);
   const [altaNonce, setAltaNonce] = useState(0);
@@ -1058,6 +1059,7 @@ export default function MembersTab({
   const altaPayDoneRef = useRef(false);
   const [lifecycleTarget, setLifecycleTarget] = useState(null); // { member, action }
   const [bajaOpen, setBajaOpen] = useState(false);
+  const [reactivationEpoch, setReactivationEpoch] = useState(0);
   const [reactivateOpen, setReactivateOpen] = useState(false);
   const [reactivateMember, setReactivateMember] = useState(null);
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
@@ -1170,10 +1172,12 @@ export default function MembersTab({
     bajas: new Set(uniqueBajas(SOCIETAS_MEMBERSHIP_BAJAS).map((row) => memberMoveKey(row.memberId))),
   }), [SOCIETAS_MEMBERSHIP_ALTAS, SOCIETAS_MEMBERSHIP_BAJAS]);
 
-  const searchDirectory = useMemo(
-    () => mergeMembersById(members, remoteHits),
-    [members, remoteHits],
-  );
+  const localDirectory = useMemo(() => mergeMembersById(members), [members]);
+  const localNumbers = useMemo(() => new Set(localDirectory.map(row => String(row.memberId))), [localDirectory]);
+  const searchDirectory = useMemo(() => {
+    const additional = remoteHits.filter(row => !localNumbers.has(String(row.memberId)));
+    return additional.length ? mergeMembersById(localDirectory, additional) : localDirectory;
+  }, [localDirectory, localNumbers, remoteHits]);
 
   useEffect(() => {
     if (!isSupabaseConfigured) return undefined;
@@ -1186,7 +1190,7 @@ export default function MembersTab({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reactivationEpoch]);
 
   useEffect(() => {
     if (!isSupabaseConfigured) return undefined;
@@ -1204,7 +1208,7 @@ export default function MembersTab({
     return () => {
       cancelled = true;
     };
-  }, [household.titularesActivos]);
+  }, [household.titularesActivos, reactivationEpoch]);
 
   useEffect(() => {
     setExactActivos((prev) => Math.max(Number(prev) || 0, Number(membersCount) || 0));
@@ -1222,7 +1226,7 @@ export default function MembersTab({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reactivationEpoch]);
 
   const loadInactiveMembers = useCallback(() => {
     if (inactiveReady || inactiveLoading || !isSupabaseConfigured || typeof setMembers !== 'function') return;
@@ -1239,35 +1243,6 @@ export default function MembersTab({
   useEffect(() => {
     if (quickFilter === 'bajas') loadInactiveMembers();
   }, [quickFilter, loadInactiveMembers]);
-
-  useEffect(() => {
-    const raw = searchQuery.trim();
-    const digits = raw.replace(/\D/g, '');
-    const enough = raw.length >= 2 || digits.length >= 3;
-    if (!enough || !isSupabaseConfigured) {
-      setRemoteHits([]);
-      setRemoteSearching(false);
-      return undefined;
-    }
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      setRemoteSearching(true);
-      repos.searchMembersDirectory(raw, { limit: 40 })
-        .then((rows) => {
-          if (!cancelled) setRemoteHits(rows || []);
-        })
-        .catch(() => {
-          if (!cancelled) setRemoteHits([]);
-        })
-        .finally(() => {
-          if (!cancelled) setRemoteSearching(false);
-        });
-    }, 280);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [searchQuery]);
 
   useEffect(() => {
     if (!expandedMemberId || !isSupabaseConfigured || typeof setMembers !== 'function') return undefined;
@@ -1904,6 +1879,22 @@ export default function MembersTab({
       setTimeout(() => setActionFlash(''), 3200);
       return savedMember;
     }
+    if (action === 'activate' && isSupabaseConfigured) {
+      const saved = await repos.setMemberLifecycle(member, {
+        ...payload, status: 'active', action, actorName, actorId, actorEmail,
+      });
+      // La transacción ya persistió esta ficha. Actualizar las vistas no vuelve a guardarla.
+      const full = { ...saved, recordScope: 'full' };
+      const merge = rows => rows.some(row => row.id === full.id)
+        ? rows.map(row => row.id === full.id ? mergeMemberRecord(row, full) : row)
+        : [...rows, full];
+      setMembers?.(merge);
+      setPadronReview(rows => rows && merge(rows));
+      refreshSearch();
+      setReactivationEpoch(n => n + 1);
+      setActionFlash(`Reincorporación confirmada · ${full.name} volvió al padrón operativo.`);
+      return full;
+    }
     const baseMember = action === 'delete' ? prepareFamilyMemberForBaja(member) : member;
     const nextMeta = buildLifecycleMeta(collectMemberMeta(baseMember), {
       action,
@@ -2031,12 +2022,9 @@ export default function MembersTab({
   };
 
   const handleReactivateConfirm = async (payload) => {
-    let member = payload.member;
-    if (isSupabaseConfigured && member?.id) {
-      const full = await repos.getMember(member.id);
-      if (full) member = full;
-    }
+    const member = payload.member;
     const saved = await commitLifecycle(member, 'activate', payload);
+    if (!isOperationalMember(saved)) throw new Error('La ficha no quedó operativa.');
     const certificateMember = saved || member;
     const owedMonthsLabel = String(payload.owedMonthsLabel || '').trim()
       || duesMonthsPhrase(
@@ -3450,6 +3438,22 @@ export default function MembersTab({
           tierCatalog={tierCatalog}
           onOpenProfile={onOpenProfile}
           forceOpen={isSearching}
+        />
+      ) : null}
+
+      {activePanel === 'revision' && isSupabaseConfigured && allowPadronWrite && canChangeHouseholdTitularidad(user) ? (
+        <FamilyReinstatementAudit
+          reactivationEpoch={reactivationEpoch}
+          onReactivate={openReactivate}
+          onOpenProfile={onOpenProfile}
+          onCorrected={({ id, principal, groupName }) => {
+            const patch = { familyPrincipalNumber: principal, familyGroupName: groupName };
+            const refresh = rows => rows?.map(row => row.id === id
+              ? { ...row, ...patch, meta: { ...row.meta, ...patch } } : row) ?? rows;
+            setMembers?.(refresh);
+            setPadronReview(refresh);
+            refreshSearch();
+          }}
         />
       ) : null}
 

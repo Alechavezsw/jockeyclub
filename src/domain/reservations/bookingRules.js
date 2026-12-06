@@ -33,7 +33,7 @@ export function reservationTotalPrice(facilityOrAmount, reservation = null) {
     for (const key of ['estimatedPrice', 'amount', 'price', 'total', 'fee']) {
       if (reservation[key] == null || reservation[key] === '') continue;
       const fromRow = Number(reservation[key]);
-      if (Number.isFinite(fromRow) && fromRow >= 0) return Math.round(fromRow);
+      if (Number.isFinite(fromRow) && fromRow >= 0) return Math.round(fromRow * 100) / 100;
     }
   }
   if (isAnheloSpace(facilityOrAmount)) return ANHELO_RENTAL_PRICE;
@@ -73,13 +73,14 @@ export function reservationCollectedAmount(reservation) {
   const total = reservationTotalPrice(null, reservation);
   if (!(total > 0)) return 0;
   const charged = Number(reservation?.chargedPrice);
-  if (Number.isFinite(charged) && charged + 0.5 >= total) return total;
+  if (Number.isFinite(charged) && Math.round(charged * 100) >= Math.round(total * 100)) return total;
   if (reservation?.paidInFull === true) return total;
   if (/Pago:\s*total alquiler/i.test(String(reservation?.notes || ''))) return total;
-  if (Number.isFinite(charged) && charged > 0) return Math.min(total, Math.round(charged));
+  if (Number.isFinite(charged) && charged > 0) return Math.min(total, Math.round(charged * 100) / 100);
   const deposit = Number(reservation?.depositAmount);
-  if (String(reservation?.paymentMethod || '').trim() && Number.isFinite(deposit) && deposit > 0) {
-    return Math.min(total, Math.round(deposit));
+  const method = String(reservation?.paymentMethod || '').trim().toLowerCase();
+  if (!['', 'cuenta', 'cuenta_corriente'].includes(method) && Number.isFinite(deposit) && deposit > 0) {
+    return Math.min(total, Math.round(deposit * 100) / 100);
   }
   return 0;
 }
@@ -87,7 +88,7 @@ export function reservationCollectedAmount(reservation) {
 /** Lo que falta para dejar el alquiler saldado. */
 export function reservationOpenBalance(reservation) {
   const total = reservationTotalPrice(null, reservation);
-  return Math.max(0, total - reservationCollectedAmount(reservation));
+  return Math.max(0, Math.round((total - reservationCollectedAmount(reservation)) * 100) / 100);
 }
 
 export function addDaysIso(iso, days) {
@@ -102,18 +103,15 @@ export function addDaysIso(iso, days) {
 }
 
 export function facilityTurns(facility) {
-  if (Array.isArray(facility?.turns) && facility.turns.length) {
-    return facility.turns.map((turn) => ({
-      time: turn.time,
-      endTime: turn.endTime || null,
-      label: turn.label || turn.time,
-      openDay: turn.openDay === true,
-      endsNextDay: turn.endsNextDay === true
-        || (Boolean(turn.endTime)
-          && parseInt(String(turn.endTime).slice(0, 2), 10) < parseInt(String(turn.time).slice(0, 2), 10)),
-    }));
-  }
-  return (facility?.slots || []).map((time) => ({ time, endTime: null, label: time }));
+  const turns = facility?.turns?.length ? facility.turns : (facility?.slots || []).map(time => ({ time }));
+  const duration = Math.round((Number(facility?.rules?.slotDurationHours) || 1.5) * 60);
+  return turns.map(turn => {
+    const [hour, minute] = turn.time.split(':').map(Number);
+    const end = (hour * 60 + minute + duration) % 1440;
+    const endTime = turn.endTime || [Math.floor(end / 60), end % 60].map(n => String(n).padStart(2, '0')).join(':');
+    return { time: turn.time, endTime, label: turn.label || turn.time, openDay: turn.openDay === true,
+      endsNextDay: turn.endsNextDay === true || endTime <= turn.time };
+  });
 }
 
 export function turnByTime(facility, time) {
@@ -237,7 +235,7 @@ export function validateMemberBooking({
 
   const taken = openDay
     ? facilityDayTaken(reservations, { facilityId: facility.id, date: day })
-    : hasReservationConflict(reservations, { facilityId: facility.id, date: day, time: turn.time });
+    : hasReservationConflict(reservations, { facilityId: facility.id, date: day, time: turn.time, endTime: turn.endTime });
   if (taken) {
     return { ok: false, error: 'Ese turno ya está reservado.' };
   }

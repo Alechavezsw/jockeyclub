@@ -216,9 +216,12 @@ function listRowToMember(row) {
   }
   const bajaFecha = row.baja_fecha || row.bajaFecha || row.meta?.bajaFecha || null;
   if (bajaFecha) member.bajaFecha = String(bajaFecha).slice(0, 10);
+  else if (row.baja_fecha !== undefined || row.bajaFecha !== undefined) member.bajaFecha = '';
   const pendingRaw = row.pending_baja ?? row.pendingBaja ?? row.meta?.pendingBaja;
   if (pendingRaw === true || pendingRaw === 'true' || pendingRaw === 't' || pendingRaw === '1') {
     member.pendingBaja = true;
+  } else if (row.pending_baja !== undefined || row.pendingBaja !== undefined) {
+    member.pendingBaja = false;
   }
   if (row.baja_motivo || row.bajaMotivo) {
     member.bajaMotivo = row.baja_motivo || row.bajaMotivo;
@@ -750,6 +753,29 @@ const MEMBERS_GATE_SELECT = [
 const MEMBER_SEARCH_CACHE = new Map();
 const MEMBER_SEARCH_CACHE_MAX = 48;
 let memberLookupRpcOk = true;
+let searchGeneration = 0;
+let searchAuthBound = false;
+
+function readMemberSearch(key) {
+  if (!searchAuthBound && supabase?.auth) {
+    searchAuthBound = true;
+    let previousUser;
+    supabase.auth.onAuthStateChange((_event, session) => {
+      const user = session?.user?.id ?? null;
+      if (previousUser !== undefined && user !== previousUser) {
+        invalidateMemberSearchCache();
+        reactivateSearchBlocked = false;
+        memberLookupCooldownUntil = 0;
+      }
+      previousUser = user;
+    });
+  }
+  const cached = MEMBER_SEARCH_CACHE.get(key);
+  if (!cached) return null;
+  if (cached.expiresAt > Date.now()) return cached.rows;
+  MEMBER_SEARCH_CACHE.delete(key);
+  return null;
+}
 
 function memberSearchKey(query, cap, scope = VISIBILITY_SCOPES.operational) {
   return `${scope}|${String(query || '').trim().toLowerCase()}|${cap}`;
@@ -779,13 +805,14 @@ export async function assertOperationalMemberId(memberDbId) {
 }
 
 function rememberMemberSearch(key, rows) {
-  MEMBER_SEARCH_CACHE.set(key, rows);
+  MEMBER_SEARCH_CACHE.set(key, { rows, expiresAt: Date.now() + 60_000 });
   if (MEMBER_SEARCH_CACHE.size <= MEMBER_SEARCH_CACHE_MAX) return;
   const first = MEMBER_SEARCH_CACHE.keys().next().value;
   MEMBER_SEARCH_CACHE.delete(first);
 }
 
 export function invalidateMemberSearchCache() {
+  searchGeneration += 1;
   MEMBER_SEARCH_CACHE.clear();
 }
 
@@ -807,7 +834,7 @@ export function isMissingRpc(error) {
 /** Cache síncrono del typeahead (misma tecla / atrás no espera red). */
 export function peekMembersDirectory(query, { limit = 20, scope = VISIBILITY_SCOPES.operational } = {}) {
   const cap = Math.min(50, Math.max(5, Number(limit) || 20));
-  return MEMBER_SEARCH_CACHE.get(memberSearchKey(query, cap, scope)) || null;
+  return readMemberSearch(memberSearchKey(query, cap, scope));
 }
 
 let memberLookupCooldownUntil = 0;
@@ -835,7 +862,8 @@ export async function searchMembersDirectory(query, {
   const visibility = MEMBER_SEARCH_RPC[scope] ? scope : VISIBILITY_SCOPES.operational;
   const cap = Math.min(50, Math.max(5, Number(limit) || 20));
   const memoKey = memberSearchKey(raw, cap, visibility);
-  const cached = MEMBER_SEARCH_CACHE.get(memoKey);
+  const cached = readMemberSearch(memoKey);
+  const generation = searchGeneration;
   if (cached) return cached;
 
   if (visibility === VISIBILITY_SCOPES.reactivate && reactivateSearchBlocked) {
@@ -853,11 +881,10 @@ export async function searchMembersDirectory(query, {
 
   const rpcName = MEMBER_SEARCH_RPC[visibility];
   if (visibility === VISIBILITY_SCOPES.operational ? memberLookupRpcOk : true) {
-    const { data, error } = await sb().rpc(rpcName, {
-      p_query: raw,
-      p_limit: cap,
-    }, signal ? { abortSignal: signal } : undefined);
-    if (signal?.aborted) return [];
+    const request = sb().rpc(rpcName, { p_query: raw, p_limit: cap });
+    if (signal) request.abortSignal(signal);
+    const { data, error } = await request;
+    if (signal?.aborted || generation !== searchGeneration) return [];
     if (!error) {
       const mapped = (data || [])
         .map(listRowToMember)
@@ -902,7 +929,9 @@ export async function searchMembersDirectory(query, {
     nameLike,
   );
   req = req.or(operationalListFilter());
+  if (signal) req = req.abortSignal(signal);
   const rows = await unwrap(req.limit(cap), 'No se pudo buscar socios');
+  if (signal?.aborted || generation !== searchGeneration) return [];
   const mapped = (rows || [])
     .map(listRowToMember)
     .filter((member) => memberMatchesVisibility(member, visibility));
@@ -1275,6 +1304,24 @@ export async function listHouseholdByPrincipal(principalNumber) {
   }
 }
 
+export function listFamilyAuditCases({ status, search, page }) {
+  return unwrap(sb().rpc('auditar_familias', {
+    p_estado: status, p_buscar: search, p_pagina: page,
+  }), 'No se pudo consultar la auditoría familiar.');
+}
+
+export async function resolveFamilyAuditCase(row, action, reason) {
+  const result = await unwrap(sb().rpc('resolver_auditoria_familiar', {
+    p_socio: row.id, p_version: row.version, p_accion: action,
+    p_titular: action === 'corregir' ? row.candidate : null, p_motivo: reason,
+  }), 'No se pudo guardar la revisión.');
+  if (action === 'corregir') {
+    invalidateMembersListCache();
+    invalidateMemberSearchCache();
+  }
+  return result;
+}
+
 /** Historial de titularidad. El listado del hogar no trae ese arreglo. */
 export async function listFamilyGroupMoves(memberIds = []) {
   const ids = [...new Set((memberIds || []).filter((id) => isUuid(id)))];
@@ -1561,6 +1608,7 @@ export async function setMemberLifecycle(member, {
   actorEmail = '',
   presentedOn = '',
   amount,
+  duesQuote, discount, discountDetail, requestId,
 } = {}) {
   if (!member?.id && !member?.memberId) throw new Error('Socio inválido');
   const meta = buildLifecycleMeta(collectMemberMeta(member), {
@@ -1572,7 +1620,7 @@ export async function setMemberLifecycle(member, {
     actorId,
     actorEmail,
     presentedOn,
-    amount,
+    amount, duesQuote, discount, discountDetail,
   });
   const reason = [reasonLabel, detail].filter(Boolean).join('. ').trim();
   if (reason.length < 8) {
@@ -1580,32 +1628,48 @@ export async function setMemberLifecycle(member, {
   }
   const memberId = member.id;
   if (!isUuid(memberId)) throw new Error('Socio inválido');
-  await unwrap(
-    sb().rpc('cambiar_estado_socio', {
-      p_member_id: memberId,
-      p_status: status,
-      p_reason: reason,
-      p_meta: meta,
-    }),
-    'No se pudo cambiar el estado'
-  );
+  if (action === 'activate') {
+    Object.assign(meta.lastLifecycle, {
+      requestId: requestId || crypto.randomUUID(),
+      expectedStatus: member.status,
+      expectedBajaAt: member.bajaRegistradaAt || member.meta?.bajaRegistradaAt || null,
+      expectedBalance: member.outstandingBalance,
+      expectedBaja: member.bajaFecha || member.meta?.bajaFecha || null,
+      expectedPrincipal: member.familyPrincipalNumber || member.meta?.familyPrincipalNumber || null,
+    });
+    const solicitud = Object.fromEntries(Object.entries(meta).filter(([key]) =>
+      key === 'lastLifecycle' || key.startsWith('reactivate')));
+    await unwrap(sb().rpc('confirmar_reactivacion_padron', {
+      p_member_id: memberId, p_reason: reason, p_meta: solicitud,
+    }), 'No se pudo reincorporar al socio.');
+  } else {
+    await unwrap(sb().rpc('cambiar_estado_socio', {
+      p_member_id: memberId, p_status: status, p_reason: reason, p_meta: meta,
+    }), 'No se pudo cambiar el estado');
+  }
   const full = await unwrap(
     sb().from('members').select('*, member_adherents(*)').eq('id', memberId).single()
   );
   const saved = M.memberFromRow(full);
   invalidateMembersListCache();
   invalidateMemberSearchCache();
+  if (action === 'activate') {
+    if (!isOperationalMember(saved) || saved.meta?.lastLifecycle?.requestId !== meta.lastLifecycle.requestId) {
+      throw new Error('La ficha cambió y no se pudo verificar esta reincorporación. Volvé a consultar el padrón.');
+    }
+    return saved;
+  }
   await audit(`member.${action}`, 'members', saved.id || member.id, {
     member_number: saved.memberId || member.memberId,
     status,
     reasonId,
     reason: reasonLabel,
     detail: String(detail || '').trim() || null,
-    actor_name: (action === 'activate' ? saved.reactivateActorName : saved.bajaActorName)
+    actor_name: saved.bajaActorName
       || saved.meta?.lastLifecycle?.actorName || actorName || null,
-    actor_email: (action === 'activate' ? saved.reactivateActorEmail : saved.bajaActorEmail)
+    actor_email: saved.bajaActorEmail
       || saved.meta?.lastLifecycle?.actorEmail || actorEmail || null,
-    registered_at: (action === 'activate' ? saved.reactivateRegistradaAt : saved.bajaRegistradaAt)
+    registered_at: saved.bajaRegistradaAt
       || saved.meta?.lastLifecycle?.registeredAt || null,
     reactivate_motivo: saved.reactivateMotivo || null,
     reactivate_fecha: saved.reactivateFecha || null,
@@ -2326,7 +2390,8 @@ export async function getLilaDeudaAnterior(memberNumber) {
     .select('total, capital, recargos, intereses, sin_imputar, periodos, corte')
     .eq('member_number', key)
     .maybeSingle();
-  if (error || !data) return null;
+  throwOnError(error, 'No se pudo leer el corte histórico de deuda.');
+  if (!data) return null;
   return {
     total: Number(data.total) || 0,
     capital: Number(data.capital) || 0,

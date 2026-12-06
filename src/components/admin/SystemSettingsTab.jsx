@@ -487,8 +487,8 @@ export default function SystemSettingsTab({
             </select>
           </Field>
           <Field
-            label="Desde el día 11, mora bloquea el ingreso"
-            hint="En temporada (diciembre a marzo). Vale para sede y pileta. El día 10 todavía puede pagar al día."
+            label="Bloqueo de pileta por cuota vencida"
+            hint="Este ajuste corresponde a pileta. El molinete de la sede controla la cuota todo el año."
           >
             <YesNo
               value={poolDraft.seasonBlocksUnpaidDues !== false}

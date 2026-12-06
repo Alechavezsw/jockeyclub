@@ -307,7 +307,7 @@ const CASOS = {
     pantalla: 'Pileta',
     cifras: [{ label: 'Temporada', value: 'Dic–mar' }],
     pasos: [
-      'Fuera de temporada, Martín puede entrar a la sede aunque deba solo el mes en curso.',
+      'Si solo debe el mes en curso, Martín puede entrar hasta el vencimiento. Después debe regularizar y volver a presentar la credencial.',
       'Del 1 de diciembre al 31 de marzo, desde el día 11 sin la cuota no entra ni a pileta ni a la sede.',
     ],
   }),

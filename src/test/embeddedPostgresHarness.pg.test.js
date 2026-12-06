@@ -29,10 +29,19 @@ describe('limpieza de PostgreSQL embebido', () => {
 
   it('arranca y apaga un cluster sin tumbar por limpieza', async () => {
     const ctx = await startEmbeddedPostgres({ label: 'harness-smoke' });
+    let clientClosed = false;
+    let closedBeforeShutdown = false;
+    ctx.pool.on('connect', client => client.once('end', () => { clientClosed = true; }));
+    const stop = ctx.cluster.stop.bind(ctx.cluster);
+    ctx.cluster.stop = async () => {
+      closedBeforeShutdown = clientClosed;
+      await stop();
+    };
     const ping = await ctx.pool.query('select 1::int as n');
     expect(ping.rows[0].n).toBe(1);
     const stopped = await stopEmbeddedPostgres(ctx);
     expect(stopped.ok).toBe(true);
+    expect(closedBeforeShutdown).toBe(true);
   }, 120_000);
 
   it('un fallo real de SQL sigue siendo fallo de prueba', async () => {

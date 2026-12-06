@@ -1,60 +1,37 @@
-/** Reglas de dominio para reservas de instalaciones. */
-
-function parseMinutes(time = '') {
-  const [h, m] = String(time).split(':').map(Number);
-  if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
-  return h * 60 + m;
+/** Intervalos de minutos del calendario del club, independientes de la zona del navegador. */
+function clockMinutes(value) {
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value || '')) return null;
+  const [hours, minutes] = value.split(':').map(Number);
+  return hours * 60 + minutes;
 }
 
-/**
- * True si el horario `time` cae dentro de la reserva (inicio exacto o rango start–endTime).
- * Turno noche de salón puede cruzar medianoche (p. ej. 20:00–03:30).
- */
-function occupiesSlot(status) {
-  const s = String(status || '').toLowerCase();
-  return s !== 'cancelled' && s !== 'canceled' && s !== 'rejected';
+function interval({ date, time, endTime, openDay }) {
+  const day = Date.parse(date + 'T00:00:00Z') / 60000;
+  const start = clockMinutes(time);
+  if (!Number.isFinite(day) || start == null) return null;
+  if (openDay) return [day, day + 1440];
+  const end = clockMinutes(endTime);
+  if (end == null) return [day + start, day + start + 1];
+  return [day + start, day + end + (end <= start ? 1440 : 0)];
+}
+
+export function hasReservationConflict(reservations, requested, ignoreId = null) {
+  const wanted = interval(requested);
+  if (!wanted) return false;
+  return (reservations || []).some((res) => {
+    if (res.facilityId !== requested.facilityId || (ignoreId !== null && res.id === ignoreId)
+      || ['cancelled', 'canceled', 'rejected'].includes(String(res.status).toLowerCase())) return false;
+    const booked = interval(res);
+    return booked && wanted[0] < booked[1] && booked[0] < wanted[1];
+  });
 }
 
 export function reservationCoversTime(reservation, time) {
-  if (!reservation || !occupiesSlot(reservation.status)) return false;
-  if (reservation.time === time) return true;
-
-  const slotMin = parseMinutes(time);
-  const startMin = parseMinutes(reservation.time);
-  if (slotMin == null || startMin == null) return false;
-
-  const endMin = parseMinutes(reservation.endTime);
-  if (endMin == null) return false;
-  // Mismo día: 11:00–19:00
-  if (endMin > startMin) {
-    return slotMin >= startMin && slotMin < endMin;
-  }
-  // Cruza medianoche: 20:00–03:30 → cubre desde start hasta 24:00 y de 00:00 hasta end
-  return slotMin >= startMin || slotMin < endMin;
+  return reservation != null && hasReservationConflict([reservation], {
+    facilityId: reservation.facilityId, date: reservation.date, time,
+  });
 }
 
-/**
- * Devuelve true si ya existe una reserva no cancelada para la misma
- * instalación y fecha que cubre el horario pedido.
- */
-export function hasReservationConflict(reservations, { facilityId, date, time }, ignoreId = null) {
-  return (reservations || []).some(
-    (res) =>
-      res.facilityId === facilityId
-      && res.date === date
-      && occupiesSlot(res.status)
-      && (ignoreId === null || res.id !== ignoreId)
-      && reservationCoversTime(res, time)
-  );
-}
-
-/** Horario libre: cualquier reserva vigente de ese día ocupa el espacio. */
-export function facilityDayTaken(reservations, { facilityId, date }, ignoreId = null) {
-  return (reservations || []).some(
-    (res) =>
-      res.facilityId === facilityId
-      && res.date === date
-      && occupiesSlot(res.status)
-      && (ignoreId === null || res.id !== ignoreId)
-  );
+export function facilityDayTaken(reservations, requested, ignoreId = null) {
+  return hasReservationConflict(reservations, { ...requested, time: '00:00', openDay: true }, ignoreId);
 }

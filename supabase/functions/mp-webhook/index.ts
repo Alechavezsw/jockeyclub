@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { intentHasValidatedCombinedCharge } from "../_shared/mpCombinedCharge.js";
 import {
   currencyIsArs,
   isApprovedCreditStatus,
@@ -101,17 +102,23 @@ async function applyCheckoutPayment(
   status: string,
   paidAmount: number,
   currency?: string,
+  qrOrderId?: string,
 ) {
   const resolved = await resolveIntentId(admin, intentId);
   if (!resolved) return { error: "Sin cobro vinculado." };
 
   const { data: intent } = await admin
     .from("mp_intents")
-    .select("id, kind, amount, concept, status, applied_at, provider_payment_id, member_id, meta")
+    .select("id, kind, amount, concept, status, applied_at, provider_payment_id, preference_id, member_id, meta")
     .eq("id", resolved)
     .maybeSingle();
 
   if (!intent) return { error: "Intent no encontrado.", intentId: resolved };
+
+  if (qrOrderId && (intent.meta?.channel !== "onsite" ||
+    (intent.preference_id && String(intent.preference_id) !== qrOrderId))) {
+    return {error:"La orden QR no corresponde a la operación de Caja.",permanent:true};
+  }
 
   if (intent.applied_at) {
     if (isApprovedCreditStatus(intent.status)) {
@@ -140,6 +147,7 @@ async function applyCheckoutPayment(
   if (
     socialKinds.has(String(intent.kind || "").toLowerCase())
     && isTennisCharge(intent.concept, intentMeta.chargeScope)
+    && !intentHasValidatedCombinedCharge(intent)
   ) {
     return {
       error: "Un cobro de cuota social no puede imputar el abono de tenis.",
@@ -194,6 +202,39 @@ async function applyCheckoutPayment(
 }
 
 /** Preferencias / Checkout Pro: merchant_order → pagos. */
+// Orders QR usa processed/accredited. La orden y su transacción deben confirmar el mismo cobro.
+async function applyQrOrder(admin: Admin, token: string, orderId: string, expectedIntentId?: string) {
+  const order = await mpGet(`/v1/orders/${encodeURIComponent(orderId)}`, token);
+  const reference = String(order.external_reference || "");
+  if (String(order.id) !== orderId || order.type !== "qr" || !reference || (expectedIntentId && reference !== expectedIntentId)) {
+    return {error:"La referencia de la orden QR no coincide.",permanent:true};
+  }
+  const transactions = order.transactions as {payments?:Array<Record<string,unknown>>} | undefined;
+  const payments = transactions?.payments || [];
+  if (!Array.isArray(payments)) return {error:"El proveedor devolvió una orden QR sin transacciones válidas.",permanent:true};
+  const state = mpApiStatus(order.status);
+  if (["canceled","cancelled","expired","failed","rejected"].includes(state)) {
+    return await applyCheckoutPayment(admin,reference,String(payments[0]?.id || ""),
+      ["failed","rejected"].includes(state) ? "rejected" : "cancelled",0,undefined,orderId);
+  }
+  if (!["processed","approved"].includes(state)) return {ok:true,applied:false,status:state || "pending"};
+  if (payments.length !== 1) return {error:"Falta identificar una única transacción QR.",permanent:true};
+  const pay = payments[0];
+  const settled = (row:Record<string,unknown>) => row.status === "approved"
+    ? !row.status_detail || row.status_detail === "accredited"
+    : row.status === "processed" && row.status_detail === "accredited";
+  if (!pay || !settled(order) || !settled(pay) || !pay.id || Number(pay.refunded_amount || 0) !== 0)
+    return {ok:true,applied:false,status:"sin_acreditacion_confirmada"};
+  const currencies = [order.currency,order.currency_id,pay.currency_id].filter(value => value != null);
+  if (!currencies.length || !currencies.every(currencyIsArs)) return {error:"Solo se acepta ARS.",permanent:true};
+  const actual = pay.paid_amount ?? order.total_paid_amount;
+  const amounts = [order.total_amount,pay.amount,...(order.total_paid_amount != null ? [order.total_paid_amount] : [])];
+  if (actual == null || !amounts.every(value => moneyCentsEqual(value,actual))) {
+    return {error:"El importe cobrado por el QR no coincide con la orden.",permanent:true};
+  }
+  return await applyCheckoutPayment(admin,reference,String(pay.id),"approved",Number(actual),"ARS",orderId);
+}
+
 async function applyMerchantOrder(admin: Admin, token: string, remoteId: string) {
   const order = await mpGet(`/merchant_orders/${remoteId}`, token);
   const payments = Array.isArray(order.payments)
@@ -258,6 +299,15 @@ async function repairPendingIntents(admin: Admin, token: string, body: Record<st
     ? body.merchantOrderIds.map((id) => String(id || "").trim()).filter(Boolean)
     : [];
 
+  const qrOrderIds = Array.isArray(body.qrOrderIds)
+    ? body.qrOrderIds.map((id) => String(id || "").trim()).filter(Boolean) : [];
+  for (const id of qrOrderIds) {
+    try {
+      results.push({orderId:id,...await applyQrOrder(admin,token,id)});
+    } catch (err) {
+      results.push({orderId:id,error:err instanceof Error ? err.message : "No se pudo consultar la orden QR."});
+    }
+  }
   for (const id of paymentIds) {
     try {
       results.push(await applyPaymentId(admin, token, id));
@@ -273,16 +323,20 @@ async function repairPendingIntents(admin: Admin, token: string, body: Record<st
     }
   }
 
-  if (!paymentIds.length && !merchantOrderIds.length) {
+  if (!paymentIds.length && !merchantOrderIds.length && !qrOrderIds.length) {
     const { data: pending } = await admin
       .from("mp_intents")
-      .select("id, kind, amount, status, applied_at, preference_id, created_at")
+      .select("id, kind, amount, status, applied_at, preference_id, created_at, meta")
       .is("applied_at", null)
       .eq("status", "pending")
       .order("created_at", { ascending: false })
       .limit(40);
     for (const intent of pending || []) {
       try {
+        if (intent.meta?.channel === "onsite" && /^ord/i.test(String(intent.preference_id || ""))) {
+          results.push({intentId:intent.id,...await applyQrOrder(admin,token,String(intent.preference_id),String(intent.id))});
+          continue;
+        }
         const search = await mpGet(
           `/v1/payments/search?sort=date_created&criteria=desc&external_reference=${encodeURIComponent(String(intent.id))}&range=date_created&begin_date=NOW-90DAYS&end_date=NOW`,
           token,
@@ -508,22 +562,11 @@ Deno.serve(async (req) => {
     }
 
     if (remoteId.toLowerCase().startsWith("ord") || (topic.includes("order") && !topic.includes("merchant"))) {
-      const order = await mpGet(`/v1/orders/${remoteId}`, token);
-      const intentId = String(order.external_reference || "");
-      if (!intentId) return json(200, { ok: true, ignored: true });
-      const payments = (order.transactions as { payments?: Array<Record<string, unknown>> } | undefined)?.payments || [];
-      const pay = payments[0] || {};
-      const status = mpPaidStatus(pay.status || order.status) || "pending";
-      const currency = String((pay as Record<string, unknown>).currency_id || order.currency_id || "");
-      const applied = await applyCheckoutPayment(
-        admin,
-        intentId,
-        String(pay.id || remoteId),
-        status,
-        Number(pay.amount || order.total_amount || 0),
-        currency,
-      );
-      if (applied.error) return json(applied.permanent ? 200 : 500, { error: applied.error, ...applied });
+      const applied = await applyQrOrder(admin,token,remoteId);
+      if ("error" in applied && applied.error) {
+        console.error("Orden QR pendiente de revisión",remoteId,applied.error);
+        return json(applied.permanent ? 200 : 500, { ...applied });
+      }
       return json(200, { ok: true, kind: "qr_order", ...applied });
     }
 

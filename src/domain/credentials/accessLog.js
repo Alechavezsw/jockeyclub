@@ -1,5 +1,6 @@
+import { poolVisitCounts } from '../pool/poolAccess';
 import { getTierDisplayName } from '../members/tiers';
-import { todayISODateAR } from '../../lib/arDate';
+import { AR_TZ, todayISODateAR } from '../../lib/arDate';
 
 /** Entrada de historial de molinete / Control QR. */
 
@@ -16,8 +17,10 @@ export const ACCESS_ACTIVITIES = [
 
 export const ACCESS_GROUPS = ['Socio', 'Invitado', '—'];
 
+const gateClock = new Intl.DateTimeFormat('en-GB', { timeZone: AR_TZ, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+
 function clockTime(date = new Date()) {
-  return date.toTimeString().slice(0, 8);
+  return gateClock.format(date);
 }
 
 function todayIso(date = new Date()) {
@@ -170,6 +173,7 @@ export function accessLogDedupeKey(log = {}) {
   const n = normalizeAccessLog(log);
   const clientId = n.clientId || n.meta?.clientId || '';
   if (clientId) return `cid:${clientId}`;
+  if (String(n.id || '').startsWith('log-')) return `cid:${n.id}`;
   if (String(n.id || '').startsWith('pool-log-')) return `cid:${n.id}`;
   return [
     n.memberId || n.memberName || '',
@@ -210,7 +214,9 @@ export function filterAccessLogs(logs = [], {
       if (dateTo && clubDayOfAccessLog(log) > dateTo) return false;
       if (status !== 'all' && log.status !== status) return false;
       if (group !== 'all' && log.group !== group) return false;
-      if (activity !== 'all' && log.activity !== activity) return false;
+      if (activity === 'Acceso denegado') {
+        if (!log.activity.startsWith('Acceso denegado')) return false;
+      } else if (activity !== 'all' && log.activity !== activity) return false;
       if (!q) return true;
       const digits = q.replace(/\D/g, '');
       const hay = [
@@ -240,7 +246,7 @@ export function filterAccessLogs(logs = [], {
 
 /** Convierte un ingreso de pileta al shape de /panel/access. */
 export function poolIngressToAccessLog(access) {
-  if (!access || access.status === 'revoked') return null;
+  if (!access || access.status === 'revoked' || !poolVisitCounts(access)) return null;
   const rawAt = access.enabledAt || (access.date ? `${access.date}T12:00:00` : null);
   const at = rawAt ? new Date(rawAt) : new Date();
   const time = Number.isNaN(at.getTime()) ? '12:00:00' : at.toTimeString().slice(0, 8);
@@ -267,6 +273,12 @@ export function poolIngressToAccessLog(access) {
 
 export function mergeAccessLogsWithPool(entryLogs = [], poolAccesses = []) {
   const fromPool = (poolAccesses || []).map(poolIngressToAccessLog).filter(Boolean);
+  // El historial puede contener un espejo viejo de un cobro que nunca fue asistencia.
+  const linkedLogs = new Set();
+  for (const row of poolAccesses || []) {
+    if (row?.id) linkedLogs.add(`pool-log-${row.id}`);
+    if (row?.clientId) linkedLogs.add(`pool-log-${row.clientId}`);
+  }
   const seen = new Set(
     fromPool.map((log) => `${log.memberId}|${log.date}|${log.activity}|${log.memberName}`),
   );
@@ -274,6 +286,7 @@ export function mergeAccessLogsWithPool(entryLogs = [], poolAccesses = []) {
     const n = normalizeAccessLog(log);
     const pileta = n.activity === 'Ingreso pileta' || n.source === 'pool' || String(n.id).startsWith('pool-log-');
     if (!pileta) return true;
+    if (linkedLogs.has(n.clientId || n.meta?.clientId) || linkedLogs.has(n.id)) return false;
     const key = `${n.memberId}|${n.date}|${n.activity || 'Ingreso pileta'}|${n.memberName}`;
     if (seen.has(key) || seen.has(String(n.id))) return false;
     seen.add(key);

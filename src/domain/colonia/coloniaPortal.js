@@ -55,7 +55,7 @@ export function coloniaOperationalStatus(enrollment, summary = null) {
   );
   if (
     settled
-    && ['borrador', 'pendiente', 'pendiente_pago', 'observada'].includes(status)
+    && status === 'pendiente_pago' && Number(summary?.totalContracted) > 0
   ) {
     return 'confirmada';
   }
@@ -248,7 +248,7 @@ export function buildMemberColoniaHome(enrollments = [], tariffs = COLONIA_OFFIC
   const mine = (enrollments || []).map((row) => {
     const bal = coloniaEnrollmentBalance(row);
     const monthly = row.plan_key === 'cuota' || row.planKey === 'cuota';
-    const kind = row.student?.member_kind || row.student?.memberKind || 'socio';
+    const kind = row.student?.member_kind || row.student?.memberKind || row.member_kind || 'socio';
     const nextAmount = monthly && bal.balance <= 0
       ? (Number(planAmountFor(tariffs, kind, 'cuota')) || 0)
       : 0;

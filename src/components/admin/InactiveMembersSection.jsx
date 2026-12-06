@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { memberMatchesDirectoryQuery, mergeMembersById } from '../../domain/members/households';
 import { filterOperationalSearchHits } from '../../domain/members/memberDuplicates';
-import { repos } from '../../data/bootstrap';
-import { isSupabaseConfigured } from '../../lib/supabase';
+import { isOperationalMember } from '../../domain/members/operationalVisibility';
+import { canReactivateMember } from '../../domain/members/memberAdminActions';
+import { useMemberDirectorySearch } from '../../hooks/useMemberDirectorySearch';
 import FoldableSection from './FoldableSection';
 import { formatInstantAR } from '../../lib/arDate';
 
@@ -30,43 +31,11 @@ export default function InactiveMembersSection({
 }) {
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
-  const [remoteHits, setRemoteHits] = useState([]);
-  const [searchError, setSearchError] = useState('');
-
   const typed = (externalQuery || '').trim() || query.trim();
-
-  useEffect(() => {
-    const raw = typed;
-    const digits = raw.replace(/\D/g, '');
-    const enough = raw.length >= 2 || digits.length >= 3;
-    if (!enough || !isSupabaseConfigured || !canSearchInactive) {
-      setRemoteHits([]);
-      setSearchError('');
-      return undefined;
-    }
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      repos.searchMembersForReactivate(raw, { limit: 40 })
-        .then((rows) => {
-          if (cancelled) return;
-          setSearchError('');
-          setRemoteHits(rows || []);
-        })
-        .catch((error) => {
-          if (cancelled) return;
-          setRemoteHits([]);
-          setSearchError(error?.message || 'No se pudo buscar socios inactivos.');
-        });
-    }, 280);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [typed, canSearchInactive]);
+  const { rows: remoteHits, error: searchError, busy } = useMemberDirectorySearch(typed, 'reactivate', canSearchInactive);
 
   const inactive = useMemo(() => {
-    const local = (members || []).filter((member) => (member.status || '') === 'inactive');
-    return mergeMembersById(local, remoteHits);
+    return mergeMembersById(members, remoteHits).filter(member => !isOperationalMember(member));
   }, [members, remoteHits]);
   const filtered = useMemo(() => {
     const raw = typed;
@@ -120,7 +89,7 @@ export default function InactiveMembersSection({
       {searchError ? (
         <p className="inactive-members-empty" role="alert">{searchError}</p>
       ) : slice.length === 0 ? (
-        <p className="inactive-members-empty">No hay fichas inactivas con ese criterio.</p>
+        <p className="inactive-members-empty">{busy ? 'Buscando socios inactivos…' : 'No hay fichas inactivas con ese criterio.'}</p>
       ) : (
         <ul className="membership-moves-list">
           {slice.map((member) => {
@@ -152,7 +121,7 @@ export default function InactiveMembersSection({
                   </span>
                 </div>
                 <div className="membership-moves-right">
-                  {onReactivate ? (
+                  {onReactivate && canReactivateMember(member) ? (
                     <button
                       type="button"
                       className="btn btn-emerald btn-sm"

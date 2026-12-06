@@ -184,6 +184,17 @@ describe('poolAccess', () => {
     expect(history.map((r) => r.id)).toEqual(['c', 'a']);
   });
 
+  it('la puerta usa la configuración de pileta y comprueba el estado del socio', () => {
+    const today = '2026-12-05';
+    const child = attachPoolMedical({ ...member, birthDate: '2021-09-01' }, {
+      talonario: '44', uploadedAt: '2026-12-01T12:00:00.000Z',
+    });
+    const input = { member: child, today, settings: { freeUnderAgeYears: 6 } };
+    expect(recordPoolAttendance(input).entry.payment.amount).toBe(0);
+    expect(() => recordPoolAttendance({ ...input, member: { ...child, status: 'inactive' } }))
+      .toThrow(/activos/);
+  });
+
   it('la asistencia pide apto y canon, y después cuenta el ingreso', () => {
     expect(() => recordPoolAttendance({ member, accesses: [], today: '2026-12-12' }))
       .toThrow(/revisaci/i);
@@ -195,9 +206,11 @@ describe('poolAccess', () => {
       .toThrow(/canon/i);
     const paid = enableMemberPoolAccess({
       member: withMed,
-      today: '2026-12-01',
+      today: '2026-12-12',
       requireMedical: false,
     });
+    expect(paid.entry.entered).toBe(false);
+    expect(poolDayStats(paid.accesses, '2026-12-12')).toMatchObject({ members: 0, collected: 90000 });
     const { entry, accesses } = recordPoolAttendance({
       member: withMed,
       accesses: paid.accesses,

@@ -757,6 +757,15 @@ export default function useErpStore({
     [cashSessions, cashRegisters, chartOfAccounts, setJournalEntries, userId, openRegister]
   );
 
+  const recordPoolSeasonSale = useCallback(async sale => {
+    const saved = await repos.recordPoolSeasonSale(sale);
+    setJournalEntries(rows => [saved.journal, ...rows.filter(row => row.id !== saved.journal.id)]);
+    if (saved.movement) {
+      setCashMovements(rows => [saved.movement, ...rows.filter(row => row.id !== saved.movement.id)]);
+    }
+    return saved;
+  }, [setJournalEntries, setCashMovements]);
+
   const recordPoolCanon = useCallback(
     async ({ amount, concept, memberDbId, date, method = 'efectivo', bankJournal = null }) => {
       const fee = Number(amount);
@@ -2387,6 +2396,7 @@ export default function useErpStore({
     closeRegister,
     addCashMovement,
     recordPoolCanon,
+    recordPoolSeasonSale,
     openPoolDayCash,
     refreshPoolDayCash,
     poolDayCashOpen,

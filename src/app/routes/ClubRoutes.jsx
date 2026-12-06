@@ -9,6 +9,7 @@ import {
 } from '../../domain/auth/roles';
 import { opsLandingPath } from '../../domain/auth/sessionDesk';
 import RouteFallback from './RouteFallback';
+import { macroSandboxRoute } from './macroSandboxRoute';
 
 const DashboardView = lazy(() => import('../../views/DashboardView'));
 const ReservationsView = lazy(() => import('../../views/ReservationsView'));
@@ -191,6 +192,7 @@ export default function ClubRoutes({
         poolAccesses={poolAccesses}
         setPoolAccesses={setPoolAccessesDb}
         recordPoolCanon={erp.recordPoolCanon}
+        recordPoolSeasonSale={erp.recordPoolSeasonSale}
         poolSettings={poolSettings}
         setPoolSettings={setPoolSettings}
         clubSettings={clubSettings}
@@ -302,6 +304,7 @@ export default function ClubRoutes({
       updateMember={poolMemberWriter ? updateMember : null}
       formatCurrency={formatCurrency}
       recordPoolCanon={erp.recordPoolCanon}
+      recordPoolSeasonSale={erp.recordPoolSeasonSale}
       onUpsertMemberAccountEntry={erp.upsertMemberAccountEntryRecord}
       cashSessions={erp.cashSessions || []}
       cashRegisters={erp.cashRegisters || []}
@@ -371,6 +374,7 @@ export default function ClubRoutes({
   return (
     <Suspense fallback={<RouteFallback />}>
         <Routes>
+          {macroSandboxRoute}
           <Route path="/" element={homeElement} />
           <Route path="/asistencia" element={porterOnly ? gateOnly : attendanceView} />
           <Route path="/reservas" element={porterOnly ? gateOnly : (userRole === 'member' && !poolGuest ? reservationsView : <Navigate to={pathForView('dashboard')} replace />)} />

@@ -232,6 +232,7 @@ describe('mappers', () => {
   it('mapea ocupación de cancha sin nombre', () => {
     const ui = reservationOccupancyFromRow({
       id: 'occ-1',
+      end_time: '19:30',
       facility_id: 'tenis_trad',
       reservation_date: '2026-09-09',
       time_slot: '17:00',
@@ -240,6 +241,7 @@ describe('mappers', () => {
       created_at: '2026-09-09T12:00:00Z',
     });
     expect(ui.occupancyOnly).toBe(true);
+    expect(ui.endTime).toBe('19:30');
     expect(ui.memberName).toBeNull();
     expect(ui.memberId).toBeNull();
   });

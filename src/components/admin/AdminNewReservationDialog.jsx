@@ -20,7 +20,8 @@ import { isSupabaseConfigured } from '../../lib/supabase';
 import * as repos from '../../data/repos';
 import MercadoPagoCheckout from '../MercadoPagoCheckout';
 import { useAuth } from '../../context/AuthContext';
-import { buildBookingPaymentReceipt } from '../../domain/reservations/bookingReceipt';
+import { getPaidReservation } from '../../data/repos/reservations';
+import { buildBookingReceiptFromReservation, buildBookingPaymentReceipt } from '../../domain/reservations/bookingReceipt';
 import { downloadPaymentReceiptPdf } from '../../domain/members/exportPaymentReceiptPdf';
 import { deliverPaymentReceipt } from '../../domain/payments/deliverPaymentReceipt';
 
@@ -87,7 +88,6 @@ export default function AdminNewReservationDialog({
   const [receiptPreview, setReceiptPreview] = useState('');
   /** Carga manual: papel en mano, sin subir archivo. */
   const [hasPhysicalReceipt, setHasPhysicalReceipt] = useState(false);
-  const [mpPaidIntent, setMpPaidIntent] = useState(null);
 
   const facility = catalog.find((f) => f.id === facilityId) || null;
   const turns = facilityTurns(facility);
@@ -105,7 +105,7 @@ export default function AdminNewReservationDialog({
     facility && date && time
     && (selectedTurn?.openDay
       ? facilityDayTaken(reservations, { facilityId: facility.id, date })
-      : hasReservationConflict(reservations, { facilityId: facility.id, date, time })),
+      : hasReservationConflict(reservations, { facilityId: facility.id, date, time, endTime: selectedTurn?.endTime })),
   );
   const slotCheck = useMemo(() => {
     if (!facility || !date || !time) {
@@ -137,7 +137,7 @@ export default function AdminNewReservationDialog({
         && date
         && (turn.openDay
           ? facilityDayTaken(reservations, { facilityId: facility.id, date })
-          : hasReservationConflict(reservations, { facilityId: facility.id, date, time: turn.time })),
+          : hasReservationConflict(reservations, { facilityId: facility.id, date, time: turn.time, endTime: turn.endTime })),
       ),
     })),
     [turns, facility, date, reservations],
@@ -162,7 +162,6 @@ export default function AdminNewReservationDialog({
       if (prev) URL.revokeObjectURL(prev);
       return '';
     });
-    setMpPaidIntent(null);
   }, [open, catalog]);
 
   useEffect(() => {
@@ -215,7 +214,6 @@ export default function AdminNewReservationDialog({
 
   const persistReservation = async ({
     method,
-    mpIntent = null,
     receiptAttachment = null,
     physicalReceipt = false,
   } = {}) => {
@@ -235,7 +233,6 @@ export default function AdminNewReservationDialog({
     if (salonWaived) payBits.push('Sin cargo: comisión · alquiler de salón / Espacio Verde');
     else if (payFull) payBits.push('Pago: total alquiler');
     else if (total > 0) payBits.push('Pago: seña 50 %');
-    if (mpIntent?.id) payBits.push(`MP intent ${mpIntent.id}`);
     if (receiptAttachment?.url) payBits.push(`Comprobante: ${receiptAttachment.url}`);
     else if (physicalReceipt) payBits.push('Comprobante físico (carga manual)');
     const noteParts = [notes.trim(), payBits.join(' · ')].filter(Boolean);
@@ -260,7 +257,6 @@ export default function AdminNewReservationDialog({
       rentalWaiveReason: salonWaived ? 'comision_espacio' : null,
       source: 'admin',
       forceConfirmed: true,
-      mpIntentId: mpIntent?.id || null,
       receiptUrl: receiptAttachment?.url || null,
       recordedBy: user?.id || null,
       recordedByName: String(user?.fullName || user?.email || '').trim() || null,
@@ -289,15 +285,7 @@ export default function AdminNewReservationDialog({
       } catch {
         /* descarga best-effort */
       }
-      // Mercado Pago: el webhook ya manda deliverMpReceipt. No duplicar mail/MD.
-      if (method !== 'mercadopago' && !mpIntent?.id) {
-        void deliverPaymentReceipt({
-          member,
-          payment,
-          onSendMessage,
-          kind: 'reserva',
-        });
-      }
+      void deliverPaymentReceipt({ member, payment, onSendMessage, kind: 'reserva' });
     }
     return { ok: true, reservation };
   };
@@ -334,7 +322,6 @@ export default function AdminNewReservationDialog({
       }
       const saved = await persistReservation({
         method: payMethod,
-        mpIntent: mpPaidIntent,
         receiptAttachment,
         physicalReceipt: hasPhysicalReceipt,
       });
@@ -355,20 +342,14 @@ export default function AdminNewReservationDialog({
     if (busy || !member || !facility) return;
     setBusy(true);
     setError('');
-    setMpPaidIntent(intent || null);
     try {
-      const saved = await persistReservation({
-        method: 'mercadopago',
-        mpIntent: intent || null,
-      });
-      if (!saved.ok) {
-        setError(saved.error);
-        return;
-      }
-      onCreated?.(saved.reservation);
+      const saved = await getPaidReservation(intent,member.memberId);
+      const payment = buildBookingReceiptFromReservation(saved,{member,payFull:saved.paidInFull});
+      try { await downloadPaymentReceiptPdf({member,payment}); } catch { /* El recibo se puede reimprimir. */ }
+      onCreated?.(saved);
       onClose?.();
     } catch (err) {
-      setError(err?.message || 'El pago acreditó pero no se pudo guardar la reserva.');
+      setError(err?.message || 'El pago acreditó. Actualizá el libro para consultar la reserva.');
     } finally {
       setBusy(false);
     }
@@ -820,7 +801,6 @@ export default function AdminNewReservationDialog({
               onChange={(e) => {
                 setFacilityId(e.target.value);
                 setError('');
-                setMpPaidIntent(null);
               }}
             >
               {catalog.map((f) => (
@@ -839,7 +819,6 @@ export default function AdminNewReservationDialog({
                 onChange={(e) => {
                   setDate(e.target.value);
                   setError('');
-                  setMpPaidIntent(null);
                 }}
                 required
               />
@@ -851,7 +830,6 @@ export default function AdminNewReservationDialog({
                 onChange={(e) => {
                   setTime(e.target.value);
                   setError('');
-                  setMpPaidIntent(null);
                 }}
                 required
               >
@@ -910,7 +888,6 @@ export default function AdminNewReservationDialog({
                           onChange={() => {
                             setPayScope('deposit');
                             setError('');
-                            setMpPaidIntent(null);
                           }}
                         />
                         <strong>Seña 50 %</strong>
@@ -924,7 +901,6 @@ export default function AdminNewReservationDialog({
                           onChange={() => {
                             setPayScope('total');
                             setError('');
-                            setMpPaidIntent(null);
                           }}
                         />
                         <strong>Total</strong>
@@ -956,7 +932,6 @@ export default function AdminNewReservationDialog({
                         onChange={() => {
                           setPayMethod(method.id);
                           setError('');
-                          setMpPaidIntent(null);
                         }}
                       />
                       {method.label}
@@ -969,7 +944,9 @@ export default function AdminNewReservationDialog({
                 <div className="admin-new-res-mp">
                   <MercadoPagoCheckout
                     kind="booking"
+                    key={JSON.stringify([member?.memberId,facilityId,date,time,chargeAmount])}
                     mode="qr"
+                    booking={{facilityId,date,time,endTime:selectedTurn?.endTime,estimatedPrice:total,depositAmount:deposit,payFull,notes}}
                     amount={chargeAmount}
                     memberNumber={member?.memberId}
                     concept={mpConcept}

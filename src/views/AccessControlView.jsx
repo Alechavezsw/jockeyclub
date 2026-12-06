@@ -24,9 +24,12 @@ import { mergePoolSearchHits, mergePoolSettings } from '../domain/pool/poolAcces
 import { buildGateMemberIndex, memberByCredentialCode, queryGateMemberIndex } from '../domain/credentials/gateSearch';
 import '../styles/accessGate.css';
 import { clubEntryGate } from '../domain/pool/seasonDuesGate';
-import { familyPrincipalOf, isFamilyDependent, memberNumberOf } from '../domain/members/households';
+import { memberNumberOf } from '../domain/members/households';
+import DeniedGateHistory from '../components/DeniedGateHistory';
+import { hydrateGateMember } from '../data/gateStanding';
 import { isOperationalMember } from '../domain/members/operationalVisibility';
-import { shouldMarkColoniaFromGate } from '../domain/colonia/coloniaGateAttendance';
+import ColoniaGateDocument from '../components/ColoniaGateDocument';
+import { shouldMarkColoniaFromGate, coloniaGateStatus } from '../domain/colonia/coloniaGateAttendance';
 import { isActiveReservation, reservationDay } from '../domain/reservations/memberBookings';
 import {
   getGuestPassById,
@@ -41,70 +44,6 @@ import { useWakeLock } from '../hooks/useWakeLock';
 import { useOptionalAuth } from '../context/AuthContext';
 import QrLiveScanner from '../components/QrLiveScanner';
 import { loadWasmReader } from '../lib/qrWasm';
-
-/** ¿La ficha del padrón en memoria ya alcanza para decidir ingreso? */
-export function gateMemberReady(member) {
-  if (!member?.memberId && !memberNumberOf(member)) return false;
-  if (!member.status) return false;
-  return (
-    member.unpaidCapital != null
-    || Array.isArray(member.duesOpenPeriods)
-    || member.outstandingBalance != null
-    || member.balance != null
-    || member.nextDueDate != null
-    || member.duesExempt === true
-    || member.tierExempt === true
-  );
-}
-
-/** Ficha + titular del grupo. Usa el padrón en memoria primero; remoto solo si falta dato. */
-export async function hydrateGateMember(seed, roster = []) {
-  let member = seed;
-  const gateMembers = [...(roster || [])];
-  const pushUnique = (row) => {
-    if (!row) return;
-    const key = memberNumberOf(row) || row.memberId;
-    if (!key) return;
-    const idx = gateMembers.findIndex((m) => memberNumberOf(m) === key || m.memberId === key);
-    if (idx >= 0) gateMembers[idx] = { ...gateMembers[idx], ...row };
-    else gateMembers.push(row);
-  };
-  const fromRoster = (roster || []).find(
-    (row) => row?.memberId === seed?.memberId || memberNumberOf(row) === memberNumberOf(seed),
-  );
-  if (fromRoster) {
-    member = { ...seed, ...fromRoster };
-  }
-  pushUnique(member);
-
-  if (isSupabaseConfigured && seed?.memberId && !gateMemberReady(member)) {
-    try {
-      const full = await getMemberByNumber(seed.memberId);
-      if (full) {
-        member = { ...member, ...full };
-        pushUnique(member);
-      }
-    } catch {
-      /* sin red: se usa lo que haya */
-    }
-  }
-
-  if (isFamilyDependent(member)) {
-    const key = familyPrincipalOf(member);
-    let holder = gateMembers.find((row) => memberNumberOf(row) === key);
-    if (!holder && isSupabaseConfigured && key) {
-      try {
-        holder = await getMemberByNumber(key);
-        if (holder) pushUnique(holder);
-      } catch {
-        /* titular no disponible */
-      }
-    } else if (holder) {
-      pushUnique(holder);
-    }
-  }
-  return { member, gateMembers };
-}
 
 function reservationStatusLabel(status) {
   const s = String(status || 'confirmed').toLowerCase();
@@ -243,18 +182,57 @@ export default function AccessControlView({
     return numbers;
   }, [members]);
 
+  const recordLog = useCallback(fields => {
+    const log = buildAccessLogEntry(fields);
+    setEntryLogs(prev => [log, ...(prev || [])]);
+  }, [setEntryLogs]);
+
+  /** Lectura que no se pudo resolver por falta de conexión: no es un rechazo, y se anota aparte. */
+  const showUnverified = useCallback((who, detail, notes, memberId = null) => {
+    setResult({
+      status: 'denied',
+      tone: 'warn',
+      title: 'NO SE PUDO VERIFICAR',
+      detail,
+      memberName: null,
+    });
+    playBeep(false);
+    recordLog({
+      memberName: who,
+      memberId,
+      role: '—',
+      group: '—',
+      activity: 'Sin verificar',
+      status: 'denied',
+      notes,
+      operator: operatorName,
+    });
+    beginCooldown(4000);
+  }, [recordLog, beginCooldown, operatorName]);
+
   const admitMember = useCallback(async (seed, { via = 'manual' } = {}) => {
     if (!seed) return;
-    const { member, gateMembers } = await hydrateGateMember(seed, members);
-    if (!member?.memberId) return;
+    let snapshot;
+    try {
+      snapshot = await hydrateGateMember(seed, members);
+    } catch {
+      showUnverified(seed.name || 'Socio', 'No se pudo consultar el estado actual del socio o de su titular. Reintentá la lectura.',
+        'Ficha o titular sin verificar', seed.memberId);
+      return;
+    }
+    const { member, gateMembers } = snapshot;
+    if (!member) {
+      showUnverified(seed.name || 'Socio', 'La ficha ya no está disponible. Verificá la identidad en Administración.',
+        'Ficha no disponible al comprobar el ingreso', seed.memberId);
+      return;
+    }
     // La misma ficha dos veces en un instante (doble toque, doble lectura) cuenta una sola vez.
     const nowMs = Date.now();
     if (lastAdmitRef.current.id === member.memberId && nowMs - lastAdmitRef.current.at < 1500) return;
     lastAdmitRef.current = { id: member.memberId, at: nowMs };
 
     const isSuspended = !isOperationalMember(member);
-    // Meses anteriores bloquean; solo mes corriente (aunque vencido) deja pasar.
-    const entry = clubEntryGate(member, { today: clubDay, settings: poolCfg, members: gateMembers });
+    const entry = clubEntryGate(member, { today: todayISODateAR(), settings: poolCfg, members: gateMembers });
     const { holder, owed, hasDebt, currentMonthOnly } = entry;
     const isAllowed = !isSuspended && !entry.blocked;
     const status = isAllowed ? 'granted' : 'denied';
@@ -268,7 +246,7 @@ export default function AccessControlView({
       ? `Mes en curso pendiente${owed > 0.01 ? ` (${formatCurrency(owed)})` : ''} · puede pasar`
       : 'Al día';
     let coloniaNote = '';
-    if (isAllowed && isSupabaseConfigured && shouldMarkColoniaFromGate(member, coloniaGuestNumbers)) {
+    if (isAllowed && isSupabaseConfigured && shouldMarkColoniaFromGate(member, coloniaGuestNumbers,holder)) {
       try {
         const mark = await coloniaMarkPresentFromGate({
           memberUuid: member.id || null,
@@ -277,15 +255,16 @@ export default function AccessControlView({
           day: clubDay,
           operatorName,
         });
-        if (mark?.marked) coloniaNote = 'Asistencia de Colonia: presente';
+        if (mark?.marked) coloniaNote = 'Colonia · Presente registrado';
+        else if (mark && mark.reason !== 'not_found') coloniaNote = coloniaGateStatus(mark);
       } catch {
-        coloniaNote = '';
+        coloniaNote = 'Asistencia de Colonia pendiente de verificar por DNI.';
       }
     }
     const notes = isSuspended
-      ? 'Cuenta suspendida'
+      ? (member.status === 'suspended' ? 'Cuenta suspendida' : 'Socio no operativo')
       : entry.blocked
-        ? (hasDebt ? `${debtNote} ${formatCurrency(owed)}. ${entry.reason}` : entry.reason)
+        ? `${debtNote} ${formatCurrency(owed)}. ${entry.reason}`
         : `Acceso aprobado · ${standingNote} · ${viaNote}`;
 
     // Misma credencial dos veces en poco rato: un QR prestado o mandado por WhatsApp se nota así.
@@ -306,57 +285,28 @@ export default function AccessControlView({
       photo: member.photo,
     });
     playBeep(isAllowed);
-    setEntryLogs((prev) => [
-      buildAccessLogEntry({
-        memberName: member.name,
-        memberId: member.memberId,
-        memberDbId: member.id || null,
-        role: tierToGroup(member.tier),
-        group: tierToGroup(member.tier),
-        activity: isSuspended
-          ? 'Acceso denegado'
-          : hasDebt
-            ? 'Acceso denegado · deuda'
-            : entry.blocked
-              ? 'Acceso denegado · mora'
-              : 'Ingreso sede',
-        status,
-        notes: warning ? `${notes} · ${warning}` : notes,
-        operator: operatorName,
-      }),
-      ...(prev || []),
-    ]);
+    recordLog({
+      memberName: member.name,
+      memberId: member.memberId,
+      memberDbId: member.id || null,
+      role: tierToGroup(member.tier),
+      group: tierToGroup(member.tier),
+      activity: isSuspended
+        ? 'Acceso denegado'
+        : hasDebt
+          ? 'Acceso denegado · deuda'
+          : entry.blocked
+            ? 'Acceso denegado · mora'
+            : 'Ingreso sede',
+      status,
+      notes: warning ? `${notes} · ${warning}` : notes,
+      operator: operatorName,
+    });
     setManualCode('');
     setManualHint('');
     setRemoteHits([]);
     beginCooldown(warning ? COOLDOWN_MS + 1200 : COOLDOWN_MS);
-  }, [formatCurrency, setEntryLogs, beginCooldown, clubDay, poolCfg, members, entryLogs, operatorName, coloniaGuestNumbers]);
-
-  /** Lectura que no se pudo resolver por falta de conexión: no es un rechazo, y se anota aparte. */
-  const showUnverified = useCallback((who, detail, notes) => {
-    setResult({
-      status: 'denied',
-      tone: 'warn',
-      title: 'NO SE PUDO VERIFICAR',
-      detail,
-      memberName: null,
-    });
-    playBeep(false);
-    setEntryLogs((prev) => [
-      buildAccessLogEntry({
-        memberName: who,
-        memberId: null,
-        role: '—',
-        group: '—',
-        activity: 'Sin verificar',
-        status: 'denied',
-        notes,
-        operator: operatorName,
-      }),
-      ...(prev || []),
-    ]);
-    beginCooldown(4000);
-  }, [setEntryLogs, beginCooldown, operatorName]);
+  }, [formatCurrency, recordLog, beginCooldown, clubDay, poolCfg, members, entryLogs, operatorName, coloniaGuestNumbers, showUnverified]);
 
   const processPayload = useCallback(async (raw, { allowUnsignedNumber = false } = {}) => {
     const text = String(raw || '');
@@ -367,38 +317,27 @@ export default function AccessControlView({
 
     const guestParsed = parseGuestPassPayload(text);
     if (guestParsed) {
-      let pass = (guestPasses || []).find((p) => p.id === guestParsed.id);
-      let lookupFailed = false;
-      if (!pass && isSupabaseConfigured) {
-        // La lista de pases se carga al entrar: uno que el socio generó después no está. Se pide a la base.
-        try {
-          pass = await getGuestPassById(guestParsed.id);
-        } catch {
-          lookupFailed = true;
+      let pass;
+      let host;
+      let gateMembers = members;
+      const day = todayISODateAR();
+      try {
+        pass = isSupabaseConfigured ? await getGuestPassById(guestParsed.id) : guestPasses.find(p => p.id === guestParsed.id);
+        if (pass && String(pass.hostMemberId) === String(guestParsed.hostMemberId) && isGuestPassValid(pass, { today: day, parsed: guestParsed })) {
+          const current = await hydrateGateMember({ memberId: pass.hostMemberId }, members);
+          host = current.member;
+          gateMembers = current.gateMembers;
         }
-      }
-      let host = members.find((m) => m.memberId === guestParsed.hostMemberId);
-      if (!host && isSupabaseConfigured && pass) {
-        try {
-          host = await getMemberByNumber(guestParsed.hostMemberId);
-        } catch {
-          lookupFailed = true;
-        }
-      }
-      if ((!pass && lookupFailed) || (pass && !host && lookupFailed)) {
-        showUnverified(
-          'Invitado',
-          'Sin conexión para consultar el pase o el anfitrión. Reintentá en unos segundos o dejalo pasar con el socio anfitrión.',
-          'Pase de invitado sin verificar: sin conexión',
-        );
+      } catch {
+        showUnverified('Invitado', 'No se pudo verificar el pase o la cuenta de su anfitrión. Reintentá la lectura.',
+          'Pase o anfitrión sin verificar', guestParsed.hostMemberId);
         return;
       }
-      const hostEntry = host
-        ? clubEntryGate(host, { today: clubDay, settings: poolCfg, members })
-        : null;
+      const hostEntry = host ? clubEntryGate(host, { today: day, settings: poolCfg, members: gateMembers }) : null;
       const hostBlocked = Boolean(hostEntry?.blocked);
-      const hostDebt = Boolean(hostEntry?.hasDebt);
-      const valid = pass && isGuestPassValid(pass, { parsed: guestParsed }) && isOperationalMember(host) && !hostBlocked;
+      const valid = Boolean(isOperationalMember(host) && !hostBlocked);
+      const guestReason = hostBlocked ? `Anfitrión: ${hostEntry.reason}`
+        : host ? 'El anfitrión no está operativo.' : 'Pase vencido, revocado o no registrado.';
       setResult({
         status: valid ? 'granted' : 'denied',
         title: valid
@@ -406,31 +345,22 @@ export default function AccessControlView({
           : (hostBlocked ? 'ANFITRIÓN CON DEUDA' : 'PASE INVÁLIDO'),
         detail: valid
           ? `${pass.guestName} · invitado de ${host?.name || 'socio'}`
-          : hostBlocked
-            ? (hostDebt
-              ? 'El socio anfitrión tiene deuda de meses anteriores.'
-              : 'El socio anfitrión no puede autorizar el ingreso.')
-            : 'Pase vencido, revocado o no registrado.',
+          : guestReason,
         memberName: pass?.guestName || null,
       });
       playBeep(valid);
-      setEntryLogs((prev) => [
-        buildAccessLogEntry({
-          memberName: pass?.guestName ? `${pass.guestName} (invitado)` : 'Invitado',
-          memberId: host?.memberId || guestParsed.hostMemberId,
-          role: 'Invitado del día',
-          group: 'Invitado',
-          activity: valid ? 'Pase invitado' : 'Acceso denegado',
-          status: valid ? 'granted' : 'denied',
-          notes: valid
-            ? `Pase ${pass.id} · anfitrión ${host?.name || ''}`
-            : hostBlocked
-              ? 'Anfitrión con deuda de meses anteriores'
-              : 'Pase vencido, revocado o no registrado',
-          operator: operatorName,
-        }),
-        ...(prev || []),
-      ]);
+      recordLog({
+        memberName: pass?.guestName ? `${pass.guestName} (invitado)` : 'Invitado',
+        memberId: host?.memberId || guestParsed.hostMemberId,
+        role: 'Invitado del día',
+        group: 'Invitado',
+        activity: valid ? 'Pase invitado' : 'Acceso denegado',
+        status: valid ? 'granted' : 'denied',
+        notes: valid
+          ? `Pase ${pass.id} · anfitrión ${host?.name || ''}`
+          : guestReason,
+        operator: operatorName,
+      });
       beginCooldown();
       return;
     }
@@ -460,19 +390,16 @@ export default function AccessControlView({
         memberName: null,
       });
       playBeep(false);
-      setEntryLogs((prev) => [
-        buildAccessLogEntry({
-          memberName: 'Desconocido',
-          memberId: null,
-          role: '—',
-          group: '—',
-          activity: parsed?.scanKind === 'barcode' ? 'Barras inválido' : 'QR inválido',
-          status: 'denied',
-          notes: 'Credencial no válida / no es Jockey Club',
-          operator: operatorName,
-        }),
-        ...(prev || []),
-      ]);
+      recordLog({
+        memberName: 'Desconocido',
+        memberId: null,
+        role: '—',
+        group: '—',
+        activity: parsed?.scanKind === 'barcode' ? 'Barras inválido' : 'QR inválido',
+        status: 'denied',
+        notes: 'Credencial no válida / no es Jockey Club',
+        operator: operatorName,
+      });
       beginCooldown(1600);
       return;
     }
@@ -486,7 +413,7 @@ export default function AccessControlView({
       if (check.status === 'unreachable') {
         showUnverified(
           'Sin verificar',
-          'Sin conexión con el padrón: no se pudo comprobar la firma. Buscá al socio por DNI o número y dejalo pasar a mano.',
+          'No se pudo comprobar la firma. Reintentá con conexión o verificá la ficha por DNI o número.',
           `Credencial ${memberId}: no se pudo verificar la firma (sin conexión)`,
         );
         return;
@@ -499,19 +426,16 @@ export default function AccessControlView({
           memberName: null,
         });
         playBeep(false);
-        setEntryLogs((prev) => [
-          buildAccessLogEntry({
-            memberName: 'Firma inválida',
-            memberId,
-            role: '—',
-            group: '—',
-            activity: 'QR adulterado',
-            status: 'denied',
-            notes: 'Token de credencial no coincide',
-            operator: operatorName,
-          }),
-          ...(prev || []),
-        ]);
+        recordLog({
+          memberName: 'Firma inválida',
+          memberId,
+          role: '—',
+          group: '—',
+          activity: 'QR adulterado',
+          status: 'denied',
+          notes: 'Token de credencial no coincide',
+          operator: operatorName,
+        });
         beginCooldown();
         return;
       }
@@ -523,48 +447,47 @@ export default function AccessControlView({
           memberName: null,
         });
         playBeep(false);
-        setEntryLogs((prev) => [
-          buildAccessLogEntry({
-            memberName: 'No empadronado',
-            memberId,
-            role: '—',
-            group: '—',
-            activity: 'No empadronado',
-            status: 'denied',
-            notes: `Credencial ${memberId}: verify unknown_member`,
-            operator: operatorName,
-          }),
-          ...(prev || []),
-        ]);
+        recordLog({
+          memberName: 'No empadronado',
+          memberId,
+          role: '—',
+          group: '—',
+          activity: 'No empadronado',
+          status: 'denied',
+          notes: `Credencial ${memberId}: verify unknown_member`,
+          operator: operatorName,
+        });
         beginCooldown();
         return;
       }
       signatureOk = check.status === 'valid';
     }
 
+    let lookupFailed = false;
     if (!member && isSupabaseConfigured) {
       // El padrón en memoria todavía no lo tiene (carga de a poco): se pide solo ese socio.
       // El carnet físico puede traer el DNI, no el número.
       try {
         member = await getMemberByNumber(memberId);
       } catch {
-        /* sin red: queda como no encontrado */
+        lookupFailed = true;
       }
       if (!member) {
         try {
           member = await getMemberByDocument(memberId);
         } catch {
-          /* sin red: queda como no encontrado */
+          lookupFailed = true;
         }
       }
     }
     if (!member) {
       // Firma OK en caché pero sin ficha offline: no es “no empadronado”, es sin verificar.
-      if (parsed.signed && signatureOk) {
+      if (lookupFailed || (parsed.signed && signatureOk)) {
         showUnverified(
           'Sin verificar',
-          'La firma es válida en este turno, pero no se pudo cargar la ficha. Buscá por DNI o número.',
-          `Credencial ${memberId}: firma OK, ficha no disponible`,
+          'No se pudo cargar la ficha actual. Reintentá con conexión o buscá por DNI o número.',
+          `Credencial ${memberId}: ficha no disponible`,
+          memberId,
         );
         return;
       }
@@ -575,25 +498,22 @@ export default function AccessControlView({
         memberName: null,
       });
       playBeep(false);
-      setEntryLogs((prev) => [
-        buildAccessLogEntry({
-          memberName: 'No empadronado',
-          memberId,
-          role: '—',
-          group: '—',
-          activity: 'No empadronado',
-          status: 'denied',
-          notes: `Credencial ${memberId} no figura en el padrón`,
-          operator: operatorName,
-        }),
-        ...(prev || []),
-      ]);
+      recordLog({
+        memberName: 'No empadronado',
+        memberId,
+        role: '—',
+        group: '—',
+        activity: 'No empadronado',
+        status: 'denied',
+        notes: `Credencial ${memberId} no figura en el padrón`,
+        operator: operatorName,
+      });
       beginCooldown();
       return;
     }
 
     void admitMember(member, { via: parsed.scanKind === 'barcode' ? 'barcode' : 'qr' });
-  }, [members, guestPasses, setEntryLogs, beginCooldown, admitMember, showUnverified, verifier, clubDay, poolCfg, operatorName]);
+  }, [members, guestPasses, recordLog, beginCooldown, admitMember, showUnverified, verifier, poolCfg, operatorName]);
 
   // El lector llama siempre a la versión más nueva sin reiniciar la cámara cada vez que cambia algo.
   const processRef = useRef(processPayload);
@@ -761,7 +681,7 @@ export default function AccessControlView({
       <div className="access-gate-stack">
         <header className="access-gate-header">
           <div className="access-gate-brand">
-            <img className="club-mark" src="/logo-jockey-club.png?v=clavos-blancos" alt="Jockey Club San Juan" width={44} height={44} />
+            <img className="club-mark" src="/escudo-connect-384.webp" alt="Jockey Club San Juan" width={44} height={44} />
             <div style={{ minWidth: 0 }}>
               <div className="serif-font" style={{ fontSize: '1rem', color: 'var(--text-gold)', letterSpacing: '0.08em', textTransform: 'uppercase' }}>
                 Acceso
@@ -862,6 +782,7 @@ export default function AccessControlView({
                   memberName: null,
                 });
                 playBeep(false);
+                recordLog({ memberName: raw, activity: 'No empadronado', status: 'denied', notes: 'Sin coincidencias en la búsqueda manual', operator: operatorName });
                 beginCooldown(1600);
                 return;
               }
@@ -926,6 +847,8 @@ export default function AccessControlView({
             </p>
           </form>
 
+          {isSupabaseConfigured && <ColoniaGateDocument key={clubDay} operatorName={operatorName}/>}
+
           {cameraError ? (
             <p className="access-camera-error" role="alert">{cameraError}</p>
           ) : null}
@@ -938,6 +861,8 @@ export default function AccessControlView({
             <History size={14} aria-hidden="true" />
             {showHistory ? 'Ocultar hoy' : `Hoy · ${todayLogs.length}`}
           </button>
+
+          <DeniedGateHistory entryLogs={entryLogs} members={members} />
 
           {showHistory ? (
             <div className="access-history">

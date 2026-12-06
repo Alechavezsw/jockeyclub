@@ -13,7 +13,7 @@ import {
   receiptCardPlanRows,
   receiptPaymentSplits,
 } from './exportPaymentReceiptPdf';
-import { socialAndTennisReceiptParts } from './dues';
+import { paymentAmountTowardDueOn, memberCoveredDueOns, socialAndTennisReceiptParts } from './dues';
 
 describe('exportPaymentReceiptPdf helpers', () => {
   it('el canon de pileta se llama derecho a pileta', () => {
@@ -294,4 +294,30 @@ describe('exportPaymentReceiptPdf helpers', () => {
       'INTERÉS: Sin interés',
     ]);
   });
+});
+
+
+it('el mismo comprobante desglosa Colonia y cuenta sin cubrir otro mes social con servicios', () => {
+  const payment={chargeScope:'cuenta_colonia',socialAmount:77000,amount:146000,tennisAmount:12000,concept:'Colonia de Verano · Cuota social · Abono tenis',
+    chargeBreakdown:{items:[{scope:'cuota_social',capital:70000,surcharge:7000,dueOn:'2026-11-10'},
+      {scope:'abono_tenis',capital:12000,surcharge:0,dueOn:'2026-12-10'}]},
+    coloniaStudent:'Alumno de prueba',coloniaQuote:{items:[{month:'2026-12',concept:'colonia_cuota',capital:50000,interest:7000}]}};
+  expect(receiptChargeLines(payment).map(row=>row.payable)).toEqual([70000,7000,12000,50000,7000]);
+  expect(receiptChargeLines(payment)[3].detail).toContain('Alumno de prueba');
+  expect(paymentAmountTowardDueOn(payment,'2026-11-10')).toBe(70000);
+  expect(paymentAmountTowardDueOn(payment,'2026-12-10')).toBe(0);
+  expect([...memberCoveredDueOns({paymentHistory:[payment]},{chargeScope:'social'})]).toEqual(['2026-11-10']);
+  expect([...memberCoveredDueOns({paymentHistory:[payment]},{chargeScope:'addon'})]).toEqual(['2026-12-10']);
+});
+
+it('identifica en el recibo familiar al alumno de cada cargo y de cada interés', () => {
+  const payment={chargeScope:'cuenta_colonia',coloniaQuote:{items:[
+    {student:'Alumna Uno',month:'2026-12',concept:'colonia_inscripcion',capital:50000,interest:0},
+    {student:'Alumno Dos',month:'2026-12',concept:'colonia_cuota',capital:180000,interest:27000},
+  ]}};
+  expect(receiptChargeLines(payment).map(row=>[row.detail,row.payable])).toEqual([
+    ['Colonia · Inscripción · Alumna Uno · 2026-12',50000],
+    ['Colonia · Cuota · Alumno Dos · 2026-12',180000],
+    ['Interés Colonia · Alumno Dos · 2026-12',27000],
+  ]);
 });

@@ -1343,7 +1343,8 @@ export default function MemberProfilePanel({
       items.push({
         when: at ? formatInstantAR(at) : '—',
         title: titles[h.action] || `Cambio de estado (${h.action})`,
-        detail: [h.reason, h.detail].filter(Boolean).join(' · ') || null,
+        detail: [h.reason, h.detail, h.action === 'activate' && h.previousBajaFecha
+          ? `Baja anterior del ${formatShortDate(h.previousBajaFecha)}` : null].filter(Boolean).join(' · ') || null,
         actorName: h.actorName || '',
         tone: h.action === 'activate' ? 'ok' : 'danger',
         sort: at || '1970-01-01',
