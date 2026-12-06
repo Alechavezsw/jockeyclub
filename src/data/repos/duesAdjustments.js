@@ -8,16 +8,11 @@ const COLUMNS = 'id, member_id, member_number, due_on, action, capital, previous
 export async function listSettledSocialDueOns(memberDbId) {
   if (!memberDbId) return [];
   const rows = await unwrap(
-    sb()
-      .from('member_dues_periods')
-      .select('due_on, capital, capital_open')
-      .eq('member_id', memberDbId)
-      .gt('capital', 0)
-      .lte('capital_open', 0),
+    sb().rpc('settled_social_due_dates', { p_member_id: memberDbId }),
     'No se pudieron leer los meses de cuota ya pagos',
   );
   return (rows || [])
-    .map((row) => String(row.due_on || '').slice(0, 10))
+    .map((date) => String(date || '').slice(0, 10))
     .filter((dueOn) => /^\d{4}-\d{2}-\d{2}$/.test(dueOn));
 }
 

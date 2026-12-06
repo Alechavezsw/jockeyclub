@@ -399,13 +399,13 @@ export default function CollectDuesModal({
             ledgerLines = [];
           }
         }
-        let settledSocialDueOns = [];
+        let settledSocialDueOns = null;
         const periodMemberId = full?.id || dbId;
         if (periodMemberId && typeof repos.listSettledSocialDueOns === 'function') {
           try {
             settledSocialDueOns = await repos.listSettledSocialDueOns(periodMemberId);
           } catch {
-            settledSocialDueOns = [];
+            settledSocialDueOns = null;
           }
         }
         let agreement = null;
@@ -430,13 +430,13 @@ export default function CollectDuesModal({
         const withBooks = (base) => ({
           ...base,
           ...(ledgerLines.length ? { feeLedgerLines: ledgerLines } : {}),
-          ...(settledSocialDueOns.length ? { settledSocialDueOns } : {}),
+          ...(Array.isArray(settledSocialDueOns) ? { settledSocialDueOns } : {}),
           ...(agreement ? { frozenDuesAgreement: agreement } : {}),
           ...(duesPaymentPlan ? { duesPaymentPlan } : {}),
         });
         if (!cancelled && full) {
           setLiveMember(withBooks(full));
-        } else if (!cancelled && (ledgerLines.length || agreement)) {
+        } else if (!cancelled && (ledgerLines.length || agreement || settledSocialDueOns)) {
           setLiveMember((prev) => withBooks(prev || member));
         }
       } catch {
@@ -483,7 +483,9 @@ export default function CollectDuesModal({
     if (!accessinHistory.length || accountBase?.accessinHistory === accessinHistory) return accountBase;
     return { ...accountBase, accessinHistory };
   }, [accountBase, accessinHistory]);
-  const separable = !forcedTennis && !forcedSocial && !hydrating && memberHasSeparableAddOn(account);
+  const hasTennis = memberHasSeparableAddOn(account)
+    || feeLedgerPendingCapital(account, { chargeScope: 'abono_tenis' }) > 0.009;
+  const separable = !forcedTennis && !forcedSocial && !hydrating && hasTennis;
   const tennisQuote = useMemo(() => memberTennisMpCheckout(account), [account]);
   const tennisReview = hydrating ? 0 : tennisBalanceForReview(account);
   const tennisOnly = forcedTennis || (separable && includeTennis && !includeSocial)
@@ -503,7 +505,7 @@ export default function CollectDuesModal({
       setIncludeTennis(false);
       return;
     }
-    if (hydrating || !memberHasSeparableAddOn(account)) return;
+    if (hydrating || !hasTennis) return;
     const asked = seedRequestAmount != null && seedRequestAmount !== ''
       ? Number(seedRequestAmount) || parseAppPaymentAmountLabel(seedRequestAmount)
       : null;
@@ -524,6 +526,7 @@ export default function CollectDuesModal({
   }, [
     forcedTennis,
     forcedSocial,
+    hasTennis,
     hydrating,
     seedRequestAmount,
     account?.memberId,

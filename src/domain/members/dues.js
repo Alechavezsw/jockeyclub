@@ -1382,6 +1382,23 @@ export function socialDuesStoredBalance(member, { entries = [] } = {}) {
   return Math.max(outstanding, openCap);
 }
 
+/** Remanente de la fila combinada que el auxiliar identifica como tenis. */
+export function confirmedTennisRemainder(member) {
+  if (!member?.settledSocialDueOns?.length) return 0;
+  const covered = new Set(member.settledSocialDueOns.map(date => date.slice(0, 7)));
+  const openByMonth = new Map();
+  for (const row of duesOpenPeriodsOf(member) || []) {
+    const month = String(row.dueOn || row.due_on || '').slice(0, 7);
+    const open = Number(row.capitalOpen ?? row.capital_open) || 0;
+    if (covered.has(month) && open > 0) openByMonth.set(month, (openByMonth.get(month) || 0) + open);
+  }
+  let total = 0;
+  for (const row of tennisLedgerByDueOn(member).values()) {
+    total += Math.min(openByMonth.get(row.dueOn.slice(0, 7)) || 0, row.pending);
+  }
+  return money(total);
+}
+
 function socialDuesAmountDue(member, todayStart) {
   const stored = socialDuesStoredBalance(member);
   const forBreakdown = stored === money(Number(member?.outstandingBalance) || 0)
@@ -1902,6 +1919,15 @@ export function memberCoveredDueOns(member, { chargeScope = 'all' } = {}) {
     if (!due || !(cap > 0.01)) continue;
     if (openPeriodUncoveredCapital(member, due, cap, { periodRow: row }) > 0.01) set.delete(due);
   }
+  if (scope !== 'addon') {
+    const tennis = scope === 'all' ? tennisLedgerByDueOn(member) : null;
+    for (const date of member?.settledSocialDueOns || []) {
+      const month = date.slice(0, 7);
+      if (tennis?.get(month + '-10')?.pending > 0.009) continue;
+      set.add(month);
+      push(date);
+    }
+  }
   return set;
 }
 
@@ -1983,7 +2009,8 @@ function rewriteJoinFeeRows(member, rows) {
 
 function dueOnAlreadyCovered(dueOn, coveredDueOns) {
   if (!coveredDueOns || coveredDueOns.size === 0) return false;
-  return coveredDueOns.has(String(dueOn || '').slice(0, 10));
+  const date = String(dueOn || '').slice(0, 10);
+  return coveredDueOns.has(date) || coveredDueOns.has(date.slice(0, 7));
 }
 
 /**

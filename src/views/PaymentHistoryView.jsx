@@ -92,7 +92,7 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
     ...profile,
     nextDueDate: summary.chargeDue || summary.nextDue || profile?.nextDueDate,
     lastPaymentDate: summary.lastDuesDate || profile?.lastPaymentDate,
-    outstandingBalance: summary.outstanding != null ? summary.outstanding : profile?.outstandingBalance,
+    outstandingBalance: separateTennis ? profile?.outstandingBalance : (summary.outstanding ?? profile?.outstandingBalance),
   };
   const socialPreview = collectionPreview(standingForCharge, new Date(), { chargeScope: 'social' });
   const socialLedgerPending = feeLedgerPendingCapital(profile, { chargeScope: 'social' });
