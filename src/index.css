@@ -23401,6 +23401,39 @@ a.ops-outline-btn {
   border: 1px solid var(--border-glass);
 }
 
+.pool-member-modal .pool-household-list li {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+.pool-canon-pick {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  cursor: pointer;
+}
+
+.pool-canon-pick input {
+  width: 1.2rem;
+  height: 1.2rem;
+  flex: none;
+}
+
+.pool-member-modal .pool-household-list button {
+  min-height: 44px;
+  justify-content: center;
+}
+
+@media (max-width: 540px) {
+  .pool-member-modal .pool-household-list li { grid-template-columns: minmax(0, 1fr) auto; }
+  .pool-member-modal .pool-household-list em { grid-column: 1 / -1; }
+}
+
+.pool-canon-pick small {
+  display: block;
+  color: var(--text-muted);
+}
+
 .pool-household-list li.is-on {
   border-color: #0284c7;
 }

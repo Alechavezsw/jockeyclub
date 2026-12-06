@@ -154,7 +154,7 @@ export default function PoolTab({
   const { user } = useAuth();
   const actorName = user?.fullName || user?.name || user?.email || '';
   const today = todayISODateAR();
-  const settings = mergePoolSettings(poolSettings);
+  const settings = useMemo(() => mergePoolSettings(poolSettings), [poolSettings]);
 
   const [searchParams] = useSearchParams();
   const [query, setQuery] = useState('');
@@ -197,14 +197,14 @@ export default function PoolTab({
   const [reportSheet, setReportSheet] = useState('day');
   const [reportPage, setReportPage] = useState(0);
   const [household, setHousehold] = useState([]);
-  const [chargeIds, setChargeIds] = useState([]);
+  const [selection, setSelection] = useState(null);
   const [boletos, setBoletos] = useState([]);
   const [pdfBusyId, setPdfBusyId] = useState('');
   const [canonBanner, setCanonBanner] = useState(null);
 
   const candidate = useMemo(
-    () => members.find((m) => m.memberId === selectedId) || null,
-    [members, selectedId]
+    () => household.find(m => m.memberId === selectedId) || members.find(m => m.memberId === selectedId) || null,
+    [household, members, selectedId]
   );
   const gate = usePoolGateHolder(candidate, candidate?.outstandingBalance);
   const selected = gate.ready ? candidate : null;
@@ -212,20 +212,21 @@ export default function PoolTab({
 
   const searchHits = useMemo(() => {
     // Misma cota que Acceso / ingreso: pocas mejores coincidencias, no un listado largo.
+    if (selected) return [];
     return searchPoolMembers(members, query, { limit: 8 }).map((member) => ({
       member,
       snap: evaluatePoolAccess(member, { accesses: poolAccesses, today, settings, members }),
       dues: isSupabaseConfigured ? null : accessDuesDebt(member, members, { today }).owed,
     }));
-  }, [members, query, poolAccesses, today, settings]);
+  }, [selected, members, query, poolAccesses, today, settings]);
 
+  const householdPrincipal = selected
+    ? (familyPrincipalOf(selected) || memberNumberOf(selected) || '')
+    : '';
   const roster = useMemo(() => {
-    const byId = new Map((members || []).map((row) => [String(row.memberId), row]));
-    for (const row of household) {
-      byId.set(String(row.memberId), { ...byId.get(String(row.memberId)), ...row });
-    }
-    return withGateHolder([...byId.values()], gate.holder);
-  }, [members, household, gate.holder]);
+    const group = household.filter(row => (familyPrincipalOf(row) || memberNumberOf(row)) === householdPrincipal);
+    return withGateHolder(group.length ? group : (selected ? [selected] : []), gate.holder);
+  }, [household, householdPrincipal, selected, gate.holder]);
 
   const eval_ = useMemo(
     () => evaluatePoolAccess(selected, { accesses: poolAccesses, today, settings, members: roster }),
@@ -254,11 +255,6 @@ export default function PoolTab({
     ));
   }, [householdSnaps, seasonQuote]);
 
-  const owingIds = useMemo(
-    () => selectHouseholdCanonIds(orderedSnaps, settings.maxPayingPerHousehold),
-    [orderedSnaps, settings.maxPayingPerHousehold],
-  );
-  const owingKey = owingIds.join('|');
   const quoteById = useMemo(
     () => new Map((seasonQuote?.people || []).map((person) => [String(person.memberId), person])),
     [seasonQuote],
@@ -270,26 +266,15 @@ export default function PoolTab({
     quoteById.get(String(person.memberId)),
     { payBlocked: snap.payBlocked, duesBlocked: snap.duesBlocked, freeUnderAgeYears: freeUnder },
   );
-  const seasonPaidCount = orderedSnaps.filter((row) => row.snap.seasonPaid).length;
-  const slotsLeft = canonCap > 0 ? Math.max(0, canonCap - seasonPaidCount) : null;
-
-  const chargeTargets = orderedSnaps.filter((row) => (
-    chargeIds.includes(String(row.person.memberId)) && canonChoice(row.person, row.snap)
-  ));
-  const paying = chargeTargets;
-  const payingTotal = paying.reduce((sum, row) => sum + chosenCanonAmount(
-    quoteById.get(String(row.person.memberId)),
-    {
-      selected: true,
-      fee: canonFee,
-      payBlocked: row.snap.payBlocked,
-      duesBlocked: row.snap.duesBlocked,
-      freeUnderAgeYears: freeUnder,
-    },
-  ), 0);
-  const householdCanonSettled = owingIds.length === 0 && orderedSnaps.some((row) => (
-    row.snap.seasonPaid || row.snap.paidToday
-  ));
+  const slotsLeft = seasonQuote?.slotsLeft ?? 0;
+  const owingIds = selectHouseholdCanonIds(orderedSnaps, slotsLeft);
+  const selectionKey = householdPrincipal + '/' + (seasonQuote?.seasonKey || '');
+  const eligibleIds = orderedSnaps.filter(row => canonChoice(row.person, row.snap)).map(row => String(row.person.memberId));
+  const chargeIds = (selection?.key === selectionKey ? selection.ids : owingIds)
+    .filter(id => eligibleIds.includes(id)).slice(0, slotsLeft);
+  const paying = orderedSnaps.filter(row => chargeIds.includes(String(row.person.memberId)));
+  const payingTotal = paying.length * canonFee;
+  const householdCanonSettled = seasonQuote?.total === 0;
   const showCanonDone = Boolean(canonBanner) || householdCanonSettled;
 
   const stats = useMemo(() => poolDayStats(poolAccesses, today), [poolAccesses, today]);
@@ -318,10 +303,7 @@ export default function PoolTab({
     () => (selected ? memberPoolHistory(poolAccesses, selected.memberId).slice(0, 12) : []),
     [poolAccesses, selected],
   );
-  const selectedDues = accessDuesDebt(selected, roster, { today }).owed;
-  const householdPrincipal = selected
-    ? (familyPrincipalOf(selected) || memberNumberOf(selected) || '')
-    : '';
+  const selectedDues = useMemo(() => accessDuesDebt(selected, roster, { today }).owed, [selected, roster, today]);
   const poolPayer = roster.find(person => String(person.memberId) === String(householdPrincipal));
   const mergePasses = saved => {
     const ids = new Set(saved.map(pass => pass.id));
@@ -348,7 +330,6 @@ export default function PoolTab({
   useEffect(() => {
     if (!selected) {
       setHousehold([]);
-      setChargeIds([]);
       return undefined;
     }
     const local = (members || []).filter((row) => {
@@ -380,10 +361,6 @@ export default function PoolTab({
     }).catch(() => { /* El servidor vuelve a revisar todos los pases al confirmar. */ });
     return () => { active = false; };
   }, [household, today]);
-
-  useEffect(() => {
-    setChargeIds(owingKey ? owingKey.split('|') : []);
-  }, [householdPrincipal, owingKey]);
 
   useEffect(() => {
     setCanonBanner(null);
@@ -438,6 +415,7 @@ export default function PoolTab({
   };
 
   const closeSelected = () => {
+    setSelection(null);
     setSelectedId(null);
     setGuestName('');
     setMedicalTickets({});
@@ -621,6 +599,9 @@ export default function PoolTab({
           }),
         });
       }
+      if (!queue.length || queue.length !== people.length || queue.length > slotsLeft) {
+        throw new Error('Revisá los lugares disponibles del grupo antes de cobrar.');
+      }
       const mix = (draft.method || payMethod) === 'mixto';
       let receiptTenders = draft.splits;
       if (isSupabaseConfigured) {
@@ -685,6 +666,7 @@ export default function PoolTab({
         paymentPlanLabel: first.paymentPlanLabel || draft.cardFinancing?.planLabel || null,
         paymentPlanSnapshot: first.paymentPlanSnapshot || draft.cardFinancing?.paymentPlanSnapshot || null,
       };
+      setSelection(null);
       setBoletos([{ member: titular, payment: combined }]);
       setCanonBanner({ total, count: names.length, names, payment: combined, member: titular });
       try {
@@ -975,21 +957,18 @@ export default function PoolTab({
                 <section className="pool-household" aria-label="Grupo familiar">
                   <h4>Grupo familiar</h4>
                   <p className="pool-household-cap">
-                    {Math.min(
-                      orderedSnaps.filter(({ person, snap }) => (
-                        chargeIds.includes(String(person.memberId)) || snap.seasonPaid || snap.paidToday
-                      )).length,
-                      Number(settings.maxPayingPerHousehold) || 0,
-                    )} de {settings.maxPayingPerHousehold} · tope del grupo
+                    {seasonQuote?.paidCount || 0} abonados · {paying.length} seleccionados · máximo {canonCap}
+                    {slotsLeft > 0 && paying.length === slotsLeft && eligibleIds.length > paying.length
+                      ? ' · Desmarcá uno para elegir a otro.' : ''}
                   </p>
                   <ul className="pool-household-list">
                     {orderedSnaps.map(({ person, snap }) => {
                       const id = String(person.memberId);
                       const checked = chargeIds.includes(id);
                       const selectable = canonChoice(person, snap);
-                      const paid = snap.seasonPaid || snap.paidToday;
+                      const paid = snap.seasonPaid;
                       const marked = checked || paid;
-                      const householdFull = canonCap > 0 && seasonPaidCount >= canonCap;
+                      const full = chargeIds.length >= slotsLeft;
                       const priceLabel = paid
                         ? 'Abonado'
                         : selectable
@@ -999,31 +978,23 @@ export default function PoolTab({
                             : (snap.seasonReason || 'Sin cargo'));
                       return (
                         <li key={id} className={[id === String(selected.memberId) ? 'is-on' : '', marked ? 'is-marked' : ''].filter(Boolean).join(' ')}>
-                          <label>
+                          <label className="pool-canon-pick">
                             <input
                               type="checkbox"
                               checked={checked}
-                              disabled={busy || !selectable || (householdFull && !checked)}
-                              onChange={() => {
-                                setChargeIds((curr) => toggleHouseholdCanonSelection(
-                                  curr,
-                                  id,
-                                  canonCap > 0 ? slotsLeft : null,
-                                ));
-                              }}
+                              disabled={busy || !selectable || (full && !checked)}
+                              onChange={() => setSelection(curr => {
+                                const ids = curr?.key === selectionKey ? curr.ids.filter(key => eligibleIds.includes(key)).slice(0, slotsLeft) : chargeIds;
+                                return { key: selectionKey, ids: toggleHouseholdCanonSelection(ids, id, slotsLeft) };
+                              })}
                               aria-label={`Cobrar derecho a pileta de ${person.name}`}
                             />
+                            <span><strong>{person.name}</strong><small>Nº {person.memberId}</small></span>
                           </label>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedId(person.memberId);
-                              setError('');
-                            }}
-                          >
-                            <strong>{person.name}</strong>
-                            <span>Nº {person.memberId}</span>
-                          </button>
+                          <button type="button" aria-label={`Ver ficha de ${person.name}`} onClick={() => {
+                            setSelectedId(person.memberId);
+                            setError('');
+                          }}>Ver ficha</button>
                           <em>
                             {marked ? <CheckCircle2 size={16} aria-hidden /> : null}
                             {priceLabel}
@@ -1126,12 +1097,12 @@ export default function PoolTab({
                     })}
                   </ul>
                 </div>
-                <div className={`pool-check ${eval_.seasonPaid || eval_.paidToday ? 'is-ok' : 'is-bad'}`}>
+                <div className={`pool-check ${eval_.seasonAmountDue === 0 || eval_.paidToday ? 'is-ok' : 'is-bad'}`}>
                   <strong>Derecho a pileta</strong>
                   <span>
                     {eval_.seasonPaid || eval_.paidToday
                       ? `Abonado${eval_.seasonReason ? ` · ${eval_.seasonReason}` : ''}`
-                      : `Pendiente · ${formatCurrency(eval_.seasonAmountDue ?? settings.memberSeasonFee)}`}
+                      : (eval_.seasonAmountDue === 0 ? eval_.seasonReason : `Pendiente · ${formatCurrency(eval_.seasonAmountDue ?? settings.memberSeasonFee)}`)}
                     {eval_.alreadyIn ? ' · ya ingresó hoy' : ''}
                   </span>
                 </div>
@@ -1140,7 +1111,7 @@ export default function PoolTab({
               {showCanonDone ? (
                 <div className="pool-canon-banner" role="status">
                   <CheckCircle2 size={72} strokeWidth={2.25} aria-hidden />
-                  <p>DERECHO A PILETA COBRADO</p>
+                  <p>{canonBanner ? 'DERECHO A PILETA COBRADO' : 'Derecho a pileta cubierto'}</p>
                   {canonBanner?.total ? <span>{formatCurrency(canonBanner.total)}</span> : null}
                   {canonBanner?.payment ? (
                     <button
@@ -1167,7 +1138,7 @@ export default function PoolTab({
                     poolNumbers={[String(selected.memberId)]} poolAmount={canonFee}
                     onApproved={refreshPaidPasses} disabled={busy} />}
                 </>
-              ) : !eval_.alreadyIn && !showCanonDone ? (
+              ) : !eval_.alreadyIn || paying.length > 0 ? (
                 <div className="pool-pay">
                   {paying.length > 0 ? (
                     <>
@@ -1191,7 +1162,7 @@ export default function PoolTab({
                         }}
                         mercadoPago={payMethod === 'mercadopago' ? (
                         <PoolDeskCheckout
-                          key={JSON.stringify([householdPrincipal,paying.map(row => row.person.memberId)])}
+                          key={householdPrincipal}
                           payer={poolPayer}
                           poolNumbers={paying.map(row => String(row.person.memberId))}
                           poolAmount={payingTotal}
@@ -1225,7 +1196,7 @@ export default function PoolTab({
                     <button
                       type="button"
                       className="btn btn-primary pool-enable-btn"
-                      disabled={busy || !eval_.canEnable}
+                      disabled={busy || !eval_.canEnable || eval_.seasonAmountDue > 0}
                       onClick={() => handleEnableMember(selected)}
                     >
                       <UserCheck size={16} /> Habilitar ingreso

@@ -21,7 +21,9 @@ import { isSupabaseConfigured } from '../lib/supabase';
 import { searchMembersDirectory, listMembersGateIndex, getMemberByNumber, attachPoolMedicalMarks } from '../data/repos';
 import { poolIngressToAccessLog } from '../domain/credentials/accessLog';
 import { familyPrincipalOf, memberNumberOf } from '../domain/members/households';
-import { listHouseholdByPrincipal } from '../data/repos';
+import { listHouseholdByPrincipal, listHouseholdPoolPasses } from '../data/repos';
+import { poolSeasonWindow } from '../domain/pool/poolSeason';
+import { memberHasPoolSeasonPass } from '../domain/pool/poolSeasonBilling';
 import { accessDuesDebt } from '../domain/pool/seasonDuesGate';
 import { withGateHolder } from '../data/gateStanding';
 import { usePoolGateHolder } from '../hooks/usePoolGateHolder';
@@ -56,7 +58,7 @@ export default function PoolEntranceView({
   const { user } = useAuth();
   const actorName = user?.fullName || user?.name || user?.email || '';
   const today = todayISODateAR();
-  const settings = mergePoolSettings(poolSettings);
+  const settings = useMemo(() => mergePoolSettings(poolSettings), [poolSettings]);
 
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState(null);
@@ -109,6 +111,20 @@ export default function PoolEntranceView({
   const gate = usePoolGateHolder(candidate, candidate?.outstandingBalance);
   const selected = gate.ready ? candidate : null;
 
+  const householdPrincipal = selected
+    ? (familyPrincipalOf(selected) || memberNumberOf(selected) || '')
+    : '';
+
+  const [passRead, setPassRead] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  const passKey = householdPrincipal + '/' + today + '/' + attempt;
+  const passesReady = !isSupabaseConfigured || (passRead?.key === passKey && !passRead.error);
+  const gateAccesses = useMemo(() => {
+    if (!isSupabaseConfigured || passRead?.key !== passKey || passRead.error) return poolAccesses;
+    const recent = poolAccesses.filter(row => !passRead.numbers.has(String(row.memberId))
+      || !memberHasPoolSeasonPass([row], row.memberId, today, settings));
+    return [...passRead.passes, ...recent.filter(row => !passRead.ids.has(row.id))];
+  }, [poolAccesses, passRead, passKey, today, settings]);
   const roster = useMemo(() => {
     const byId = new Map((directory || []).map((row) => [String(row.memberId), row]));
     for (const row of household) {
@@ -117,22 +133,19 @@ export default function PoolEntranceView({
     return withGateHolder([...byId.values()], gate.holder);
   }, [directory, household, gate.holder]);
   const eval_ = useMemo(
-    () => evaluatePoolAccess(selected, { accesses: poolAccesses, today, settings, members: roster }),
-    [selected, poolAccesses, today, settings, roster],
+    () => evaluatePoolAccess(selected, { accesses: gateAccesses, today, settings, members: roster }),
+    [selected, gateAccesses, today, settings, roster],
   );
   const householdSnaps = useMemo(
     () => household.map((person) => ({
       person,
-      snap: evaluatePoolAccess(person, { accesses: poolAccesses, today, settings, members: roster }),
+      snap: evaluatePoolAccess(person, { accesses: gateAccesses, today, settings, members: roster }),
     })),
-    [household, poolAccesses, today, settings, roster],
+    [household, gateAccesses, today, settings, roster],
   );
-  const householdPrincipal = selected
-    ? (familyPrincipalOf(selected) || memberNumberOf(selected) || '')
-    : '';
-
   useEffect(() => {
     if (!selected) {
+      setPassRead(null);
       setHousehold([]);
       return undefined;
     }
@@ -144,8 +157,13 @@ export default function PoolEntranceView({
     setHousehold(local.length ? local : [selected]);
     if (!householdPrincipal || !isSupabaseConfigured) return undefined;
     let cancel = false;
-    listHouseholdByPrincipal(householdPrincipal).then((rows) => {
-      if (cancel || !Array.isArray(rows) || !rows.length) return;
+    listHouseholdByPrincipal(householdPrincipal).then(async (rows) => {
+      if (cancel) return;
+      if (!rows?.length) throw new Error('No se pudo verificar el grupo familiar.');
+      const passes = await listHouseholdPoolPasses(rows, poolSeasonWindow(today));
+      if (cancel) return;
+      setPassRead({ key: passKey, passes, numbers: new Set(rows.map(row => String(row.memberId))),
+        ids: new Set(passes.map(row => row.id)) });
       const byNumber = new Map((directory || []).map((row) => [String(row.memberId), row]));
       setHousehold(rows.map((row) => {
         const localRow = byNumber.get(String(row.memberId));
@@ -153,9 +171,11 @@ export default function PoolEntranceView({
           ? { ...row, ...localRow, birthDate: localRow.birthDate || row.birthDate }
           : row;
       }));
-    }).catch(() => {});
+    }).catch(() => {
+      if (!cancel) setPassRead({ key: passKey, error: true });
+    });
     return () => { cancel = true; };
-  }, [householdPrincipal]);
+  }, [passKey]);
 
   const dues = accessDuesDebt(selected, roster, { today }).owed;
   const verdict = poolEntranceVerdict(selected, eval_, dues);
@@ -232,7 +252,7 @@ export default function PoolEntranceView({
   }, [query]);
 
   const handleEnable = async () => {
-    if (!selected) return;
+    if (!selected || !passesReady) return;
     if (!eval_.medical?.ok) {
       setError('Falta el apto médico para anotar el ingreso.');
       return;
@@ -244,15 +264,15 @@ export default function PoolEntranceView({
     setBusy(true);
     setError('');
     try {
-      const { entry, accesses } = recordPoolAttendance({
+      const { entry } = recordPoolAttendance({
         member: selected,
-        accesses: poolAccesses,
+        accesses: gateAccesses,
         today,
         actorName,
         members: roster,
         settings,
       });
-      setPoolAccesses(accesses);
+      setPoolAccesses([entry, ...poolAccesses]);
       if (typeof setEntryLogs === 'function') {
         const log = poolIngressToAccessLog(entry);
         if (log) setEntryLogs((prev) => [log, ...(prev || [])]);
@@ -356,7 +376,10 @@ export default function PoolEntranceView({
         : 'Verificando cuota social…'}</p>}
       {error ? <p className="conc-error" role="alert">{error}</p> : null}
 
-      {selected ? (
+      {selected && !passesReady && (passRead?.key === passKey && passRead.error
+        ? <p role="alert">No se pudieron verificar los pases familiares. <button type="button" onClick={() => setAttempt(n => n + 1)}>Reintentar</button></p>
+        : <p role="status">Consultando los pases de temporada del grupo…</p>)}
+      {selected && passesReady ? (
         <section className={`pool-entrance-card is-${verdict.status}`} aria-live="polite">
           <button
             type="button"

@@ -66,6 +66,10 @@ autorización del operador, períodos exigibles y que no haya doble imputación.
   sus permisos e idempotencia con datos ficticios. No confundir las validaciones
   antifraude con una prohibición de pagar conceptos juntos.
 
+## Derecho de pileta por temporada
+
+Se cobran como máximo cuatro integrantes distintos por grupo familiar durante la temporada, aunque paguen en varias tandas. Al completar los cuatro pagos, el resto del grupo queda cubierto. Los menores de cuatro años están exentos y no ocupan lugares pagos. Una asistencia sin cargo tampoco ocupa un lugar.
+
 ## Conciliación
 
 El saldo de la ficha es el control. No se modifica para que coincida con el teórico.

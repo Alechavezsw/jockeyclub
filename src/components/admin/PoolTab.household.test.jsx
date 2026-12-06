@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import PoolTab from './PoolTab';
-import { listHouseholdPoolPasses } from '../../data/repos';
+import { listHouseholdByPrincipal, listHouseholdPoolPasses } from '../../data/repos';
 const connection = vi.hoisted(() => ({ online: false }));
 import PoolEntranceView from '../../views/PoolEntranceView';
 import { downloadPaymentReceiptPdf } from '../../domain/members/exportPaymentReceiptPdf';
@@ -22,6 +22,10 @@ vi.mock('../../data/repos/access', () => ({
 }));
 
 vi.mock('../../data/repos', () => ({
+  listMembersGateIndex: vi.fn(async () => []),
+  searchMembersDirectory: vi.fn(async () => []),
+  getMemberByNumber: vi.fn(async () => null),
+  attachPoolMedicalMarks: vi.fn(async () => []),
   listHouseholdByPrincipal: vi.fn(async () => []),
   listHouseholdPoolPasses: vi.fn(async () => []),
   listPoolAccesses: vi.fn(async () => []),
@@ -105,6 +109,28 @@ describe('grupo familiar de pileta', () => {
     expect(charge).toHaveBeenCalledTimes(1);
   });
 
+  it('Entrada recupera los cuatro pagos anteriores del hogar y habilita al quinto con apto', async () => {
+    connection.online = true;
+    const family = Array.from({length:5}, (_, i) => ({
+      ...person(String(980300+i), 'Persona de pileta '+i, '1990-01-01', '980300'),
+      poolMedicalStatus:'approved', poolMedicalExpiresAt:'2099-03-31', poolMedicalTalonario:'22',
+    }));
+    listHouseholdByPrincipal.mockResolvedValueOnce(family);
+    const now = new Date().toISOString().slice(0,10);
+    listHouseholdPoolPasses.mockResolvedValueOnce(family.slice(0,4).map(m => ({
+      id:'pase-'+m.memberId, memberId:m.memberId, date:now, status:'active', kind:'member',
+      payment:{scope:'season',amount:90000},
+    })));
+    const savePasses = vi.fn();
+    render(<MemoryRouter><PoolEntranceView members={family} formatCurrency={formatCurrency}
+      poolAccesses={[]} setPoolAccesses={savePasses} /></MemoryRouter>);
+    fireEvent.change(screen.getByRole('textbox',{name:'Buscar socio'}),{target:{value:'980304'}});
+    fireEvent.click(screen.getByRole('button',{name:/Persona de pileta 4/}));
+    expect(await screen.findByText('PUEDE INGRESAR')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:'Habilitar ingreso'}));
+    expect(savePasses.mock.lastCall[0][0]).toMatchObject({memberId:'980304',entered:true,payment:{amount:0}});
+  });
+
   it.each(['respuesta perdida','ya acreditado'])('Caja conectada ante %s', async scenario => {
     connection.online = true;
     const member = { ...person('980600','Titular de prueba','1981-05-01','980600'),
@@ -135,7 +161,7 @@ describe('grupo familiar de pileta', () => {
     expect(downloadPaymentReceiptPdf.mock.lastCall[0].payment.id).toBe('asiento');
   });
 
-  it('deja marcar a cualquier adulto aunque el tope automático ya esté lleno', () => {
+  it('permite desmarcar y elegir otro adulto por nombre sin cambiar los demás', () => {
     render(
       <MemoryRouter>
         <PoolTab
@@ -158,15 +184,17 @@ describe('grupo familiar de pileta', () => {
     const alicia = checkbox('Alicia Romero');
     const matias = checkbox('Matias Juan Espejo Costa');
 
-    expect(emma.disabled).toBe(false);
-    expect(cira.disabled).toBe(false);
-    expect(alicia.disabled).toBe(false);
+    expect(emma.disabled).toBe(true);
+    expect(cira.checked || cira.disabled).toBe(true);
+    expect(alicia.checked || alicia.disabled).toBe(true);
     expect(emma.checked).toBe(false);
     expect(matias.checked).toBe(true);
-    expect(screen.getByText('4 de 4 · tope del grupo')).toBeTruthy();
+    expect(screen.getByText(/0 abonados · 4 seleccionados · máximo 4/)).toBeTruthy();
     expect(screen.queryByText(/Tope 4 personas por grupo/)).toBeNull();
 
-    fireEvent.click(emma);
+    fireEvent.click(matias);
+    expect(emma.disabled).toBe(false);
+    fireEvent.click(emma.closest('label').querySelector('strong'));
 
     expect(emma.checked).toBe(true);
     expect(matias.checked).toBe(false);
