@@ -60,14 +60,13 @@ import { PoolDeskCheckout } from '../PoolSeasonCheckout';
 import MercadoPagoCheckout from '../MercadoPagoCheckout';
 import ModalDialog from '../ModalDialog';
 import CollectMethodForm from '../CollectMethodForm';
-import { householdHasCommissionMember, isDuesExemptMember } from '../../domain/members/dues';
+import { accessDuesDebt } from '../../domain/pool/seasonDuesGate';
+import { withGateHolder } from '../../data/gateStanding';
+import { usePoolGateHolder } from '../../hooks/usePoolGateHolder';
 
 const POOL_REPORT_PAGE = 10;
 
-function poolDuesOwed(member, members = []) {
-  if (!member || isDuesExemptMember(member) || householdHasCommissionMember(member, members)) return 0;
-  return Number(member.outstandingBalance) || 0;
-}
+
 
 function PoolBoletos({ rows, busyId, onDownload }) {
   if (!rows?.length) return null;
@@ -203,27 +202,30 @@ export default function PoolTab({
   const [pdfBusyId, setPdfBusyId] = useState('');
   const [canonBanner, setCanonBanner] = useState(null);
 
-  const selected = useMemo(
+  const candidate = useMemo(
     () => members.find((m) => m.memberId === selectedId) || null,
     [members, selectedId]
   );
+  const gate = usePoolGateHolder(candidate, candidate?.outstandingBalance);
+  const selected = gate.ready ? candidate : null;
+
 
   const searchHits = useMemo(() => {
     // Misma cota que Acceso / ingreso: pocas mejores coincidencias, no un listado largo.
     return searchPoolMembers(members, query, { limit: 8 }).map((member) => ({
       member,
       snap: evaluatePoolAccess(member, { accesses: poolAccesses, today, settings, members }),
-      dues: poolDuesOwed(member, members),
+      dues: isSupabaseConfigured ? null : accessDuesDebt(member, members, { today }).owed,
     }));
   }, [members, query, poolAccesses, today, settings]);
 
   const roster = useMemo(() => {
     const byId = new Map((members || []).map((row) => [String(row.memberId), row]));
     for (const row of household) {
-      if (!byId.has(String(row.memberId))) byId.set(String(row.memberId), row);
+      byId.set(String(row.memberId), { ...byId.get(String(row.memberId)), ...row });
     }
-    return [...byId.values()];
-  }, [members, household]);
+    return withGateHolder([...byId.values()], gate.holder);
+  }, [members, household, gate.holder]);
 
   const eval_ = useMemo(
     () => evaluatePoolAccess(selected, { accesses: poolAccesses, today, settings, members: roster }),
@@ -316,7 +318,7 @@ export default function PoolTab({
     () => (selected ? memberPoolHistory(poolAccesses, selected.memberId).slice(0, 12) : []),
     [poolAccesses, selected],
   );
-  const selectedDues = poolDuesOwed(selected, roster);
+  const selectedDues = accessDuesDebt(selected, roster, { today }).owed;
   const householdPrincipal = selected
     ? (familyPrincipalOf(selected) || memberNumberOf(selected) || '')
     : '';
@@ -330,6 +332,7 @@ export default function PoolTab({
   };
   const refreshPaidPasses = async () => {
     await refreshHouseholdPasses();
+    gate.retry();
     showFlash('Derechos de pileta acreditados por Mercado Pago');
   };
   // Lo que dice la base manda: el operario de pileta no puede leer las sesiones de caja y
@@ -842,6 +845,9 @@ export default function PoolTab({
       </header>
 
       {flash ? <p className="member-action-flash" role="status">{flash}</p> : null}
+      {candidate && !gate.ready && <p role="status">{gate.error
+        ? <>No se pudo verificar la cuota social. <button type="button" onClick={gate.retry}>Reintentar</button></>
+        : 'Verificando cuota social…'}</p>}
       {error && !selected ? <p className="conc-error" role="alert">{error}</p> : null}
 
       <div className="pool-layout">
@@ -904,7 +910,7 @@ export default function PoolTab({
                     </span>
                     <span className="pool-hit-flags">
                       {poolSearchFlags(snap, dues, formatCurrency).map((flag) => (
-                        <em key={flag.label} className={flag.tone === 'ok' ? 'is-ok' : 'is-bad'}>
+                        <em key={flag.label} className={'is-' + flag.tone}>
                           {flag.label}
                         </em>
                       ))}
@@ -912,7 +918,7 @@ export default function PoolTab({
                   </button>
                   {snap.alreadyIn ? (
                     <span className="pool-hit-ready">Hoy</span>
-                  ) : snap.payBlocked ? (
+                  ) : dues != null && snap.payBlocked ? (
                     <span className="pool-hit-mora">Mora</span>
                   ) : (
                     <button
@@ -923,7 +929,7 @@ export default function PoolTab({
                         setError('');
                       }}
                     >
-                      <UserCheck size={15} /> {snap.canPayCanon ? 'Cobrar' : 'Ficha'}
+                      <UserCheck size={15} /> {dues != null && snap.canPayCanon ? 'Cobrar' : 'Ficha'}
                     </button>
                   )}
                 </li>
@@ -1034,12 +1040,14 @@ export default function PoolTab({
                   <strong>Estado del socio</strong>
                   <span>{selected.status === 'active' ? 'Cuenta habilitada' : `Estado: ${selected.status}`}</span>
                 </div>
+                {isSupabaseConfigured && (eval_.duesBlocked || eval_.payBlocked) &&
+                  <button type="button" className="btn btn-secondary" onClick={gate.retry}>Volver a verificar cuota social</button>}
                 <div className={`pool-check ${selectedDues > 0 ? 'is-bad' : 'is-ok'}`}>
                   <strong>Cuota social</strong>
                   <span>
                     {selectedDues > 0
-                      ? `No pagó · saldo ${formatCurrency(selectedDues)}`
-                      : 'Pagó / al día'}
+                      ? `Cuota social pendiente · ${formatCurrency(selectedDues)}`
+                      : 'Cuota social al día'}
                   </span>
                 </div>
                 <div className={`pool-check ${(orderedSnaps.length ? orderedSnaps : [{ snap: eval_ }]).every((row) => row.snap.medical?.ok) ? 'is-ok' : 'is-bad'}`}>

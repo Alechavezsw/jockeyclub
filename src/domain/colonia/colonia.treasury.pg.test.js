@@ -474,6 +474,15 @@ describe('colonia tesorería', () => {
       await query(posAuthority.slice(posAuthority.indexOf('create or replace function public.payment_plans_catalog'),
         posAuthority.indexOf('grant execute on function public.authorize_pos_card_financing')));
       await query(migration('20261206092732_pileta_cobro_familiar_atomico'));
+      await query("alter table public.fee_ledger_lines add column description text default ''");
+      const clear = migration('20261122153000_registrar_cobro_reject_ineligible_due_ons');
+      await query(clear.slice(clear.indexOf('create or replace function public.cobro_admin_clear_rows'),
+        clear.indexOf('create or replace function public.cobro_due_uncovered_capital')));
+      const amet = migration('20261020190000_amet_due_day');
+      await query(amet.slice(0,amet.indexOf('create or replace function public.members_pending_due_notice')));
+      const coverage = migration('20261129120000_social_month_coverage');
+      await query(coverage.slice(0,coverage.indexOf('create or replace function public.member_period_is_covered')));
+      await query(migration('20261206114445_accesos_solo_cuota_social'));
       const ops = migration('20260726150000_ops_modules');
       await query(ops.slice(ops.indexOf('create table if not exists public.facilities'),ops.indexOf('create table if not exists public.reservations')));
       await query('alter table public.reservations add member_number text, add facility_id text, add time_slot text, add reservation_date date, add guests integer, add created_at timestamptz, add status text, add meta jsonb');
@@ -722,6 +731,38 @@ describe('colonia tesorería', () => {
         await expect(check(0)).rejects.toThrow(/vencida/);
         await expect(check(60000)).rejects.toThrow(/vencida/);
         expect((await check(70000)).rows[0].q.amount).toBe(90000);
+      });
+
+      it('el molinete y el canon ignoran tenis, incluso con un saldo viejo o un período mixto desfasado', async () => {
+        const {payer,number}=await family(), due='2026-11-10';
+        const standing=()=>asAdmin(async c=>(await c.query('select public.gate_social_standing($1) s',[number])).rows[0].s);
+        const quote=()=>query('select public.mp_pool_checkout_quote($1,$2)',[payer,[number]]);
+        await query("insert into public.member_dues_entries(member_id,kind,amount,charge_scope) values($1,'debt',12000,'abono_tenis')",[payer]);
+        await query("update public.members set outstanding_balance=12000,next_due_date='2026-09-10' where id=$1",[payer]);
+        await query("insert into public.fee_ledger_lines(id,member_number,line_date,type_label,pending) values($1,$2,$3,'Cuota (ABONO TENIS)',12000)",[randomUUID(),number,due]);
+        expect(await standing()).toEqual([]);
+        await quote();
+        await query("insert into public.member_dues_periods(member_id,due_on,capital,capital_open,late_base) values($1,$2,82000,12000,70000)",[payer,due]);
+        expect(await standing()).toEqual([]);
+        await quote();
+        await query("insert into public.fee_ledger_lines(id,member_number,line_date,type_label,pending) values($1,$2,$3,'Cuota (SOCIO FAMILIAR)',0),($4,$2,$3,'Cuota Colonia',180000)",[randomUUID(),number,due,randomUUID()]);
+        expect(await standing()).toEqual([]);
+        await quote();
+        expect((await counter({payer,number},{numbers:[number],balance:12000})).passes).toHaveLength(1);
+      });
+
+      it('verifica el vencimiento AMET del titular y conserva las regularizaciones del mes', async () => {
+        const {payer,number}=await family();
+        await query("insert into public.member_dues_entries(member_id,kind,amount,charge_scope) values($1,'debt',68250,'cuota_social')",[payer]);
+        await query("update public.members set outstanding_balance=68250,tier='socio_familiar_amet' where id=$1",[payer]);
+        await query("insert into public.fee_ledger_lines(id,member_number,line_date,type_label,pending) values($1,$2,'2026-12-01','Cuota social',68250)",[randomUUID(),number]);
+        const standing=()=>asAdmin(async c=>(await c.query('select public.gate_social_standing($1) s',[number])).rows[0].s);
+        expect(await standing()).toEqual([{dueOn:'2026-12-18',capital:68250}]);
+        await query("update public.members set meta=$2 where id=$1",[payer,{adminOperationalClear:{id:'test',dueOn:'2026-12-18',amount:60000}}]);
+        expect(await standing()).toEqual([{dueOn:'2026-12-18',capital:8250}]);
+        await query("update public.members set meta=jsonb_build_object('feeLedgerAdminReconcile',jsonb_build_array(jsonb_build_object('period','2026-12'))) where id=$1",[payer]);
+        expect(await standing()).toEqual([]);
+        await expect(query('select public.gate_social_standing($1)',[number])).rejects.toMatchObject({code:'42501'});
       });
 
       it('valida la pertenencia, edad, exención y estado de cada beneficiario', async () => {

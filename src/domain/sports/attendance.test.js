@@ -11,7 +11,7 @@ import {
 describe('duesStatus', () => {
   it('marca al día o con deuda', () => {
     expect(duesStatus({ outstandingBalance: 0 }).ok).toBe(true);
-    expect(duesStatus({ outstandingBalance: 12000 }).id).toBe('debt');
+    expect(duesStatus({ outstandingBalance: 12000, gateSocialPeriods: [{ dueOn: '2020-09-10', capital: 12000 }] }).id).toBe('debt');
     expect(duesStatus({ outstandingBalance: 32000, tier: 'socio_vitalicio' }).ok).toBe(true);
     expect(duesStatus({ outstandingBalance: 1466000, tier: 'comision', cuotaCategories: ['COMISION'] }).ok).toBe(true);
     expect(duesStatus({ outstandingBalance: 70000, unpaidCapital: 0, duesOpenPeriods: [] }).ok).toBe(true);
@@ -27,6 +27,7 @@ describe('duesStatus', () => {
       outstandingBalance: 70000,
       // Sin vencimiento viejo, un saldo de una cuota es solo el mes corriente y la puerta deja pasar.
       nextDueDate: '2026-09-10',
+      gateSocialPeriods: [{ dueOn: '2026-09-10', capital: 70000 }],
       status: 'active',
     };
     const adherente = {

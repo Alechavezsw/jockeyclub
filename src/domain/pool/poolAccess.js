@@ -383,7 +383,7 @@ export function evaluatePoolAccess(member, {
 export function poolSearchFlags(snap, dues, formatMoney) {
   const flags = [];
   const owed = Number(dues) || 0;
-  if (snap?.payBlocked) {
+  if (dues != null && snap?.payBlocked) {
     flags.push({ tone: 'bad', label: 'En mora · no paga pileta' });
   } else {
     const seasonOk = Boolean(snap?.seasonPaid || snap?.paidToday);
@@ -402,6 +402,8 @@ export function poolSearchFlags(snap, dues, formatMoney) {
       tone: 'bad',
       label: typeof formatMoney === 'function' ? `Debe ${formatMoney(owed)}` : `Debe ${owed}`,
     });
+  } else if (dues == null) {
+    flags.push({ tone: 'neutral', label: 'Ver cuota social' });
   } else if (!snap?.payBlocked) {
     flags.push({ tone: 'ok', label: 'Cuota al día' });
   }

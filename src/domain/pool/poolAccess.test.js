@@ -277,7 +277,7 @@ describe('poolAccess', () => {
       ...attachPoolMedical(member, { fileName: 'apto.pdf', uploadedAt: '2026-09-01T12:00:00.000Z' }),
       tier: 'socio_familiar',
       outstandingBalance: 70000,
-      nextDueDate: '2026-10-10',
+      nextDueDate: '2026-10-10', gateSocialPeriods: [{ dueOn: '2026-10-10', capital: 70000 }],
     };
     const snap = evaluatePoolAccess(debtor, { today: '2026-10-14', accesses: [] });
     expect(snap.payBlocked).toBe(true);
@@ -294,7 +294,7 @@ describe('poolAccess', () => {
       ...attachPoolMedical(member, { fileName: 'apto.pdf', uploadedAt: '2026-11-01T12:00:00.000Z' }),
       tier: 'socio_familiar',
       outstandingBalance: 70000,
-      nextDueDate: '2026-12-10',
+      nextDueDate: '2026-12-10', gateSocialPeriods: [{ dueOn: '2026-12-10', capital: 70000 }],
     };
     const snap = evaluatePoolAccess(debtor, { today: '2026-12-12', accesses: [] });
     expect(snap.duesBlocked).toBe(true);

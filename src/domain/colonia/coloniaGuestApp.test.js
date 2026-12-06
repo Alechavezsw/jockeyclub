@@ -60,6 +60,7 @@ function familiar(overrides = {}) {
     tier: 'socio_familiar',
     cuotaCategories: ['SOCIO FAMILIAR'],
     outstandingBalance: 70000,
+    gateSocialPeriods: [{ dueOn: '2026-12-10', capital: 70000 }],
     nextDueDate: '2026-12-10',
     birthDate: '1980-01-01',
     ...overrides,

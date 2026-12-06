@@ -1,3 +1,4 @@
+import { usePoolGateHolder } from '../../hooks/usePoolGateHolder';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -1385,6 +1386,7 @@ export default function MemberProfilePanel({
     return items.sort((a, b) => String(b.sort).localeCompare(String(a.sort)));
   }, [section, member, movements, entries, bookings, memberClaims, formatCurrency, tierCatalog, accessinCobranzas, householdNumbers, householdPayments, cobrosSnapshotVersion]);
 
+  const gate = usePoolGateHolder(member, member?.outstandingBalance);
   if (!member) {
     return (
       <div className="glass-card fade-in member-profile">
@@ -1523,7 +1525,9 @@ export default function MemberProfilePanel({
   const debtMonthCount = (duesStanding.months || []).length;
   const debtMonthCountLabel = debtMonthCount === 1 ? '1 mes' : `${debtMonthCount} meses`;
   const quota = quotaHeadline(member);
-  const poolPay = piletaPayAccess(member, { settings: poolSettings, members });
+  const poolPay = gate.ready
+    ? piletaPayAccess(member, { settings: poolSettings, members: gate.holder ? [gate.holder, ...members] : members })
+    : { label: gate.error ? 'Cuota social sin verificar' : 'Verificando cuota social…', detail: '' };
   const tierName = getTierDisplayName(member.tier, tierCatalog);
   const age = ageFromBirth(member.birthDate);
   const tenure = membershipTenureLabel(member);
