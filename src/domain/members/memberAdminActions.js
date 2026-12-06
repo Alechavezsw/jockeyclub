@@ -1,4 +1,5 @@
 import { todayAR, todayISODateAR } from '../../lib/arDate';
+import { isCalendarDate } from './operationalVisibility';
 import { money } from '../money';
 /** Acciones administrativas sobre socios: motivos trazables. */
 
@@ -53,11 +54,12 @@ export const REACTIVATE_OPTIONS = [
   { id: 'otro', label: 'Otro', color: '#5c6570' },
 ];
 
-/** Inactivo, suspendido, o baja ya cargada que todavía no llegó al 1.º. */
-export function canReactivateMember(member, today = new Date()) {
+/** Inactivo, suspendido o activo con una baja efectiva o programada. */
+export function canReactivateMember(member) {
   const status = String(member?.status || '').toLowerCase();
   if (status === 'inactive' || status === 'suspended') return true;
-  return isPendingBaja(member, today);
+  const baja = String(member?.bajaFecha || member?.meta?.bajaFecha || member?.baja_fecha || '').trim();
+  return status === 'active' && isCalendarDate(baja);
 }
 
 export function reasonLabel(action, reasonId) {
@@ -146,7 +148,13 @@ export function buildLifecycleMeta(prevMeta = {}, {
   if (action === 'activate') {
     const rawDate = String(presentedOn || '').slice(0, 10);
     const fecha = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : todayISODateAR();
+    entry.previousBajaFecha = prevMeta.bajaFecha || null;
+    delete next.bajaFecha;
     next.pendingBaja = false;
+    delete next.reactivateDiscount;
+    delete next.reactivateDiscountDetail;
+    delete next.reactivateMonto;
+    delete next.reactivateCuotas;
     next.reactivateMotivo = entry.reason;
     next.reactivateKind = entry.reasonId;
     next.reactivateDetail = entry.detail;

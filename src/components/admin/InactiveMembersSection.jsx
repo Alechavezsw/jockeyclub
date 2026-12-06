@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { memberMatchesDirectoryQuery, mergeMembersById } from '../../domain/members/households';
 import { filterOperationalSearchHits } from '../../domain/members/memberDuplicates';
+import { isOperationalMember } from '../../domain/members/operationalVisibility';
+import { canReactivateMember } from '../../domain/members/memberAdminActions';
 import { repos } from '../../data/bootstrap';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import FoldableSection from './FoldableSection';
@@ -65,8 +67,7 @@ export default function InactiveMembersSection({
   }, [typed, canSearchInactive]);
 
   const inactive = useMemo(() => {
-    const local = (members || []).filter((member) => (member.status || '') === 'inactive');
-    return mergeMembersById(local, remoteHits);
+    return mergeMembersById(members, remoteHits).filter(member => !isOperationalMember(member));
   }, [members, remoteHits]);
   const filtered = useMemo(() => {
     const raw = typed;
@@ -152,7 +153,7 @@ export default function InactiveMembersSection({
                   </span>
                 </div>
                 <div className="membership-moves-right">
-                  {onReactivate ? (
+                  {onReactivate && canReactivateMember(member) ? (
                     <button
                       type="button"
                       className="btn btn-emerald btn-sm"

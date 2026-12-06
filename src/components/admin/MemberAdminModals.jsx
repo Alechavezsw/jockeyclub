@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Copy, Eye, EyeOff, FileDown, KeyRound, Mail, RefreshCw, Search, Sparkles, X } from 'lucide-react';
 
 const LilaArchiveModal = lazy(() => import('./LilaArchiveModal'));
@@ -649,6 +649,9 @@ export function MemberReactivateModal({
   const [hits, setHits] = useState([]);
   const [searching, setSearching] = useState(false);
   const [selected, setSelected] = useState(null);
+  const operationKey = useRef(null);
+  const [reload, setReload] = useState(0);
+  const [readError, setReadError] = useState('');
   const [priced, setPriced] = useState(null);
   const [corteDebt, setCorteDebt] = useState(undefined);
   const [reasonId, setReasonId] = useState('');
@@ -667,7 +670,11 @@ export function MemberReactivateModal({
     setHits([]);
     setSearching(false);
     setSelected(initialMember || null);
-    setPriced(initialMember || null);
+    setPriced(null);
+    setReadError('');
+    setDiscountInput('');
+    setDiscountDetail('');
+    operationKey.current = null;
     setReasonId('');
     setPresentedOn(todayISODateAR());
     setDetail('');
@@ -719,53 +726,54 @@ export function MemberReactivateModal({
   }, [open, query, members]);
 
   useEffect(() => {
-    if (!open || !selected?.memberId || !isSupabaseConfigured) {
+    setReadError('');
+    if (!open || !selected || !isSupabaseConfigured) {
       setPriced(selected);
       setCorteDebt(null);
       return undefined;
     }
     let cancelled = false;
-    setPriced(selected);
+    setPriced(null);
     setCorteDebt(undefined);
-    repos.listFeeLedgerLinesByMemberNumber(selected.memberId)
-      .then((lines) => {
-        if (cancelled) return;
-        setPriced((current) => (
-          current?.memberId === selected.memberId
-            ? { ...current, feeLedgerLines: lines || [] }
-            : current
-        ));
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setPriced((current) => (
-            current?.memberId === selected.memberId
-              ? { ...current, feeLedgerLines: [] }
-              : current
-          ));
-        }
-      });
-    repos.getLilaDeudaAnterior(selected.memberId)
-      .then((row) => { if (!cancelled) setCorteDebt(row || null); })
-      .catch(() => { if (!cancelled) setCorteDebt(null); });
+    Promise.all([
+      repos.getMember(selected.id),
+      repos.listFeeLedgerLinesByMemberNumber(selected.memberId),
+      repos.getLilaDeudaAnterior(selected.memberId),
+    ]).then(([fresh, lines, corte]) => {
+      if (cancelled) return;
+      if (!fresh || fresh.id !== selected.id || String(fresh.memberId) !== String(selected.memberId)) {
+        throw new Error('No se pudo verificar la identidad de la ficha.');
+      }
+      setPriced({ ...fresh, feeLedgerLines: lines || [] });
+      setCorteDebt(corte || null);
+    }).catch(err => {
+      if (!cancelled) setReadError(err?.message || 'No se pudo leer la ficha y su deuda.');
+    });
     return () => { cancelled = true; };
-  }, [open, selected]);
+  }, [open, selected, reload]);
+
+  useEffect(() => {
+    operationKey.current = null;
+    setDiscountInput('');
+    setDiscountDetail('');
+  }, [selected?.id]);
 
   if (!open) return null;
 
   const reason = REACTIVATE_OPTIONS.find((opt) => opt.id === reasonId) || null;
-  const eligible = selected ? canReactivateMember(selected) : false;
-  const saldo = money(selected?.outstandingBalance || 0);
+  const reviewed = priced?.id === selected?.id && priced?.memberId === selected?.memberId ? priced : null;
+  const eligible = canReactivateMember(reviewed);
+  const saldo = money(reviewed?.outstandingBalance || 0);
   const saldoLabel = new Intl.NumberFormat('es-AR', {
     style: 'currency',
     currency: 'ARS',
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(saldo);
-  const quoteMember = priced || selected;
+  const quoteMember = reviewed;
   const ledgerReady = !isSupabaseConfigured || Array.isArray(quoteMember?.feeLedgerLines);
   const corteReady = !isSupabaseConfigured || corteDebt !== undefined;
-  const booksReady = !selected || (ledgerReady && corteReady);
+  const booksReady = Boolean(reviewed && ledgerReady && corteReady && !readError);
   const chargeQuote = selected && booksReady
     ? reactivateChargeQuote(quoteMember, {
       ledgerLines: quoteMember?.feeLedgerLines || [],
@@ -788,7 +796,7 @@ export function MemberReactivateModal({
     surcharge: money(row.surcharge),
     payable: money(row.payable),
   }));
-  const bajaPrevia = String(selected?.bajaMotivo || selected?.meta?.bajaMotivo || '').trim();
+  const bajaPrevia = String(reviewed?.bajaMotivo || reviewed?.meta?.bajaMotivo || '').trim();
 
   const confirm = async () => {
     if (!selected) {
@@ -805,7 +813,7 @@ export function MemberReactivateModal({
       setError('Elegí el motivo de la reactivación.');
       return;
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha) || fecha > todayISODateAR()) {
       setError('Elegí la fecha de la reactivación.');
       return;
     }
@@ -820,16 +828,17 @@ export function MemberReactivateModal({
     setBusy(true);
     setError('');
     try {
+      operationKey.current ??= crypto.randomUUID();
       const discountValue = money(discountInput === '' ? 0 : discountInput);
-    let concession = { discount: 0, detail: '', cash: owedTotal > 0.01 ? owedTotal : saldo };
-    if (discountValue > 0.009) {
-      concession = collectionDiscount(owedTotal > 0.01 ? owedTotal : saldo, {
-        discount: discountValue,
-        detail: discountDetail,
-      });
-    }
-    await onConfirm({
-        member: selected,
+      let concession = { discount: 0, detail: '' };
+      if (discountValue > 0.009) {
+        concession = collectionDiscount(owedTotal > 0.01 ? owedTotal : saldo, {
+          discount: discountValue, detail: discountDetail,
+        });
+      }
+      await onConfirm({
+        member: reviewed,
+        requestId: operationKey.current,
         reasonId: reason.id,
         reasonLabel: reason.label,
         detail: note,
@@ -886,7 +895,7 @@ export function MemberReactivateModal({
             Reactivar socio
           </h4>
           <p style={{ margin: '0.35rem 0 0', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-            Vuelve al padrón activo. La baja anterior queda registrada.
+            Se reincorpora solo la persona elegida. La baja anterior queda en su historial.
           </p>
         </div>
         <button type="button" className="btn btn-secondary btn-sm" onClick={onClose} disabled={busy} aria-label="Cerrar">
@@ -920,7 +929,7 @@ export function MemberReactivateModal({
           {selected.memberId}
           {selected.documentNumber ? ` · DNI ${selected.documentNumber}` : ''}
           {bajaPrevia ? ` · Baja: ${bajaPrevia}` : ''}
-          {!eligible ? ' · No está de baja' : ''}
+          {reviewed && !eligible ? ' · No está de baja' : ''}
         </p>
       ) : hits.length > 0 ? (
         <ul className="members-search-requests" aria-label="Socios de baja" style={{ marginBottom: '0.75rem' }}>
@@ -948,6 +957,8 @@ export function MemberReactivateModal({
         </p>
       )}
 
+      {readError && <p role="alert">{readError} <button type="button" className="btn btn-secondary btn-sm"
+        onClick={() => setReload(n => n + 1)}>Volver a consultar</button></p>}
       <div className="members-stat-cards members-baja-reasons" role="radiogroup" aria-label="Motivo de reactivación" style={{ marginBottom: '0.45rem' }}>
         {REACTIVATE_OPTIONS.map((opt) => (
           <button
@@ -973,6 +984,7 @@ export function MemberReactivateModal({
         <input
           className="form-input"
           type="date"
+          max={todayISODateAR()}
           value={presentedOn}
           onChange={(e) => setPresentedOn(e.target.value)}
           disabled={busy}
@@ -981,7 +993,7 @@ export function MemberReactivateModal({
       </label>
       {selected ? (
         <ReactivacionCuenta
-          member={selected}
+          member={reviewed || selected}
           propia={booksReady ? owedTotal : 0}
           lista={booksReady}
           movimientos={booksReady ? (quoteMember?.feeLedgerLines || []) : null}

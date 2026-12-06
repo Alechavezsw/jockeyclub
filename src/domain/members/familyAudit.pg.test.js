@@ -27,30 +27,40 @@ beforeAll(async () => {
   ctx = await startEmbeddedPostgres({ label: 'jockey-family-audit' });
   client = await ctx.pool.connect();
   await query(`
-    create role anon; create role authenticated;
+    create role anon; create role authenticated; create role service_role;
+    create type public.member_status as enum ('active','inactive','suspended','pending');
     create schema auth;
     create function auth.uid() returns uuid language sql stable as $$select '${operator}'::uuid$$;
     create function public.current_role() returns text language sql stable as $$select current_setting('fixture.role',true)$$;
     create function public.user_has_role(text) returns boolean language sql stable as $$select public.current_role()=$1$$;
-    create table profiles (id uuid primary key,full_name text);
+    create function public.has_capability(text) returns boolean language sql stable as $$select false$$;
+    create function public.has_admin_access() returns boolean language sql stable as $$select public.current_role() in ('admin','superadmin','admin_employee')$$;
+    create function public.club_today() returns date language sql stable as $$select current_date$$;
+    create function auth.jwt() returns jsonb language sql stable as $$select '{}'::jsonb$$;
+    create table profiles (id uuid primary key,full_name text,email text);
     create table members (id uuid primary key default gen_random_uuid(), member_number text unique not null,
-      full_name text not null, status text default 'active', tier text default 'socio_individual',
+      full_name text not null, status public.member_status default 'active', next_due_date date, tier text default 'socio_individual',
       meta jsonb default '{}', outstanding_balance numeric default 70000, updated_at timestamptz default now());
-    create table audit_logs(id uuid primary key default gen_random_uuid(), entity_type text,entity_id uuid,
+    create function public.member_is_dues_exempt(public.members) returns boolean language sql stable as $$select false$$;
+    create function public.member_dues_balance(uuid) returns numeric language sql stable as $$select outstanding_balance from public.members where id=$1$$;
+    create table audit_logs(actor_id uuid,id uuid primary key default gen_random_uuid(), entity_type text,entity_id uuid,
       action text,created_at timestamptz default now(),payload jsonb default '{}');
     create table lila_grupo_familiar(member_number text primary key, principal_number text, corte date default date '2026-11-03');
   `);
   const visibility = migration('20261123120000_inactive_members_operational_split');
   await query(visibility.slice(visibility.indexOf('create or replace function public.member_calendar_date'),
     visibility.indexOf('create or replace function public.member_is_reactivatable')));
+  await query(migration('20261106030000_reactivate_trace'));
   await query(migration('20261206100729_auditoria_familias_inactivos'));
+  await query(migration('20261206102515_reactivacion_operativa_desde_padron'));
 }, 120000);
 
 beforeEach(async () => {
   await query('reset role');
   await setRole('admin');
   await query(`
-    truncate app_private.family_audit_events, audit_logs, members, lila_grupo_familiar;
+    truncate app_private.family_audit_events, audit_logs, members, lila_grupo_familiar,
+      inactive_reinstatement_acts, inactive_reinstatement_runs, inactive_reinstatement_periods, inactive_reinstatement_agreements;
     insert into members(member_number, full_name, status, tier, meta) values
       ('101','Integrante de prueba','inactive','grupo_familiar_familiar','{"bajaFecha":"2025-10-02","otra":"conservar"}'),
       ('202','Titular de prueba','active','socio_familiar','{"familyGroupName":"Familia de prueba"}'),
@@ -173,5 +183,120 @@ describe('auditar y remediar familias desde Connect', () => {
     expect(await cases('pendientes','',999)).toMatchObject({total:52,page:3});
     expect((await cases('pendientes','1050')).rows[0].member_number).toBe('1050');
     expect((await cases('pendientes','202')).rows[0].member_number).toBe('101');
+  });
+});
+
+const request = (row, key = 'prueba-vuelta-101') => ({
+  lastLifecycle: {
+    action: 'activate', reasonId: 'revision', reason: 'Revisión administrativa', requestId: key,
+    expectedStatus: row.status, expectedBaja: row.meta.bajaFecha ?? null,
+    expectedPrincipal: row.meta.familyPrincipalNumber ?? null,
+  },
+  reactivateFecha: '2025-12-01', reactivateMotivo: 'Revisión administrativa',
+});
+const confirm = (id, data) => query('select public.confirmar_reactivacion_padron($1,$2,$3) estado',
+  [id,'Revisión administrativa',data]);
+
+describe('reincorporación individual desde la auditoría', () => {
+  it('conserva el grupo corregido, el saldo y la baja histórica; regresa al padrón solo la ficha elegida', async () => {
+    const caso = (await cases()).rows[0];
+    await decide(caso);
+    await query("update members set outstanding_balance=0 where member_number='101'");
+    await query(`insert into members(member_number,full_name,status,meta)
+      values ('404','Hermana de prueba','inactive','{"familyPrincipalNumber":"202","bajaFecha":"2025-10-02"}')`);
+    const original = await ficha('101');
+    const titular = await ficha('202');
+    const hermana = await ficha('404');
+    const payload = { ...request(original), familyPrincipalNumber:'303', otra:'valor desactualizado' };
+    await query('set role authenticated');
+    expect((await confirm(original.id,payload))[0].estado).toBe('active');
+    await confirm(original.id,payload);
+    await query('reset role');
+    const saved = await ficha('101');
+    expect(saved.meta).toMatchObject({ familyPrincipalNumber:'202',otra:'conservar',pendingBaja:false,
+      lastLifecycle:{ previousBajaFecha:'2025-10-02',actorId:operator },
+      reinstatementHistory:[{bajaFecha:'2025-10-02'}] });
+    expect(saved.meta.bajaFecha).toBeUndefined();
+    expect(saved.meta.lifecycleHistory).toHaveLength(1);
+    expect(saved.outstanding_balance).toBe(original.outstanding_balance);
+    expect(await ficha('202')).toEqual(titular);
+    expect(await ficha('404')).toEqual(hermana);
+    expect((await query('select public.member_is_operational(m) ok from members m where id=$1',[original.id]))[0].ok).toBe(true);
+    expect((await cases('revisados','101')).rows[0]).toMatchObject({operational:true, review:'corregir'});
+    expect(await query('select id from inactive_reinstatement_acts')).toHaveLength(1);
+    expect(await query("select id from audit_logs where action='member.activate'")).toHaveLength(1);
+  });
+  it('no habilita una ficha sin regularización ni un integrante que debe sin acuerdo', async () => {
+    const original = await ficha('101');
+    await expect(confirm(original.id,request(original))).rejects.toThrow(/saldo propio/);
+    expect(await ficha('101')).toEqual(original);
+    await query("update members set tier='socio_familiar',outstanding_balance=0 where id=$1",[original.id]);
+    await expect(confirm(original.id,request(original))).rejects.toThrow(/regularización/);
+    expect(await query('select * from inactive_reinstatement_acts')).toHaveLength(0);
+    expect(await query("select * from audit_logs where action='member.activate'")).toHaveLength(0);
+  });
+  it('la baja vencida de una ficha activa se puede cerrar con acuerdo, sin cobrar', async () => {
+    await query("update members set status='active' where member_number='101'");
+    const original = await ficha('101');
+    const caso = (await cases('pendientes','101')).rows[0];
+    expect(caso).toMatchObject({status:'active',operational:false,baja:'2025-10-02'});
+    await query(`insert into inactive_reinstatement_agreements(member_id,reference_code,document_ref,status)
+      values ($1,'prueba','documento de prueba','vigente')`,[original.id]);
+    await confirm(original.id,request(original));
+    expect((await ficha('101')).outstanding_balance).toBe(original.outstanding_balance);
+    expect((await query('select public.member_is_operational(m) ok from members m where id=$1',[original.id]))[0].ok).toBe(true);
+  });
+  it('levantar una baja futura mantiene vencimiento y no registra otra liquidación', async () => {
+    await query(`update members set status='active',next_due_date='2099-03-10',meta=jsonb_build_object(
+      'bajaFecha','2099-02-01','pendingBaja',true,'bajaMotivo','Licencia') where member_number='101'`);
+    const before = await ficha('101');
+    await confirm(before.id,request(before));
+    const after = await ficha('101');
+    expect(after.next_due_date).toEqual(before.next_due_date);
+    expect(after.meta).toMatchObject({bajaMotivo:'Licencia',pendingBaja:false,
+      reinstatementHistory:[{bajaFecha:'2099-02-01'}]});
+    expect(await query('select * from inactive_reinstatement_acts')).toHaveLength(0);
+  });
+  it('permite localizar al inactivo con grupo correcto y sin observaciones', async () => {
+    await query(`insert into members(member_number,full_name,status,meta) values ('555','Sin observaciones','inactive',
+      '{"bajaFecha":"2025-10-02"}')`);
+    expect((await cases('pendientes','555')).total).toBe(0);
+    const result = await cases('inactivos','555');
+    expect(result.rows[0]).toMatchObject({member_number:'555',status:'inactive',operational:false,signals:[]});
+    expect((await cases('inactivos','202')).rows.every(row => row.operational===false)).toBe(true);
+  });
+  it('un reintento no modifica una decisión ya registrada con otro detalle', async () => {
+    await query("update members set outstanding_balance=0 where member_number='101'");
+    const original=await ficha('101');
+    const payload={...request(original),reactivateDetail:'Primer expediente'};
+    await confirm(original.id,payload);
+    const saved=await ficha('101');
+    await expect(confirm(original.id,{...payload,reactivateDetail:'Otro expediente'})).rejects.toThrow(/otros datos/);
+    expect(await ficha('101')).toEqual(saved);
+  });
+  it('mantiene los permisos y rechaza un grupo modificado después de ver la ficha',async () => {
+    const original=await ficha('101');
+    await setRole('admin_employee');
+    await expect(confirm(original.id,request(original))).rejects.toThrow(/permiso/);
+    await setRole('admin');
+    await query("update members set meta=meta || '{\"familyPrincipalNumber\":\"303\"}'::jsonb where id=$1",[original.id]);
+    await expect(confirm(original.id,request(original))).rejects.toThrow(/ficha cambió/);
+    const saved=await ficha('101');
+    expect(saved.status).toBe('inactive');
+    expect(saved.meta.familyPrincipalNumber).toBe('303');
+  });
+  it('revierte el acto y su historial si un trigger deja al socio no operativo', async () => {
+    await query("update members set outstanding_balance=0 where member_number='101'");
+    const original = await ficha('101');
+    await query(`create function fixture_residual() returns trigger language plpgsql as $$
+      begin new.meta := new.meta || jsonb_build_object('bajaFecha','2025-10-02'); return new; end $$;
+      create trigger fixture_returns_baja before update on members for each row execute function fixture_residual();`);
+    try {
+      await expect(confirm(original.id,request(original))).rejects.toThrow(/operativa/);
+      expect(await ficha('101')).toEqual(original);
+      expect(await query('select * from inactive_reinstatement_acts')).toHaveLength(0);
+    } finally {
+      await query('drop trigger fixture_returns_baja on members; drop function fixture_residual()');
+    }
   });
 });

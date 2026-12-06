@@ -1,3 +1,5 @@
+import { isOperationalMember } from './operationalVisibility';
+import { mergeMemberRecord } from './households';
 import { describe, it, expect } from 'vitest';
 import {
   MEMBER_STATUS_REASONS,
@@ -75,6 +77,12 @@ describe('memberAdminActions', () => {
       actorId: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
     });
     expect(meta.pendingBaja).toBe(false);
+    expect(meta.bajaFecha).toBeUndefined();
+    expect(meta.lastLifecycle.previousBajaFecha).toBe('2026-12-01');
+    expect(isOperationalMember({status:'active',meta},'2026-12-06')).toBe(true);
+    const refreshed = mergeMemberRecord({ recordScope:'full', status:'inactive',bajaFecha:baja.bajaFecha,meta:baja },
+      { recordScope:'list',status:'active',bajaFecha:'',pendingBaja:false });
+    expect(isOperationalMember(refreshed,'2026-12-06')).toBe(true);
     expect(meta.bajaMotivo).toBe('Licencia');
     expect(meta.bajaActorName).toBe('Quien dio la baja');
     expect(meta.bajaRegistradaAt).toBe(baja.bajaRegistradaAt);

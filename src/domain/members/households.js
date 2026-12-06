@@ -89,7 +89,6 @@ const LIST_META_FIELDS = [
   'hasSocietasApp',
   'currentAccountAsOf',
   'bajaMotivo',
-  'bajaFecha',
   'bajaActorName',
   'bajaRegistradaAt',
   'reactivateActorName',
@@ -156,6 +155,12 @@ export function mergeMemberRecord(current, incoming) {
     return next;
   }
   const next = { ...current, recordScope: 'full' };
+  // Una lista que sí consultó la baja puede confirmar que se levantó.
+  for (const key of ['bajaFecha','pendingBaja']) {
+    if (incoming[key] === undefined) continue;
+    next[key] = incoming[key];
+    next.meta = { ...next.meta, [key]: incoming[key] };
+  }
   for (const key of LIST_REFRESH_FIELDS) {
     if (incoming[key] !== undefined) next[key] = incoming[key];
   }

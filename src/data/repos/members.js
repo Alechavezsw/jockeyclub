@@ -216,9 +216,12 @@ function listRowToMember(row) {
   }
   const bajaFecha = row.baja_fecha || row.bajaFecha || row.meta?.bajaFecha || null;
   if (bajaFecha) member.bajaFecha = String(bajaFecha).slice(0, 10);
+  else if (row.baja_fecha !== undefined || row.bajaFecha !== undefined) member.bajaFecha = '';
   const pendingRaw = row.pending_baja ?? row.pendingBaja ?? row.meta?.pendingBaja;
   if (pendingRaw === true || pendingRaw === 'true' || pendingRaw === 't' || pendingRaw === '1') {
     member.pendingBaja = true;
+  } else if (row.pending_baja !== undefined || row.pendingBaja !== undefined) {
+    member.pendingBaja = false;
   }
   if (row.baja_motivo || row.bajaMotivo) {
     member.bajaMotivo = row.baja_motivo || row.bajaMotivo;
@@ -1579,6 +1582,7 @@ export async function setMemberLifecycle(member, {
   actorEmail = '',
   presentedOn = '',
   amount,
+  duesQuote, discount, discountDetail, requestId,
 } = {}) {
   if (!member?.id && !member?.memberId) throw new Error('Socio inválido');
   const meta = buildLifecycleMeta(collectMemberMeta(member), {
@@ -1590,7 +1594,7 @@ export async function setMemberLifecycle(member, {
     actorId,
     actorEmail,
     presentedOn,
-    amount,
+    amount, duesQuote, discount, discountDetail,
   });
   const reason = [reasonLabel, detail].filter(Boolean).join('. ').trim();
   if (reason.length < 8) {
@@ -1598,32 +1602,48 @@ export async function setMemberLifecycle(member, {
   }
   const memberId = member.id;
   if (!isUuid(memberId)) throw new Error('Socio inválido');
-  await unwrap(
-    sb().rpc('cambiar_estado_socio', {
-      p_member_id: memberId,
-      p_status: status,
-      p_reason: reason,
-      p_meta: meta,
-    }),
-    'No se pudo cambiar el estado'
-  );
+  if (action === 'activate') {
+    Object.assign(meta.lastLifecycle, {
+      requestId: requestId || crypto.randomUUID(),
+      expectedStatus: member.status,
+      expectedBajaAt: member.bajaRegistradaAt || member.meta?.bajaRegistradaAt || null,
+      expectedBalance: member.outstandingBalance,
+      expectedBaja: member.bajaFecha || member.meta?.bajaFecha || null,
+      expectedPrincipal: member.familyPrincipalNumber || member.meta?.familyPrincipalNumber || null,
+    });
+    const solicitud = Object.fromEntries(Object.entries(meta).filter(([key]) =>
+      key === 'lastLifecycle' || key.startsWith('reactivate')));
+    await unwrap(sb().rpc('confirmar_reactivacion_padron', {
+      p_member_id: memberId, p_reason: reason, p_meta: solicitud,
+    }), 'No se pudo reincorporar al socio.');
+  } else {
+    await unwrap(sb().rpc('cambiar_estado_socio', {
+      p_member_id: memberId, p_status: status, p_reason: reason, p_meta: meta,
+    }), 'No se pudo cambiar el estado');
+  }
   const full = await unwrap(
     sb().from('members').select('*, member_adherents(*)').eq('id', memberId).single()
   );
   const saved = M.memberFromRow(full);
   invalidateMembersListCache();
   invalidateMemberSearchCache();
+  if (action === 'activate') {
+    if (!isOperationalMember(saved) || saved.meta?.lastLifecycle?.requestId !== meta.lastLifecycle.requestId) {
+      throw new Error('La ficha cambió y no se pudo verificar esta reincorporación. Volvé a consultar el padrón.');
+    }
+    return saved;
+  }
   await audit(`member.${action}`, 'members', saved.id || member.id, {
     member_number: saved.memberId || member.memberId,
     status,
     reasonId,
     reason: reasonLabel,
     detail: String(detail || '').trim() || null,
-    actor_name: (action === 'activate' ? saved.reactivateActorName : saved.bajaActorName)
+    actor_name: saved.bajaActorName
       || saved.meta?.lastLifecycle?.actorName || actorName || null,
-    actor_email: (action === 'activate' ? saved.reactivateActorEmail : saved.bajaActorEmail)
+    actor_email: saved.bajaActorEmail
       || saved.meta?.lastLifecycle?.actorEmail || actorEmail || null,
-    registered_at: (action === 'activate' ? saved.reactivateRegistradaAt : saved.bajaRegistradaAt)
+    registered_at: saved.bajaRegistradaAt
       || saved.meta?.lastLifecycle?.registeredAt || null,
     reactivate_motivo: saved.reactivateMotivo || null,
     reactivate_fecha: saved.reactivateFecha || null,
@@ -2344,7 +2364,8 @@ export async function getLilaDeudaAnterior(memberNumber) {
     .select('total, capital, recargos, intereses, sin_imputar, periodos, corte')
     .eq('member_number', key)
     .maybeSingle();
-  if (error || !data) return null;
+  throwOnError(error, 'No se pudo leer el corte histórico de deuda.');
+  if (!data) return null;
   return {
     total: Number(data.total) || 0,
     capital: Number(data.capital) || 0,

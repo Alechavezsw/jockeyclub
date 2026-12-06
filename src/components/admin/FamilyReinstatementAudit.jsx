@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Users } from 'lucide-react';
 import { repos } from '../../data/bootstrap';
 import { formatInstantAR } from '../../lib/arDate';
+import { canReactivateMember } from '../../domain/members/memberAdminActions';
 import ModalDialog from '../ModalDialog';
 import './FamilyReinstatementAudit.css';
 
@@ -71,7 +72,7 @@ function CaseDecision({ row, action, onClose, onSaved, onRefresh }) {
   );
 }
 
-export default function FamilyReinstatementAudit({ onOpenProfile, onCorrected }) {
+export default function FamilyReinstatementAudit({ onOpenProfile, onCorrected, onReactivate, reactivationEpoch = 0 }) {
   const [status, setStatus] = useState('pendientes');
   const [search, setSearch] = useState('');
   const [input, setInput] = useState('');
@@ -92,7 +93,7 @@ export default function FamilyReinstatementAudit({ onOpenProfile, onCorrected })
       if (live) setError(err.message || 'No se pudo consultar la auditoría.');
     });
     return () => { live = false; };
-  }, [status, search, page, epoch]);
+  }, [status, search, page, epoch, reactivationEpoch]);
 
   const refresh = () => { setDecision(null); setEpoch(n => n + 1); };
   const pages = Math.max(1, Math.ceil((pack?.total || 0) / 20));
@@ -108,7 +109,7 @@ export default function FamilyReinstatementAudit({ onOpenProfile, onCorrected })
       <form className="family-audit-filters" onSubmit={e => { e.preventDefault(); setPage(1); setSearch(input.trim()); setNotice(''); }}>
         <label>Estado de revisión
           <select className="form-input" value={status} onChange={e => { setStatus(e.target.value); setPage(1); setNotice(''); }}>
-            <option value="pendientes">Pendientes</option><option value="administrativos">Decisiones previas de Administración</option>
+            <option value="pendientes">Pendientes</option><option value="inactivos">Todos los inactivos</option><option value="administrativos">Decisiones previas de Administración</option>
             <option value="revisados">Revisados desde la auditoría</option><option value="todos">Todos los casos</option>
           </select>
         </label>
@@ -132,14 +133,20 @@ export default function FamilyReinstatementAudit({ onOpenProfile, onCorrected })
                 <LinkEvidence row={row} />
                 {row.review ? <p>{row.review === 'corregir' ? `Titular corregido de ${row.reviewed_from || 'sin titular'} a Nº ${row.reviewed_to}` : 'Vínculo conservado'} · {formatInstantAR(row.reviewed_at)} · {row.reviewer_name || row.reviewed_by} · {row.review_reason}</p>
                   : row.decision ? <p>Decisión administrativa registrada{row.decision_at && ` el ${formatInstantAR(row.decision_at)}`} · {row.decision}</p>
+                  : !row.signals.length ? <p>Sin observaciones de vínculo.</p>
                   : row.block_reason ? <p>{row.block_reason}</p> : <p>Titular a verificar · {row.target_name} · Nº {row.candidate}</p>}
                 {row.review && row.review_current === false && <p>La ficha cambió desde esta revisión.</p>}
               </div>
               <div className="household-integrity-actions">
-                {!row.review && !row.decision && <>
+                {row.signals.length > 0 && !row.review && !row.decision && <>
                   {!row.block_reason && <button type="button" className="btn btn-primary btn-sm" onClick={() => setDecision({ row, action: 'corregir' })}>Revisar corrección</button>}
                   <button type="button" className="btn btn-secondary btn-sm" onClick={() => setDecision({ row, action: 'conservar' })}>Conservar vínculo</button>
                 </>}
+                {onReactivate && row.operational === false && !row.tier?.includes('no_socio') && canReactivateMember({ status: row.status, bajaFecha: row.baja }) &&
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => onReactivate({
+                    id: row.id, memberId: row.member_number, name: row.full_name, status: row.status,
+                    bajaFecha: row.baja, familyPrincipalNumber: row.principal,
+                  })}>Iniciar reincorporación</button>}
                 {onOpenProfile && <button type="button" className="btn btn-secondary btn-sm" onClick={() => onOpenProfile(row.member_number)}>Ver ficha</button>}
               </div>
             </li>

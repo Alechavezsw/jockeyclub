@@ -1,16 +1,21 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
+import { MemberReactivateModal } from './MemberAdminModals';
 import { repos } from '../../data/bootstrap';
 import FamilyReinstatementAudit from './FamilyReinstatementAudit';
 
+vi.mock('../../lib/supabase', () => ({ isSupabaseConfigured: true, supabase: null }));
 vi.mock('../../data/bootstrap', () => ({ repos: {
-  listFamilyAuditCases: vi.fn(), resolveFamilyAuditCase: vi.fn(),
+  listFamilyAuditCases: vi.fn(), resolveFamilyAuditCase: vi.fn(), getMember: vi.fn(),
+  listFeeLedgerLinesByMemberNumber: vi.fn(),getLilaDeudaAnterior: vi.fn(),listHouseholdByPrincipal: vi.fn(),
+  getMemberByNumber: vi.fn(),getLilaGrupoFamiliar: vi.fn(),
 } }));
 const example = {
   id:'ficha-ficticia',member_number:'101',full_name:'Integrante de prueba',signals:['lila'],
   principal:null,lila:'202',corte:'2026-11-03',target_name:'Titular de prueba',target_operational:true,
-  candidate:'202',block_reason:null,version:'v1',
+  candidate:'202',block_reason:null,version:'v1',operational:false,status:'inactive',baja:'2025-11-01',
 };
 const page = row => ({ total:1, page:1, rows:[row] });
 beforeEach(() => {
@@ -76,4 +81,71 @@ describe('remediación en el padrón', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(repos.resolveFamilyAuditCase).toHaveBeenCalledTimes(1);
   });
+});
+
+function AuditDesk({ onConfirm }) {
+  const [selected,setSelected] = useState(null);
+  return <>
+    <FamilyReinstatementAudit onReactivate={setSelected} />
+    <MemberReactivateModal open={Boolean(selected)} initialMember={selected}
+      members={[]} onClose={() => setSelected(null)} onConfirm={onConfirm} />
+  </>;
+}
+
+describe('entrada de auditoría al trámite habitual', () => {
+  const fresh = { id:example.id,memberId:'101',name:example.full_name,status:'inactive',bajaFecha:example.baja,
+    familyPrincipalNumber:'202',tier:'grupo_familiar_familiar',outstandingBalance:0 };
+  beforeEach(() => {
+    repos.getMember.mockResolvedValue(fresh);
+    repos.listFeeLedgerLinesByMemberNumber.mockResolvedValue([]);
+    repos.getLilaDeudaAnterior.mockResolvedValue(null);
+    repos.getLilaGrupoFamiliar.mockResolvedValue(null);
+    repos.getMemberByNumber.mockResolvedValue(null);
+    repos.listHouseholdByPrincipal.mockResolvedValue([]);
+  });
+
+  it('abre la ficha exacta, permite cancelar y pide confirmación expresa para esa persona',async () => {
+    const onConfirm = vi.fn().mockRejectedValueOnce(Error('Respuesta interrumpida')).mockResolvedValue(undefined);
+    render(<AuditDesk onConfirm={onConfirm} />);
+    const start = await screen.findByRole('button',{name:'Iniciar reincorporación'});
+    fireEvent.click(start);
+    await screen.findByRole('dialog',{name:'Reactivar socio'});
+    expect(repos.getMember).toHaveBeenCalledWith(example.id);
+    fireEvent.click(screen.getByRole('button',{name:'Cancelar'}));
+    expect(onConfirm).not.toHaveBeenCalled();
+    fireEvent.click(start);
+    fireEvent.click(await screen.findByRole('radio',{name:'Revisión administrativa'}));
+    const confirm = screen.getByRole('button',{name:'Confirmar reactivación'});
+    await waitFor(() => expect(confirm.disabled).toBe(false));
+    fireEvent.click(confirm);
+    await screen.findByText('Respuesta interrumpida');
+    fireEvent.click(confirm);
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(2));
+    const [payload] = onConfirm.mock.calls[0];
+    expect(payload.member).toMatchObject(fresh);
+    expect(payload.requestId).toBeTruthy();
+    expect(onConfirm.mock.calls[1][0].requestId).toBe(payload.requestId);
+    expect(repos.resolveFamilyAuditCase).not.toHaveBeenCalled();
+  });
+
+  it('una lectura fallida y una ficha ya reactivada no se pueden confirmar',async () => {
+    repos.getMember.mockRejectedValueOnce(Error('Ficha no disponible'))
+      .mockResolvedValueOnce({...fresh,status:'active',bajaFecha:null});
+    const onConfirm = vi.fn();
+    render(<AuditDesk onConfirm={onConfirm} />);
+    fireEvent.click(await screen.findByRole('button',{name:'Iniciar reincorporación'}));
+    fireEvent.click(await screen.findByRole('radio',{name:'Revisión administrativa'}));
+    expect(await screen.findByText('Ficha no disponible')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:'Volver a consultar'}));
+    await screen.findByText(/No está de baja/);
+    expect(screen.getByRole('button',{name:'Confirmar reactivación'}).disabled).toBe(true);
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+  it.each([{status:'active',operational:true},{status:'pending',operational:false}])(
+    'omite la acción para casos fuera del circuito %j',async fields => {
+      repos.listFamilyAuditCases.mockResolvedValue(page({...example,...fields,baja:null}));
+      render(<AuditDesk onConfirm={vi.fn()} />);
+      await screen.findByText(/Integrante de prueba · Nº 101/);
+      expect(screen.queryByRole('button',{name:'Iniciar reincorporación'})).toBeNull();
+    });
 });
