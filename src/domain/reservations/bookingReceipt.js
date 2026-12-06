@@ -1,6 +1,7 @@
+import { money } from '../money.js';
 import { todayAR } from '../../lib/arDate';
 import {
-  reservationBalanceAfterDeposit,
+  reservationCollectedAmount,
   reservationDepositAmount,
   reservationTotalPrice,
 } from './bookingRules';
@@ -24,19 +25,19 @@ export function buildBookingPaymentReceipt({
   today = todayAR(),
 } = {}) {
   const total = Number(totalArg) > 0
-    ? Math.round(Number(totalArg))
+    ? money(Number(totalArg))
     : reservationTotalPrice(facility);
   const deposit = Number(depositArg) > 0
-    ? Math.round(Number(depositArg))
-    : reservationDepositAmount(total);
+    ? money(Number(depositArg))
+    : reservationDepositAmount(facility || total);
   const charged = Number(chargedArg) > 0
-    ? Math.round(Number(chargedArg))
+    ? money(Number(chargedArg))
     : (payFull ? total : deposit);
   const balanceRemaining = payFull
     ? 0
-    : (Number.isFinite(Number(balanceArg))
-      ? Math.max(0, Math.round(Number(balanceArg)))
-      : reservationBalanceAfterDeposit(total));
+    : (balanceArg != null && Number.isFinite(Number(balanceArg))
+      ? Math.max(0, money(Number(balanceArg)))
+      : money(Math.max(0,total-charged)));
   const place = String(facilityName || facility?.name || 'Instalación').trim() || 'Instalación';
   const tag = payFull ? 'TOT' : 'SEN';
   const memberKey = String(member?.memberId || 'SOCIO').replace(/\W/g, '').slice(-6) || 'SOCIO';
@@ -50,7 +51,7 @@ export function buildBookingPaymentReceipt({
     date: String(today || todayAR()).slice(0, 10),
     amount: charged,
     method: method || 'caja',
-    concept: payFull ? `Alquiler total · ${place}` : `Seña 50 % · ${place}`,
+    concept: payFull ? `Alquiler total · ${place}` : `Seña${charged === money(total / 2) ? " 50 %" : ""} · ${place}`,
     period: eventBits.join(' · ') || place,
     kind: 'reserva',
     bookingScope: payFull ? 'total' : 'deposit',
@@ -67,11 +68,7 @@ export function buildBookingPaymentReceipt({
 export function reservationPaidInFull(reservation) {
   const total = reservationTotalPrice(null, reservation);
   if (!(total > 0)) return false;
-  const charged = Number(reservation?.chargedPrice);
-  if (Number.isFinite(charged) && charged > 0 && charged >= total - 0.5) return true;
-  const notes = String(reservation?.notes || '');
-  if (/Pago:\s*total alquiler/i.test(notes)) return true;
-  return false;
+  return reservationCollectedAmount(reservation) >= total;
 }
 
 /** Reimprime seña o total desde una fila del libro de reservas. */
@@ -81,9 +78,11 @@ export function buildBookingReceiptFromReservation(reservation, {
   today = todayAR(),
 } = {}) {
   const total = reservationTotalPrice(null, reservation);
-  const deposit = Number(reservation?.depositAmount) > 0
-    ? Math.round(Number(reservation.depositAmount))
-    : reservationDepositAmount(total);
+  const collected = reservationCollectedAmount(reservation);
+  if (collected <= 0 || (payFull && collected < total)) {
+    throw new Error('El importe solicitado todavía no figura cobrado en esta reserva.');
+  }
+  const deposit = money(reservation?.depositAmount) || collected;
   const paidOn = String(reservation?.createdAt || reservation?.date || today).slice(0, 10);
   return buildBookingPaymentReceipt({
     member: member || {
@@ -96,9 +95,9 @@ export function buildBookingReceiptFromReservation(reservation, {
     method: reservation?.paymentMethod || 'caja',
     payFull,
     total,
-    charged: payFull ? total : deposit,
+    charged: collected,
     deposit,
-    balanceAfter: payFull ? 0 : Math.max(0, total - deposit),
+    balanceAfter: payFull ? 0 : money(Math.max(0, total - collected)),
     today: paidOn || today,
   });
 }

@@ -81,8 +81,7 @@ export function coloniaVisibleEnrollPlans({ pupilCount = 1, fourthEligible = fal
   ];
   const notes = [];
   if (kids === 1 && fourthEligible) {
-    plans.push({ key: 'hermano_4', label: '4º hermano' });
-    notes.push('Ya hay tres hermanos inscriptos. El cuarto paga solo su inscripción.');
+    return { plans: [{ key: 'hermano_4', label: '4º hermano' }], notes: ['Ya hay tres hermanos inscriptos. El cuarto paga solo su inscripción.'] };
   } else if (kids < 2) {
     notes.push('Con un solo chico se anota sin promoción: mes o temporada.');
   } else if (kids === 2) {
@@ -92,7 +91,8 @@ export function coloniaVisibleEnrollPlans({ pupilCount = 1, fourthEligible = fal
     plans.push({ key: 'promo_3', label: 'Promo 3 hermanos' });
     notes.push('Con 3 chicos el importe sube y podés pagar la promo de 3 hermanos.');
   } else if (kids === 4) {
-    notes.push('Para usar la promoción, inscribí primero a los tres hermanos y luego al cuarto con solo inscripción.');
+    plans.push({ key: 'promo_3', label: 'Promo 3 hermanos + cuarto con inscripción' });
+    notes.push('Una promoción para los tres primeros. El cuarto paga solo su inscripción.');
   } else {
     notes.push('No hay tarifa para el quinto chico o más.');
   }

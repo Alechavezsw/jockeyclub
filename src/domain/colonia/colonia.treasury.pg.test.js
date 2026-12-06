@@ -463,6 +463,7 @@ describe('colonia tesorería', () => {
       await query(migration('20261205144100_mp_cuenta_colonia'));
       await query(migration('20261205144200_mp_cuenta_colonia_grupo'));
       await query(migration('20261205144300_colonia_conciliacion_mostrador'));
+      await query(migration('20261206132551_colonia_cuatro_hermanos_una_operacion'));
       await query("alter table public.members add birth_date date, add tier text; create table if not exists public.app_settings(key text primary key,value jsonb)");
       const commission = migration('20261203110000_comision_hogar_sin_cuota');
       await query(commission.slice(0,commission.indexOf('insert into public.member_dues_entries')));
@@ -987,8 +988,8 @@ describe('colonia tesorería', () => {
         expect((await query("select id from public.journal_entries where source_id=$1",[order])).rowCount).toBe(0);
       }
     });
-    it.each([[2,340000],[3,500000]])('cobra una promoción por %i hermanos no socios y una inscripción por alumno',async(count,promo)=>{
-      const form={season,plan:'promo_'+count,scope:'todo',method:'transferencia',status:'confirmed',
+    it.each([[2,340000],[3,500000],[4,500000]])('cobra una promoción por %i hermanos no socios y una inscripción por alumno',async(count,promo)=>{
+      const form={season,plan:'promo_'+Math.min(count,3),scope:'todo',method:'transferencia',status:'confirmed',
         bank:'macro',reference:'PROMO-'+count,guardian:{full_name:'Tutor de prueba',document_number:'9999180'+count},
         students:Array.from({length:count},(_,i)=>({full_name:'Prueba '+i,birth_date:'2018-02-01',document_number:'999917'+count+i})),
         tenders:Array.from({length:count},(_,i)=>({amount:50000+(i===0?promo:0),capital:50000+(i===0?promo:0)}))};
@@ -997,6 +998,9 @@ describe('colonia tesorería', () => {
       expect(sums.rows).toEqual([{concept:'colonia_inscripcion',n:count,total:50000*count},{concept:'colonia_promocion',n:1,total:promo}]);
       const total=(await query('select sum(amount)::int total from public.colonia_payments where enrollment_id=any($1::uuid[])',[ids])).rows[0].total;
       expect(total).toBe(50000*count+promo);
+      if (count===4) {
+        expect((await query('select plan_key from public.colonia_enrollments where id=$1',[ids[3]])).rows[0].plan_key).toBe('hermano_4');
+      }
       if (count===3) {
         const fourth={...form,plan:'hermano_4',scope:'inscripcion',
           students:[{full_name:'Cuarto de prueba',birth_date:'2018-01-01',document_number:'99991799'}],
