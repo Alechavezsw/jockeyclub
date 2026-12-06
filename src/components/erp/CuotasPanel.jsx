@@ -1604,7 +1604,7 @@ export default function CuotasPanel({
                               const canRevert = Array.isArray(batch.applied) && batch.applied.length > 0;
                               const okDelete = window.confirm(
                                 canRevert
-                                  ? '¿Revertir esta importación? Se restauran saldo, vencimiento y mora de esos socios.'
+                                  ? '¿Solicitar la reversión de esta importación? Si hay un cobro acreditado por Mercado Pago, el lote se conserva completo para la revisión.'
                                   : '¿Marcar esta importación como eliminada? Los saldos no se revierten (lote anterior).',
                               );
                               if (!okDelete) return;

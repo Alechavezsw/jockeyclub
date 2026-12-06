@@ -881,7 +881,7 @@ export default function PaymentReceiptsPanel({
                                           type="button"
                                           className="payment-receipts-chip tone-void"
                                           disabled={rowBusy}
-                                          title="Anular cobro · revierte saldo, imputaciones y caja"
+                                          title="Solicitar la anulación del cobro"
                                           aria-label="Anular cobro"
                                           onClick={() => openVoidEdit(payment)}
                                         >
@@ -968,9 +968,8 @@ export default function PaymentReceiptsPanel({
                                     }}
                                   >
                                     <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-                                      Anula el cobro por completo: vuelve el saldo, las imputaciones de meses,
-                                      el vencimiento y registra el contraasiento en caja. El comprobante queda
-                                      tachado con quién lo anuló y el motivo.
+                                      Si Mercado Pago ya acreditó el dinero, el recibo sigue pagado y el pedido pasa a Conciliación.
+                                      Para los demás cobros, al confirmar se revierten el saldo, las imputaciones y el asiento de Caja.
                                     </p>
                                     <label className="form-group" style={{ margin: 0 }}>
                                       <span className="form-label">Motivo de la anulación *</span>
@@ -1003,7 +1002,7 @@ export default function PaymentReceiptsPanel({
                                         {busyKey === `void:${payment.id}`
                                           ? <Loader2 size={14} className="spin" aria-hidden="true" />
                                           : null}
-                                        Confirmar anulación
+                                        Confirmar solicitud
                                       </button>
                                     </div>
                                   </form>
