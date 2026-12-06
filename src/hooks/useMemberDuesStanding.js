@@ -4,6 +4,7 @@ import {
   formatMonthsBehind,
   isDuesExemptMember,
   socialDuesStoredBalance,
+  confirmedTennisRemainder,
 } from '../domain/members/dues';
 import { collectionPreview } from '../domain/members/memberPayments';
 import {
@@ -91,7 +92,7 @@ export function useMemberDuesStanding(member, {syncStanding = true} = {}) {
       try {
         const dbId = knownId || await repos.findMemberDbIdByNumber(number);
         if (!alive) return;
-        const [rows, ficha, ledgerLines, agreement, adjustments] = await Promise.all([
+        const [rows, ficha, ledgerLines, agreement, adjustments, settled] = await Promise.all([
           dbId ? repos.listMemberPayments(dbId) : Promise.resolve([]),
           dbId ? repos.getMember(dbId, { withPayments: false }) : Promise.resolve(null),
           number && typeof repos.listFeeLedgerLinesByMemberNumber === 'function'
@@ -103,10 +104,13 @@ export function useMemberDuesStanding(member, {syncStanding = true} = {}) {
           dbId && typeof repos.listDuesPeriodAdjustments === 'function'
             ? repos.listDuesPeriodAdjustments(dbId).catch(() => [])
             : Promise.resolve([]),
+          dbId && typeof repos.listSettledSocialDueOns === 'function'
+            ? repos.listSettledSocialDueOns(dbId).catch(() => null)
+            : Promise.resolve(null),
         ]);
         if (!alive) return;
         if (rows.length) setRemoteHistory(rows);
-        if (ficha) setRemoteFicha(ficha);
+        if (ficha) setRemoteFicha(Array.isArray(settled) ? { ...ficha, settledSocialDueOns: settled } : ficha);
         if (ledgerLines?.length) setRemoteLedger(ledgerLines);
         setFrozenAgreement(agreement || null);
         setRemoteAdjustments(adjustments || []);
@@ -196,7 +200,8 @@ export function useMemberDuesStanding(member, {syncStanding = true} = {}) {
       nextDueDate: persisted?.nextDue || fromHistory.nextDue || memberForHistory?.nextDueDate,
     };
     // Misma cifra que Consultar deuda / acceso: ficha + períodos abiertos.
-    const stored = socialDuesStoredBalance(memberForDebt);
+    const tennis = confirmedTennisRemainder(memberForDebt);
+    const stored = Math.max(0, socialDuesStoredBalance(memberForDebt) - tennis);
     const debt = stored > 0.01
       ? appMonthlyDebtForMember({ ...memberForDebt, outstandingBalance: stored }, { today })
       : null;
@@ -227,7 +232,7 @@ export function useMemberDuesStanding(member, {syncStanding = true} = {}) {
       ? (Number(debt.totalDebt) || 0)
       : (owes
         ? (Number(preview.cash) > 0.01 ? Number(preview.cash) : outstanding)
-        : (Number(preview.cash) > 0.01 ? Number(preview.cash) : 0));
+        : (tennis > 0 ? 0 : Math.max(0, Number(preview.cash) || 0)));
     // next_due_date de ficha = próximo de cuenta (p. ej. 10/12). No es el período a pagar.
     const nextAccountDue = persisted?.nextDue
       || memberForHistory?.nextDueDate
