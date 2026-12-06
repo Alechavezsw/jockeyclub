@@ -31,12 +31,14 @@ export default function JevFloatChat({
     };
   }, []);
 
+  if (!open) return null;
+
   return (
     <div className="jev-float">
-      <div className="jev-float-panel" id="jev-float-panel" hidden={!open}>
+      <div className="jev-float-panel" id="jev-float-panel">
         <JevChatDesk
           layout="float"
-          active={open}
+          active
           brief={brief}
           members={members}
           poolSettings={poolSettings}
@@ -48,18 +50,6 @@ export default function JevFloatChat({
           onClose={() => setOpen(false)}
         />
       </div>
-      {open ? null : (
-        <button
-          type="button"
-          className="jev-float-launch"
-          aria-expanded={false}
-          aria-label="Abrir IA"
-          aria-controls="jev-float-panel"
-          onClick={() => setOpen(true)}
-        >
-          <b>IA</b>
-        </button>
-      )}
     </div>
   );
 }
