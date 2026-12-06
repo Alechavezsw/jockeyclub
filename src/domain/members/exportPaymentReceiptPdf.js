@@ -591,7 +591,7 @@ async function buildPaymentReceiptDoc({ member, payment: sourcePayment, kind = '
   const creditApplied = Number(payment.creditApplied);
   const onAccount = !isBooking && isOnAccountPayment(payment);
   const totalPrice = Number(payment.totalPrice);
-  const splits = !isBooking ? receiptPaymentSplits(payment) : [];
+  const splits = receiptPaymentSplits(payment);
   const infoRows = [
     ['SOCIO', String(member?.name || '—').toUpperCase()],
     ['N° SOCIO', String(member?.memberId || '—')],
@@ -634,7 +634,7 @@ async function buildPaymentReceiptDoc({ member, payment: sourcePayment, kind = '
           : (card.interestFree ? ' · sin interés' : '');
         return [
           splits.length === 2
-            ? (index === 0 ? 'MEDIO 1' : 'MEDIO 2')
+            ? (isBooking ? ['SEÑA', 'SALDO'][index] : ['MEDIO 1', 'MEDIO 2'][index])
             : (index === 0 ? 'MEDIOS' : ''),
           `${detail}: ${amount}${voucherNote}${finNote}`,
         ];

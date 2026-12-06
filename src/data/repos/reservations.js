@@ -138,7 +138,13 @@ export async function completeReservationPayment(id, method = 'efectivo') {
     }),
     'No se pudo completar el pago de la reserva',
   );
-  return data || {};
+  if (!data?.ok) throw new Error('La base no confirmó el cobro de la reserva.');
+  if (data.already) {
+    const row = await unwrap(sb().from('reservations').select('*').eq('id', id).single(),
+      'La reserva ya estaba saldada. Recargá el libro para reimprimir el comprobante.');
+    return { ...data, reservation: M.reservationFromRow(row) };
+  }
+  return data;
 }
 
 export async function listWaitlist() {

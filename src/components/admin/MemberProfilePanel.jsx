@@ -2772,12 +2772,16 @@ export default function MemberProfilePanel({
                               voidedById: user?.id || null,
                               reason,
                             });
-                            await persistDuesVoid(result, {
+                            const outcome = await persistDuesVoid(result, {
                               setMembers,
                               updateMember,
                               addJournalEntry,
                               onAccountEntry,
                             });
+                            if (outcome?.reviewPending) {
+                              setCollectFlash(outcome.message);
+                              return;
+                            }
                             if (isSupabaseConfigured && member?.id && typeof repos.getMember === 'function') {
                               const fresh = await repos.getMember(member.id, { withPayments: true }).catch(() => null);
                               const lines = member.memberId && typeof repos.listFeeLedgerLinesByMemberNumber === 'function'

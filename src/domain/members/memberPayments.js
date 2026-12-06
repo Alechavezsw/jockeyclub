@@ -2996,6 +2996,7 @@ export async function persistDuesCollection(result, {
       const balance = await revertDuesPayment(payment.id, payment.voidReason, {
         voidedByName: payment.voidedByName || payment.voidedBy || null,
       });
+      if (balance?.reviewPending) return balance;
       next = {
         ...next,
         member: {

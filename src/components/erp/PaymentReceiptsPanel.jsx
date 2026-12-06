@@ -1,3 +1,4 @@
+import MpVoidReviews from '../MpVoidReviews';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
@@ -173,6 +174,7 @@ export default function PaymentReceiptsPanel({
   const [methodReason, setMethodReason] = useState('');
   const [voidEditId, setVoidEditId] = useState(null);
   const [voidReason, setVoidReason] = useState('');
+  const [reviewRevision, setReviewRevision] = useState(0);
   const [showVoided, setShowVoided] = useState(true);
 
   const months = useMemo(() => monthOptions(), []);
@@ -365,6 +367,13 @@ export default function PaymentReceiptsPanel({
           ? onAccountEntry
           : undefined,
       });
+      if (persisted.reviewPending) {
+        setVoidEditId(null);
+        setVoidReason('');
+        setNotice(persisted.message);
+        setReviewRevision(revision => revision + 1);
+        return;
+      }
       let refreshed = persisted.member;
       try {
         const hydrated = await hydrateMemberWithPayments(persisted.member);
@@ -546,6 +555,7 @@ export default function PaymentReceiptsPanel({
 
   return (
     <div className="fade-in cuotas-panel payment-receipts-panel">
+      <MpVoidReviews revision={reviewRevision} formatCurrency={formatCurrency} />
       <div className="cuotas-toolbar cuotas-toolbar--local">
         {onBack ? (
           <button type="button" className="btn btn-secondary btn-sm" onClick={onBack}>
