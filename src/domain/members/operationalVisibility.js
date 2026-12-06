@@ -112,11 +112,9 @@ export function isOperationalMember(member, today = new Date()) {
   if (!member) return false;
   const status = String(member.status || '').toLowerCase();
   if (status === 'suspended' || status === 'pending' || status === 'baja') return false;
-  const iso = todayAR(today);
   const baja = bajaDate(member);
-  if (status === 'inactive') return Boolean(baja) && baja > iso;
-  if (status !== 'active') return false;
-  return !baja || baja > iso;
+  if (!baja) return status === 'active';
+  return (status === 'active' || status === 'inactive') && baja > todayAR(today);
 }
 
 /** Ficha que Reactivar puede buscar: inactivo efectivo o suspendido. */

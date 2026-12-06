@@ -1,11 +1,8 @@
-import { startTransition, useEffect, useMemo, useState } from 'react';
+import { startTransition, useMemo, useState } from 'react';
 import { Loader2, Search, X } from 'lucide-react';
 import { memberNumberOf } from '../../domain/members/households';
-import { peekMembersDirectory, searchMembersDirectory } from '../../data/repos';
-import { isSupabaseConfigured } from '../../lib/supabase';
+import { useMemberDirectorySearch } from '../../hooks/useMemberDirectorySearch';
 import { buildMemberLookupIndex, directoryQueryReady, MEMBER_LOOKUP_CAP, searchMemberLookup } from './memberLookup';
-
-const REMOTE_LIMIT = 40;
 
 const moneyFormat = new Intl.NumberFormat('es-AR', {
   style: 'currency',
@@ -27,53 +24,11 @@ export default function MemberLookupPanel({
 }) {
   const [text, setText] = useState('');
   const [query, setQuery] = useState('');
-  const [remote, setRemote] = useState({ query: '', rows: [] });
-  const [busy, setBusy] = useState(false);
   const shown = query.trim();
   const ready = directoryQueryReady(text.trim());
   const index = useMemo(() => buildMemberLookupIndex(members), [members]);
-  const localPadron = index.count >= 80;
-
-  const hits = useMemo(() => {
-    const remoteRows = remote.query === shown ? remote.rows : [];
-    return searchMemberLookup(index, remoteRows, shown);
-  }, [index, remote, shown]);
-
-  useEffect(() => {
-    const raw = query.trim();
-    if (!directoryQueryReady(raw) || !isSupabaseConfigured || localPadron) {
-      setRemote({ query: raw, rows: [] });
-      setBusy(false);
-      return undefined;
-    }
-    const cached = peekMembersDirectory(raw, { limit: REMOTE_LIMIT });
-    if (cached) {
-      setRemote({ query: raw, rows: cached });
-      setBusy(false);
-      return undefined;
-    }
-    const digits = raw.replace(/\D/g, '');
-    const delay = digits.length >= 3 && !/[a-z]/i.test(raw) ? 0 : 60;
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => {
-      setBusy(true);
-      searchMembersDirectory(raw, { limit: REMOTE_LIMIT, signal: ctrl.signal })
-        .then((rows) => {
-          if (ctrl.signal.aborted) return;
-          setRemote({ query: raw, rows: rows || [] });
-          setBusy(false);
-        })
-        .catch((err) => {
-          if (ctrl.signal.aborted || err?.name === 'AbortError') return;
-          setRemote({ query: raw, rows: [] });
-          setBusy(false);
-        });
-    }, delay);
-    return () => {
-      clearTimeout(timer);
-      ctrl.abort();
-    };
-  }, [query, localPadron]);
+  const { rows: remoteRows, busy } = useMemberDirectorySearch(shown);
+  const hits = useMemo(() => searchMemberLookup(index, remoteRows, shown), [index, remoteRows, shown]);
 
   function openHit(member) {
     const id = member?.memberId;
@@ -101,7 +56,7 @@ export default function MemberLookupPanel({
               startTransition(() => setQuery(value));
             }}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && hits[0]) {
+              if (e.key === 'Enter' && text.trim() === shown && hits[0]) {
                 e.preventDefault();
                 openHit(hits[0]);
               }

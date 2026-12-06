@@ -753,6 +753,29 @@ const MEMBERS_GATE_SELECT = [
 const MEMBER_SEARCH_CACHE = new Map();
 const MEMBER_SEARCH_CACHE_MAX = 48;
 let memberLookupRpcOk = true;
+let searchGeneration = 0;
+let searchAuthBound = false;
+
+function readMemberSearch(key) {
+  if (!searchAuthBound && supabase?.auth) {
+    searchAuthBound = true;
+    let previousUser;
+    supabase.auth.onAuthStateChange((_event, session) => {
+      const user = session?.user?.id ?? null;
+      if (previousUser !== undefined && user !== previousUser) {
+        invalidateMemberSearchCache();
+        reactivateSearchBlocked = false;
+        memberLookupCooldownUntil = 0;
+      }
+      previousUser = user;
+    });
+  }
+  const cached = MEMBER_SEARCH_CACHE.get(key);
+  if (!cached) return null;
+  if (cached.expiresAt > Date.now()) return cached.rows;
+  MEMBER_SEARCH_CACHE.delete(key);
+  return null;
+}
 
 function memberSearchKey(query, cap, scope = VISIBILITY_SCOPES.operational) {
   return `${scope}|${String(query || '').trim().toLowerCase()}|${cap}`;
@@ -782,13 +805,14 @@ export async function assertOperationalMemberId(memberDbId) {
 }
 
 function rememberMemberSearch(key, rows) {
-  MEMBER_SEARCH_CACHE.set(key, rows);
+  MEMBER_SEARCH_CACHE.set(key, { rows, expiresAt: Date.now() + 60_000 });
   if (MEMBER_SEARCH_CACHE.size <= MEMBER_SEARCH_CACHE_MAX) return;
   const first = MEMBER_SEARCH_CACHE.keys().next().value;
   MEMBER_SEARCH_CACHE.delete(first);
 }
 
 export function invalidateMemberSearchCache() {
+  searchGeneration += 1;
   MEMBER_SEARCH_CACHE.clear();
 }
 
@@ -810,7 +834,7 @@ export function isMissingRpc(error) {
 /** Cache síncrono del typeahead (misma tecla / atrás no espera red). */
 export function peekMembersDirectory(query, { limit = 20, scope = VISIBILITY_SCOPES.operational } = {}) {
   const cap = Math.min(50, Math.max(5, Number(limit) || 20));
-  return MEMBER_SEARCH_CACHE.get(memberSearchKey(query, cap, scope)) || null;
+  return readMemberSearch(memberSearchKey(query, cap, scope));
 }
 
 let memberLookupCooldownUntil = 0;
@@ -838,7 +862,8 @@ export async function searchMembersDirectory(query, {
   const visibility = MEMBER_SEARCH_RPC[scope] ? scope : VISIBILITY_SCOPES.operational;
   const cap = Math.min(50, Math.max(5, Number(limit) || 20));
   const memoKey = memberSearchKey(raw, cap, visibility);
-  const cached = MEMBER_SEARCH_CACHE.get(memoKey);
+  const cached = readMemberSearch(memoKey);
+  const generation = searchGeneration;
   if (cached) return cached;
 
   if (visibility === VISIBILITY_SCOPES.reactivate && reactivateSearchBlocked) {
@@ -856,11 +881,10 @@ export async function searchMembersDirectory(query, {
 
   const rpcName = MEMBER_SEARCH_RPC[visibility];
   if (visibility === VISIBILITY_SCOPES.operational ? memberLookupRpcOk : true) {
-    const { data, error } = await sb().rpc(rpcName, {
-      p_query: raw,
-      p_limit: cap,
-    }, signal ? { abortSignal: signal } : undefined);
-    if (signal?.aborted) return [];
+    const request = sb().rpc(rpcName, { p_query: raw, p_limit: cap });
+    if (signal) request.abortSignal(signal);
+    const { data, error } = await request;
+    if (signal?.aborted || generation !== searchGeneration) return [];
     if (!error) {
       const mapped = (data || [])
         .map(listRowToMember)
@@ -905,7 +929,9 @@ export async function searchMembersDirectory(query, {
     nameLike,
   );
   req = req.or(operationalListFilter());
+  if (signal) req = req.abortSignal(signal);
   const rows = await unwrap(req.limit(cap), 'No se pudo buscar socios');
+  if (signal?.aborted || generation !== searchGeneration) return [];
   const mapped = (rows || [])
     .map(listRowToMember)
     .filter((member) => memberMatchesVisibility(member, visibility));

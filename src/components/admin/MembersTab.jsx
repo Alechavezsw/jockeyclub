@@ -43,6 +43,7 @@ import {
 } from '../../domain/members/selfService';
 import { memberMoveKey, membershipMovesSeed, uniqueBajas } from '../../domain/members/membershipMoves';
 import { filterOperationalSearchHits } from '../../domain/members/memberDuplicates';
+import { useMemberDirectorySearch } from '../../hooks/useMemberDirectorySearch';
 import { useSnapshotSeed } from '../../hooks/useSnapshots';
 import VirtualCard from '../VirtualCard';
 import CollectDuesModal from './CollectDuesModal';
@@ -1042,8 +1043,7 @@ export default function MembersTab({
   const [membersPanel, setMembersPanel] = useState(() => readMembersPanel('titulares'));
   const [searchQuery, setSearchQuery] = useState('');
   const [requestFocus, setRequestFocus] = useState(null);
-  const [remoteHits, setRemoteHits] = useState([]);
-  const [remoteSearching, setRemoteSearching] = useState(false);
+  const { rows: remoteHits, busy: remoteSearching, refresh: refreshSearch } = useMemberDirectorySearch(searchQuery);
   const [page, setPage] = useState(1);
   const [showAddForm, setShowAddForm] = useState(false);
   const [altaNonce, setAltaNonce] = useState(0);
@@ -1172,10 +1172,12 @@ export default function MembersTab({
     bajas: new Set(uniqueBajas(SOCIETAS_MEMBERSHIP_BAJAS).map((row) => memberMoveKey(row.memberId))),
   }), [SOCIETAS_MEMBERSHIP_ALTAS, SOCIETAS_MEMBERSHIP_BAJAS]);
 
-  const searchDirectory = useMemo(
-    () => mergeMembersById(members, remoteHits),
-    [members, remoteHits],
-  );
+  const localDirectory = useMemo(() => mergeMembersById(members), [members]);
+  const localNumbers = useMemo(() => new Set(localDirectory.map(row => String(row.memberId))), [localDirectory]);
+  const searchDirectory = useMemo(() => {
+    const additional = remoteHits.filter(row => !localNumbers.has(String(row.memberId)));
+    return additional.length ? mergeMembersById(localDirectory, additional) : localDirectory;
+  }, [localDirectory, localNumbers, remoteHits]);
 
   useEffect(() => {
     if (!isSupabaseConfigured) return undefined;
@@ -1241,35 +1243,6 @@ export default function MembersTab({
   useEffect(() => {
     if (quickFilter === 'bajas') loadInactiveMembers();
   }, [quickFilter, loadInactiveMembers]);
-
-  useEffect(() => {
-    const raw = searchQuery.trim();
-    const digits = raw.replace(/\D/g, '');
-    const enough = raw.length >= 2 || digits.length >= 3;
-    if (!enough || !isSupabaseConfigured) {
-      setRemoteHits([]);
-      setRemoteSearching(false);
-      return undefined;
-    }
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      setRemoteSearching(true);
-      repos.searchMembersDirectory(raw, { limit: 40 })
-        .then((rows) => {
-          if (!cancelled) setRemoteHits(rows || []);
-        })
-        .catch(() => {
-          if (!cancelled) setRemoteHits([]);
-        })
-        .finally(() => {
-          if (!cancelled) setRemoteSearching(false);
-        });
-    }, 280);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [searchQuery]);
 
   useEffect(() => {
     if (!expandedMemberId || !isSupabaseConfigured || typeof setMembers !== 'function') return undefined;
@@ -1917,7 +1890,7 @@ export default function MembersTab({
         : [...rows, full];
       setMembers?.(merge);
       setPadronReview(rows => rows && merge(rows));
-      setRemoteHits(rows => rows.map(row => row.id === full.id ? full : row));
+      refreshSearch();
       setReactivationEpoch(n => n + 1);
       setActionFlash(`Reincorporación confirmada · ${full.name} volvió al padrón operativo.`);
       return full;
@@ -3479,7 +3452,7 @@ export default function MembersTab({
               ? { ...row, ...patch, meta: { ...row.meta, ...patch } } : row) ?? rows;
             setMembers?.(refresh);
             setPadronReview(refresh);
-            setRemoteHits(refresh);
+            refreshSearch();
           }}
         />
       ) : null}

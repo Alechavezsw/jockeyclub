@@ -24,7 +24,7 @@ async function setRole(role) {
 }
 
 beforeAll(async () => {
-  ctx = await startEmbeddedPostgres({ label: 'jockey-family-audit' });
+  ctx = await startEmbeddedPostgres({ label: 'jockey-family-audit', clusterOptions: { initdbFlags: ['--encoding=UTF8', '--locale=C'] } });
   client = await ctx.pool.connect();
   await query(`
     create role anon; create role authenticated; create role service_role;
@@ -37,9 +37,13 @@ beforeAll(async () => {
     create function public.has_admin_access() returns boolean language sql stable as $$select public.current_role() in ('admin','superadmin','admin_employee')$$;
     create function public.club_today() returns date language sql stable as $$select current_date$$;
     create function auth.jwt() returns jsonb language sql stable as $$select '{}'::jsonb$$;
-    create table profiles (id uuid primary key,full_name text,email text);
+    create extension pg_trgm;
+    create function public.has_staff_access() returns boolean language sql stable as $$select public.has_admin_access()$$;
+    create function public.lookup_client_ip() returns text language sql stable as $$select 'localhost'::text$$;
+    create table member_lookup_rate(client_key text primary key, window_start timestamptz, hits integer);
+    create table profiles (id uuid primary key,full_name text,email text,document_number text);
     create table members (id uuid primary key default gen_random_uuid(), member_number text unique not null,
-      full_name text not null, status public.member_status default 'active', next_due_date date, tier text default 'socio_individual',
+      full_name text not null, document_number text, email text, phone text, profile_id uuid, status public.member_status default 'active', next_due_date date, tier text default 'socio_individual',
       meta jsonb default '{}', outstanding_balance numeric default 70000, updated_at timestamptz default now());
     create function public.member_is_dues_exempt(public.members) returns boolean language sql stable as $$select false$$;
     create function public.member_dues_balance(uuid) returns numeric language sql stable as $$select outstanding_balance from public.members where id=$1$$;
@@ -49,17 +53,18 @@ beforeAll(async () => {
   `);
   const visibility = migration('20261123120000_inactive_members_operational_split');
   await query(visibility.slice(visibility.indexOf('create or replace function public.member_calendar_date'),
-    visibility.indexOf('create or replace function public.member_is_reactivatable')));
+    visibility.indexOf('create or replace function public.search_members_historical')));
   await query(migration('20261106030000_reactivate_trace'));
   await query(migration('20261206100729_auditoria_familias_inactivos'));
   await query(migration('20261206102515_reactivacion_operativa_desde_padron'));
+  await query(migration('20261206104205_acelerar_busqueda_padron_y_auditoria'));
 }, 120000);
 
 beforeEach(async () => {
   await query('reset role');
   await setRole('admin');
   await query(`
-    truncate app_private.family_audit_events, audit_logs, members, lila_grupo_familiar,
+    truncate app_private.family_audit_events, audit_logs, members, lila_grupo_familiar, profiles, member_lookup_rate,
       inactive_reinstatement_acts, inactive_reinstatement_runs, inactive_reinstatement_periods, inactive_reinstatement_agreements;
     insert into members(member_number, full_name, status, tier, meta) values
       ('101','Integrante de prueba','inactive','grupo_familiar_familiar','{"bajaFecha":"2025-10-02","otra":"conservar"}'),
@@ -72,6 +77,28 @@ beforeEach(async () => {
 afterAll(async () => { client?.release(); if (ctx) await stopEmbeddedPostgres(ctx); });
 
 describe('auditar y remediar familias desde Connect', () => {
+  it('la búsqueda acotada conserva el mismo caso y versión que la lista completa', async () => {
+    await query(`update members set meta=meta || '{"familyPrincipalNumber":"303"}'::jsonb where member_number='101'`);
+    const all = await cases('inactivos');
+    for (const search of ['101', '202', '303', 'Integrante de prueba']) {
+      expect(await cases('inactivos',search)).toEqual(all);
+    }
+    expect((await cases('inactivos','sin coincidencia')).total).toBe(0);
+  });
+  it('busca por palabras en otro orden, DNI con separadores, teléfono y correo y respeta el estado', async () => {
+    await query(`update members set full_name='Ana Gómez',document_number='35.123.456',phone='264-444-9999',
+      email='prueba@example.invalid' where member_number='202';
+      update members set full_name='Ana Gómez',document_number='36.123.456' where member_number='101';
+      insert into profiles(id,full_name,document_number) values(gen_random_uuid(),'Perfil de prueba','35123456')`);
+    for (const text of ['gomez ana', '35123456', '4449999', 'prueba@example.invalid']) {
+      const rows=await query('select member_number,has_portal from search_members_lookup($1,40)',[text]);
+      expect(rows).toEqual([{member_number:'202',has_portal:true}]);
+    }
+    expect(await query("select member_number from search_members_reactivate('gomez ana',40)")).toEqual([{member_number:'101'}]);
+    await setRole('member');
+    expect(await query("select member_number from search_members_lookup('35123456',40)")).toEqual([]);
+    await expect(query("select * from search_members_reactivate('gomez ana',40)")).rejects.toThrow(/permiso/);
+  });
   it('corrige solo el vínculo, conserva la baja y el saldo y firma la decisión una sola vez', async () => {
     const original = await ficha('101');
     const host = await ficha('202');

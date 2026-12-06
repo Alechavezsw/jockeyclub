@@ -1,4 +1,4 @@
-import { foldSearchText, memberMatchesDirectoryQuery, rankMemberSearchHit } from '../../domain/members/households';
+import { foldSearchText, rankMemberSearchHit } from '../../domain/members/households';
 import { filterOperationalSearchHits } from '../../domain/members/memberDuplicates';
 
 export const MEMBER_LOOKUP_CAP = 16;
@@ -68,18 +68,20 @@ export function buildMemberLookupIndex(members) {
       else byDni.set(entry.dni, [entry]);
     }
   }
-  const names = rows.toSorted((a, b) => a.name.localeCompare(b.name));
+  // La búsqueda binaria y la ordenación deben usar el mismo orden de claves.
+  const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+  const names = rows.toSorted((a, b) => compare(a.name, b.name));
   const words = [];
   for (const entry of rows) {
     for (const word of entry.name.split(/[^a-z0-9]+/)) {
       if (word.length >= 2) words.push({ word, entry });
     }
   }
-  words.sort((a, b) => a.word.localeCompare(b.word));
-  const ids = rows.filter((entry) => entry.idDigits).toSorted((a, b) => a.idDigits.localeCompare(b.idDigits));
-  const dnis = rows.filter((entry) => entry.dni).toSorted((a, b) => a.dni.localeCompare(b.dni));
-  const phones = rows.filter((entry) => entry.phone.length >= 6).toSorted((a, b) => a.phone.localeCompare(b.phone));
-  const emails = rows.filter((entry) => entry.email).toSorted((a, b) => a.email.localeCompare(b.email));
+  words.sort((a, b) => compare(a.word, b.word));
+  const ids = rows.filter((entry) => entry.idDigits).toSorted((a, b) => compare(a.idDigits, b.idDigits));
+  const dnis = rows.filter((entry) => entry.dni).toSorted((a, b) => compare(a.dni, b.dni));
+  const phones = rows.filter((entry) => entry.phone.length >= 6).toSorted((a, b) => compare(a.phone, b.phone));
+  const emails = rows.filter((entry) => entry.email).toSorted((a, b) => compare(a.email, b.email));
   return {
     count: rows.length,
     byId,
@@ -138,7 +140,8 @@ export function searchMemberLookup(index, remoteRows, raw) {
   for (const member of remoteRows || []) {
     const row = withName(member);
     const id = String(row?.memberId || '');
-    if (!id || found.has(id) || !memberMatchesDirectoryQuery(row, query)) continue;
+    // La RPC también busca por teléfono y correo, aunque su respuesta no exponga esos campos.
+    if (!id || found.has(id)) continue;
     found.set(id, { row, rank: rankMemberSearchHit(row, query), name: foldSearchText(row.name) });
   }
 

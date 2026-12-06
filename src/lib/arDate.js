@@ -56,6 +56,9 @@ export function formatISODateLongAR(iso) {
 }
 
 const AR_BUENOS_AIRES = 'America/Argentina/Buenos_Aires';
+const dayFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: AR_BUENOS_AIRES, year: 'numeric', month: '2-digit', day: '2-digit',
+});
 
 /**
  * YYYY-MM-DD en Argentina.
@@ -70,12 +73,7 @@ export function todayAR(date = new Date()) {
   }
   const when = date instanceof Date ? date : new Date(date);
   const safe = Number.isNaN(when.getTime()) ? new Date() : when;
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: AR_BUENOS_AIRES,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(safe);
+  const parts = dayFormatter.formatToParts(safe);
   const get = (type) => parts.find((part) => part.type === type)?.value || '';
   return `${get('year')}-${get('month')}-${get('day')}`;
 }

@@ -91,35 +91,41 @@ export function membersLikelySamePerson(a, b) {
   return false;
 }
 
-/**
- * Ocultar ficha histórica / baja cuando ya hay una operativa de la misma persona.
- * Los marcados historicalDuplicate no aparecen en padrón/cobranza salvo Nº exacto.
- */
-export function shouldHideDuplicateFromOperationalSearch(member, { peers = [], query = '' } = {}) {
-  if (!member) return true;
-  const status = String(member.status || 'active').toLowerCase();
-  const live = status === 'active';
-  if (live && !isHistoricalDuplicateMember(member)) return false;
-
-  const digits = String(query || '').replace(/\D/g, '');
-  const nro = normalizeMemberNumber(member.memberId || member.memberNumber);
-  if (digits.length >= 3 && nro && nro === digits) return false;
-
-  // Ficha canónica reemplazada: no debe existir en listados operativos.
-  if (isHistoricalDuplicateMember(member)) return true;
-
-  if (status !== 'active') {
-    const name = foldPersonName(member.name || member.fullName);
-    const hasActiveSamePerson = (peers || []).some((row) => {
-      if (row === member) return false;
-      if (String(row.status || 'active').toLowerCase() !== 'active') return false;
-      return membersLikelySamePerson(member, row)
-        || (name && foldPersonName(row.name || row.fullName) === name);
-    });
-    if (hasActiveSamePerson) return true;
+function liveDuplicateKeys(rows) {
+  const names = new Set();
+  const documents = new Set();
+  const numbers = new Set();
+  const canonical = new Set();
+  for (const row of rows) {
+    if (!row || String(row.status || 'active').toLowerCase() !== 'active') continue;
+    const name = foldPersonName(row.name || row.fullName);
+    const document = normalizeDocumentDigits(row.documentNumber || row.dni);
+    const number = normalizeMemberNumber(row.memberId || row.memberNumber);
+    const reference = canonicalMemberNumberOf(row);
+    if (name) names.add(name);
+    if (document.length >= 7) documents.add(document);
+    if (number) numbers.add(number);
+    if (reference) canonical.add(reference);
   }
+  return { names, documents, numbers, canonical };
+}
 
-  return false;
+function hideFromSearch(member, digits, active) {
+  if (!member) return true;
+  const historical = isHistoricalDuplicateMember(member);
+  if (String(member.status || 'active').toLowerCase() === 'active' && !historical) return false;
+  const number = normalizeMemberNumber(member.memberId || member.memberNumber);
+  if (digits.length >= 3 && number === digits) return false;
+  if (historical) return true;
+  return active.numbers.has(number) || active.canonical.has(number)
+    || active.numbers.has(canonicalMemberNumberOf(member))
+    || active.names.has(foldPersonName(member.name || member.fullName))
+    || active.documents.has(normalizeDocumentDigits(member.documentNumber || member.dni));
+}
+
+/** La búsqueda por número exacto sigue permitiendo abrir una baja histórica. */
+export function shouldHideDuplicateFromOperationalSearch(member, { peers = [], query = '' } = {}) {
+  return hideFromSearch(member, normalizeDocumentDigits(query), liveDuplicateKeys(peers));
 }
 
 /**
@@ -188,5 +194,7 @@ export function findDuplicateMemberGroups(members = []) {
 
 export function filterOperationalSearchHits(hits = [], query = '') {
   const list = Array.isArray(hits) ? hits : [];
-  return list.filter((row) => !shouldHideDuplicateFromOperationalSearch(row, { peers: list, query }));
+  const active = liveDuplicateKeys(list);
+  const digits = normalizeDocumentDigits(query);
+  return list.filter(row => !hideFromSearch(row, digits, active));
 }
