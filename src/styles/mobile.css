@@ -807,10 +807,113 @@
     min-height: 3.15rem;
   }
 
+  .members-stat-cards {
+    display: none;
+  }
+
+  .members-padron-table .members-padron-row {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas:
+      "who who"
+      "id id"
+      "cat cat"
+      "join phone"
+      "actions actions";
+    gap: 0.35rem 0.75rem;
+    align-items: start;
+    margin: 0 0 0.55rem;
+    padding: 0.8rem 0.85rem 0.7rem;
+    border-radius: 16px;
+  }
+
+  .members-padron-table th:first-child,
+  .members-padron-table .members-padron-row td,
+  .members-padron-table .members-padron-row td:first-child {
+    display: block;
+    min-width: 0;
+    width: auto;
+    max-width: none;
+    padding: 0;
+    margin: 0;
+    border: 0;
+  }
+
+  .members-padron-table .members-padron-row td::before {
+    display: block;
+    margin: 0 0 0.12rem;
+    font-size: 0.62rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+
+  .members-padron-table .members-padron-row td:first-child {
+    grid-area: who;
+    padding-right: 5.6rem;
+  }
+
+  .members-padron-table .members-padron-row td:first-child::before,
+  .members-padron-table .members-padron-id::before,
+  .members-padron-table .members-padron-row td[data-label="Categoría"]::before,
+  .members-padron-table .members-padron-row td[data-label="Cuota"]::before,
+  .members-padron-table .members-padron-actions::before {
+    display: none;
+  }
+
+  .member-profile-cell {
+    min-width: 0;
+    max-width: none;
+  }
+
+  .members-padron-table .members-padron-row td.members-padron-id {
+    grid-area: id;
+    display: flex;
+    align-items: baseline;
+    gap: 0.35rem;
+    font-size: 1rem;
+  }
+
+  .members-padron-id-k {
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: var(--text-muted);
+  }
+
+  .members-padron-table .members-padron-row td[data-label="Categoría"] {
+    grid-area: cat;
+  }
+
+  .members-padron-table .members-padron-row td.members-padron-join {
+    grid-area: join;
+  }
+
+  .members-padron-table .members-padron-row td.members-padron-phone {
+    grid-area: phone;
+  }
+
+  .members-padron-table .members-padron-row td[data-label="Cuota"] {
+    position: absolute;
+    top: 0.85rem;
+    right: 0.85rem;
+    width: auto;
+    text-align: right;
+    font-size: 1.05rem;
+  }
+
+  .members-padron-actions {
+    grid-area: actions;
+    display: flex;
+    padding-top: 0.15rem;
+  }
+
   .members-padron-row,
   .cuotas-app-pay-list > li {
     content-visibility: auto;
-    contain-intrinsic-size: auto 72px;
+    contain-intrinsic-size: auto 168px;
   }
 }
 
@@ -1090,7 +1193,7 @@
 /* El inicio en el celular: Pulso e IA no tapan el desglose, y el buscador entra. */
 @media (max-width: 860px) {
   .app-container:has(.admin-dock) .main-content {
-    padding-bottom: calc(9.4rem + env(safe-area-inset-bottom));
+    padding-bottom: calc(5.2rem + env(safe-area-inset-bottom));
   }
 
   .jev-float {
@@ -1131,5 +1234,105 @@
   .member-lookup .payment-receipts-hit-cta,
   .member-lookup .member-lookup-balance {
     margin-left: auto;
+  }
+
+  .padron-top-ops {
+    flex-wrap: nowrap;
+    gap: 0.35rem;
+    overflow: visible;
+    margin-bottom: 0.75rem;
+  }
+
+  .padron-top-ops > .page-header-member-op {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: none;
+    padding: 0.32rem 0.35rem 0.34rem;
+    gap: 0.06rem;
+    border-radius: 8px;
+  }
+
+  .padron-top-ops .page-header-member-op-label {
+    font-size: 0.64rem;
+    letter-spacing: 0.03em;
+    gap: 0.2rem;
+  }
+
+  .padron-top-ops .page-header-member-op-hint {
+    font-size: 0.56rem;
+    line-height: 1.15;
+    white-space: normal;
+  }
+
+  .members-toolbar {
+    flex-wrap: nowrap;
+    overflow: hidden;
+    gap: 0.3rem;
+    width: 100%;
+    min-width: 0;
+    padding: 0.28rem;
+  }
+
+  .members-toolbar-divider {
+    display: none;
+  }
+
+  .members-toolbar-filter {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: none;
+    padding-left: 0.35rem;
+  }
+
+  .members-toolbar-group {
+    flex: 0 0 auto;
+    gap: 0.2rem;
+  }
+
+  .members-toolbar-btn {
+    min-height: 34px;
+    padding: 0.28rem 0.42rem;
+    font-size: 0.72rem;
+  }
+
+  .members-panel-rail {
+    flex-wrap: wrap;
+    overflow: visible;
+    gap: 0.3rem;
+    padding: 0.3rem;
+  }
+
+  .members-panel-rail > .members-panel-tab {
+    flex: 1 1 calc(50% - 0.3rem);
+    min-width: 0;
+    width: auto;
+    justify-content: space-between;
+    padding: 0.38rem 0.5rem;
+    font-size: 0.74rem;
+    gap: 0.28rem;
+  }
+
+  .members-panel-tab span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .cuotas-panel .due-collect-copy,
+  .cuotas-panel .due-collect-lines {
+    display: none;
+  }
+
+  .cuotas-panel .due-collect-money {
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  .ops-dash-title-row .btn.ops-dash-alta {
+    min-height: 0;
+    height: 22px;
+    padding: 0 0.42rem;
+    font-size: 0.62rem;
   }
 }

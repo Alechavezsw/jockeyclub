@@ -207,6 +207,20 @@ const RELATIONSHIP_OPTIONS = [
 ];
 
 const MEMBERS_PAGE_SIZE = 50;
+const MEMBERS_PAGE_SIZE_PHONE = 12;
+
+function usePhoneLayout() {
+  const [phone, setPhone] = useState(() => (
+    typeof window !== 'undefined' && window.matchMedia('(max-width: 860px)').matches
+  ));
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 860px)');
+    const sync = () => setPhone(media.matches);
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, []);
+  return phone;
+}
 const EMPTY_PADRON_HOUSEHOLD = {
   total: 0,
   titulares: 0,
@@ -1045,6 +1059,8 @@ export default function MembersTab({
   const [requestFocus, setRequestFocus] = useState(null);
   const { rows: remoteHits, busy: remoteSearching, refresh: refreshSearch } = useMemberDirectorySearch(searchQuery);
   const [page, setPage] = useState(1);
+  const phoneLayout = usePhoneLayout();
+  const pageSize = phoneLayout ? MEMBERS_PAGE_SIZE_PHONE : MEMBERS_PAGE_SIZE;
   const [showAddForm, setShowAddForm] = useState(false);
   const [altaNonce, setAltaNonce] = useState(0);
   const [altaSuccess, setAltaSuccess] = useState(null);
@@ -1452,11 +1468,11 @@ export default function MembersTab({
     });
   }, [familyGroups, searchQuery, quickFilter, tierFilter, moveIds]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredMembers.length / MEMBERS_PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(filteredMembers.length / pageSize));
   const safePage = Math.min(page, totalPages);
   const pageMembers = useMemo(() => {
-    const start = (safePage - 1) * MEMBERS_PAGE_SIZE;
-    return filteredMembers.slice(start, start + MEMBERS_PAGE_SIZE);
+    const start = (safePage - 1) * pageSize;
+    return filteredMembers.slice(start, start + pageSize);
   }, [filteredMembers, safePage]);
 
   useEffect(() => {
@@ -2863,7 +2879,7 @@ export default function MembersTab({
         subtitle={
           filteredMembers.length === 0
             ? (listReady || searchQuery.trim() ? 'Sin resultados' : 'Preparando el listado…')
-            : `${((safePage - 1) * MEMBERS_PAGE_SIZE) + 1}–${Math.min(safePage * MEMBERS_PAGE_SIZE, filteredMembers.length)} de ${filteredMembers.length.toLocaleString('es-AR')}`
+            : `${((safePage - 1) * pageSize) + 1}–${Math.min(safePage * pageSize, filteredMembers.length)} de ${filteredMembers.length.toLocaleString('es-AR')}`
         }
         count={(
           showingTitulares
@@ -2879,7 +2895,7 @@ export default function MembersTab({
         <span>
           {filteredMembers.length === 0
             ? (listReady || searchQuery.trim() ? 'Sin resultados' : 'Preparando el listado…')
-            : `${((safePage - 1) * MEMBERS_PAGE_SIZE) + 1}–${Math.min(safePage * MEMBERS_PAGE_SIZE, filteredMembers.length)} de ${filteredMembers.length.toLocaleString('es-AR')}`}
+            : `${((safePage - 1) * pageSize) + 1}–${Math.min(safePage * pageSize, filteredMembers.length)} de ${filteredMembers.length.toLocaleString('es-AR')}`}
         </span>
         <div className="members-pager-controls">
           <button
@@ -2999,7 +3015,8 @@ export default function MembersTab({
                     </div>
                   </td>
                   <td data-label="Credencial" className="members-padron-id">
-                    {m.memberId.replace(/(\d{4})/g, '$1 ').trim()}
+                    <span className="members-padron-id-k">Nº</span>
+                    <b className="tabular-nums">{m.memberId}</b>
                   </td>
                   <td data-label="Categoría">
                     <TierChip
@@ -3392,10 +3409,10 @@ export default function MembersTab({
         </table>
       </div>
 
-      {filteredMembers.length > MEMBERS_PAGE_SIZE ? (
+      {filteredMembers.length > pageSize ? (
         <div className="members-pager members-pager--bottom" aria-live="polite">
           <span>
-            {((safePage - 1) * MEMBERS_PAGE_SIZE) + 1}–{Math.min(safePage * MEMBERS_PAGE_SIZE, filteredMembers.length)} de {filteredMembers.length.toLocaleString('es-AR')}
+            {((safePage - 1) * pageSize) + 1}–{Math.min(safePage * pageSize, filteredMembers.length)} de {filteredMembers.length.toLocaleString('es-AR')}
           </span>
           <div className="members-pager-controls">
             <button
