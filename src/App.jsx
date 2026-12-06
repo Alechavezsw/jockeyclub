@@ -47,8 +47,7 @@ import { applyMemberListRefresh, attachHouseholdToMembers } from './domain/membe
 // LILA ya no se aplica del lado del cliente; solo lo usan los reportes de administración.
 import { loadDisciplineCatalog } from './domain/sports/disciplines';
 import { loadTierCatalog, mergeOfficialTiers, setRuntimeTierCatalog, stripExampleTiers } from './domain/members/tiers';
-import { isProductionWithoutBackend, isSupabaseConfigured, supabase } from './lib/supabase';
-import ConfigError from './components/ConfigError';
+import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { BrandSplash, JockeyWordmark, SilksBand } from './components/brand/JockeyBrand';
 import { notifyNextOnWaitlist } from './domain/reservations/waitlist';
 import { clubCancelledReservationNotice } from './domain/reservations/clubCancelNotice';
@@ -161,48 +160,11 @@ function loadInitialReservations() {
 // RR.HH. personal: novedades, faltas, tardanzas, permisos, solicitudes
 // NUEVO: Semillas para Solicitudes, Pedidos y Reclamos
 // NUEVO: Semillas para Bandeja de Entrada de Mensajería
-export default function App() {
-  // Constante del build: en producción sin backend no hay portal que montar. Va en un
-  // componente aparte para que los hooks del portal no queden detrás de un return.
-  if (isProductionWithoutBackend) {
-    return <ConfigError />;
-  }
-  return <ClubPortal />;
-}
-
-function clearCloudBusinessLocalCache() {
-  if (!isSupabaseConfigured || typeof localStorage === 'undefined') return;
-  const keep = new Set([
-    'jockey-theme',
-    'jockey-alert-acks',
-    'jockey-notif-dismissed-v2',
-    'jockey-saved-news',
-    'padronFold:v1',
-  ]);
-  try {
-    const keys = [];
-    for (let i = 0; i < localStorage.length; i += 1) {
-      const key = localStorage.key(i);
-      if (!key) continue;
-      if (keep.has(key)) continue;
-      if (key.startsWith('sb-') || key.includes('supabase')) continue;
-      if (key.startsWith('jockey-read-messages:')) continue;
-      if (key.startsWith('jockey-') || key.startsWith('padronFold:')) keys.push(key);
-    }
-    keys.forEach((key) => localStorage.removeItem(key));
-  } catch {
-    /* private mode / quota */
-  }
-}
-
-function ClubPortal() {
+export default function ClubPortal() {
   const { user, loading: authLoading, isAuthenticated, role, desk, needsDeskChoice, canAccessAdmin: sessionCanAccessAdmin } = useAuth();
   const userRole = role || 'member';
   const cloudMode = isSupabaseConfigured;
   const localDemoReady = useRef(isSupabaseConfigured);
-  useEffect(() => {
-    clearCloudBusinessLocalCache();
-  }, []);
   const [demoMembers, setDemoMembers] = useState([]);
   const hydratedRef = useRef(false);
   const membersLoadStartedRef = useRef(false);
@@ -2442,29 +2404,7 @@ function ClubPortal() {
   }
 
   if (!isAuthenticated) {
-    return (
-      <div
-        className={`app-container${isPublicRegistro ? ' is-public-join' : ' is-public-login'}`}
-        data-theme="light"
-      >
-        {!isPublicRegistro ? (
-          <>
-            <div className="ambient-glow ambient-glow-1" />
-            <div className="ambient-glow ambient-glow-2" />
-          </>
-        ) : null}
-        <main
-          className="main-content"
-          style={isPublicRegistro ? { padding: 0, maxWidth: 'none' } : undefined}
-        >
-          <PublicRoutes
-            pathname={location.pathname}
-            concessions={erp.concessions || []}
-            canonPayments={erp.canonPayments || []}
-          />
-        </main>
-      </div>
-    );
+    return <PublicRoutes pathname={location.pathname} concessions={erp.concessions} canonPayments={erp.canonPayments} />;
   }
 
   const isAccessGate = location.pathname.startsWith('/acceso');

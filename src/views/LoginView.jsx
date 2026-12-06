@@ -6,7 +6,7 @@ import { ROLE_LABELS } from '../domain/auth/roles';
 import { APP_TAGLINE } from '../domain/system/appBrand';
 import { JockeyWordmark, SilksBand } from '../components/brand/JockeyBrand';
 
-export default function LoginView() {
+export default function LoginView({ onLoginStart }) {
   const { login, authError, setAuthError, isSupabase } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -42,6 +42,7 @@ export default function LoginView() {
     setEmail(nextEmail);
     setPassword(nextPassword);
     setSubmitting(true);
+    onLoginStart?.();
     setAuthError('');
     try {
       await login({ email: nextEmail, password: nextPassword });
@@ -113,7 +114,7 @@ export default function LoginView() {
       >
         <div style={{ textAlign: 'center' }}>
           <img
-            src="/logo-jockey-club.png?v=clavos-blancos"
+            src="/escudo-connect-384.webp"
             alt="Escudo Jockey Club San Juan"
             className="club-mark"
             style={{
@@ -130,7 +131,7 @@ export default function LoginView() {
           </p>
         </div>
 
-        <form onSubmit={onSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+        <form onFocus={onLoginStart} onSubmit={onSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
           <div>
             <label className="form-label" htmlFor="login-email">Correo electrónico</label>
             <div style={{ position: 'relative' }}>

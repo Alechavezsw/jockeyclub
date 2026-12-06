@@ -4,7 +4,7 @@ import { BrowserRouter } from 'react-router-dom'
 import './index.css'
 import './styles/mobile.css'
 import './styles/mobile-ui.css'
-import App from './App.jsx'
+import ConnectEntry from './app/ConnectEntry.jsx'
 import { AuthProvider } from './context/AuthContext.jsx'
 import ErrorBoundary from './components/ErrorBoundary.jsx'
 
@@ -13,7 +13,7 @@ createRoot(document.getElementById('root')).render(
     <ErrorBoundary>
       <BrowserRouter>
         <AuthProvider>
-          <App />
+          <ConnectEntry />
         </AuthProvider>
       </BrowserRouter>
     </ErrorBoundary>

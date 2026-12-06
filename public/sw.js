@@ -1,12 +1,8 @@
-const CACHE_NAME = 'jockey-connect-cache-v26';
+const CACHE_NAME = 'jockey-connect-cache-v27';
 const ASSETS_TO_CACHE = [
-  '/',
   '/index.html',
-  '/perfil',
-  '/cuenta',
-  '/reservas',
   '/favicon.svg',
-  '/logo-jockey-club.png',
+  '/escudo-connect-384.webp',
   '/manifest.json'
 ];
 

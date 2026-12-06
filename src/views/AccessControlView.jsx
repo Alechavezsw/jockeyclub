@@ -763,7 +763,7 @@ export default function AccessControlView({
       <div className="access-gate-stack">
         <header className="access-gate-header">
           <div className="access-gate-brand">
-            <img className="club-mark" src="/logo-jockey-club.png?v=clavos-blancos" alt="Jockey Club San Juan" width={44} height={44} />
+            <img className="club-mark" src="/escudo-connect-384.webp" alt="Jockey Club San Juan" width={44} height={44} />
             <div style={{ minWidth: 0 }}>
               <div className="serif-font" style={{ fontSize: '1rem', color: 'var(--text-gold)', letterSpacing: '0.08em', textTransform: 'uppercase' }}>
                 Acceso

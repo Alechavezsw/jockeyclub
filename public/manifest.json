@@ -4,12 +4,12 @@
   "description": "Jockey Connect: portal oficial de socios y ERP operativo del Jockey Club San Juan, Sede Rivadavia.",
   "icons": [
     {
-      "src": "/logo-jockey-club.png",
+      "src": "/escudo-connect-192.png",
       "type": "image/png",
       "sizes": "192x192"
     },
     {
-      "src": "/logo-jockey-club.png",
+      "src": "/escudo-connect-512.png",
       "type": "image/png",
       "sizes": "512x512",
       "purpose": "any maskable"

@@ -595,15 +595,14 @@ export default function AdminView({
     const load = TAB_PREFETCH[tabKey];
     if (!load || prefetchedTabs.current.has(tabKey)) return;
     prefetchedTabs.current.add(tabKey);
-    const run = () => { void load(); };
-    if (typeof window.requestIdleCallback === 'function') {
-      window.requestIdleCallback(run, { timeout: 1200 });
-    } else {
-      window.setTimeout(run, 160);
-    }
+    void load().catch(() => prefetchedTabs.current.delete(tabKey));
   };
 
   useEffect(() => {
+    // En celular se prioriza la pantalla elegida y la descarga del padrón.
+    const connection = navigator.connection;
+    if (window.matchMedia?.('(max-width: 767px)')?.matches || connection?.saveData
+      || ['slow-2g', '2g'].includes(connection?.effectiveType)) return undefined;
     const keys = ['members_search', 'dues', 'caja', 'dashboard', 'messaging', 'access'];
     let index = 0;
     let idleId = 0;
