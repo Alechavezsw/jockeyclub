@@ -92,6 +92,51 @@ describe('incomePulse', () => {
     expect(pulse.source).toBe('caja');
   });
 
+  it('la pileta no se cuenta como reserva aunque comparten cuenta', () => {
+    const pulse = incomePulse({
+      chartOfAccounts: chart,
+      today: '2026-12-04',
+      scope: 'month',
+      journalEntries: [
+        {
+          id: 'pileta',
+          date: '2026-12-04',
+          sourceModule: 'pileta',
+          concept: 'Cuota de pileta',
+          lines: [
+            { accountId: 'coa-1.1.09', debit: 90000, credit: 0 },
+            { accountId: 'coa-4.1.02', debit: 0, credit: 90000 },
+          ],
+        },
+        {
+          id: 'salon',
+          date: '2026-12-02',
+          sourceModule: 'reservas',
+          lines: [
+            { accountId: 'coa-1.1.03', debit: 200000, credit: 0 },
+            { accountId: 'coa-4.1.02', debit: 0, credit: 200000 },
+          ],
+        },
+        {
+          id: 'estacionamiento',
+          date: '2026-12-03',
+          sourceModule: 'otros_ingresos',
+          concept: 'Rendición estacionamiento',
+          lines: [
+            { accountId: 'coa-1.1.01', debit: 26000, credit: 0 },
+            { accountId: 'coa-4.1.03', debit: 0, credit: 26000 },
+          ],
+        },
+      ],
+    });
+    const byId = Object.fromEntries(pulse.parts.map((part) => [part.id, part.amount]));
+    expect(byId.pileta).toBe(90000);
+    expect(byId.reservas).toBe(200000);
+    expect(byId.cuotas).toBeUndefined();
+    expect(byId.porteria).toBe(26000);
+    expect(pulse.total).toBe(316000);
+  });
+
   it('un día vacío no inventa un monto', () => {
     const pulse = incomePulse({
       chartOfAccounts: chart,
