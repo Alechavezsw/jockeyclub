@@ -582,9 +582,14 @@
     height: 0;
     min-height: 0;
     overflow: visible;
+    contain: none;
     border: 0;
     background: transparent;
     box-shadow: none;
+  }
+
+  .admin-shell.is-rail-open .admin-rail {
+    z-index: 200;
   }
 
   .admin-shell .admin-rail-brand {
@@ -667,7 +672,7 @@
   .admin-shell.is-rail-open .admin-rail-nav {
     display: flex;
     position: fixed;
-    z-index: 170;
+    z-index: 1;
     left: 0.55rem;
     right: 0.55rem;
     bottom: calc(4.35rem + env(safe-area-inset-bottom));
