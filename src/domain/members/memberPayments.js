@@ -1636,7 +1636,7 @@ export function recordDuesCollection(member, {
     : money(received + money(discount || 0));
   const concession = collectionDiscount(quotedGross, { discount, detail: discountDetail });
   const combinedAllocation = combinesConcepts ? allocateCombinedCharge({
-    amount: concession.gross,
+    amount: money(concession.gross + socialPartPreview.creditApplied),
     socialCapital: socialPartPreview.quota,
     socialSurcharge: socialPartPreview.surcharge,
     tennisCapital: tennisPartPreview.quota,
@@ -1718,13 +1718,13 @@ export function recordDuesCollection(member, {
   const paid = (operationalDue > 0.01 || due > 0 || hasOverdue || monthAlreadyOpen || chargingAdvance)
     ? payMemberDues(account, {
       method: resolvedMethod,
-      amount: collectAmount,
+      amount: combinesConcepts ? money(concession.gross - combinedAllocation.tennisAmount) : collectAmount,
       today,
       periodDueOns: (Array.isArray(periodDueOns) && periodDueOns.length)
         ? periodDueOns
         : (zeroBalanceOpenMonth ? openDueOns : periodDueOns),
       skipSurcharge,
-      chargeScope,
+      chargeScope: combinesConcepts ? 'social' : chargeScope,
     })
     : payUpcomingDues(account, { method: resolvedMethod, today });
 
@@ -1743,7 +1743,7 @@ export function recordDuesCollection(member, {
   const primarySplit = mixed?.splits[0] || null;
   const payment = {
     ...paid.payment,
-    chargeScope: combinesConcepts ? 'all' : 'social',
+    chargeScope: combinedAllocation?.tennisAmount > 0 ? 'all' : 'social',
     method: resolvedMethod,
     bankId: mixed ? null : (duesMethodUsesBank(resolvedMethod) ? bankId : null),
     bankName: mixed ? null : (duesMethodUsesBank(resolvedMethod) ? bankName : null),
@@ -1786,8 +1786,16 @@ export function recordDuesCollection(member, {
       socialAmount: money(combinedAllocation.socialAmount + combinedAllocation.surchargeAmount),
       tennisAmount: combinedAllocation.tennisAmount,
       tennisPeriodDueOns: tennisPeriods,
+      ...(combinedAllocation.tennisAmount > 0 ? {
+        periodDueOns: socialPartPreview.periods.map(row => row.dueOn),
+        socialSchedule: socialPartPreview.periods.map(row => ({
+          dueOn: row.dueOn, capital: money(row.capital), lateBase: money(row.lateBase ?? row.capital),
+        })),
+      } : {}),
+      quota: money(combinedAllocation.socialAmount + combinedAllocation.tennisAmount),
+      surcharge: combinedAllocation.surchargeAmount,
     } : {}),
-    amount: concession.discount > 0 ? concession.cash : paid.payment.amount,
+    amount: combinesConcepts || concession.discount > 0 ? concession.cash : paid.payment.amount,
     discount: concession.discount,
     discountDetail: concession.detail || null,
     // El servidor vuelve a escribir esto desde dues_period_adjustments (no confía en el navegador).
@@ -1823,6 +1831,7 @@ export function recordDuesCollection(member, {
 
   const memberNext = {
     ...paid.member,
+    ...(combinedAllocation ? { outstandingBalance: money(paid.member.outstandingBalance - combinedAllocation.tennisAmount) } : {}),
     paymentHistory: [payment, ...(paid.member.paymentHistory || []).filter((row) => row.id !== paid.payment.id)],
   };
 
@@ -1844,7 +1853,7 @@ export function recordDuesCollection(member, {
   const bothParts = combinedAllocation
     ? { social: money(combinedAllocation.socialAmount + combinedAllocation.surchargeAmount), tennis: combinedAllocation.tennisAmount }
     : socialAndTennisReceiptParts(paymentWithBalance, account);
-  if (bothParts) {
+  if (bothParts?.tennis > 0) {
     paymentWithBalance.socialAmount = bothParts.social;
     paymentWithBalance.tennisAmount = bothParts.tennis;
     const concept = String(paymentWithBalance.concept || '');
@@ -1858,7 +1867,7 @@ export function recordDuesCollection(member, {
   ];
 
   const discountNote = concession.discount > 0 ? ` · Descuento ${concession.detail}` : '';
-  const cobroLabel = bothParts
+  const cobroLabel = bothParts?.tennis > 0
     ? 'Cobro cuota social y abono tenis'
     : (resolvedMethod === 'a_cuenta' ? 'Cobro a cuenta' : 'Cobro cuota social');
   const financingNote = paymentWithBalance.cardFinancing?.financingAmount > 0.009
@@ -2519,7 +2528,9 @@ export function normalizeCobroDueOns(src) {
 export function cobroPeriods(member, payment) {
   const tennisOnly = paymentIsTennisAbonoOnly(payment);
   const skipSurcharge = tennisOnly || duesMethodSkipsSurcharge(payment?.method);
-  const schedule = cobroSchedule(member, payment).map((row) => (
+  const selectedSchedule = payment.tennisAmount > 0 && Array.isArray(payment.socialSchedule)
+    ? payment.socialSchedule : cobroSchedule(member, payment);
+  const schedule = selectedSchedule.map((row) => (
     skipSurcharge ? { ...row, lateBase: 0 } : row
   ));
   // No convertir la diferencia entre saldo y meses en recargo: puede contener
@@ -2890,7 +2901,7 @@ export async function commitDuesCollection(member, payment, { journalEntry = nul
     member: nextMember,
     payment: mergedPayment,
     idempotent: saved.idempotent,
-    journal: atomicJournal,
+    journal: atomicJournal || saved.journal || null,
     authorized: saved.authorized === true,
   };
 }

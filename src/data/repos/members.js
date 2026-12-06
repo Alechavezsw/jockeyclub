@@ -2275,6 +2275,7 @@ export async function registrarCobro({ memberId, amount, periods, idempotencyKey
     payment: { ...M.paymentFromRow(paymentRow), imputations },
     outstandingBalance: balance,
     nextDueDate: data.nextDueDate ? String(data.nextDueDate).slice(0, 10) : null,
+    journal: data.journal || null,
     idempotent: Boolean(data.idempotent),
     imputations,
   };

@@ -1586,6 +1586,16 @@ describe('financiación POS núcleo', () => {
         chargeScope: 'all',
         today: new Date('2026-12-05T12:00:00-03:00'),
       });
+      const otherMonth = {...member, outstandingBalance: 82000, duesOpenPeriods: [
+        {dueOn:'2026-11-10',capital:70000,capitalOpen:70000,lateBase:0},
+        {dueOn,capital:12000,capitalOpen:12000,lateBase:0}],
+        feeLedgerLines: [{...member.feeLedgerLines[0],date:'2026-11-01'},member.feeLedgerLines[1]]};
+      const crossed = recordDuesCollection(otherMonth, {
+        method:'efectivo',amount:82000,periodDueOns:['2026-11-10'],tennisPeriodDueOns:[dueOn],
+        chargeScope:'all',today:new Date('2026-12-05T12:00:00-03:00'),
+      });
+      expect(crossed.payment.periodDueOns).toEqual(['2026-11-10']);
+      expect(crossed.payment.tennisPeriodDueOns).toEqual([dueOn]);
       expect(result.also).toBeUndefined();
       expect(result.payment.amount).toBe(82000);
       expect(result.payment.socialAmount).toBe(70000);
