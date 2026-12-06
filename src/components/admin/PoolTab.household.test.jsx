@@ -17,6 +17,10 @@ vi.mock('../../lib/supabase', () => ({
   supabase: null,
 }));
 
+vi.mock('../../data/repos/access', () => ({
+  getGateMember: vi.fn(async memberId => ({ memberId, gateSocialPeriods: [] })),
+}));
+
 vi.mock('../../data/repos', () => ({
   listHouseholdByPrincipal: vi.fn(async () => []),
   listHouseholdPoolPasses: vi.fn(async () => []),
@@ -69,6 +73,8 @@ describe('grupo familiar de pileta', () => {
   it('cobra el canon con apto y confirma la asistencia en la puerta por separado', async () => {
     const member = {
       ...person('980777', 'Socia de prueba', '1990-01-01', '980777'),
+      outstandingBalance: 12000, nextDueDate: '2025-01-10',
+      duesOpenPeriods: [{ dueOn: '2025-01-10', capital: 12000, chargeScope: 'abono_tenis' }],
       id: '22222222-2222-4222-8222-222222222222', poolMedicalExpiresAt: '2099-03-31',
     };
     const savePasses = vi.fn();
@@ -102,7 +108,7 @@ describe('grupo familiar de pileta', () => {
   it.each(['respuesta perdida','ya acreditado'])('Caja conectada ante %s', async scenario => {
     connection.online = true;
     const member = { ...person('980600','Titular de prueba','1981-05-01','980600'),
-      id: '22222222-2222-4222-8222-222222222222' };
+      id: '22222222-2222-4222-8222-222222222222', outstandingBalance: 12000 };
     const pass = { id:'pase', memberId:member.memberId, journalEntryId:'asiento', payment:{amount:90000,method:'efectivo'} };
     const response = { passes:[pass], tenders:[{method:'efectivo',amount:90000}] };
     const sale = vi.fn().mockRejectedValueOnce(scenario === 'respuesta perdida' ? Error('Respuesta perdida')
@@ -112,7 +118,7 @@ describe('grupo familiar de pileta', () => {
       poolAccesses={[]} setPoolAccesses={merge} recordPoolCanon={legacy} recordPoolSeasonSale={sale} /></MemoryRouter>);
     fireEvent.change(screen.getByRole('textbox',{name:'Buscar socio de pileta'}),{target:{value:member.memberId}});
     fireEvent.click(screen.getByRole('button',{name:/Titular de prueba/}));
-    const button = screen.getByRole('button',{name:/Cobrar.*90.000/});
+    const button = await screen.findByRole('button',{name:/Cobrar.*90.000/});
     fireEvent.click(button);
     expect((await screen.findByRole('alert')).textContent).toMatch(/perdida|tiene pase/);
     expect(legacy).not.toHaveBeenCalled();
@@ -123,7 +129,7 @@ describe('grupo familiar de pileta', () => {
     }
     fireEvent.click(button);
     await waitFor(() => expect(downloadPaymentReceiptPdf).toHaveBeenCalledTimes(1));
-    expect(sale.mock.calls[0][0]).toMatchObject({numbers:[member.memberId],total:90000,reviewedBalance:0});
+    expect(sale.mock.calls[0][0]).toMatchObject({numbers:[member.memberId],total:90000,reviewedBalance:12000});
     expect(sale.mock.calls[1][0]).toEqual(sale.mock.calls[0][0]);
     expect(merge.mock.lastCall[0]([{id:'otro'}])).toEqual([pass,{id:'otro'}]);
     expect(downloadPaymentReceiptPdf.mock.lastCall[0].payment.id).toBe('asiento');

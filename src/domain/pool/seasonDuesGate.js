@@ -1,17 +1,11 @@
 /** Control de cuota social para la sede y la pileta. */
 
 import {
-  DUES_DUE_DAY,
-  DUES_AMET_DUE_DAY,
-  isAmetDuesMember,
   openPeriodUncoveredCapital,
-  duesAmountForMember,
   duesDueDayForMember,
   duesOpenPeriodsOf,
   householdHasCommissionMember,
   isDuesExemptMember,
-  pinDuesDueDate,
-  socialDuesStoredBalance,
 } from '../members/dues';
 import { familyPrincipalOf, isFamilyDependent, memberNumberOf } from '../members/households';
 import { isOperationalMember } from '../members/operationalVisibility';
@@ -33,120 +27,53 @@ export const DUES_DEBT_BLOCK_REASON_GROUP = 'El titular tiene deuda de meses ant
  * Si el titular no está en la lista, se evalúa la ficha tal cual (no se inventa una mora).
  */
 export function accountHolderOf(member, members = []) {
-  if (!member || !isFamilyDependent(member)) return member;
+  if (!member) return member;
+  if (!isFamilyDependent(member)) {
+    if (Array.isArray(member.gateSocialPeriods)) return member;
+    const fresh = members[0];
+    return Array.isArray(fresh?.gateSocialPeriods) && memberNumberOf(fresh) === memberNumberOf(member) ? fresh : member;
+  }
   const key = familyPrincipalOf(member);
   const holder = (members || []).find((row) => memberNumberOf(row) === key);
   return holder || member;
 }
 
-/**
- * Vencimientos con capital abierto. Null si la ficha todavía no trajo los períodos.
+/** El servidor devuelve únicamente el capital social exigible, agrupado por mes.
+ * En fichas locales, un período necesita alcance social o base social documentada.
  */
-function openDueOns(member) {
-  const rows = duesOpenPeriodsOf(member);
-  if (!rows) return null;
-  const dues = [];
+function socialPeriods(member) {
+  if (Array.isArray(member?.gateSocialPeriods)) return member.gateSocialPeriods;
   const adminBudgets = new Map();
   const regBudgets = new Map();
-  let dated = false;
-  const rowDate = row => String(row?.dueOn || row?.due_on || '').slice(0, 10);
-  for (const row of rows.toSorted((a, b) => rowDate(a).localeCompare(rowDate(b)))) {
-    if (!row || row.voidedAt) continue;
-    const capital = Number(row.capitalOpen ?? row.capital_open ?? row.capital) || 0;
-    if (capital <= 0.009) continue;
-    const due = rowDate(row);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(due) || due <= '1900-01-10') continue;
-    dated = true;
-    const remaining = openPeriodUncoveredCapital(member, due, capital, { periodRow: row, adminBudgets, regBudgets });
-    if (remaining > 0.01) dues.push(due);
+  const periods = [];
+  for (const row of [...(duesOpenPeriodsOf(member) || [])].sort((a, b) => String(a?.dueOn ?? a?.due_on).localeCompare(String(b?.dueOn ?? b?.due_on)))) {
+    if (!row) continue;
+    const dueOn = String(row.dueOn || row.due_on || '').slice(0, 10);
+    if (row.voidedAt || !/^\d{4}-\d{2}-\d{2}$/.test(dueOn) || dueOn <= '1900-01-10') continue;
+    const scope = row.chargeScope || row.charge_scope || row.scope;
+    if (scope && !['cuota_social', 'social'].includes(scope)) continue;
+    const open = Number(row.capitalOpen ?? row.capital_open ?? row.capital) || 0;
+    const other = scope ? 0 : Math.max(0, Number(row.capital ?? open) - Number(row.lateBase ?? row.late_base ?? 0));
+    const remaining = openPeriodUncoveredCapital(member, dueOn, open, { periodRow: row, adminBudgets, regBudgets });
+    const capital = Math.max(0, remaining - other);
+    if (capital > 0.009) periods.push({ dueOn, capital });
   }
-  return dated ? dues : null;
+  return periods;
 }
 
-/**
- * True si hay un período abierto de un mes anterior.
- * Null si no hay períodos hidratados: ahí manda nextDueDate.
- */
-function priorOpenMonth(member, today) {
-  const dues = openDueOns(member);
-  if (!dues) return null;
-  const thisDue = pinDuesDueDate(asDay(today), member);
-  if (!thisDue) return true;
-  return dues.some((due) => due.slice(0, 7) < thisDue.slice(0, 7));
-}
-
-/**
- * True si el saldo de cuota incluye meses anteriores al corriente.
- * El mes en curso se evalúa por separado según el día de ingreso.
- * Si hay períodos abiertos, esos mandan sobre un nextDueDate viejo.
- */
-function commissionHomeSkipsDues(member, members = []) {
-  return householdHasCommissionMember(member, members);
+export function accessDuesDebt(member, members = [], { today = new Date() } = {}) {
+  const holder = accountHolderOf(member, members);
+  const month = todayAR(today).slice(0, 7);
+  const exempt = !holder || isDuesExemptMember(holder) || householdHasCommissionMember(member, members)
+    || householdHasCommissionMember(holder, members);
+  const periods = exempt ? [] : socialPeriods(holder).filter(row => row.dueOn.slice(0, 7) <= month && row.capital > 0);
+  const hasDebt = periods.some(row => row.dueOn.slice(0, 7) < month);
+  const owed = Math.round(periods.reduce((sum, row) => sum + Number(row.capital), 0) * 100) / 100;
+  return { holder, owed, hasDebt, currentMonthOnly: owed > 0 && !hasDebt };
 }
 
 export function hasPriorMonthDuesDebt(member, today = new Date()) {
-  if (!member || isDuesExemptMember(member) || commissionHomeSkipsDues(member)) return false;
-  const when = asDay(today);
-  const stored = socialDuesStoredBalance(member);
-  if (stored <= 0.01) return false;
-
-  const livePrior = priorOpenMonth(member, when);
-  if (livePrior != null) return livePrior;
-
-  // pinDuesDueDate → ISO YYYY-MM-DD (string comparable).
-  const thisDue = pinDuesDueDate(when, member);
-  const nextDue = pinDuesDueDate(member?.nextDueDate, member);
-  const monthly = duesAmountForMember(member, when);
-
-  if (thisDue && nextDue) {
-    if (nextDue < thisDue) return true;
-    // nextDue = vencimiento del mes corriente → solo ese mes (aunque ya venció).
-    if (nextDue === thisDue) return false;
-    // nextDue a futuro: si el capital supera una cuota, hay atraso viejo mal tipiado.
-    if (monthly > 0.01 && stored > monthly + 0.01) return true;
-    return false;
-  }
-
-  if (monthly > 0.01) return stored > monthly + 0.01;
-  return true;
-}
-
-/**
- * Deuda de cuota para carteles de acceso / asistencia.
- * Exentos = 0. Adherente = saldo del titular.
- * hasDebt = solo meses anteriores (bloquea puerta). currentMonthOnly = saldo sin meses anteriores.
- */
-export function accessDuesDebt(member, members = [], { today = new Date() } = {}) {
-  const holder = accountHolderOf(member, members);
-  if (
-    !holder
-    || isDuesExemptMember(holder)
-    || commissionHomeSkipsDues(member, members)
-    || commissionHomeSkipsDues(holder, members)
-  ) {
-    return {
-      holder,
-      owed: 0,
-      hasDebt: false,
-      currentMonthOnly: false,
-    };
-  }
-  const owed = socialDuesStoredBalance(holder);
-  if (owed <= 0.01) {
-    return {
-      holder,
-      owed: 0,
-      hasDebt: false,
-      currentMonthOnly: false,
-    };
-  }
-  const prior = hasPriorMonthDuesDebt(holder, today);
-  return {
-    holder,
-    owed,
-    hasDebt: prior,
-    currentMonthOnly: !prior,
-  };
+  return accessDuesDebt(member, [], { today }).hasDebt;
 }
 
 /**
@@ -188,8 +115,8 @@ export function clubEntryGate(member, {
       season,
     };
   }
-  const dueDay = isAmetDuesMember(debt.holder) ? DUES_AMET_DUE_DAY : DUES_DUE_DAY;
-  const currentMonthOnly = debt.currentMonthOnly && owesStartedMonth(debt.holder, day);
+  const dueDay = duesDueDayForMember(debt.holder);
+  const currentMonthOnly = debt.currentMonthOnly;
   if (currentMonthOnly && Number(day.slice(-2)) > dueDay) {
     return {
       blocked: true,
@@ -215,49 +142,13 @@ export function clubEntryGate(member, {
 }
 
 function dependsOnHolder(member, holder) {
-  return Boolean(member && holder && holder !== member);
+  return Boolean(member && holder && memberNumberOf(holder) !== memberNumberOf(member));
 }
 
-function asDay(value) {
-  if (value instanceof Date && !Number.isNaN(value.getTime())) return value;
-  const raw = String(value || '').slice(0, 10);
-  const d = new Date(`${raw}T12:00:00`);
-  return Number.isNaN(d.getTime()) ? new Date() : d;
-}
-
-/** Con períodos identificados manda su mes. Un vencimiento futuro no es deuda del mes. */
-function owesStartedMonth(member, today) {
-  const month = todayAR(today).slice(0, 7);
-  const dues = openDueOns(member);
-  if (dues) return dues.some(due => due.slice(0, 7) <= month);
-  const nextMonth = String(member?.nextDueDate || '').slice(0, 7);
-  return !nextMonth || nextMonth <= month;
-}
-
-function paidThisMonth(member, today) {
-  const raw = member?.lastPaymentDate;
-  if (!raw) return false;
-  const paid = raw instanceof Date ? raw : new Date(String(raw).includes('T') ? raw : `${String(raw).slice(0, 10)}T12:00:00`);
-  if (Number.isNaN(paid.getTime())) return false;
-  return paid.getFullYear() === today.getFullYear() && paid.getMonth() === today.getMonth();
-}
-
-/**
- * True si, pasado el día de vencimiento (el 10 → desde el 11; AMET el 18 → desde el 19),
- * el socio no cubrió la cuota de este mes. El día de vencimiento todavía puede pagar al día.
- */
 export function isCurrentMonthDuesUnpaid(member, today = new Date()) {
-  if (isDuesExemptMember(member) || commissionHomeSkipsDues(member)) return false;
-  const when = asDay(today);
-  if (when.getDate() <= duesDueDayForMember(member)) return false;
-  if (duesAmountForMember(member, when) <= 0) return false;
-  // Misma fuente que admin (`unpaidCapital` LILA si hay; si no, outstandingBalance).
-  if (socialDuesStoredBalance(member) > 0) return true;
-  if (paidThisMonth(member, when)) return false;
-  const nextDue = pinDuesDueDate(member?.nextDueDate, member);
-  if (!nextDue) return false;
-  const thisDue = pinDuesDueDate(when, member);
-  return Boolean(thisDue && nextDue <= thisDue);
+  const day = todayAR(today);
+  return Number(day.slice(-2)) > duesDueDayForMember(member)
+    && accessDuesDebt(member, [], { today: day }).owed > 0;
 }
 
 export function seasonDuesGate(member, {
@@ -276,7 +167,7 @@ export function seasonDuesGate(member, {
     return { blocked: false, inSeason: false, mora: false, reason: '' };
   }
   const holder = accountHolderOf(member, members);
-  if (commissionHomeSkipsDues(member, members) || commissionHomeSkipsDues(holder, members)) {
+  if (householdHasCommissionMember(member, members) || householdHasCommissionMember(holder, members)) {
     return { blocked: false, inSeason: true, mora: false, reason: '' };
   }
   const unpaid = isCurrentMonthDuesUnpaid(holder, today);
@@ -300,21 +191,8 @@ export function seasonDuesGate(member, {
 export function isPiletaMora(member, { today = new Date(), settings = {}, members = [] } = {}) {
   if (!member) return false;
   if (settings?.seasonBlocksUnpaidDues === false) return false;
-  const holder = accountHolderOf(member, members);
-  if (isDuesExemptMember(holder) || commissionHomeSkipsDues(member, members) || commissionHomeSkipsDues(holder, members)) {
-    return false;
-  }
-  const when = asDay(today);
-  const stored = socialDuesStoredBalance(holder);
-  if (stored <= 0) return isCurrentMonthDuesUnpaid(holder, today);
-  const livePrior = priorOpenMonth(holder, when);
-  if (livePrior === true) return true;
-  if (livePrior === false) return isCurrentMonthDuesUnpaid(holder, today);
-  const nextDue = pinDuesDueDate(holder?.nextDueDate, holder);
-  if (!nextDue) return true;
-  const thisDue = pinDuesDueDate(when, holder);
-  if (thisDue && nextDue < thisDue) return true;
-  return isCurrentMonthDuesUnpaid(holder, today);
+  const debt = accessDuesDebt(member, members, { today });
+  return debt.hasDebt || (debt.currentMonthOnly && Number(todayAR(today).slice(-2)) > duesDueDayForMember(debt.holder));
 }
 
 /**

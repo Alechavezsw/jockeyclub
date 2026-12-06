@@ -20,7 +20,7 @@ vi.mock('../lib/arDate', async importOriginal => ({
 
 afterEach(() => { cleanup(); vi.resetAllMocks(); vi.useRealTimers(); });
 const holder = { id: 'holder', memberId: '3008', tier: 'socio_familiar', status: 'active',
-  name: 'Titular de prueba', nextDueDate: '2026-12-10', outstandingBalance: 70000 };
+  name: 'Titular de prueba', nextDueDate: '2026-12-10', outstandingBalance: 70000, gateSocialPeriods: [{ dueOn: '2026-12-10', capital: 70000 }] };
 const child = { id: 'child', memberId: '3009', tier: 'socio_familiar', status: 'active',
   name: 'Integrante de prueba', familyPrincipalNumber: '3008', documentNumber: '99003009' };
 
@@ -51,7 +51,7 @@ it('registra el rechazo, lo revisa desde ambas pantallas y admite en la siguient
   fireEvent.click(screen.getByRole('button', { name: /Cerrar/i }));
   fireEvent.click(screen.getByRole('button', { name: 'Revisar accesos denegados' }));
   const check = await screen.findByRole('button', { name: 'Verificar estado actual' });
-  latestHolder = { ...holder, outstandingBalance: 0 };
+  latestHolder = { ...holder, outstandingBalance: 12000, gateSocialPeriods: [] };
   fireEvent.click(check);
   await screen.findByText(/Habilitado por cuota social/);
   expect(events).toHaveLength(1);

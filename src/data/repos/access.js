@@ -33,10 +33,15 @@ export async function listDeniedGateLogs(day) {
 
 /** La decisión en puerta requiere el estado actual, sin cargar el padrón ni datos de portal. */
 export async function getGateMember(number) {
-  const row = await unwrap(sb().from('members')
-    .select('id,member_number,document_number,full_name,tier,status,photo_url,joined_at,next_due_date,outstanding_balance,meta')
-    .eq('member_number', String(number)).maybeSingle(), 'No se pudo verificar la ficha en Portería');
-  return M.memberFromRow(row);
+  const [row, periods] = await Promise.all([
+    unwrap(sb().from('members')
+      .select('id,member_number,document_number,full_name,tier,status,photo_url,joined_at,next_due_date,outstanding_balance,meta')
+      .eq('member_number', String(number)).maybeSingle(), 'No se pudo verificar la ficha en Portería'),
+    unwrap(sb().rpc('gate_social_standing', { p_number: String(number) }), 'No se pudo verificar la cuota social'),
+  ]);
+  if (!row) return null;
+  if (!Array.isArray(periods)) throw new Error('No se pudo verificar la cuota social');
+  return { ...M.memberFromRow(row), gateSocialPeriods: periods };
 }
 
 /** Hora HH:MM:SS 24h — Postgres `time` rechaza formatos locales (`p. m.`, puntos, etc.). */

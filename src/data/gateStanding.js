@@ -18,3 +18,17 @@ export async function hydrateGateMember(seed, roster = [], read = isSupabaseConf
   const numbers = new Set(current.map(memberNumberOf));
   return { member, gateMembers: [...current, ...roster.filter(row => !numbers.has(memberNumberOf(row)))] };
 }
+
+/** Combina la lectura de puerta con la ficha usada para el apto y el canon. */
+export function withGateHolder(roster, holder) {
+  if (!holder) return roster;
+  const previous = roster.find(row => String(row.memberId) === String(holder.memberId));
+  const current = previous ? { ...previous,
+    gateSocialPeriods: holder.gateSocialPeriods,
+    tier: holder.tier ?? previous.tier,
+    cuotaCategories: holder.cuotaCategories ?? previous.cuotaCategories,
+    outstandingBalance: holder.outstandingBalance ?? previous.outstandingBalance,
+    commissionHousehold: holder.commissionHousehold ?? previous.commissionHousehold,
+  } : holder;
+  return [current, ...roster.filter(row => row !== previous)];
+}

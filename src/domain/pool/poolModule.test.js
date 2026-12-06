@@ -389,7 +389,7 @@ describe('cuenta del socio', () => {
 
 describe('puerta, mora e invitados', () => {
   it('en temporada la mora de cuota frena el canon', () => {
-    const late = readyMember({ outstandingBalance: 70000, nextDueDate: '2026-12-10' });
+    const late = readyMember({ outstandingBalance: 70000, nextDueDate: '2026-12-10', gateSocialPeriods: [{ dueOn: '2026-12-10', capital: 70000 }] });
     const snap = evaluatePoolAccess(late, { today: TODAY });
     expect(snap.payBlocked).toBe(true);
     expect(snap.canEnable).toBe(false);

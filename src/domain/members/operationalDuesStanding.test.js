@@ -813,7 +813,7 @@ describe('alcance de evidencia operativa (pago / reg / anulado)', () => {
       }],
       duesOpenPeriods: [
         { dueOn: '2026-08-10', capital: 0 },
-        { dueOn: '2026-11-10', capital: 70000 },
+        { dueOn: '2026-11-10', capital: 70000, chargeScope: 'cuota_social' },
       ],
     });
     expect(hasVerifiedOperationalClearEvidence(member)).toBe(false);

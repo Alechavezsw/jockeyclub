@@ -44,7 +44,7 @@ describe('hydrateGateMember', () => {
 
   it('un pago acreditado al titular habilita el siguiente intento del adherente', async () => {
     const child = { memberId: '12', status: 'active', familyPrincipalNumber: '10', tier: 'socio_familiar' };
-    const previous = { memberId: '10', status: 'active', tier: 'socio_familiar', nextDueDate: '2026-12-10', outstandingBalance: 70000 };
+    const previous = { memberId: '10', status: 'active', tier: 'socio_familiar', nextDueDate: '2026-12-10', outstandingBalance: 70000, gateSocialPeriods: [{ dueOn: '2026-12-10', capital: 70000 }] };
     let holder = previous;
     const read = vi.fn(async number => number === '12' ? child : holder);
     async function gate() {
@@ -52,9 +52,9 @@ describe('hydrateGateMember', () => {
       return clubEntryGate(member, { today: '2026-12-11', members: gateMembers });
     }
     expect((await gate()).blocked).toBe(true);
-    holder = { ...holder, outstandingBalance: 7000 };
+    holder = { ...holder, outstandingBalance: 19000, gateSocialPeriods: [{ dueOn: '2026-12-10', capital: 7000 }] };
     expect((await gate()).blocked).toBe(true);
-    holder = { ...holder, outstandingBalance: 0 };
+    holder = { ...holder, outstandingBalance: 12000, gateSocialPeriods: [] };
     expect((await gate()).blocked).toBe(false);
     expect(read).toHaveBeenCalledTimes(6);
     await expect(hydrateGateMember(child, [child, previous], async n => n === '12' ? child : null)).rejects.toThrow(/titular/i);

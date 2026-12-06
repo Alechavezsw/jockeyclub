@@ -9,9 +9,12 @@ import {
   seasonDuesGate,
 } from './seasonDuesGate';
 
+const socialPeriod = (dueOn, capital = 70000) => ({ dueOn, capital, chargeScope: 'cuota_social' });
+
 const familiar = {
   memberId: '1',
   name: 'Ana Pérez',
+  duesOpenPeriods: [socialPeriod('2026-12-10')],
   status: 'active',
   tier: 'socio_familiar',
   outstandingBalance: 70000,
@@ -41,6 +44,7 @@ describe('seasonDuesGate', () => {
     expect(seasonDuesGate({
       ...familiar,
       outstandingBalance: 0,
+      duesOpenPeriods: [],
       lastPaymentDate: '2026-12-10',
       nextDueDate: '2027-01-10',
     }, { today: '2026-12-15' }).blocked).toBe(false);
@@ -75,7 +79,7 @@ describe('piletaPayAccess', () => {
   });
 
   it('después del 10, con saldo, no paga pileta hasta regularizar', () => {
-    const access = piletaPayAccess(familiar, { today: '2026-10-14' });
+    const access = piletaPayAccess({ ...familiar, duesOpenPeriods: [socialPeriod('2026-10-10')] }, { today: '2026-10-14' });
     expect(access.canPay).toBe(false);
     expect(access.detail).toMatch(/mora/i);
   });
@@ -101,8 +105,8 @@ describe('piletaPayAccess', () => {
       outstandingBalance: 140000,
       nextDueDate: '2026-12-10',
       duesOpenPeriods: [
-        { dueOn: '2026-11-10', capital: 70000, capitalOpen: 70000 },
-        { dueOn: '2026-12-10', capital: 70000, capitalOpen: 70000 },
+        socialPeriod('2026-11-10'),
+        socialPeriod('2026-12-10'),
       ],
     }, { today: '2026-12-01' });
     expect(access.canPay).toBe(false);
@@ -125,6 +129,7 @@ describe('piletaPayAccess', () => {
     const access = piletaPayAccess({
       ...familiar,
       nextDueDate: '2026-09-10',
+      duesOpenPeriods: [socialPeriod('2026-09-10')],
     }, { today: '2026-10-05' });
     expect(access.canPay).toBe(false);
   });
@@ -133,6 +138,7 @@ describe('piletaPayAccess', () => {
     const access = piletaPayAccess({
       ...familiar,
       outstandingBalance: 0,
+      duesOpenPeriods: [],
       lastPaymentDate: '2026-10-01',
       nextDueDate: '2026-11-10',
       status: 'active',
@@ -166,7 +172,7 @@ describe('adherente: la mora es la del titular', () => {
   });
 
   it('el adherente no puede pagar pileta si el titular está en mora', () => {
-    const access = piletaPayAccess(adherente, { today: '2026-10-14', members });
+    const access = piletaPayAccess(adherente, { today: '2026-12-14', members });
     expect(access.canPay).toBe(false);
     expect(access.detail).toMatch(/titular/i);
   });
@@ -175,6 +181,7 @@ describe('adherente: la mora es la del titular', () => {
     const alDia = {
       ...titular,
       outstandingBalance: 0,
+      duesOpenPeriods: [],
       lastPaymentDate: '2026-12-10',
       nextDueDate: '2027-01-10',
     };
@@ -197,6 +204,7 @@ describe('clubEntryGate', () => {
     const gate = clubEntryGate({
       ...familiar,
       nextDueDate: '2026-09-10',
+      duesOpenPeriods: [socialPeriod('2026-09-10', 140000)],
       outstandingBalance: 140000,
     }, { today: '2026-10-15' });
     expect(gate.blocked).toBe(true);
@@ -206,20 +214,20 @@ describe('clubEntryGate', () => {
 
   it('bloquea todo el año aunque esté desactivado el control de pileta', () => {
     const opts = { settings: { seasonBlocksUnpaidDues: false } };
-    const pending = { ...familiar, nextDueDate: '2026-10-10' };
+    const pending = { ...familiar, nextDueDate: '2026-10-10', duesOpenPeriods: [socialPeriod('2026-10-10')] };
     expect(clubEntryGate(pending, { ...opts, today: new Date('2026-10-11T02:59:59Z') }).blocked).toBe(false);
     expect(clubEntryGate(pending, { ...opts, today: new Date('2026-10-11T03:00:00Z') }).blocked).toBe(true);
   });
 
   it('no bloquea por fecha vieja con saldo cero ni por un período futuro', () => {
     const opts = { today: '2026-12-11' };
-    expect(clubEntryGate({ ...familiar, outstandingBalance: 0, nextDueDate: '2026-10-10' }, opts).blocked).toBe(false);
-    expect(clubEntryGate({ ...familiar, duesOpenPeriods: [{ dueOn: '2027-01-10', capital: 70000 }] }, opts).blocked).toBe(false);
+    expect(clubEntryGate({ ...familiar, outstandingBalance: 0, duesOpenPeriods: [], nextDueDate: '2026-10-10' }, opts).blocked).toBe(false);
+    expect(clubEntryGate({ ...familiar, duesOpenPeriods: [socialPeriod('2027-01-10')] }, opts).blocked).toBe(false);
   });
 
   it('un mes anterior regularizado no adelanta el corte del mes corriente', () => {
     const member = { ...familiar, nextDueDate: '2026-11-10',
-      duesOpenPeriods: [{ dueOn: '2026-11-10', capital: 70000 }, { dueOn: '2026-12-10', capital: 70000 }],
+      duesOpenPeriods: [socialPeriod('2026-11-10'), socialPeriod('2026-12-10')],
       duesEntries: [{ adminRegularization: true, periodDueOns: ['2026-11-10'], amount: -70000 }],
     };
     expect(clubEntryGate(member, { today: '2026-12-10' }).blocked).toBe(false);
@@ -252,6 +260,7 @@ describe('clubEntryGate', () => {
     const gate = clubEntryGate({
       ...familiar,
       outstandingBalance: 0,
+      duesOpenPeriods: [],
       lastPaymentDate: '2026-10-10',
       nextDueDate: '2026-11-10',
     }, { today: '2026-10-15' });
@@ -279,6 +288,7 @@ describe('clubEntryGate', () => {
       cuotaCategories: ['GRUPO FAMILIAR (Familiar)'],
       outstandingBalance: 77000,
       nextDueDate: '2026-10-10',
+      duesOpenPeriods: [socialPeriod('2026-10-10')],
       commissionHousehold: true,
     };
     const debt = accessDuesDebt(familiar, [], { today: '2026-12-15' });
@@ -303,6 +313,7 @@ describe('clubEntryGate', () => {
       familyPrincipalNumber: '9910',
       outstandingBalance: 70000,
       nextDueDate: '2026-10-10',
+      duesOpenPeriods: [socialPeriod('2026-10-10')],
     };
     const familiar = {
       memberId: '3616',
@@ -311,6 +322,7 @@ describe('clubEntryGate', () => {
       status: 'active',
       outstandingBalance: 77000,
       nextDueDate: '2026-10-10',
+      duesOpenPeriods: [socialPeriod('2026-10-10')],
     };
     const gate = clubEntryGate(familiar, { today: '2026-12-15', members: [titular, familiar] });
     expect(gate.blocked).toBe(false);
@@ -342,6 +354,7 @@ describe('hasPriorMonthDuesDebt', () => {
     expect(hasPriorMonthDuesDebt({
       ...familiar,
       nextDueDate: '2026-09-10',
+      duesOpenPeriods: [socialPeriod('2026-09-10', 140000)],
       outstandingBalance: 140000,
     }, '2026-11-18')).toBe(true);
   });
@@ -372,6 +385,7 @@ describe('accessDuesDebt', () => {
       ...familiar,
       memberId: '1001',
       nextDueDate: '2026-09-10',
+      duesOpenPeriods: [socialPeriod('2026-09-10', 140000)],
       outstandingBalance: 140000,
     };
     const adherente = {
@@ -390,6 +404,7 @@ describe('accessDuesDebt', () => {
     const debt = accessDuesDebt({
       ...familiar,
       nextDueDate: '2026-10-10',
+      duesOpenPeriods: [socialPeriod('2026-10-10')],
       outstandingBalance: 70000,
     }, [], { today: '2026-10-20' });
     expect(debt.hasDebt).toBe(false);
@@ -407,6 +422,7 @@ describe('AMET vence el 18', () => {
     outstandingBalance: 68250,
     lastPaymentDate: '2026-11-18',
     nextDueDate: '2026-12-18',
+    duesOpenPeriods: [socialPeriod('2026-12-18', 68250)],
   };
 
   it('entre el 10 y el 17 no está en mora', () => {
@@ -420,5 +436,35 @@ describe('AMET vence el 18', () => {
     expect(isCurrentMonthDuesUnpaid(amet, '2026-12-18')).toBe(false);
     expect(isCurrentMonthDuesUnpaid(amet, '2026-12-19')).toBe(true);
     expect(seasonDuesGate(amet, { today: '2026-12-19' }).blocked).toBe(true);
+  });
+});
+
+describe('solo la cuota social condiciona el ingreso', () => {
+  const child = { memberId: '2', familyPrincipalNumber: '1', status: 'active' };
+  it.each(['2026-12-05', '2026-12-11', '2026-12-19'])('tenis no bloquea al titular ni al integrante el %s', today => {
+    const holder = { ...familiar, outstandingBalance: 24000, nextDueDate: '2026-09-10',
+      duesOpenPeriods: [{ dueOn: '2026-09-10', capital: 24000, chargeScope: 'abono_tenis' }],
+      gateSocialPeriods: [] };
+    for (const member of [holder, child]) {
+      const opts = { today, members: [holder, child] };
+      expect(clubEntryGate(member, opts)).toMatchObject({ blocked: false, owed: 0 });
+      expect(piletaPayAccess(member, opts).canPay).toBe(true);
+    }
+  });
+
+  it('el saldo sin concepto ni período social no causa mora', () => {
+    const member = { ...familiar, outstandingBalance: 12000, nextDueDate: '2026-01-10', duesOpenPeriods: [] };
+    expect(clubEntryGate(member, { today: '2026-12-20' }).blocked).toBe(false);
+    expect(piletaPayAccess(member, { today: '2026-12-20' }).mora).toBe(false);
+  });
+
+  it('al cancelar la parte social del titular el hijo recupera ambos accesos aun debiendo tenis', () => {
+    const holder = { ...familiar, outstandingBalance: 82000, gateSocialPeriods: [{ dueOn: '2026-12-10', capital: 70000 }] };
+    const opts = { today: '2026-12-11', members: [holder, child] };
+    expect(clubEntryGate(child, opts)).toMatchObject({blocked: true, owed: 70000});
+    expect(piletaPayAccess(child, opts).mora).toBe(true);
+    const paid = { ...opts, members: [{ ...holder, outstandingBalance: 12000, gateSocialPeriods: [] }, child] };
+    expect(clubEntryGate(child, paid)).toMatchObject({blocked: false, owed: 0});
+    expect(piletaPayAccess(child, paid).canPay).toBe(true);
   });
 });

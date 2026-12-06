@@ -15,6 +15,7 @@ const titular = {
   tier: 'socio_familiar',
   outstandingBalance: 70000,
   nextDueDate: '2026-10-10',
+  gateSocialPeriods: [{ dueOn: '2026-10-10', capital: 70000 }],
   lastPaymentDate: '2026-08-12',
 };
 const adherente = {
@@ -85,6 +86,7 @@ describe('memberFacts', () => {
     const facts = memberFacts({
       ...titular,
       nextDueDate: '2026-09-10',
+      gateSocialPeriods: [{ dueOn: '2026-09-10', capital: 140000 }],
       outstandingBalance: 140000,
     }, opts);
     expect(facts.canEnterToday).toBe(false);

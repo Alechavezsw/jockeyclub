@@ -22,7 +22,9 @@ import { searchMembersDirectory, listMembersGateIndex, getMemberByNumber, attach
 import { poolIngressToAccessLog } from '../domain/credentials/accessLog';
 import { familyPrincipalOf, memberNumberOf } from '../domain/members/households';
 import { listHouseholdByPrincipal } from '../data/repos';
-import { householdHasCommissionMember, isDuesExemptMember } from '../domain/members/dues';
+import { accessDuesDebt } from '../domain/pool/seasonDuesGate';
+import { withGateHolder } from '../data/gateStanding';
+import { usePoolGateHolder } from '../hooks/usePoolGateHolder';
 
 function PoolFact({ ok, bad, label, children }) {
   return (
@@ -36,10 +38,7 @@ function PoolFact({ ok, bad, label, children }) {
   );
 }
 
-function poolDuesOwed(member, members = []) {
-  if (!member || isDuesExemptMember(member) || householdHasCommissionMember(member, members)) return 0;
-  return Number(member.outstandingBalance) || 0;
-}
+
 
 /**
  * Entrada de pileta: página de puerta, como /acceso.
@@ -97,7 +96,7 @@ export default function PoolEntranceView({
     };
   }, []);
 
-  const selected = useMemo(() => {
+  const candidate = useMemo(() => {
     if (!selectedId) return null;
     const id = String(selectedId);
     const full = picked && String(picked.memberId) === id && picked.recordScope === 'full' ? picked : null;
@@ -107,13 +106,16 @@ export default function PoolEntranceView({
       || remoteHits.find((m) => String(m.memberId) === id)
       || (picked && String(picked.memberId) === id ? picked : null);
   }, [directory, members, remoteHits, picked, selectedId]);
+  const gate = usePoolGateHolder(candidate, candidate?.outstandingBalance);
+  const selected = gate.ready ? candidate : null;
+
   const roster = useMemo(() => {
     const byId = new Map((directory || []).map((row) => [String(row.memberId), row]));
     for (const row of household) {
-      if (!byId.has(String(row.memberId))) byId.set(String(row.memberId), row);
+      byId.set(String(row.memberId), { ...byId.get(String(row.memberId)), ...row });
     }
-    return [...byId.values()];
-  }, [directory, household]);
+    return withGateHolder([...byId.values()], gate.holder);
+  }, [directory, household, gate.holder]);
   const eval_ = useMemo(
     () => evaluatePoolAccess(selected, { accesses: poolAccesses, today, settings, members: roster }),
     [selected, poolAccesses, today, settings, roster],
@@ -155,7 +157,7 @@ export default function PoolEntranceView({
     return () => { cancel = true; };
   }, [householdPrincipal]);
 
-  const dues = poolDuesOwed(selected, roster);
+  const dues = accessDuesDebt(selected, roster, { today }).owed;
   const verdict = poolEntranceVerdict(selected, eval_, dues);
   const guests = selected ? guestDayAccessesForHost(poolAccesses, selected.memberId, today) : [];
   const dayStats = poolDayStats(poolAccesses, today);
@@ -165,7 +167,7 @@ export default function PoolEntranceView({
     return mergePoolSearchHits(local, remoteHits, { limit: 8 }).map((member) => ({
       member,
       snap: evaluatePoolAccess(member, { accesses: poolAccesses, today, settings, members: directory }),
-      dues: poolDuesOwed(member, directory),
+      dues: isSupabaseConfigured ? null : accessDuesDebt(member, directory, { today }).owed,
     }));
   }, [directory, remoteHits, query, poolAccesses, today, settings]);
 
@@ -349,6 +351,9 @@ export default function PoolEntranceView({
         ) : null}
       </div>
 
+      {candidate && !gate.ready && <p role="status">{gate.error
+        ? <>No se pudo verificar la cuota social. <button type="button" onClick={gate.retry}>Reintentar</button></>
+        : 'Verificando cuota social…'}</p>}
       {error ? <p className="conc-error" role="alert">{error}</p> : null}
 
       {selected ? (
@@ -373,13 +378,15 @@ export default function PoolEntranceView({
             {selected.documentNumber ? ` · DNI ${selected.documentNumber}` : ''}
           </p>
           <p className="pool-entrance-detail">{verdict.detail}</p>
+          {isSupabaseConfigured && (eval_.duesBlocked || eval_.payBlocked) &&
+            <button type="button" className="btn btn-secondary" onClick={gate.retry}>Volver a verificar cuota social</button>}
 
           <dl className="pool-entrance-facts">
             <PoolFact ok={selected.status === 'active'} bad={selected.status !== 'active'} label="Cuenta">
               {selected.status === 'active' ? 'Habilitada' : selected.status === 'inactive' ? 'Baja' : selected.status}
             </PoolFact>
             <PoolFact ok={dues <= 0} bad={dues > 0} label="Cuota social">
-              {dues > 0 ? `No pagó · ${formatCurrency(dues)}` : 'Pagó / al día'}
+              {dues > 0 ? `Pendiente · ${formatCurrency(dues)}` : 'Cuota social al día'}
             </PoolFact>
             <PoolFact
               ok={Boolean(eval_.seasonPaid || eval_.paidToday || poolCanonWaived(eval_))}
@@ -468,7 +475,7 @@ export default function PoolEntranceView({
                 </span>
                 <span className="pool-hit-flags">
                   {poolSearchFlags(snap, owed, formatCurrency).map((flag) => (
-                    <em key={flag.label} className={flag.tone === 'ok' ? 'is-ok' : 'is-bad'}>
+                    <em key={flag.label} className={'is-' + flag.tone}>
                       {flag.label}
                     </em>
                   ))}
