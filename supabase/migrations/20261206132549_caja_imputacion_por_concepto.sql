@@ -194,7 +194,11 @@ begin
   partes:=case when p.method='mixto' then form->'paymentSplits'
     else jsonb_build_array(jsonb_build_object('method',p.method,'amount',p.amount,'bankId',form->>'bankId')) end;
   if jsonb_typeof(partes) is distinct from 'array' then raise exception 'Faltan los medios de pago.'; end if;
-  if exists(select 1 from jsonb_array_elements(partes) m where m->>'method' in ('tarjeta','pos')) then return null; end if;
+  if exists(select 1 from jsonb_array_elements(partes) m where m->>'method' in ('tarjeta','pos')) then
+    if current_setting('jockey.caja_pos_autorizado',true) is distinct from '1' then
+      raise exception 'El cobro con tarjeta debe registrarse por la operación POS con cupón.'; end if;
+    return null;
+  end if;
   for medio in select value from jsonb_array_elements(partes) loop
     importe:=(medio->>'amount')::numeric;
     if importe is null or importe<=0 or importe<>round(importe,2) then raise exception 'Importe inválido del medio de pago.'; end if;
@@ -220,11 +224,14 @@ declare
   d text:=pg_get_functiondef('public.registrar_cobro(uuid,numeric,jsonb,text)'::regprocedure);
   pos text:=pg_get_functiondef('public.registrar_cobro_pos(uuid,numeric,jsonb,text,jsonb)'::regprocedure);
   objetivo text:='    return app_private.caja_aplicar_conceptos(v_payment,p_periodos,v_old);';
+  llamada text:='  v_cobro := public.registrar_cobro(p_member_id, p_importe, v_periodos, p_idempotency_key);';
   ancla text:='  -- Contabilización del mismo pago en dos haberes';
 begin
-  if strpos(d,objetivo)=0 or strpos(pos,ancla)=0 then raise exception 'Revisar la versión de cobranza.'; end if;
+  if strpos(d,objetivo)=0 or strpos(pos,ancla)=0 or strpos(pos,llamada)=0 then raise exception 'Revisar la versión de cobranza.'; end if;
   execute replace(d,objetivo,$cobro$    v_meta:=app_private.caja_aplicar_conceptos(v_payment,p_periodos,v_old);
     return v_meta||jsonb_build_object('journal',app_private.caja_asiento_conceptos(v_payment,p_periodos));$cobro$);
+  pos:=replace(pos,llamada,'  perform set_config(''jockey.caja_pos_autorizado'',''1'',true);'||chr(10)||llamada||
+    chr(10)||'  perform set_config(''jockey.caja_pos_autorizado'',''0'',true);');
   execute replace(pos,ancla,$credito$  if coalesce((v_periodos->>'tennisAmount')::numeric,0)>0 and coalesce((v_periodos->>'creditApplied')::numeric,0)>0 then
     select jsonb_agg(case when l->>'account'='Cuotas Sociales' and l->>'type'='credit'
       then jsonb_set(l,'{amount}',to_jsonb((l->>'amount')::numeric+(v_periodos->>'creditApplied')::numeric)) else l end order by i)

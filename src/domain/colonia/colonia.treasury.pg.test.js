@@ -471,6 +471,7 @@ describe('colonia tesorería', () => {
       await query(migration('20260927190000_pool_accesses'));
       await query("insert into public.chart_of_accounts(code,name,account_type) values('4.1.02','Reservas e Instalaciones','income') on conflict do nothing");
       await query(migration('20261205150805_mp_pileta_temporada'));
+      await query(migration('20261206141000_mp_meses_por_concepto'));
       const posAuthority = migration('20261121180000_pos_financing_server_authority');
       await query(posAuthority.slice(posAuthority.indexOf('create or replace function public.payment_plans_catalog'),
         posAuthority.indexOf('grant execute on function public.authorize_pos_card_financing')));
@@ -502,6 +503,29 @@ describe('colonia tesorería', () => {
       await query("insert into public.colonia_enrollments(id,season_id,student_id,guardian_id,plan_key,status) values($1,$2,$3,$4,'cuota','confirmada')",[enrollment,season,child,guardian]);
       await query("insert into public.colonia_charges(season_id,enrollment_id,student_id,concept,amount,note) values ($1,$2,$3,'colonia_inscripcion',50000,'Alta'),($1,$2,$3,'colonia_cuota',180000,'Cuota 2026-12'),($1,$2,$3,'colonia_cuota',180000,'Cuota 2027-01')",[season,enrollment,child]);
     });
+    it.each([70000,82000])('MP paga noviembre social y diciembre tenis con diciembre abierto por %i', async capitalDiciembre => {
+      const member=randomUUID(), number='MP-'+member, id=randomUUID();
+      await query("insert into public.members(id,member_number,outstanding_balance) values($1,$2,152000)",[member,number]);
+      await query("insert into public.member_dues_entries(member_id,amount,kind,source,charge_scope) values($1,152000,'opening',$2,'cuota_social')",[member,'apertura-'+id]);
+      await query("insert into public.member_dues_periods(member_id,due_on,capital,capital_open,late_base) values($1,'2026-11-10',70000,70000,70000),($1,'2026-12-10',$2,$2,70000)",[member,capitalDiciembre]);
+      await query(`insert into public.fee_ledger_lines(id,member_number,line_date,type_label,pending) values
+        ($1,$4,'2026-11-01','CUOTA SOCIAL',70000),($2,$4,'2026-12-01','CUOTA SOCIAL',70000),($3,$4,'2026-12-01','ABONO TENIS',12000)`,[id+'nov',id+'dic',id+'tenis',number]);
+      const items=[{scope:'cuota_social',dueOn:'2026-11-10',capital:70000,surcharge:7000},
+        {scope:'abono_tenis',dueOn:'2026-12-10',capital:12000,surcharge:0}];
+      const breakdown={items,socialCapital:70000,socialSurcharge:7000,socialAmount:77000,tennisAmount:12000,creditApplied:0};
+      const meta={chargeScope:'social_tenis',combinedQuoteValidated:true,chargeBreakdown:breakdown,socialAmount:77000,tennisAmount:12000};
+      await query("insert into public.mp_intents(id,member_id,member_number,kind,status,amount,currency,concept,meta) values($1,$2,$3,'dues','pending',89000,'ARS','Cuota y tenis',$4)",[id,member,number,meta]);
+      const result=await query("select public.apply_mp_approved_payment($1,$2,'approved',89000) as r",[id,'prueba-'+id]);
+      expect(result.rows[0].r).toMatchObject({applied:true});
+      const receipt=await query('select meta from public.member_payments where member_id=$1',[member]);
+      expect(receipt.rows[0].meta).toMatchObject({periodDueOns:['2026-11-10'],addonPeriodDueOns:['2026-12-10']});
+      const applied=await query("select due_on::text,capital::int from public.dues_imputations where member_id=$1",[member]);
+      expect(applied.rows).toEqual([{due_on:'2026-11-10',capital:70000}]);
+      const balances=await query('select due_on::text,capital_open::int from public.member_dues_periods where member_id=$1 order by due_on',[member]);
+      expect(balances.rows.map(row=>row.capital_open)).toEqual([0,70000]);
+      expect((await query('select pending::int from public.fee_ledger_lines where id=$1',[id+'dic'])).rows[0].pending).toBe(70000);
+    });
+
     async function intent(quote) {
       const id=randomUUID();
       await query("insert into public.mp_intents(id,kind,member_id,status,amount,currency,provider_payment_id,meta) values($1,'colonia',$2,'approved',$3,'ARS',$4,$5::jsonb)",

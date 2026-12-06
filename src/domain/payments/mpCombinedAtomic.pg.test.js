@@ -341,6 +341,8 @@ it('Caja imputa noviembre social y diciembre tenis aunque el abono solo esté en
   expect(result.imputations).toMatchObject([{dueOn:'2026-11-10',capital:70000,surcharge:7000}]);
   expect((await query('select id,pending::int n from public.fee_ledger_lines where member_number=$1 order by id',[number])).rows.map(r=>r.n)).toEqual([0,70000,12000,0]);
   expect((await query('select capital_open::int n from public.member_dues_periods where member_id=$1 order by due_on',[id])).rows.map(r=>r.n)).toEqual([12000,70000]);
+  await expect(query("select app_private.caja_asiento_conceptos(jsonb_populate_record(p,jsonb_build_object('method','tarjeta')),$2) from public.member_payments p where id=$1",[receipt.id,form]))
+    .rejects.toThrow(/operación POS con cupón/);
   const entry = (await query('select app_private.caja_asiento_conceptos(p,$2) j from public.member_payments p where id=$1',[receipt.id,form])).rows[0].j.entry;
   expect(entry.status).toBe('posted');
   const byAccount = async key => (await query('select code,debit::int,credit::int from public.journal_lines l join public.chart_of_accounts a on a.id=l.account_id where l.journal_entry_id=$1 order by code',[key])).rows;
