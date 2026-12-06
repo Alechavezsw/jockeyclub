@@ -1275,6 +1275,24 @@ export async function listHouseholdByPrincipal(principalNumber) {
   }
 }
 
+export function listFamilyAuditCases({ status, search, page }) {
+  return unwrap(sb().rpc('auditar_familias', {
+    p_estado: status, p_buscar: search, p_pagina: page,
+  }), 'No se pudo consultar la auditoría familiar.');
+}
+
+export async function resolveFamilyAuditCase(row, action, reason) {
+  const result = await unwrap(sb().rpc('resolver_auditoria_familiar', {
+    p_socio: row.id, p_version: row.version, p_accion: action,
+    p_titular: action === 'corregir' ? row.candidate : null, p_motivo: reason,
+  }), 'No se pudo guardar la revisión.');
+  if (action === 'corregir') {
+    invalidateMembersListCache();
+    invalidateMemberSearchCache();
+  }
+  return result;
+}
+
 /** Historial de titularidad. El listado del hogar no trae ese arreglo. */
 export async function listFamilyGroupMoves(memberIds = []) {
   const ids = [...new Set((memberIds || []).filter((id) => isUuid(id)))];

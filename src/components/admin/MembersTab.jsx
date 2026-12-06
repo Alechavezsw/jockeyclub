@@ -49,6 +49,7 @@ import CollectDuesModal from './CollectDuesModal';
 import ModalDialog from '../ModalDialog';
 import FoldableSection from './FoldableSection';
 import FamilyGroupsPadron from './FamilyGroupsPadron';
+import FamilyReinstatementAudit from './FamilyReinstatementAudit';
 import HouseholdIntegrityPanel from './HouseholdIntegrityPanel';
 import MemberTiersPanel from './MemberTiersPanel';
 import MembershipMovesSection from './MembershipMovesSection';
@@ -61,7 +62,7 @@ import { scanPadronHouseholdIssues } from '../../domain/members/householdIntegri
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { repos } from '../../data/bootstrap';
 import { useAuth } from '../../context/AuthContext';
-import { canOperateInactiveReinstatement } from '../../domain/auth/roles';
+import { canChangeHouseholdTitularidad, canOperateInactiveReinstatement } from '../../domain/auth/roles';
 
 function emptyMemberForm() {
   const joinDate = todayISODateAR();
@@ -3450,6 +3451,20 @@ export default function MembersTab({
           tierCatalog={tierCatalog}
           onOpenProfile={onOpenProfile}
           forceOpen={isSearching}
+        />
+      ) : null}
+
+      {activePanel === 'revision' && isSupabaseConfigured && allowPadronWrite && canChangeHouseholdTitularidad(user) ? (
+        <FamilyReinstatementAudit
+          onOpenProfile={onOpenProfile}
+          onCorrected={({ id, principal, groupName }) => {
+            const patch = { familyPrincipalNumber: principal, familyGroupName: groupName };
+            const refresh = rows => rows?.map(row => row.id === id
+              ? { ...row, ...patch, meta: { ...row.meta, ...patch } } : row) ?? rows;
+            setMembers?.(refresh);
+            setPadronReview(refresh);
+            setRemoteHits(refresh);
+          }}
         />
       ) : null}
 

@@ -1,0 +1,24 @@
+.family-audit-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.6rem;
+}
+.family-audit-filters label, .family-audit-form label {
+  display: grid;
+  gap: 0.3rem;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+.family-audit-evidence {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.15rem 0.7rem;
+  margin: 0.5rem 0;
+  font-size: 0.82rem;
+}
+.family-audit-evidence dt { color: var(--text-secondary); }
+.family-audit-evidence dd { margin: 0; overflow-wrap: anywhere; }
+.family-audit-form { display: grid; gap: 0.75rem; }
+.family-audit-form h3, .family-audit-form p { margin: 0; }
+.family-audit-form textarea { min-height: 5rem; }
