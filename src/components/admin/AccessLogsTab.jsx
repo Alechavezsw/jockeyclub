@@ -12,6 +12,7 @@ import {
   mergeAccessLogsWithPool,
   normalizeAccessLog,
 } from '../../domain/credentials/accessLog';
+import DeniedGateHistory from '../DeniedGateHistory';
 import { todayISODateAR } from '../../lib/arDate';
 import { accessEntryClock, exportDayAccessPdf } from '../../domain/credentials/exportDayAccessPdf';
 
@@ -65,7 +66,7 @@ function buildMonthCells(year, monthIndex) {
 /**
  * Registro de ingresos por molinete: listado, filtros, búsqueda y calendario.
  */
-export default function AccessLogsTab({ entryLogs = [], poolAccesses = [], onOpenGate }) {
+export default function AccessLogsTab({ entryLogs = [], poolAccesses = [], members = [], onOpenGate, onOpenMember }) {
   const today = todayISODateAR();
   const now = new Date();
   const [viewYear, setViewYear] = useState(now.getFullYear());
@@ -195,6 +196,8 @@ export default function AccessLogsTab({ entryLogs = [], poolAccesses = [], onOpe
           )}
         </div>
       </header>
+
+      <DeniedGateHistory entryLogs={entryLogs} members={members} onOpenMember={onOpenMember} />
 
       <div className="access-logs-kpis">
         <article>

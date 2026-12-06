@@ -106,7 +106,7 @@ const PUERTA = [
   {
     shot: 'no-pasa-puerta',
     title: 'Denegado por deuda',
-    text: 'ACCESO DENEGADO · DEUDA: debe meses anteriores. En la foto, Alejandro Chávez, $ 140.000. No ingresa hasta regularizar en Caja o en Mi cuenta. Fuera de temporada de pileta, si solo debe el mes en curso, sí pasa.',
+    text: 'ACCESO DENEGADO · DEUDA: debe meses anteriores. En la foto, Alejandro Chávez, $ 140.000. No ingresa hasta regularizar en Caja o en Mi cuenta. Con la cuota del mes pendiente, puede pasar hasta su vencimiento.',
   },
   {
     shot: 'puerta-no-encontrado',
@@ -139,7 +139,7 @@ const PILETA = [
   {
     shot: 'config-pileta',
     title: 'Canon, apto e invitados',
-    text: 'Configuración → Pileta, en esta sesión: canon de temporada $ 90.000 por persona, hasta 4 personas que pagan por grupo, menores de 4 no pagan, invitado con pileta $ 40.000, invitado sin pileta $ 20.000, apto 365 días, 3 invitados por socio y día. La temporada se llama «Temporada de pileta 2026/2027». «Desde el día 11, mora bloquea el ingreso» está en Sí. El socio puede cargar el apto.',
+    text: 'Configuración → Pileta, en esta sesión: canon de temporada $ 90.000 por persona, hasta 4 personas que pagan por grupo, menores de 4 no pagan, invitado con pileta $ 40.000, invitado sin pileta $ 20.000, apto 365 días, 3 invitados por socio y día. La temporada se llama «Temporada de pileta 2026/2027». «Bloqueo de pileta por cuota vencida» está en Sí. El socio puede cargar el apto.',
   },
 ];
 
@@ -183,7 +183,7 @@ const NO_PASA = [
   {
     shot: 'no-pasa-puerta',
     title: 'Denegado por deuda',
-    text: 'El cartel de esta lectura es ACCESO DENEGADO · DEUDA. Alejandro Chávez, deuda $ 140.000, con deuda de meses anteriores: no ingresa hasta regularizar. Hoy no es temporada de pileta (corre del 1 de diciembre al 31 de marzo). En esa temporada, desde el día 11, el cartel pasa a ser ACCESO DENEGADO · MORA si falta la cuota de ese mes. Fuera de temporada, deber solo el mes en curso no frena la puerta.',
+    text: 'El cartel de esta lectura es ACCESO DENEGADO · DEUDA. Alejandro Chávez, deuda $ 140.000, con deuda de meses anteriores: no ingresa hasta regularizar. Todo el año, el cartel indica ACCESO DENEGADO · MORA por la cuota del mes pendiente desde el 11 (AMET, desde el 19).',
   },
   {
     shot: 'puerta-no-encontrado',

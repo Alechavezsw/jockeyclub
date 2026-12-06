@@ -104,7 +104,10 @@ create table if not exists public.reservation_waitlist (
 
 create table if not exists public.access_logs (
   id uuid primary key default gen_random_uuid(),
-  member_id uuid
+  member_id uuid,
+  logged_on date default current_date,
+  logged_at time default localtime,
+  status text not null default 'granted'
 );
 
 create table if not exists public.guest_passes (
@@ -283,6 +286,7 @@ describe('migración de socios inactivos', () => {
     pool = ctx.pool;
     await query(schemaSql);
     await query(migrationSql);
+    await query(readFileSync(join(root, 'supabase/migrations/20261206111501_porteria_historial_denegados.sql'), 'utf8'));
     await query('grant usage on schema public to anon, authenticated');
     await query('grant select on table public.members to anon, authenticated');
   }, 120_000);
@@ -600,6 +604,8 @@ describe('migración de socios inactivos', () => {
       `insert into public.member_payments (member_id, amount) values ($1, 84000)`,
       [activeNull],
     )).rejects.toThrow(/inactivo/i);
+    const refusal = await query(`insert into public.access_logs (member_id, status) values ($1, 'denied') returning member_id, status`, [gone]);
+    expect(refusal.rows[0]).toEqual({ member_id: gone, status: 'denied' });
     await query(`insert into public.access_logs (member_id) values ($1)`, [activeTomorrow]);
     await expect(query(
       `insert into public.messages (sender_name, recipient_key, subject, body, meta)
@@ -631,6 +637,7 @@ describe('migración de socios inactivos', () => {
     expect(scheduledPay.rows[0].n).toBe(1);
 
     await query(migrationSql);
+    await query(readFileSync(join(root, 'supabase/migrations/20261206111501_porteria_historial_denegados.sql'), 'utf8'));
     const again = await query(`select public.member_is_operational(m) as operational from public.members m where id = $1`, [gone]);
     expect(again.rows[0].operational).toBe(false);
     const lookupCols = await query(

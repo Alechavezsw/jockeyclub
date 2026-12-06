@@ -22,6 +22,23 @@ export async function listAccessLogs({ limit = 500, memberNumber, sinceDays } = 
   return (rows || []).map(M.accessLogFromRow);
 }
 
+/** Historial del día por fecha de lectura, aunque se sincronizara después. */
+export async function listDeniedGateLogs(day) {
+  const rows = await fetchAllRows((from, to) => sb().from('access_logs').select('*')
+    .eq('logged_on', day).eq('status', 'denied')
+    .order('logged_at', { ascending: false }).order('id').range(from, to),
+  'No se pudieron consultar los accesos denegados');
+  return rows.map(M.accessLogFromRow);
+}
+
+/** La decisión en puerta requiere el estado actual, sin cargar el padrón ni datos de portal. */
+export async function getGateMember(number) {
+  const row = await unwrap(sb().from('members')
+    .select('id,member_number,document_number,full_name,tier,status,photo_url,joined_at,next_due_date,outstanding_balance,meta')
+    .eq('member_number', String(number)).maybeSingle(), 'No se pudo verificar la ficha en Portería');
+  return M.memberFromRow(row);
+}
+
 /** Hora HH:MM:SS 24h — Postgres `time` rechaza formatos locales (`p. m.`, puntos, etc.). */
 function toSqlTime(value) {
   if (typeof value === 'string') {
@@ -50,7 +67,7 @@ async function findRowByClientId(table, clientId) {
 }
 
 export async function insertAccessLog(log, memberDbId = null) {
-  await assertOperationalMemberId(memberDbId);
+  if (log.status !== 'denied') await assertOperationalMemberId(memberDbId);
   const clientId = log.id && !isUuid(log.id) ? String(log.id) : null;
   if (clientId) {
     const existing = await findRowByClientId('access_logs', clientId);

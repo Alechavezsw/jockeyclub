@@ -27,7 +27,7 @@ describe('buildAccessLogEntry', () => {
     });
     expect(log.id).toMatch(/^log-/);
     expect(log.date).toBe('2026-08-12');
-    expect(log.time).toMatch(/^\d{2}:\d{2}:\d{2}$/);
+    expect(log.time).toBe('12:15:42');
     expect(log.memberId).toBe('2026887744320988');
     expect(log.status).toBe('granted');
     expect(log.group).toBe('Royal');
@@ -44,6 +44,10 @@ describe('tierToGroup', () => {
 });
 
 describe('filterAccessLogs', () => {
+  it('el filtro Acceso denegado incluye los rechazos por deuda y mora', () => {
+    const logs = ['Acceso denegado · deuda', 'Acceso denegado · mora', 'Ingreso sede'].map(activity => ({ activity }));
+    expect(filterAccessLogs(logs, { activity: 'Acceso denegado' })).toHaveLength(2);
+  });
   const logs = [
     buildAccessLogEntry({
       memberName: 'Ana',

@@ -1784,6 +1784,8 @@ export default function AdminView({
 
       <WarmPane on={screenTab === 'access'}>
         <AccessLogsTab
+          onOpenMember={permittedTabs.includes('members') ? number => navigate(`/panel/members/${encodeURIComponent(number)}`) : undefined}
+          members={members}
           entryLogs={entryLogs}
           poolAccesses={poolAccesses}
           onOpenGate={() => navigate('/acceso')}

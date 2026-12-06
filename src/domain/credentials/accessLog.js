@@ -1,6 +1,6 @@
 import { poolVisitCounts } from '../pool/poolAccess';
 import { getTierDisplayName } from '../members/tiers';
-import { todayISODateAR } from '../../lib/arDate';
+import { AR_TZ, todayISODateAR } from '../../lib/arDate';
 
 /** Entrada de historial de molinete / Control QR. */
 
@@ -17,8 +17,10 @@ export const ACCESS_ACTIVITIES = [
 
 export const ACCESS_GROUPS = ['Socio', 'Invitado', '—'];
 
+const gateClock = new Intl.DateTimeFormat('en-GB', { timeZone: AR_TZ, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+
 function clockTime(date = new Date()) {
-  return date.toTimeString().slice(0, 8);
+  return gateClock.format(date);
 }
 
 function todayIso(date = new Date()) {
@@ -171,6 +173,7 @@ export function accessLogDedupeKey(log = {}) {
   const n = normalizeAccessLog(log);
   const clientId = n.clientId || n.meta?.clientId || '';
   if (clientId) return `cid:${clientId}`;
+  if (String(n.id || '').startsWith('log-')) return `cid:${n.id}`;
   if (String(n.id || '').startsWith('pool-log-')) return `cid:${n.id}`;
   return [
     n.memberId || n.memberName || '',
@@ -211,7 +214,9 @@ export function filterAccessLogs(logs = [], {
       if (dateTo && clubDayOfAccessLog(log) > dateTo) return false;
       if (status !== 'all' && log.status !== status) return false;
       if (group !== 'all' && log.group !== group) return false;
-      if (activity !== 'all' && log.activity !== activity) return false;
+      if (activity === 'Acceso denegado') {
+        if (!log.activity.startsWith('Acceso denegado')) return false;
+      } else if (activity !== 'all' && log.activity !== activity) return false;
       if (!q) return true;
       const digits = q.replace(/\D/g, '');
       const hay = [

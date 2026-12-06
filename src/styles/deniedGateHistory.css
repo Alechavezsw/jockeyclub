@@ -1,0 +1,11 @@
+.gate-denials {
+  display: grid;
+  gap: .6rem;
+  padding: .8rem 0;
+  overflow-wrap: anywhere;
+}
+.gate-denials label { display: grid; gap: .25rem; min-width: 0; }
+.gate-denials button { justify-self: start; }
+.gate-denials ul { list-style: none; padding: 0; margin: 0; }
+.gate-denials li { border-top: 1px solid var(--border-color); padding: .6rem 0; }
+.gate-denials p { margin: .25rem 0; }
