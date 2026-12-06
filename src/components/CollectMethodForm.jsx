@@ -77,6 +77,7 @@ export default function CollectMethodForm({
   paymentPlans = [],
   onDraft,
   mercadoPago = null,
+  seasonSale = false,
   ariaLabel = 'Método de pago',
 }) {
   const moneyLabel = typeof formatCurrency === 'function' ? formatCurrency : (value) => String(value ?? 0);
@@ -98,8 +99,8 @@ export default function CollectMethodForm({
   ]);
 
   useEffect(() => {
-    if (!planId && plans[0]) setPlanId(plans[0].id);
-  }, [plans, planId]);
+    if (!seasonSale && !planId && plans[0]) setPlanId(plans[0].id);
+  }, [plans, planId, seasonSale]);
 
   const selectedBank = CLUB_BANK_ACCOUNTS.find((row) => row.id === bankId) || CLUB_BANK_ACCOUNTS[0] || null;
   const selectedPlan = plans.find((row) => row.id === planId) || null;
@@ -118,6 +119,26 @@ export default function CollectMethodForm({
       return null;
     }
   }, [method, selectedPlan, due, financingPercent, financingFixed]);
+
+  useEffect(() => {
+    setConfirmPosTotal(false);
+  }, [due]);
+
+  const mixedCards = useMemo(() => {
+    const result = new Map();
+    if (!seasonSale) return result;
+    for (const row of mixLines) {
+      if (row.method !== 'tarjeta' || !row.planId || !(Number(row.amount) > 0)) continue;
+      const plan = plans.find(item => item.id === row.planId);
+      if (!plan) continue;
+      try {
+        result.set(row.key, buildCardFinancingMeta(computePosFinancing({
+          socialAmount: money(row.amount), financingBase: money(row.amount), plan,
+        })));
+      } catch { /* El operador debe volver a elegir un plan vigente. */ }
+    }
+    return result;
+  }, [seasonSale, mixLines, plans]);
 
   const onAccountAmount = money(onAccountInput);
   const mixTotal = money(mixLines.reduce((sum, row) => sum + (Number(row.amount) || 0), 0));
@@ -145,18 +166,31 @@ export default function CollectMethodForm({
           method: row.method,
           amount: money(row.amount),
           bankId: row.bankId,
-          planId: row.planId || plans[0]?.id || '',
+          planId: row.planId || (seasonSale ? '' : plans[0]?.id) || '',
+          ...(seasonSale && mixedCards.has(row.key) ? { cardFinancing: mixedCards.get(row.key) } : {}),
           paymentPlanLabel: row.method === 'tarjeta'
-            ? (plans.find((plan) => plan.id === (row.planId || plans[0]?.id))?.label || null)
+            ? (plans.find((plan) => plan.id === (row.planId || (seasonSale ? '' : plans[0]?.id)))?.label || null)
             : null,
         }))
         .filter((row) => row.amount > 0.009);
+      if (seasonSale && mixLines.some(row => {
+        if (row.method !== 'tarjeta' || !row.planId || !(Number(row.amount) > 0)) return false;
+        const card = mixedCards.get(row.key);
+        return !card || (card.financingAmount > 0 && row.confirmedVoucher !== card.voucherTotal);
+      })) {
+        ready = false;
+        blockReason = 'Confirmá el cupón de cada tramo de tarjeta.';
+      }
       splits = lines;
       rpcMethod = 'mixto';
       if (Math.abs(mixTotal - due) > 0.01 || lines.length < 2) {
         ready = false;
         blockReason = lines.length ? 'La suma del mixto tiene que ser el total.' : '';
       }
+    }
+    if (seasonSale && method === 'tarjeta' && planId && !posPreview) {
+      ready = false;
+      blockReason = 'Revisá el plan de tarjeta.';
     }
     if (method === 'tarjeta' && posPreview?.financingAmount > 0.009 && !confirmPosTotal) {
       ready = false;
@@ -176,7 +210,7 @@ export default function CollectMethodForm({
     });
   }, [
     method, bankId, planId, due, onAccountAmount, mixTotal, mixLines,
-    posPreview, confirmPosTotal, plans,
+    posPreview, confirmPosTotal, plans, seasonSale, mixedCards,
   ]);
 
   const pickMethod = (id) => {
@@ -195,7 +229,7 @@ export default function CollectMethodForm({
   };
 
   const patchMix = (key, patch) => {
-    setMixLines((prev) => prev.map((row) => (row.key === key ? { ...row, ...patch } : row)));
+    setMixLines((prev) => prev.map((row) => (row.key === key ? { ...row, confirmedVoucher: null, ...patch } : row)));
   };
 
   return (
@@ -342,6 +376,7 @@ export default function CollectMethodForm({
                     setConfirmPosTotal(false);
                   }}
                 >
+                  {seasonSale && <option value="">Sin financiación</option>}
                   {plans.map((plan) => (
                     <option key={plan.id} value={plan.id}>
                       {plan.label}
@@ -498,6 +533,20 @@ export default function CollectMethodForm({
                   />
                 </label>
               </div>
+              {seasonSale && line.method === 'tarjeta' && <>
+                <label>Plan POS
+                  <select value={line.planId} disabled={disabled} onChange={e => patchMix(line.key, { planId: e.target.value })}>
+                    <option value="">Sin financiación</option>
+                    {plans.map(plan => <option key={plan.id} value={plan.id}>{plan.label}</option>)}
+                  </select>
+                </label>
+                {mixedCards.get(line.key)?.financingAmount > 0 && <label>
+                  <input type="checkbox" disabled={disabled}
+                    checked={line.confirmedVoucher === mixedCards.get(line.key).voucherTotal}
+                    onChange={e => patchMix(line.key, { confirmedVoucher: e.target.checked ? mixedCards.get(line.key).voucherTotal : null })} />
+                  Confirmo el cupón de {moneyLabel(mixedCards.get(line.key).voucherTotal)}
+                </label>}
+              </>}
               {line.method === 'transferencia' || line.method === 'debito' ? (
                 <label className="form-group" style={{ margin: 0 }}>
                   <span className="form-label">Alias</span>

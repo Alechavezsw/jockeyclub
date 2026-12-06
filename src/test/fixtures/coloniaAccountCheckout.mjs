@@ -16,6 +16,7 @@ const intents=new Map(), orders=new Map(), tickets=new Map();
 const reservationId=randomUUID();
 const bookingQuote={reservationId,settleBalance:true,facilityId:'salon',date:'2026-12-20',time:'18:00',estimatedPrice:60000,chargedPrice:30000,amount:30000};
 let slotOccupied=false, receiveDuringPreference=false;
+let settleOrder = null, passPaidInCash = false;
 let staff=false, mayCollect=true, delegated=true, loseResponse=false;
 let handler,allowed=true,hold=false,external=0,charge;
 globalThis.Deno={env:{get:key=>key==='SITE_URL'?'https://example.invalid':'fixture'},serve:fn=>{handler=fn;}};
@@ -35,6 +36,7 @@ globalThis.fixtureDb={
         return params.p_reservation===reservationId ? {data:bookingQuote} : {error:{message:'Reserva ajena'}};
       case 'mp_pool_checkout_quote':
       case 'mp_pool_account_quote': {
+        if (passPaidInCash) return {error:{code:"JC001",message:"El pase ya está cobrado"}};
         assert.deepEqual(params.p_numbers,[...params.p_numbers].sort());
         if (params.p_numbers.some(n => !['987001','987002'].includes(n))) return {error:{code:'JC001',message:'Beneficiario fuera del hogar'}};
         const pool={payer:member.id,people:params.p_numbers.map(number=>({number,amount:90000})),amount:90000*params.p_numbers.length};
@@ -102,10 +104,15 @@ globalThis.fetch=async(url,opts)=>{
     assert.equal(key,row.external_reference);
     assert.equal(row.total_amount,Number(intents.get(key).amount).toFixed(2));
     if(!orders.has(key)) orders.set(key,{id:'order-'+key,external_reference:key,status:'created',type_response:{qr_data:'qr-'+key}});
+    if (settleOrder) settleOrder(intents.get(key));
     if(loseResponse){loseResponse=false;return Response.json({message:'Respuesta perdida'},{status:503});}
     return Response.json(orders.get(key));
   }
-  if(path.startsWith('/v1/orders/'))return Response.json([...orders.values()].find(row=>path==='/v1/orders/'+row.id));
+  if(path.startsWith('/v1/orders/')) {
+    const order = [...orders.values()].find(row => path === '/v1/orders/'+row.id);
+    if (settleOrder) settleOrder(intents.get(order.external_reference));
+    return Response.json(order);
+  }
   assert.ok(url.endsWith('/checkout/preferences'));
   external++;
   charge=JSON.parse(opts.body);
@@ -188,7 +195,22 @@ assert.equal((await checkout({...poolSelection,poolNumbers:[...poolSelection.poo
 assert.equal(orders.size,before+1);
 assert.deepEqual(intents.get(poolQr.body.id).meta.poolNumbers,['987001','987002']);
 const poolOnly={...poolSelection,kind:'pool',chargeScope:null,chargeBreakdown:null,amount:180000};
-assert.equal((await checkout(poolOnly)).status,200);
+settleOrder = () => { passPaidInCash = true; };
+const taken = await checkout(poolSelection);
+assert.equal(taken.status,409);
+assert.equal(taken.body.qrData,undefined);
+passPaidInCash = false;
+settleOrder = row => Object.assign(row, {status:'approved',applied_at:'2026-12-05T12:00:00Z',provider_payment_id:'MP-PASE'});
+const posted = await checkout(poolOnly);
+assert.equal(posted.status,200);
+assert.equal(posted.body.qrData,null);
+assert.equal(posted.body.providerPaymentId,'MP-PASE');
+assert.ok(posted.body.appliedAt);
+settleOrder = row => { row.status='approved'; row.meta.reconciliationState='pending'; };
+const heldQr = await checkout(poolSelection);
+assert.equal(heldQr.body.qrData,null);
+assert.equal(heldQr.body.reconciliationPending,true);
+settleOrder = null;
 staff=false;
 const online=await checkout({...poolSelection,channel:'online'});
 assert.equal(online.status,200,JSON.stringify(online));

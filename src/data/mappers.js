@@ -838,6 +838,7 @@ export function poolAccessFromRow(row) {
       paidAt: row.enabled_at || null,
       ref: null,
       concept: row.payment_concept || '',
+      ...(Array.isArray(meta.paymentSplits) ? { splits: meta.paymentSplits } : {}),
       scope: meta.paymentScope || (/temporada/i.test(String(row.payment_concept || '')) ? 'season' : null),
       withPool: meta.withPool === true || meta.withPool === 'true' ? true : (meta.withPool === false || meta.withPool === 'false' ? false : undefined),
       passes: meta.passes != null ? Number(meta.passes) : undefined,

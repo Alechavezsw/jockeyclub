@@ -55,7 +55,7 @@ export default function PoolSeasonCheckout({member, poolNumbers, poolAmount, mod
         kind={account ? 'dues' : 'pool'} mode={mode} amount={amount} memberNumber={member.memberId}
         poolNumbers={numbers} chargeScope={account ? 'cuenta_pileta' : null}
         chargeBreakdown={account ? {items, poolAmount: season} : null} creditApplied={applied}
-        disabled={disabled} onApproved={next => {setPortalQuote(null); onApproved?.(next);}} />
+        disabled={disabled} onApproved={async next => {await onApproved?.(next); setPortalQuote(null);}} />
     </>}
   </fieldset>;
 }

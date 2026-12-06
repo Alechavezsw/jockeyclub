@@ -238,6 +238,7 @@ export default function AdminView({
   poolAccesses = [],
   setPoolAccesses,
   recordPoolCanon,
+  recordPoolSeasonSale,
   poolSettings = DEFAULT_POOL_SETTINGS,
   setPoolSettings,
   clubSettings,
@@ -1767,6 +1768,7 @@ export default function AdminView({
           updateMember={memberWrite}
           formatCurrency={formatCurrency}
           recordPoolCanon={recordPoolCanon}
+          recordPoolSeasonSale={recordPoolSeasonSale}
           onUpsertMemberAccountEntry={erp.upsertMemberAccountEntryRecord}
           cashSessions={erp.cashSessions || []}
           cashRegisters={erp.cashRegisters || []}

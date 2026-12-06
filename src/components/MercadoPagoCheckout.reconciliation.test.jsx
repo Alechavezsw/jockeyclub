@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { StrictMode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import MercadoPagoCheckout from './MercadoPagoCheckout';
@@ -93,4 +94,17 @@ it('una conciliación de otro pago no confirma la selección actual cuando se re
   expect(screen.getByText(/pago anterior quedó acreditado/i)).toBeTruthy();
   expect(onApproved).not.toHaveBeenCalled();
   expect(screen.queryByRole('button')).toBeNull();
+});
+
+it('actualiza el pase una sola vez si el primer comprobante ya está acreditado', async () => {
+  const posted = {id:'pase',status:'approved',appliedAt:'2026-12-06',amount:90000,providerPaymentId:'MP-PASE'};
+  createMercadoPagoCheckout.mockResolvedValue(posted);
+  const onApproved = vi.fn();
+  render(<StrictMode><MercadoPagoCheckout kind="pool" mode="qr" poolNumbers={['X']}
+    amount={90000} onApproved={onApproved} /></StrictMode>);
+  await act(async () => { fireEvent.click(screen.getByRole('button')); });
+  expect(screen.getByText('Pago acreditado.')).toBeTruthy();
+  expect(onApproved).toHaveBeenCalledExactlyOnceWith(posted);
+  expect(getMercadoPagoIntent).not.toHaveBeenCalled();
+  expect(screen.queryByText('QR de mostrador')).toBeNull();
 });

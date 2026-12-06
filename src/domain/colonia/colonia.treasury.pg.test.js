@@ -470,6 +470,10 @@ describe('colonia tesorería', () => {
       await query(migration('20260927190000_pool_accesses'));
       await query("insert into public.chart_of_accounts(code,name,account_type) values('4.1.02','Reservas e Instalaciones','income') on conflict do nothing");
       await query(migration('20261205150805_mp_pileta_temporada'));
+      const posAuthority = migration('20261121180000_pos_financing_server_authority');
+      await query(posAuthority.slice(posAuthority.indexOf('create or replace function public.payment_plans_catalog'),
+        posAuthority.indexOf('grant execute on function public.authorize_pos_card_financing')));
+      await query(migration('20261206092732_pileta_cobro_familiar_atomico'));
       const ops = migration('20260726150000_ops_modules');
       await query(ops.slice(ops.indexOf('create table if not exists public.facilities'),ops.indexOf('create table if not exists public.reservations')));
       await query('alter table public.reservations add member_number text, add facility_id text, add time_slot text, add reservation_date date, add guests integer, add created_at timestamptz, add status text, add meta jsonb');
@@ -515,6 +519,124 @@ describe('colonia tesorería', () => {
           [payer,number,child,other,{familyPrincipalNumber:number}]);
         return {payer,number,child,other};
       }
+
+      function counter(f, { request = randomUUID(), numbers = [f.number, f.other], balance = 0, tenders, total = numbers.length * 90000 } = {}) {
+        return asAdmin(async client => {
+          await client.query('set local role authenticated');
+          return (await client.query('select public.record_pool_season_sale($1,$2,$3,$4,$5,$6,$7) sale',
+            [request, f.payer, numbers, total, JSON.stringify(tenders || [{ method: 'transferencia', bankId: 'macro', amount: total }]),
+              '2027-03-31', balance])).rows[0].sale;
+        });
+      }
+
+      it('dos cajas simultáneas y un reintento generan un solo asiento y dos pases con el mixto exacto', async () => {
+        const f = await family(), requests = [randomUUID(), randomUUID()];
+        const tenders = [{method:'efectivo',amount:120000},{method:'transferencia',bankId:'macro',amount:60000}];
+        await query("update public.cash_sessions set status='open' where id=$1",[sessionId]);
+        const results = await Promise.allSettled(requests.map(request => counter(f, { request, tenders })));
+        expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+        const winner = results.findIndex(r => r.status === 'fulfilled');
+        const sale = results[winner].value;
+        expect(results[1-winner].reason.message).toMatch(/ya tiene pase/);
+        expect(sale.movement.amount).toBe(120000);
+        expect(sale.passes.map(p => p.meta.paymentSplits.map(s => s.amount))).toEqual([[90000],[30000,60000]]);
+        expect(sale.passes.every(p => p.journal_entry_id === sale.journal.id && !p.meta.entered)).toBe(true);
+        expect(sale.lines.reduce((sum,l) => sum+l.debit-l.credit,0)).toBe(0);
+        expect(await counter(f,{request:requests[winner], tenders, numbers:[f.other,f.number]})).toEqual(sale);
+        await expect(counter(f,{request:requests[winner]})).rejects.toThrow(/otra operación/);
+        expect((await query('select id from public.journal_entries where source_id=any($1::uuid[])',[requests])).rowCount).toBe(1);
+        expect((await query('select id from public.cash_movements where member_id=$1',[f.payer])).rowCount).toBe(1);
+        expect((await query('select id from public.member_payments where member_id=$1',[f.payer])).rowCount).toBe(0);
+      });
+
+      it('rechaza el grupo entero si un beneficiario tiene un pase histórico identificado sólo por UUID', async () => {
+        const f = await family();
+        await query("insert into public.pool_accesses(access_date,kind,member_id,payment_amount,payment_concept) values('2026-12-04','member',$1,90000,'Temporada')",[f.child]);
+        const request = randomUUID();
+        await expect(counter(f,{request})).rejects.toThrow(/ya tiene pase/);
+        expect((await query('select id from public.journal_entries where source_id=$1',[request])).rowCount).toBe(0);
+        expect((await query('select id from public.pool_accesses where member_id=$1',[f.payer])).rowCount).toBe(0);
+      });
+
+      it('un error al guardar el último pase revierte la caja, el asiento y el primer pase', async () => {
+        const f = await family(), request = randomUUID();
+        await query("alter table public.pool_accesses add constraint fixture_last_pass check (member_id <> '" + f.child + "')");
+        try {
+          await expect(counter(f,{request,tenders:[{method:'efectivo',amount:180000}]})).rejects.toThrow(/fixture_last_pass/);
+          expect((await query('select id from public.journal_entries where source_id=$1',[request])).rowCount).toBe(0);
+          expect((await query('select id from public.cash_movements where member_id=$1',[f.payer])).rowCount).toBe(0);
+          expect((await query('select id from public.pool_accesses where member_id=$1',[f.payer])).rowCount).toBe(0);
+        } finally { await query('alter table public.pool_accesses drop constraint fixture_last_pass'); }
+      });
+
+      it('exige volver a revisar un saldo cambiado y respeta el cero administrativo aun con un período auxiliar viejo', async () => {
+        const f = await family();
+        await query("insert into public.member_dues_periods(member_id,due_on,capital,capital_open,late_base) values($1,'2026-11-10',70000,70000,70000)",[f.payer]);
+        await expect(counter(f,{balance:70000})).rejects.toThrow(/Cambió el saldo/);
+        expect((await counter(f)).passes).toHaveLength(2);
+        expect(Number((await query('select outstanding_balance from public.members where id=$1',[f.payer])).rows[0].outstanding_balance)).toBe(0);
+      });
+
+      it.each(['club_keeps','issuer_keeps'])('un cupón mixto financiado respeta el plan %s y su cuenta contable', async mode => {
+        const f = await family(), planId = 'fixture-pileta';
+        const plan = {id:planId,label:'3 cuotas',installments:3,financingMode:mode,financingPercent:10};
+        await query("insert into public.app_settings(key,value) values('paymentPlans',$1) on conflict(key) do update set value=excluded.value",[JSON.stringify([plan])]);
+        try {
+          const bank = {method:'transferencia',bankId:'macro',amount:80000};
+          const card = {method:'tarjeta',amount:100000,planId};
+          await expect(counter(f,{tenders:[bank,card]})).rejects.toThrow(/Confirmá el importe/);
+          const cardFinancing = {mode,financingAmount:10000,voucherTotal:110000};
+          const sale = await counter(f,{tenders:[bank,{...card,cardFinancing}]});
+          expect(sale.movement).toBeNull();
+          expect(sale.tenders[1].cardFinancing).toMatchObject(cardFinancing);
+          const accounts = await query('select a.code,l.debit::int debit,l.credit::int credit from public.journal_lines l join public.chart_of_accounts a on a.id=l.account_id where l.journal_entry_id=$1',[sale.journal.id]);
+          expect(accounts.rows).toContainEqual({code:'1.1.09',debit:mode === 'club_keeps' ? 110000 : 100000,credit:0});
+          expect(accounts.rows.filter(l => l.code === '4.1.05').map(l => l.credit)).toEqual(mode === 'club_keeps' ? [10000] : []);
+        } finally { await query("delete from public.app_settings where key='paymentPlans'"); }
+      });
+
+      it('el webhook concurrente espera el bloqueo de Caja y conserva el pago aprobado para conciliación', async () => {
+        const f = await family(), id = randomUUID(), numbers = [f.number,f.other];
+        const quote = (await query('select public.mp_pool_checkout_quote($1,$2) q',[f.payer,numbers])).rows[0].q;
+        await query("insert into public.mp_intents(id,member_id,member_number,kind,status,amount,currency,meta) values($1,$2,$3,'pool','pending',180000,'ARS',$4)",
+          [id,f.payer,f.number,{poolNumbers:numbers,poolQuote:quote}]);
+        const desk = await pool.connect(), webhook = await pool.connect();
+        let delivery;
+        try {
+          await desk.query('begin');
+          await desk.query("select set_config('request.jwt.claim.sub',$1,true), set_config('jc.is_admin','on',true)",[actorId]);
+          await desk.query("select public.record_pool_season_sale($1,$2,$3,180000,$4,'2027-03-31',0)",
+            [randomUUID(),f.payer,numbers,JSON.stringify([{method:'transferencia',amount:180000,bankId:'macro'}])]);
+          delivery = webhook.query("select public.apply_mp_approved_payment($1,$2,'approved',180000) r",[id,'fixture-'+id]);
+          await expect.poll(async () => (await desk.query('select $1::int=any(pg_blocking_pids($2)) blocked',
+            [desk.processID,webhook.processID])).rows[0].blocked).toBe(true);
+          await desk.query('commit');
+          expect((await delivery).rows[0].r.reconciliationPending).toBe(true);
+          expect((await desk.query('select id from public.journal_entries where source_id=$1',[id])).rowCount).toBe(0);
+        } finally {
+          await desk.query('rollback');
+          if (delivery) await delivery;
+          webhook.release(); desk.release();
+        }
+      });
+
+      it.each(['Caja primero','QR primero','QR aprobado sin imputar'])('%s acredita la temporada una sola vez', async scenario => {
+        const f = await family(), id = randomUUID(), numbers = [f.number,f.other];
+        const quote = (await query('select public.mp_pool_checkout_quote($1,$2) q',[f.payer,numbers])).rows[0].q;
+        await query("insert into public.mp_intents(id,member_id,member_number,kind,status,amount,currency,meta) values($1,$2,$3,'pool',$4,180000,'ARS',$5)",
+          [id,f.payer,f.number,scenario === 'QR aprobado sin imputar' ? 'approved' : 'pending',{poolNumbers:numbers,poolQuote:quote}]);
+        const settle = async () => (await query("select public.apply_mp_approved_payment($1,$2,'approved',180000) r",[id,'fixture-'+id])).rows[0].r;
+        if (scenario === 'Caja primero') {
+          await counter(f);
+          expect((await settle()).reconciliationPending).toBe(true);
+        } else {
+          if (scenario === 'QR primero') await settle();
+          await expect(counter(f)).rejects.toThrow(/ya tiene pase|ya aprobó/);
+          if (scenario === 'QR aprobado sin imputar') await settle();
+        }
+        expect((await query('select distinct journal_entry_id from public.pool_accesses where member_id=any($1)',[[f.payer,f.child]])).rowCount).toBe(1);
+        expect((await query('select id from public.pool_accesses where member_id=any($1)',[[f.payer,f.child]])).rowCount).toBe(2);
+      });
 
       it.each(['pileta','pileta y cuenta','pileta con crédito','pileta y tenis','pase pagado después','cambia la cuota','cambia la tarifa'])('%s', async scenario => {
         const {payer,number,child,other} = await family();

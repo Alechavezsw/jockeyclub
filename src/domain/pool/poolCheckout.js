@@ -46,6 +46,24 @@ export function allocatePoolMix(splits, portions) {
   return buckets;
 }
 
+export function poolSeasonSaleTenders(draft, total) {
+  const rows = draft.method === 'mixto' ? draft.splits : [{ ...draft, amount: total }];
+  return rows.map(row => {
+    const aliases = { pos: 'tarjeta', 'pago pos': 'tarjeta', a_cuenta: 'efectivo' };
+    const method = aliases[row.method] || row.method;
+    const tender = { method, amount: roundMoney(row.amount) };
+    if (['transferencia', 'debito'].includes(method)) tender.bankId = row.bankId || 'macro';
+    if (method === 'tarjeta' && row.planId) {
+      tender.planId = row.planId;
+      if (row.cardFinancing) {
+        const { mode, percent, fixedAmount, financingAmount, voucherTotal } = row.cardFinancing;
+        tender.cardFinancing = { mode, percent, fixedAmount, financingAmount, voucherTotal };
+      }
+    }
+    return tender;
+  });
+}
+
 export function poolMixLabel(splits) {
   const parts = (splits || [])
     .filter((row) => Number(row?.amount) > 0.009)

@@ -457,6 +457,11 @@ Deno.serve(async (req) => {
     let poolQuote = null;
     let poolAccountProof = null;
     let poolNumbers: string[] = [];
+    async function readPoolQuote() {
+      return await admin.rpc(withPool ? "mp_pool_account_quote" : "mp_pool_checkout_quote",{
+        p_member:member?.id,p_numbers:poolNumbers,...(withPool ? {p_items:body?.chargeBreakdown?.items} : {}),
+      });
+    }
     if (poolSeason) {
       if (!member || (wantedNumber && wantedNumber !== member.member_number) || channel === "subscription" ||
           (body?.guestName || enrollmentId || familyId)) return json(400,{error:"Revisá el titular y los conceptos del pase de pileta."});
@@ -472,9 +477,7 @@ Deno.serve(async (req) => {
       if (!Array.isArray(selected) || !selected.length || selected.some(n => typeof n!=="string" || !/^\d+$/.test(n)) ||
           new Set(selected).size !== selected.length) return json(400,{error:"Elegí los beneficiarios de pileta sin repetir."});
       poolNumbers = [...selected].sort();
-      const quote = await admin.rpc(withPool ? "mp_pool_account_quote" : "mp_pool_checkout_quote",{
-        p_member:member.id,p_numbers:poolNumbers,...(withPool ? {p_items:body?.chargeBreakdown?.items} : {}),
-      });
+      const quote = await readPoolQuote();
       if (quote.error) return json(quote.error.code==="JC001" ? 409 : 503,{error:quote.error.message});
       poolQuote = withPool ? quote.data?.pool : quote.data;
       if (!poolQuote?.people?.length || poolQuote.payer !== member.id ||
@@ -934,6 +937,29 @@ Deno.serve(async (req) => {
         .eq("meta->>coloniaFamilyId",familyId).single();
     }
     const staleMessage = "Cambió el saldo familiar. Liberá la selección cuando venza el QR y volvé a elegir los alumnos.";
+    async function deskQrResponse(intentId: string, orderId: string, showQr: boolean, failure?: {status: number; message: string}) {
+      if (poolSeason && showQr && !failure) {
+        const current = await readPoolQuote();
+        if (current.error || JSON.stringify(current.data) !== JSON.stringify(withPool ? poolAccountProof : poolQuote)) {
+          failure = {
+            status: current.error && current.error.code !== "JC001" ? 503 : 409,
+            message: current.error?.message || "Cambió el pase o la cuenta del titular. Actualizá la selección.",
+          };
+        }
+      }
+      const {data: stored, error} = await admin.from("mp_intents")
+        .select("id,kind,amount,status,applied_at,provider_payment_id,meta,preference_id").eq("id",intentId).single();
+      if (error || !stored) return json(503,{error:"No se pudo verificar el estado del cobro. Volvé a consultar."});
+      if (stored.applied_at || stored.status === "approved") return receivedPayment(stored,channel);
+      if (failure) return json(failure.status,{error:failure.message});
+      if (stored.preference_id !== orderId || !["pending","in_process","authorized"].includes(stored.status)) {
+        return json(409,{error:"La orden cambió. Volvé a consultar el cobro."});
+      }
+      if (familyQuoteStale && showQr) return json(409,{error:staleMessage});
+      const qrData = showQr && stored.status === "pending" ? stored.meta?.qr_data || null : null;
+      return json(200,{id:stored.id,kind:stored.kind,channel,amount:stored.amount,status:stored.status,
+        qrData,initPoint:null,awaitingConfirmation:!qrData});
+    }
     if (releaseDraft) {
       const released = await userClient.rpc("colonia_release_family_draft",{p_order:familyId});
       if (!released.error) return json(200,{released:true});
@@ -958,7 +984,7 @@ Deno.serve(async (req) => {
         const rotated = accountDesk
           ? await admin.rpc("mp_colonia_desk_ticket",{p_key:accountKey,p_previous:accountTicket,p_provider_order:intent.preference_id})
           : await admin.rpc("colonia_rotate_family_qr",{p_order:familyId,p_ticket:familyTicket,p_provider_order:intent.preference_id});
-        if (rotated.error || !rotated.data) return json(409,{error:"La orden familiar cambió. Volvé a consultar."});
+        if (rotated.error || !rotated.data) return await deskQrResponse(intent.id,intent.preference_id,false,{status:409,message:"La orden familiar cambió. Volvé a consultar."});
         if (releaseDraft) {
           const released = await userClient.rpc("colonia_release_family_draft",{p_order:familyId});
           return released.error ? json(409,{error:released.error.message}) : json(200,{released:true});
@@ -968,10 +994,8 @@ Deno.serve(async (req) => {
         else familyTicket = rotated.data;
         ({data:intent,error:intentErr} = await getOrCreateIntent(rotated.data));
       } else {
-        if (releaseDraft) return json(409,{error:"Mercado Pago todavía tiene una orden activa o en procesamiento."});
-        if (familyQuoteStale && previous.status === "created") return json(409,{error:staleMessage});
-        const qr = previous.status === "created" ? intent.meta?.qr_data : null;
-        return json(200,{id:intent.id,kind,channel,amount,status:"pending",qrData:qr,awaitingConfirmation:!qr});
+        return await deskQrResponse(intent.id,intent.preference_id,previous.status === "created",
+          releaseDraft ? {status:409,message:"Mercado Pago todavía tiene una orden activa o en procesamiento."} : undefined);
       }
     }
     if (intentErr || !intent) return json(500, { error: intentErr?.message || "No se pudo abrir el cobro." });
@@ -1033,10 +1057,15 @@ Deno.serve(async (req) => {
       });
       const typeResponse = created.type_response as { qr_data?: string } | undefined;
       const qrData = String(typeResponse?.qr_data || "");
-      if (!qrData) return json(502, { error: "Mercado Pago no devolvió el QR de mostrador." });
+      if (!qrData) {
+        const message = "Mercado Pago no devolvió el QR de mostrador.";
+        if (familyTicket || accountDesk) return await deskQrResponse(intent.id,String(created.id || ""),false,{status:502,message});
+        return json(502,{error:message});
+      }
       if (familyTicket || accountDesk) {
         const {error} = await admin.rpc("colonia_store_family_qr",{p_intent:intent.id,p_provider_order:String(created.id || ""),p_qr:qrData});
-        if (error) return json(503,{error:"No se pudo guardar el QR. Reintentá la misma operación."});
+        return await deskQrResponse(intent.id,String(created.id || ""),true,
+          error ? {status:503,message:"No se pudo guardar el QR. Reintentá la misma operación."} : undefined);
       } else {
         await admin.from("mp_intents").update({
           preference_id: created.id ? String(created.id) : null,

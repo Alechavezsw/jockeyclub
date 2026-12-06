@@ -1,7 +1,7 @@
 import * as M from '../mappers';
 import { unwrap } from '../errors';
 import { todayAR } from '../../lib/arDate';
-import { isUuid, sb, audit } from './shared.js';
+import { fetchAllRows, isUuid, sb, audit } from './shared.js';
 import { assertOperationalMemberId } from './members.js';
 
 // ---- Access ----
@@ -91,6 +91,34 @@ export async function listPoolAccesses({ limit = 2000 } = {}) {
     'No se pudieron cargar los ingresos de pileta'
   );
   return (rows || []).map(M.poolAccessFromRow);
+}
+
+export async function listHouseholdPoolPasses(members, { previousClose, close }) {
+  const numbers = members.map(person => String(person.memberId));
+  const byId = new Map(members.filter(person => isUuid(person.id)).map(person => [person.id, person.memberId]));
+  const read = filter => fetchAllRows((from, to) => filter(sb().from('pool_accesses').select('*')
+    .eq('kind', 'member').eq('status', 'active').gt('access_date', previousClose).lte('access_date', close)
+    .or('payment_amount.gt.0,meta->>paymentScope.eq.season,payment_concept.ilike.*temporada*'))
+    .order('id').range(from, to), 'No se pudieron consultar los pases del grupo');
+  const [current, legacy] = await Promise.all([
+    numbers.length ? read(q => q.in('member_number', numbers)) : [],
+    byId.size ? read(q => q.is('member_number', null).in('member_id', [...byId.keys()])) : [],
+  ]);
+  return [...current, ...legacy].map(row =>
+    M.poolAccessFromRow({ ...row, member_number: row.member_number || byId.get(row.member_id) }));
+}
+
+export async function recordPoolSeasonSale({ requestId, payer, numbers, total, tenders, seasonEnd, reviewedBalance }) {
+  const data = await unwrap(sb().rpc('record_pool_season_sale', {
+    p_request_id: requestId, p_payer: payer, p_numbers: numbers, p_total: total,
+    p_tenders: tenders, p_season_end: seasonEnd, p_reviewed_balance: reviewedBalance,
+  }), 'No se pudo registrar el cobro de pileta');
+  return {
+    passes: data.passes.map(M.poolAccessFromRow),
+    journal: M.journalFromRow(data.journal, data.lines),
+    movement: data.movement ? M.cashMovementFromRow(data.movement) : null,
+    tenders: data.tenders,
+  };
 }
 
 export async function insertPoolAccess(entry, memberDbId = null) {

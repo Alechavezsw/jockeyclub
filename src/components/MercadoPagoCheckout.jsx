@@ -54,8 +54,25 @@ export default function MercadoPagoCheckout({
 
   const relatedPayment = checkout?.relatedPayment === true;
   const id = checkout?.id;
+  const delivered = useRef(null);
+  const postedReceipt = checkout?.appliedAt && !checkout.reconciliationPending && isMpPaidStatus(checkout.status)
+    ? checkout : null;
   useEffect(() => {
-    if (!id || !isSupabaseConfigured) return undefined;
+    if (!postedReceipt || relatedPayment || delivered.current === postedReceipt.id) return undefined;
+    let active = true;
+    void Promise.resolve().then(async () => {
+      if (!active || delivered.current === postedReceipt.id) return;
+      delivered.current = postedReceipt.id;
+      try {
+        await approvedRef.current?.(postedReceipt);
+      } catch {
+        if (active) setError('El pago quedó acreditado. Actualizá la vista para consultar el comprobante.');
+      }
+    });
+    return () => { active = false; };
+  }, [postedReceipt, relatedPayment]);
+  useEffect(() => {
+    if (!id || postedReceipt || !isSupabaseConfigured) return undefined;
     let cancelled = false;
     let timer;
     async function poll() {
@@ -66,17 +83,8 @@ export default function MercadoPagoCheckout({
         if (next?.id === id && (next.reconciliationPending || isMpPaidStatus(next.status))) {
           receiptRevision.current += 1;
           setError('');
-          setCheckout(prev => prev?.id === id ? { ...prev, ...next } : prev);
-          if (next.appliedAt && !next.reconciliationPending) {
-            if (!relatedPayment) {
-              try {
-                await approvedRef.current?.(next);
-              } catch {
-                if (!cancelled) setError('El pago quedó acreditado. Actualizá la vista para consultar el comprobante.');
-              }
-            }
-            return;
-          }
+          setCheckout(prev => prev?.id === id && !prev.appliedAt ? { ...prev, ...next } : prev);
+          if (next.appliedAt && !next.reconciliationPending) return;
           if (next.reconciliationPending) delay = 15000;
         }
       } catch {
@@ -89,7 +97,7 @@ export default function MercadoPagoCheckout({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [id, relatedPayment]);
+  }, [id, postedReceipt]);
 
   const renewableQr = coloniaFamilyId || ((chargeScope === 'cuenta_colonia' || poolNumbers) && mode === 'qr');
   const start = async (nextKind = kind, releaseFamilyDraft = false) => {

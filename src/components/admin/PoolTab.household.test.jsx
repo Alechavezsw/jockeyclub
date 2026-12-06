@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import PoolTab from './PoolTab';
+import { listHouseholdPoolPasses } from '../../data/repos';
+const connection = vi.hoisted(() => ({ online: false }));
 import PoolEntranceView from '../../views/PoolEntranceView';
 import { downloadPaymentReceiptPdf } from '../../domain/members/exportPaymentReceiptPdf';
 
@@ -11,12 +13,13 @@ vi.mock('../../context/AuthContext', () => ({
 }));
 
 vi.mock('../../lib/supabase', () => ({
-  isSupabaseConfigured: false,
+  get isSupabaseConfigured() { return connection.online; },
   supabase: null,
 }));
 
 vi.mock('../../data/repos', () => ({
   listHouseholdByPrincipal: vi.fn(async () => []),
+  listHouseholdPoolPasses: vi.fn(async () => []),
   listPoolAccesses: vi.fn(async () => []),
 }));
 
@@ -58,6 +61,8 @@ function checkbox(name) {
 
 afterEach(() => {
   cleanup();
+  connection.online = false;
+  vi.clearAllMocks();
 });
 
 describe('grupo familiar de pileta', () => {
@@ -92,6 +97,36 @@ describe('grupo familiar de pileta', () => {
     expect(savePasses.mock.lastCall[0][0]).toMatchObject({ entered: true, payment: { amount: 0 } });
     expect(saveLogs.mock.lastCall[0]([])[0].activity).toBe('Ingreso pileta');
     expect(charge).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['respuesta perdida','ya acreditado'])('Caja conectada ante %s', async scenario => {
+    connection.online = true;
+    const member = { ...person('980600','Titular de prueba','1981-05-01','980600'),
+      id: '22222222-2222-4222-8222-222222222222' };
+    const pass = { id:'pase', memberId:member.memberId, journalEntryId:'asiento', payment:{amount:90000,method:'efectivo'} };
+    const response = { passes:[pass], tenders:[{method:'efectivo',amount:90000}] };
+    const sale = vi.fn().mockRejectedValueOnce(scenario === 'respuesta perdida' ? Error('Respuesta perdida')
+      : Object.assign(Error('Ya tiene pase'), {cause:{code:'JC001'}})).mockResolvedValue(response);
+    const legacy = vi.fn(), merge = vi.fn();
+    render(<MemoryRouter><PoolTab members={[member]} dayCashOpen formatCurrency={formatCurrency}
+      poolAccesses={[]} setPoolAccesses={merge} recordPoolCanon={legacy} recordPoolSeasonSale={sale} /></MemoryRouter>);
+    fireEvent.change(screen.getByRole('textbox',{name:'Buscar socio de pileta'}),{target:{value:member.memberId}});
+    fireEvent.click(screen.getByRole('button',{name:/Titular de prueba/}));
+    const button = screen.getByRole('button',{name:/Cobrar.*90.000/});
+    fireEvent.click(button);
+    expect((await screen.findByRole('alert')).textContent).toMatch(/perdida|tiene pase/);
+    expect(legacy).not.toHaveBeenCalled();
+    expect(downloadPaymentReceiptPdf).not.toHaveBeenCalled();
+    if (scenario === 'ya acreditado') {
+      expect(listHouseholdPoolPasses).toHaveBeenCalledWith([member],expect.objectContaining({close:expect.any(String)}));
+      return;
+    }
+    fireEvent.click(button);
+    await waitFor(() => expect(downloadPaymentReceiptPdf).toHaveBeenCalledTimes(1));
+    expect(sale.mock.calls[0][0]).toMatchObject({numbers:[member.memberId],total:90000,reviewedBalance:0});
+    expect(sale.mock.calls[1][0]).toEqual(sale.mock.calls[0][0]);
+    expect(merge.mock.lastCall[0]([{id:'otro'}])).toEqual([pass,{id:'otro'}]);
+    expect(downloadPaymentReceiptPdf.mock.lastCall[0].payment.id).toBe('asiento');
   });
 
   it('deja marcar a cualquier adulto aunque el tope automático ya esté lleno', () => {
