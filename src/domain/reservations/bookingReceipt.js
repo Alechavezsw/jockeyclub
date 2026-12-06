@@ -12,6 +12,7 @@ import {
  */
 export function buildBookingPaymentReceipt({
   member,
+  reservationId,
   facility,
   facilityName,
   date,
@@ -42,7 +43,7 @@ export function buildBookingPaymentReceipt({
   const tag = payFull ? 'TOT' : 'SEN';
   const memberKey = String(member?.memberId || 'SOCIO').replace(/\W/g, '').slice(-6) || 'SOCIO';
   const dayKey = String(today || todayAR()).replace(/\D/g, '').slice(0, 8);
-  const receipt = `RSV-${tag}-${memberKey}-${dayKey}`;
+  const receipt = reservationId ? `RSV-${tag}-${reservationId}` : `RSV-${tag}-${memberKey}-${dayKey}`;
   const eventBits = [String(date || '').slice(0, 10), time ? `${time} hs` : ''].filter(Boolean);
   return {
     id: receipt,
@@ -82,9 +83,20 @@ export function buildBookingReceiptFromReservation(reservation, {
   if (collected <= 0 || (payFull && collected < total)) {
     throw new Error('El importe solicitado todavía no figura cobrado en esta reserva.');
   }
-  const deposit = money(reservation?.depositAmount) || collected;
-  const paidOn = String(reservation?.createdAt || reservation?.date || today).slice(0, 10);
-  return buildBookingPaymentReceipt({
+  const balance = money(reservation?.balanceAmount);
+  const hasSettlement = Boolean(reservation?.balancePaidAt || reservation?.balancePaymentMethod || balance > 0);
+  const initialMethod = reservation?.paymentMethod || '';
+  const balanceMethod = reservation?.balancePaymentMethod || '';
+  const hasInitialMethod = !['', 'cuenta', 'cuenta_corriente'].includes(initialMethod);
+  const splitKnown = hasSettlement && balance > 0 && balance <= collected;
+  const initialAmount = splitKnown ? money(collected - balance) : collected;
+  if (!payFull && collected >= total && (!splitKnown || initialAmount <= 0)) {
+    throw new Error('El alquiler está saldado y no registra una seña separada para reimprimir.');
+  }
+  const charged = payFull ? collected : initialAmount;
+  const paidOn = (payFull && reservation?.balancePaidAt) || reservation?.createdAt || reservation?.date || today;
+  const payment = buildBookingPaymentReceipt({
+    reservationId: reservation?.id,
     member: member || {
       memberId: reservation?.memberId,
       name: reservation?.memberName,
@@ -92,12 +104,31 @@ export function buildBookingReceiptFromReservation(reservation, {
     facilityName: reservation?.facilityName,
     date: reservation?.date,
     time: reservation?.time,
-    method: reservation?.paymentMethod || 'caja',
+    method: initialMethod || 'sin_registrar',
     payFull,
     total,
-    charged: collected,
-    deposit,
-    balanceAfter: payFull ? 0 : money(Math.max(0, total - collected)),
-    today: paidOn || today,
+    charged,
+    deposit: money(reservation?.depositAmount) || initialAmount,
+    balanceAfter: payFull ? 0 : money(total - charged),
+    today: todayAR(paidOn),
   });
+  if (payFull && hasSettlement) {
+    if (!splitKnown) return { ...payment, method: 'sin_registrar', methodLabel: 'Desglose sin registrar' };
+    if (initialAmount === 0 || (balanceMethod && initialMethod === balanceMethod)) {
+      return balanceMethod
+        ? { ...payment, method: balanceMethod }
+        : { ...payment, method: 'sin_registrar', methodLabel: 'Medio sin registrar' };
+    }
+    return {
+      ...payment,
+      method: 'mixto',
+      methodLabel: 'Pago en dos tramos',
+      paymentSplits: [
+        { method: hasInitialMethod ? initialMethod : 'Medio sin registrar', amount: initialAmount },
+        { method: balanceMethod || 'Medio sin registrar', amount: balance },
+      ],
+    };
+  }
+  if (!hasInitialMethod) return { ...payment, method: 'sin_registrar', methodLabel: 'Medio sin registrar' };
+  return payment;
 }

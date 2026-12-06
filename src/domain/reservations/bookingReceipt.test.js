@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { reservationFromRow, reservationToRow } from '../../data/mappers';
 import {
   buildBookingPaymentReceipt,
   buildBookingReceiptFromReservation,
@@ -80,6 +81,31 @@ describe('buildBookingPaymentReceipt', () => {
     expect(buildBookingReceiptFromReservation(row)).toMatchObject({ amount: 100.26, balanceRemaining: 100.25 });
     expect(() => buildBookingReceiptFromReservation(row, { payFull: true })).toThrow(/todavía/);
     expect(() => buildBookingReceiptFromReservation({ estimatedPrice: 200, paymentMethod: 'cuenta' })).toThrow();
+  });
+
+  it('reimprime la misma operación con los medios e importes guardados en el libro', () => {
+    const row = { id: 'turno-persistido', created_at: '2026-12-03T02:00:00Z', member_number: '11017',
+      meta: { estimatedPrice: 60000.21, chargedPrice: 60000.21, depositAmount: 30000.10,
+        paymentMethod: 'transferencia', balanceAmount: 30000.11, balancePaymentMethod: 'efectivo', balancePaidAt: '2026-12-05' } };
+    const res = reservationFromRow(row);
+    expect(reservationToRow(res).meta.balancePaymentMethod).toBe('efectivo');
+    const total = buildBookingReceiptFromReservation(res, { payFull: true });
+    expect(total).toMatchObject({ amount: 60000.21, method: 'mixto', date: '2026-12-05',
+      paymentSplits: [{method:'transferencia',amount:30000.10},{method:'efectivo',amount:30000.11}] });
+    const deposit = buildBookingReceiptFromReservation(res);
+    expect(deposit).toMatchObject({ amount:30000.10, method:'transferencia',date:'2026-12-02',balanceRemaining:30000.11 });
+    expect(buildBookingReceiptFromReservation({...res,id:'otro-turno'},{payFull:true}).receiptNumber).not.toBe(total.receiptNumber);
+    expect(buildBookingPaymentReceipt({reservationId:res.id,member,today:'2026-12-02'}).receiptNumber).toBe(deposit.receiptNumber);
+  });
+
+  it('respeta un saldo cobrado de una vez y los medios faltantes en reservas antiguas', () => {
+    const res={id:'turno-1',estimatedPrice:60000,chargedPrice:60000,paymentMethod:'cuenta_corriente',
+      depositAmount:30000,balanceAmount:60000,balancePaymentMethod:'efectivo',balancePaidAt:'2026-12-05'};
+    expect(buildBookingReceiptFromReservation(res,{payFull:true})).toMatchObject({amount:60000,method:'efectivo'});
+    expect(() => buildBookingReceiptFromReservation(res)).toThrow(/no registra una seña/);
+    const legacy={...res,paymentMethod:'transferencia',balanceAmount:30000,balancePaymentMethod:null};
+    expect(buildBookingReceiptFromReservation(legacy,{payFull:true}).paymentSplits[1]).toEqual({method:'Medio sin registrar',amount:30000});
+    expect(buildBookingReceiptFromReservation({...legacy,balanceAmount:null},{payFull:true}).methodLabel).toBe('Desglose sin registrar');
   });
 
   it('detecta pago total vs seña', () => {

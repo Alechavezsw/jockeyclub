@@ -1,3 +1,4 @@
+import MpVoidReviews from '../MpVoidReviews';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
@@ -173,6 +174,7 @@ export default function PaymentReceiptsPanel({
   const [methodReason, setMethodReason] = useState('');
   const [voidEditId, setVoidEditId] = useState(null);
   const [voidReason, setVoidReason] = useState('');
+  const [reviewRevision, setReviewRevision] = useState(0);
   const [showVoided, setShowVoided] = useState(true);
 
   const months = useMemo(() => monthOptions(), []);
@@ -365,6 +367,13 @@ export default function PaymentReceiptsPanel({
           ? onAccountEntry
           : undefined,
       });
+      if (persisted.reviewPending) {
+        setVoidEditId(null);
+        setVoidReason('');
+        setNotice(persisted.message);
+        setReviewRevision(revision => revision + 1);
+        return;
+      }
       let refreshed = persisted.member;
       try {
         const hydrated = await hydrateMemberWithPayments(persisted.member);
@@ -546,6 +555,7 @@ export default function PaymentReceiptsPanel({
 
   return (
     <div className="fade-in cuotas-panel payment-receipts-panel">
+      <MpVoidReviews revision={reviewRevision} formatCurrency={formatCurrency} />
       <div className="cuotas-toolbar cuotas-toolbar--local">
         {onBack ? (
           <button type="button" className="btn btn-secondary btn-sm" onClick={onBack}>
@@ -871,7 +881,7 @@ export default function PaymentReceiptsPanel({
                                           type="button"
                                           className="payment-receipts-chip tone-void"
                                           disabled={rowBusy}
-                                          title="Anular cobro · revierte saldo, imputaciones y caja"
+                                          title="Solicitar la anulación del cobro"
                                           aria-label="Anular cobro"
                                           onClick={() => openVoidEdit(payment)}
                                         >
@@ -958,9 +968,8 @@ export default function PaymentReceiptsPanel({
                                     }}
                                   >
                                     <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-                                      Anula el cobro por completo: vuelve el saldo, las imputaciones de meses,
-                                      el vencimiento y registra el contraasiento en caja. El comprobante queda
-                                      tachado con quién lo anuló y el motivo.
+                                      Si Mercado Pago ya acreditó el dinero, el recibo sigue pagado y el pedido pasa a Conciliación.
+                                      Para los demás cobros, al confirmar se revierten el saldo, las imputaciones y el asiento de Caja.
                                     </p>
                                     <label className="form-group" style={{ margin: 0 }}>
                                       <span className="form-label">Motivo de la anulación *</span>
@@ -993,7 +1002,7 @@ export default function PaymentReceiptsPanel({
                                         {busyKey === `void:${payment.id}`
                                           ? <Loader2 size={14} className="spin" aria-hidden="true" />
                                           : null}
-                                        Confirmar anulación
+                                        Confirmar solicitud
                                       </button>
                                     </div>
                                   </form>

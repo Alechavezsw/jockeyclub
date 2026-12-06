@@ -8,7 +8,7 @@ import CollectReceiptActionsBanner from './CollectReceiptActionsBanner';
 import ModalDialog from '../ModalDialog';
 import { useAuth } from '../../context/AuthContext';
 import { canEditFeePackAmounts, canReopenFeePeriod } from '../../domain/auth/roles';
-import { notaAjusteCuota, revertDuesPayment, sendImportReceiptsBatch } from '../../data/repos';
+import { notaAjusteCuota, requestDuesPaymentVoids, sendImportReceiptsBatch } from '../../data/repos';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { formatCurrency } from '../../domain/accounting/journal';
 import {
@@ -1604,7 +1604,7 @@ export default function CuotasPanel({
                               const canRevert = Array.isArray(batch.applied) && batch.applied.length > 0;
                               const okDelete = window.confirm(
                                 canRevert
-                                  ? '¿Revertir esta importación? Se restauran saldo, vencimiento y mora de esos socios.'
+                                  ? '¿Solicitar la reversión de esta importación? Si hay un cobro acreditado por Mercado Pago, el lote se conserva completo para la revisión.'
                                   : '¿Marcar esta importación como eliminada? Los saldos no se revierten (lote anterior).',
                               );
                               if (!okDelete) return;
@@ -1616,10 +1616,21 @@ export default function CuotasPanel({
                                   setError('Falta el motivo de la anulación (mínimo 8 caracteres).');
                                   return;
                                 }
-                                for (const row of [...batch.applied].reverse()) {
-                                  if (!row.paymentDbId) continue;
-                                  const balance = await revertDuesPayment(row.paymentDbId, voidReason.trim());
-                                  voided.set(String(row.memberId), balance);
+                                const rows = [...batch.applied].reverse();
+                                if (rows.some(row => !row.paymentDbId)) {
+                                  setError('Falta identificar un comprobante del lote. Revisalo en Administración antes de revertirlo.');
+                                  return;
+                                }
+                                try {
+                                  const result = await requestDuesPaymentVoids(rows.map(row => row.paymentDbId), voidReason);
+                                  if (result.reviewPending) {
+                                    setError(result.message + ' El lote se conserva completo.');
+                                    return;
+                                  }
+                                  for (const row of rows) voided.set(String(row.memberId), Number(result.balances[row.paymentDbId]));
+                                } catch (err) {
+                                  setError(err.message || 'No se pudo anular el lote.');
+                                  return;
                                 }
                               }
                               if (canRevert && typeof setMembers === 'function') {

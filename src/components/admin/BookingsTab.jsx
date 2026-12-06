@@ -561,9 +561,16 @@ export default function BookingsTab({
       const cloudId = /^[0-9a-f-]{36}$/i.test(String(res.id || ''));
       if (isSupabaseConfigured && cloudId) {
         const saved = await completeReservationPayment(res.id, 'efectivo');
+        if (saved.already) {
+          setReservations?.(prev => (prev || []).map(row => row.id === res.id ? saved.reservation : row));
+          setActionsNotice('El alquiler ya estaba saldado. Podés reimprimir el comprobante.');
+          setOpenActionsId(res.id);
+          return;
+        }
         next = {
           ...next,
-          chargedPrice: Number(saved?.chargedPrice) || total,
+          balancePaymentMethod: saved.method || 'efectivo',
+          chargedPrice: Number(saved.chargedPrice) || total,
           paidInFull: true,
           balanceAmount: Number(saved?.balance) || balance,
         };

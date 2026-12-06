@@ -2205,18 +2205,26 @@ export async function regularizarDeudaAdministrativa({
   return data;
 }
 
+export async function requestDuesPaymentVoids(ids, reason) {
+  const why = String(reason || '').trim();
+  if (why.length < 8) throw new Error('Falta el motivo de la anulación (mínimo 8 caracteres).');
+  const result = await unwrap(sb().rpc('solicitar_anulacion_cobros', { p_payment_ids: ids, p_reason: why }),
+    'No se pudo procesar el pedido de anulación');
+  if (result?.status === 'pending_review') {
+    return { reviewPending: true, message: 'Pedido registrado en Conciliación de Mercado Pago. El cobro sigue pagado hasta verificar la devolución.' };
+  }
+  if (result?.status !== 'voided' || !ids.every(id => result.balances?.[id] != null && Number.isFinite(Number(result.balances[id])))) {
+    throw new Error('La base no confirmó el resultado de la anulación.');
+  }
+  return result;
+}
+
 /** Devuelve al saldo el capital que había bajado ese cobro. Exige un motivo. */
 export async function revertDuesPayment(paymentId, reason, { voidedByName = null } = {}) {
   const why = String(reason || '').trim();
-  if (why.length < 8) {
-    throw new Error('Falta el motivo de la anulación (mínimo 8 caracteres).');
-  }
-  const balance = await unwrap(
-    sb().rpc('revert_dues_payment', { p_payment_id: paymentId, p_reason: why }),
-    'No se pudo anular el cobro en el saldo',
-  );
-  const value = Number(balance);
-  if (!Number.isFinite(value)) throw new Error('La base no devolvió el saldo.');
+  const result = await requestDuesPaymentVoids([paymentId], why);
+  if (result.reviewPending) return result;
+  const value = Number(result.balances[paymentId]);
 
   const who = String(voidedByName || '').trim();
   if (who) {
