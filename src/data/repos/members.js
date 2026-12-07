@@ -2437,3 +2437,18 @@ export async function authorizePosCardFinancingServer(payload = {}) {
   }
   return data;
 }
+
+/** Corrección de migración excepcional; no sustituye setMemberLifecycle. Requiere una ficha recién consultada. */
+export async function recoverFamilyPrincipalMigration(memberId, {
+  action, reason, evidence, expectedBalance, expectedUpdatedAt, requestId,
+} = {}) {
+  if (!isUuid(memberId) || !['recover', 'finish'].includes(action) || !expectedUpdatedAt
+      || expectedBalance == null || !requestId) throw new Error('Falta revisar la ficha y autorizar la operación.');
+  const result = await unwrap(sb().rpc('recuperar_titular_migracion', {
+    p_member_id: memberId, p_action: action, p_reason: reason, p_evidence: evidence,
+    p_expected_balance: expectedBalance, p_expected_updated_at: expectedUpdatedAt, p_request_id: requestId,
+  }), 'No se pudo recuperar el titular familiar');
+  invalidateMembersListCache();
+  invalidateMemberSearchCache();
+  return result;
+}
