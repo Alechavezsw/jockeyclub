@@ -119,3 +119,19 @@ begin
   execute v_definition;
 end;
 $patch$;
+
+-- El cobro de tenis conserva sus validaciones de período y auxiliar, pero no usa el saldo neto social como tope.
+do $patch$
+declare v_definition text := pg_get_functiondef('app_private.caja_aplicar_conceptos(public.member_payments,jsonb,numeric)'::regprocedure);
+begin
+  if position('recovery_tennis_cash_v1' in v_definition)>0 then return; end if;
+  if (length(v_definition)-length(replace(v_definition,$a$  if social-suma_mora+tenis-credito>greatest(0,saldo_anterior) then$a$,'')))/length($a$  if social-suma_mora+tenis-credito>greatest(0,saldo_anterior) then$a$)<>1 then raise exception 'Anclaje de caja_aplicar_conceptos no coincide'; end if;
+  v_definition:=replace(v_definition,$a$  if social-suma_mora+tenis-credito>greatest(0,saldo_anterior) then$a$,$b$  -- recovery_tennis_cash_v1: el saldo neto puede ser negativo por crédito social, sin cancelar deuda deportiva.
+  if social-suma_mora+tenis-credito>greatest(0,saldo_anterior)
+    and not (social=0 and credito=0 and descuento=0 and app_private.social_recovery_tracked(socio.meta)
+      and (select coalesce(sum(e.amount),0) from public.member_dues_entries e
+        where e.member_id=socio.id and e.charge_scope='abono_tenis'
+          and e.source is distinct from 'payment:'||p.id::text) >= tenis-0.01) then$b$);
+  execute v_definition;
+end;
+$patch$;
