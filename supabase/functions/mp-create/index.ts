@@ -802,6 +802,16 @@ Deno.serve(async (req) => {
        && isTennisCharge(concept, body?.chargeScope) && !combinedQuote) {
       return json(400, { error: "El pago necesita el desglose de cuota social y tenis." });
     }
+    // Sólo valida nuevos cobros sociales; los servicios independientes y pagos aprobados no cambian.
+    if (member?.id && (kind === "dues" || kind === "subscription") &&
+        (!combinedQuote || Number(combinedQuote.socialAmount) > 0.009)) {
+      const items = combinedQuote ? combinedQuote.items.filter(item => item.scope === "cuota_social")
+        : (duesScheduleOf(body?.schedule) || []).map(row => ({ scope: "cuota_social", dueOn: row.dueOn }));
+      const { error } = await admin.rpc("assert_social_recovery_checkout", {
+        p_member_id: member.id, p_items: items, p_subscription: kind === "subscription",
+      });
+      if (error) return json(error.code === "P0001" ? 409 : 503, { error: error.message || "No se pudo verificar el período social." });
+    }
     const guestName = String(body?.guestName || "").trim().slice(0, 80);
     const booking = body?.booking && typeof body.booking === "object"
       ? (body.booking as Record<string, unknown>)

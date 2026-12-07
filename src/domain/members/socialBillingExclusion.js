@@ -8,3 +8,9 @@ export function isSocialBillingExcluded(member, period) {
   return !/^\d{4}-(0[1-9]|1[0-2])$/.test(from)
     || !/^\d{4}-(0[1-9]|1[0-2])$/.test(key) || key < from;
 }
+
+/** Incluye el retorno programado; una fecha nula de servidor es válida en recuperación. */
+export function hasSocialRecoveryLifecycle(member) {
+  return (member?.meta?.socialBillingExcluded ?? member?.socialBillingExcluded) === true
+    || Boolean(member?.meta?.socialBillingResumeFrom ?? member?.socialBillingResumeFrom);
+}

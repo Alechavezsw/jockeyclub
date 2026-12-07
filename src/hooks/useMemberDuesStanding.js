@@ -12,6 +12,7 @@ import {
   summarizePaymentHistory,
 } from '../domain/members/paymentHistory';
 import { todayISODateAR } from '../lib/arDate';
+import { hasSocialRecoveryLifecycle, isSocialBillingExcluded } from '../domain/members/socialBillingExclusion';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { repos } from '../data/bootstrap';
 import { accessinHistoryForMember } from '../domain/accounting/accessinMemberHistory';
@@ -175,7 +176,7 @@ export function useMemberDuesStanding(member, {syncStanding = true} = {}) {
         ...withLedger,
         paymentHistory: remoteHistory.length ? remoteHistory : (withLedger.paymentHistory || []),
         lastPaymentDate: persisted?.lastPaymentDate || base.lastPaymentDate,
-        nextDueDate: persisted?.nextDue || base.nextDueDate,
+        nextDueDate: hasSocialRecoveryLifecycle(withLedger) && persisted ? persisted.nextDue : (persisted?.nextDue || base.nextDueDate),
         // RPC solo pisa si viene; no perder duesOpenPeriods de la ficha remota.
         outstandingBalance: rpcOutstanding != null ? rpcOutstanding : base.outstandingBalance,
       };
@@ -194,10 +195,11 @@ export function useMemberDuesStanding(member, {syncStanding = true} = {}) {
     const fromHistory = summarizePaymentHistory(history, memberForHistory, { today });
     if (isDuesExemptMember(memberForHistory)) return fromHistory;
 
+    const recovery = hasSocialRecoveryLifecycle(memberForHistory);
     const memberForDebt = {
       ...memberForHistory,
       lastPaymentDate: persisted?.lastPaymentDate || fromHistory.lastDuesDate || memberForHistory?.lastPaymentDate,
-      nextDueDate: persisted?.nextDue || fromHistory.nextDue || memberForHistory?.nextDueDate,
+      nextDueDate: recovery && persisted ? persisted.nextDue : (persisted?.nextDue || fromHistory.nextDue || memberForHistory?.nextDueDate),
     };
     // Misma cifra que Consultar deuda / acceso: ficha + períodos abiertos.
     const tennis = confirmedTennisRemainder(memberForDebt);
@@ -211,7 +213,9 @@ export function useMemberDuesStanding(member, {syncStanding = true} = {}) {
     );
 
     // Ficha en 0 sin obligaciones: no arrastrar monthsBehind del RPC ni del historial.
-    const monthsBehind = stored > 0.01
+    const monthsBehind = stored > 0.01 && recovery && persisted
+      ? Math.max(0, Number(persisted.monthsBehind) || 0)
+      : stored > 0.01
       ? Math.max(
         Number(debt?.monthsBehind) || 0,
         Number(persisted?.monthsBehind) || 0,
@@ -232,12 +236,12 @@ export function useMemberDuesStanding(member, {syncStanding = true} = {}) {
       ? (Number(debt.totalDebt) || 0)
       : (owes
         ? (Number(preview.cash) > 0.01 ? Number(preview.cash) : outstanding)
-        : (tennis > 0 ? 0 : Math.max(0, Number(preview.cash) || 0)));
+        : (tennis > 0 || isSocialBillingExcluded(memberForDebt, todayISODateAR(today)) ? 0 : Math.max(0, Number(preview.cash) || 0)));
     // next_due_date de ficha = próximo de cuenta (p. ej. 10/12). No es el período a pagar.
-    const nextAccountDue = persisted?.nextDue
+    const nextAccountDue = recovery && persisted ? persisted.nextDue : (persisted?.nextDue
       || memberForHistory?.nextDueDate
       || fromHistory.nextDue
-      || null;
+      || null);
     const debtDueOns = (debt?.months || [])
       .map((row) => String(row?.dueOn || '').slice(0, 10))
       .filter(Boolean)
