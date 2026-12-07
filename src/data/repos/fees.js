@@ -147,6 +147,7 @@ export async function applyMemberBalanceDeltas(deltas = []) {
           dueOn: String(period?.dueOn || '').slice(0, 10),
           capital: Number(period?.capital) || 0,
           lateBase: Number(period?.lateBase) || 0,
+          ...(Number(period?.tennisCapital) > 0 ? { tennisCapital: Number(period.tennisCapital) } : {}),
         })).filter((period) => /^\d{4}-\d{2}-\d{2}$/.test(period.dueOn) && period.capital > 0)
         : [],
     }))

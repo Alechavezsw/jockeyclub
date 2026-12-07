@@ -35,3 +35,6 @@ La migración social_recovery_standing_and_advances corrige el cálculo de venci
 
 ### Acreditación externa en conflicto
 El webhook conserva status approved, provider_payment_id y el importe; si la intención social ya aprobada no corresponde a un período habilitado, registra reconciliación pendiente de forma idempotente sin crear un pago interno o un asiento ficticio. Las intenciones exclusivamente de otros servicios no entran a esta guarda. La nueva emisión consulta la reconciliación existente. El cambio y los fixtures requieren CI y una verificación integral antes de producción.
+
+## Aislamiento adicional verificado en staging
+El nuevo parche conserva el crédito social al liquidar exclusivamente tenis para titulares recuperados, identifica el cargo con alcance deportivo y no consume asignaciones sociales futuras. El cierre exige acuerdo solo si hay deuda social o saldo no conciliado; una deuda exclusivamente de tenis comprobada no lo bloquea. Los deltas mixtos incluyen capital deportivo para limitar la aplicación de crédito al componente social. No se reclasifican movimientos históricos ni se altera el flujo de socios ajenos a la recuperación. Verificar cobros, reversas y UI de conceptos mixtos antes de producción.

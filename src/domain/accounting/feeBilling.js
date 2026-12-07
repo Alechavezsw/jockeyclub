@@ -682,9 +682,10 @@ export function aggregateFeeChargeDeltas(charges = []) {
     const dueOn = String(charge?.dueOn || '').slice(0, 10);
     if (/^\d{4}-\d{2}-\d{2}$/.test(dueOn)) {
       const late = !tierId || DUES_LATE_TIER_IDS.has(tierId) ? amount : 0;
-      const period = row.periods.get(dueOn) || { dueOn, capital: 0, lateBase: 0 };
+      const period = row.periods.get(dueOn) || { dueOn, capital: 0, lateBase: 0, tennisCapital: 0 };
       period.capital += amount;
       period.lateBase += late;
+      if (tierId === 'abono_tenis') period.tennisCapital += amount;
       row.periods.set(dueOn, period);
     }
     byId.set(memberId, row);
@@ -697,6 +698,7 @@ export function aggregateFeeChargeDeltas(charges = []) {
       dueOn: period.dueOn,
       capital: money(period.capital),
       lateBase: money(period.lateBase),
+      ...(!row.addOnOnly && period.tennisCapital > 0 ? { tennisCapital: money(period.tennisCapital) } : {}),
     })),
   }));
 }
