@@ -83,6 +83,16 @@ describe('guard de exclusión social', () => {
     expect(await snapshot()).toEqual(before);
     await asRole('superadmin', c => c.query("update public.members set meta='{\"socialBillingExcluded\":false}' where member_number='A'"));
     const r = await query("select outstanding_balance::float,meta from public.members where member_number='A'");
-    expect(r.rows[0]).toEqual({outstanding_balance:70000,meta:{socialBillingExcluded:false}});
+    const from = (await query("select to_char(date_trunc('month', now() at time zone 'America/Argentina/Buenos_Aires') + interval '1 month', 'YYYY-MM') as ym")).rows[0].ym;
+    expect(r.rows[0]).toEqual({outstanding_balance:70000,meta:{socialBillingExcluded:false,socialBillingResumeFrom:from}});
+    const beforeRelease = await snapshot();
+    const prior = (await query("select to_char(now() at time zone 'America/Argentina/Buenos_Aires', 'YYYY-MM') as ym")).rows[0].ym;
+    await expect(asRole('admin', c => apply(c,[{...delta('A',70000),periods:[{dueOn:prior+'-10'}]}]))).rejects.toThrow(/titular excluido/);
+    await expect(asRole('admin', c => apply(c,[delta('A',70000)]))).rejects.toThrow(/titular excluido/);
+    expect(await snapshot()).toEqual(beforeRelease);
+    await asRole('admin', c => apply(c,[{...delta('A',70000),periods:[{dueOn:from+'-10'}]}]));
+    await expect(asRole('superadmin', c => c.query("update public.members set meta=meta || $1::jsonb where member_number='A'", [JSON.stringify({socialBillingResumeFrom:'2020-01'})]))).rejects.toThrow(/período de retorno/);
+    await asRole('socio', c => c.query("update public.members set meta='{}' where member_number='A'"));
+    expect((await query("select meta from public.members where member_number='A'")).rows[0].meta).toMatchObject({socialBillingExcluded:false,socialBillingResumeFrom:from});
   });
 });

@@ -456,7 +456,7 @@ export function buildFeePeriodCharges(members = [], period, today = new Date(), 
       || (/^\d{4}-\d{2}$/.test(coveredThrough) && periodKey <= coveredThrough);
     return duesChargeSlicesForMember(member, periodDate, { rules })
       // Excluir solo la cuota social nueva; conservar los adicionales.
-      .filter((slice) => !isSocialBillingExcluded(member) || isAddOnDuesTierId(slice.tierId))
+      .filter((slice) => !isSocialBillingExcluded(member, periodKey) || isAddOnDuesTierId(slice.tierId))
       .filter((slice) => !commissionHome || isAddOnDuesTierId(slice.tierId))
       .filter((slice) => !skipSocial || isAddOnDuesTierId(slice.tierId))
       .map((slice) => {
@@ -779,7 +779,7 @@ export function feePackLinesFromMembers(members = [], periodDate = new Date(), t
       .map((name) => slugifyTierId(name))
       .filter(Boolean);
     [...new Set(ids)]
-      .filter((id) => !isSocialBillingExcluded(member) || isAddOnDuesTierId(id))
+      .filter((id) => !isSocialBillingExcluded(member, todayAR(periodDate).slice(0, 7)) || isAddOnDuesTierId(id))
       .forEach(add);
   }
   return [...buckets.values()]

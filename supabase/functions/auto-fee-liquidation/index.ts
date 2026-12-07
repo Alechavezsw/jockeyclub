@@ -87,6 +87,7 @@ type MemberLite = {
   bajaFecha: string;
   duesFreeThrough: string;
   socialBillingExcluded?: boolean;
+  socialBillingResumeFrom?: string;
   duesCoveredThrough: string;
   prepaidDueOns: string[];
   joinedAt: string;
@@ -295,7 +296,9 @@ function chargeSlicesForMember(member: MemberLite, onIso: string, rules: Discoun
   const slices = new Map<string, { tierId: string; category: string; amount: number }>();
   const push = (person: MemberLite | MemberLite["adherents"][0], id: string) => {
     if (isAmetInterestTierId(id)) return;
-    if ((exempt || member.socialBillingExcluded === true) && !DUES_ADD_ON_TIER_IDS.has(id)) return;
+    const resume = member.socialBillingResumeFrom;
+    const socialExcluded = member.socialBillingExcluded === true || Boolean(resume && (!/^\d{4}-(0[1-9]|1[0-2])$/.test(resume) || onIso.slice(0, 7) < resume));
+    if ((exempt || socialExcluded) && !DUES_ADD_ON_TIER_IDS.has(id)) return;
     const gross = tierAmount(id);
     if (!gross) return;
     const amount = discountOnAmount(gross, rules, {
@@ -504,6 +507,7 @@ async function loadMembers(admin: SupabaseClient): Promise<MemberLite[]> {
         bajaFecha: String(meta.bajaFecha || "").slice(0, 10),
         duesFreeThrough: String(meta.duesFreeThrough || "").slice(0, 7),
         socialBillingExcluded: meta.socialBillingExcluded === true,
+        socialBillingResumeFrom: typeof meta.socialBillingResumeFrom === 'string' ? meta.socialBillingResumeFrom : undefined,
         duesCoveredThrough: String(meta.duesCoveredThrough || "").slice(0, 7),
         prepaidDueOns: Array.isArray(meta.prepaidSocialDueOns)
           ? meta.prepaidSocialDueOns.map((value) => String(value || "").slice(0, 10))

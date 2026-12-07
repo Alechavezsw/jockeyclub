@@ -2767,6 +2767,7 @@ export function advanceSocialPeriodChoices(member, today = new Date(), {
     const cursor = new Date(paidOn.getFullYear(), paidOn.getMonth() + step, 1);
     const dueOn = toISODate(duesDateOnDueDay(cursor.getFullYear(), cursor.getMonth(), day));
     if (String(dueOn).slice(0, 7) <= currentKey) continue;
+    if (isSocialBillingExcluded(member, dueOn)) continue;
     if (socialMonthIsNotAdvance(member, dueOn, paidSet)) continue;
     if (duesPeriodMonthStarted(dueOn, paidOn)) continue;
     const choice = periodChoiceFromDue(member, dueOn, paidOn, 'advance', { chargeScope: 'social' });

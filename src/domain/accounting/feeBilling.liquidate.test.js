@@ -680,3 +680,16 @@ it('no ofrece adelantos sociales a titulares excluidos, sin modificar saldos', (
   expect(advanceSocialPeriodChoices(excluded, date)).toEqual([]);
   expect(excluded.outstandingBalance).toBe(70000);
 });
+
+
+it('retorno al circuito normal: solo liquida desde el mes autorizado y conserva adicionales', () => {
+  const member = { memberId: '900003', status: 'active', tier: 'socio_familiar',
+    familyPrincipalNumber: '900003', cuotaCategories: ['SOCIO FAMILIAR', 'ABONO TENIS'],
+    outstandingBalance: 70000, meta: { socialBillingExcluded: false, socialBillingResumeFrom: '2027-01' } };
+  const december = new Date('2026-12-01T12:00:00-03:00');
+  const january = new Date('2027-01-01T12:00:00-03:00');
+  expect(buildFeePeriodCharges([member], {year:2026,month:12}, december).map(x=>x.tierId)).toEqual(['abono_tenis']);
+  expect(buildFeePeriodCharges([member], {year:2027,month:1}, january).map(x=>x.tierId).sort()).toEqual(['abono_tenis','socio_familiar']);
+  expect(feePackLinesFromMembers([member], december, december).map(x=>x.tierId)).toEqual(['abono_tenis']);
+  expect(member.outstandingBalance).toBe(70000);
+});

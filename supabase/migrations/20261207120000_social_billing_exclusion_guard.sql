@@ -1,6 +1,5 @@
 -- Protección de titulares activos que conservan deuda histórica sin nuevas cuotas sociales.
 -- No modifica socios, saldos ni períodos existentes. No es member_is_dues_exempt.
--- Un lote generado por clientes antiguos debe fallar antes de escribir, no omitir cargos silenciosamente.
 do $migration$
 declare
   v_definition text;
@@ -13,9 +12,20 @@ declare
     select 1
     from jsonb_array_elements(coalesce(p_deltas, '[]'::jsonb)) e
     join public.members m on m.member_number = e->>'memberId'
-    where m.meta->'socialBillingExcluded' = 'true'::jsonb
-      and coalesce((e->>'amount')::numeric, 0) > 0
+    where coalesce((e->>'amount')::numeric, 0) > 0
       and not public.member_delta_is_add_on_only(p_deltas, m.member_number)
+      and (
+        m.meta->'socialBillingExcluded' = 'true'::jsonb
+        or (m.meta ? 'socialBillingResumeFrom' and (
+          coalesce(m.meta->>'socialBillingResumeFrom', '') !~ '^[0-9]{4}-(0[1-9]|1[0-2])$'
+          or not exists (select 1 from jsonb_array_elements(case when jsonb_typeof(e->'periods') = 'array' then e->'periods' else '[]'::jsonb end) per)
+          or exists (
+            select 1 from jsonb_array_elements(case when jsonb_typeof(e->'periods') = 'array' then e->'periods' else '[]'::jsonb end) per
+            where coalesce(per->>'dueOn', '') !~ '^[0-9]{4}-(0[1-9]|1[0-2])-[0-9]{2}$'
+              or left(per->>'dueOn', 7) < m.meta->>'socialBillingResumeFrom'
+          )
+        ))
+      )
   ) then
     raise exception 'El lote incluye cuota social de un titular excluido. Actualice el padrón y vuelva a generar.';
   end if;
@@ -33,8 +43,7 @@ begin
 end;
 $migration$;
 
--- La marca es administrativa. Un guardado normal de ficha no la puede perder
--- por omisión ni un usuario común modificarla a través de un RPC de perfil.
+-- La marca es administrativa. Un guardado normal no puede perderla por omisión.
 create or replace function app_private.guard_social_billing_exclusion()
 returns trigger
 language plpgsql
@@ -43,9 +52,12 @@ as $function$
 declare
   v_old jsonb := 'false'::jsonb;
   v_new jsonb;
+  v_previous_resume jsonb;
+  v_resume text;
 begin
   if tg_op = 'UPDATE' then
     v_old := coalesce(old.meta->'socialBillingExcluded', 'false'::jsonb);
+    v_previous_resume := old.meta->'socialBillingResumeFrom';
     if old.meta ? 'socialBillingExcluded'
       and not (coalesce(new.meta, '{}'::jsonb) ? 'socialBillingExcluded') then
       new.meta := coalesce(new.meta, '{}'::jsonb) ||
@@ -67,6 +79,21 @@ begin
   ) then
     raise exception 'Solo un superadministrador puede cambiar la exclusión de cuota social.'
       using errcode = '42501';
+  end if;
+  -- Una transición autorizada abre el circuito desde el mes siguiente.
+  if v_old = 'true'::jsonb and v_new = 'false'::jsonb then
+    v_resume := to_char(date_trunc('month', now() at time zone 'America/Argentina/Buenos_Aires') + interval '1 month', 'YYYY-MM');
+    if coalesce(v_previous_resume #>> '{}', '') ~ '^[0-9]{4}-(0[1-9]|1[0-2])$' then
+      v_resume := greatest(v_resume, v_previous_resume #>> '{}');
+    end if;
+    new.meta := coalesce(new.meta, '{}'::jsonb) || jsonb_build_object('socialBillingResumeFrom', v_resume);
+  elsif v_previous_resume is not null then
+    if new.meta ? 'socialBillingResumeFrom' and new.meta->'socialBillingResumeFrom' is distinct from v_previous_resume then
+      raise exception 'No se puede alterar el período de retorno social.';
+    end if;
+    new.meta := coalesce(new.meta, '{}'::jsonb) || jsonb_build_object('socialBillingResumeFrom', v_previous_resume);
+  elsif new.meta ? 'socialBillingResumeFrom' then
+    raise exception 'El período de retorno social se establece al cerrar la recuperación.';
   end if;
   return new;
 end;

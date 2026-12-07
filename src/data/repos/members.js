@@ -69,6 +69,7 @@ const MEMBERS_LIST_SELECT = [
   'fecha_alta_raw:meta->>fechaAltaRaw',
   'dues_free_through:meta->>duesFreeThrough',
   'social_billing_excluded:meta->socialBillingExcluded',
+  'social_billing_resume_from:meta->>socialBillingResumeFrom',
   'birth_date',
   'baja_fecha:meta->>bajaFecha',
   'pending_baja:meta->>pendingBaja',
@@ -169,6 +170,8 @@ function listRowToMember(row) {
   if (cats) member.cuotaCategories = cats;
   const socialBillingExcluded = row.social_billing_excluded ?? row.socialBillingExcluded ?? row.meta?.socialBillingExcluded;
   if (socialBillingExcluded === true || socialBillingExcluded === 'true') member.socialBillingExcluded = true;
+  const socialBillingResumeFrom = row.social_billing_resume_from ?? row.socialBillingResumeFrom ?? row.meta?.socialBillingResumeFrom;
+  if (socialBillingResumeFrom != null) member.socialBillingResumeFrom = socialBillingResumeFrom;
   const commissionMark = row.commission_household ?? row.commissionHousehold ?? row.meta?.commissionHousehold;
   if (commissionMark === true || commissionMark === 'true' || commissionMark === 't' || commissionMark === '1') {
     member.commissionHousehold = true;
