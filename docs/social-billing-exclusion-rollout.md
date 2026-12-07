@@ -1,0 +1,19 @@
+# Protección de liquidación para titulares familiares recuperados
+
+Borrador para revisión, no desplegar ni asignar la marca a socios hasta aprobar las pruebas.
+La marca booleana `members.meta.socialBillingExcluded` es independiente de estado, categoría, deuda y crédito.
+No usar `duesFreeThrough` ni eximir la deuda existente.
+
+## Alcance inicial
+- Generación manual y automática: excluir las nuevas cuotas sociales; conservar los adicionales.
+- Padrón activo y detalle de la liquidación: mostrar el conjunto facturable correcto.
+- Base de datos: rechazar los lotes antiguos que quieran imputar cuota social y proteger la marca administrativa.
+- No hay actualizaciones de socios reales ni scripts de reactivación masiva en este cambio.
+
+## Bloqueantes previos a una prueba real
+1. Ejecutar suite completa, compilación y pruebas de PostgreSQL con los disparadores reales. Verificar también el guardado de ficha por socio, caja y administración.
+2. Verificar si las funciones de estado de cuenta, adelantos, mora, acceso QR y el portal calculan obligaciones futuras en forma independiente de la liquidación; no esconder deuda histórica.
+3. Probar liquidación automática y manual, cuotas sociales normales, tenis propio y de adherentes; lote obsoleto, saldo positivo, cero y crédito, y preservación de pagos.
+4. Revisar que la marca se preserve en las operaciones de ciclo de vida y sincronizaciones; no permitir la reactivación cuando haya una baja administrativa documentada.
+5. Revisión y despliegue autorizado de backend, frontend y Edge Function. No activar la marca antes de que todos estén compatibles.
+6. Prueba piloto autorizada, comparar snapshots de saldo, movimientos, períodos y vínculos antes/después; probar Caja y acceso. Solo después evaluar otros casos individualmente.

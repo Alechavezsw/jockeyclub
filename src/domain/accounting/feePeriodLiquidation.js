@@ -2,11 +2,14 @@
 
 import { isDuesExemptMember, isMemberBillingActive } from '../members/dues';
 import { isTitularMember } from '../members/households';
+import { isSocialBillingExcluded } from '../members/socialBillingExclusion';
 import {
   findTier,
   getActiveTiers,
   getTierAccessinCategoryId,
   parseCuotaCategories,
+  slugifyTierId,
+  isAddOnDuesTierId,
 } from '../members/tiers';
 import { periodLabel } from './feeBilling';
 import { feePackForPeriod } from './feePackConcepts';
@@ -35,6 +38,11 @@ export function memberCuotaCategoryNames(member, _catalog = []) {
   return parseCuotaCategories(member?.cuotaCategories || member?.meta?.cuotaCategories);
 }
 
+function liquidationCategoryNames(member, catalog) {
+  return memberCuotaCategoryNames(member, catalog).filter((name) =>
+    !isSocialBillingExcluded(member) || isAddOnDuesTierId(slugifyTierId(name)));
+}
+
 export function isLiquidationTitular(member) {
   return Boolean(member)
     && isMemberBillingActive(member)
@@ -49,7 +57,7 @@ export function holderCountsFromMembers(members = [], catalog = []) {
   for (const member of members) {
     if (!isMemberBillingActive(member)) continue;
     const seen = new Set();
-    for (const name of memberCuotaCategoryNames(member, catalog)) {
+    for (const name of liquidationCategoryNames(member, catalog)) {
       const key = fold(name);
       if (!key || seen.has(key)) continue;
       seen.add(key);
@@ -97,7 +105,7 @@ function applyDiscountsToPackRows(rows, members, rules, on, catalog) {
     let holders = 0;
     for (const member of members) {
       if (!isMemberBillingActive(member)) continue;
-      const names = memberCuotaCategoryNames(member, catalog);
+      const names = liquidationCategoryNames(member, catalog);
       if (!names.some((name) => fold(name) === fold(row.name))) continue;
       holders += 1;
       total += discountOnAmount(unit, rules, member, { on, categoryName: row.name }).net;
@@ -208,7 +216,7 @@ export function buildFeePeriodLiquidation(period, {
 
   for (const member of members || []) {
     if (!isLiquidationTitular(member)) continue;
-    const names = memberCuotaCategoryNames(member, catalog);
+    const names = liquidationCategoryNames(member, catalog);
     const memberUnit = names.length === 1
       ? moneyAmount(member.monthlyDues || member.duesAmount)
       : 0;

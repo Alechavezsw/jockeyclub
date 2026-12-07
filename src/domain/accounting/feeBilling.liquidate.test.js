@@ -637,3 +637,35 @@ describe('liquidateFeePeriod', () => {
     ]);
   });
 });
+
+
+describe('titular activo con exclusión de nuevas cuotas sociales', () => {
+  const date = new Date('2026-12-01T12:00:00-03:00');
+  const period = { year: 2026, month: 12 };
+  const principal = {
+    memberId: '900001', status: 'active', tier: 'socio_familiar',
+    familyPrincipalNumber: '900001', cuotaCategories: ['SOCIO FAMILIAR'],
+    outstandingBalance: 140000, meta: { socialBillingExcluded: true },
+  };
+  it('no genera cuota social ni altera deuda histórica o vínculo familiar', () => {
+    const before = JSON.stringify(principal);
+    expect(buildFeePeriodCharges([principal], period, date)).toEqual([]);
+    expect(feePackLinesFromMembers([principal], date, date)).toEqual([]);
+    expect(JSON.stringify(principal)).toBe(before);
+  });
+  it('mantiene el adicional tenis y el saldo a favor', () => {
+    const member = { ...principal, outstandingBalance: -70000,
+      cuotaCategories: ['SOCIO FAMILIAR', 'ABONO TENIS'] };
+    expect(buildFeePeriodCharges([member], period, date).map((x) => x.tierId)).toEqual(['abono_tenis']);
+    expect(feePackLinesFromMembers([member], date, date).map((x) => x.tierId)).toEqual(['abono_tenis']);
+    expect(member.outstandingBalance).toBe(-70000);
+  });
+  it('no afecta a titulares activos sin la marca', () => {
+    const member = { ...principal, meta: {}, outstandingBalance: 0 };
+    expect(buildFeePeriodCharges([member], period, date).map((x) => x.tierId)).toContain('socio_familiar');
+  });
+  it('reconoce la marca del padrón liviano', () => {
+    const member = { ...principal, meta: undefined, socialBillingExcluded: true };
+    expect(buildFeePeriodCharges([member], period, date)).toEqual([]);
+  });
+});

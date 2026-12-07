@@ -68,6 +68,7 @@ const MEMBERS_LIST_SELECT = [
   'dues_open_periods:meta->duesOpenPeriods',
   'fecha_alta_raw:meta->>fechaAltaRaw',
   'dues_free_through:meta->>duesFreeThrough',
+  'social_billing_excluded:meta->socialBillingExcluded',
   'birth_date',
   'baja_fecha:meta->>bajaFecha',
   'pending_baja:meta->>pendingBaja',
@@ -166,6 +167,8 @@ function listRowToMember(row) {
     recordScope: 'list',
   };
   if (cats) member.cuotaCategories = cats;
+  const socialBillingExcluded = row.social_billing_excluded ?? row.socialBillingExcluded ?? row.meta?.socialBillingExcluded;
+  if (socialBillingExcluded === true || socialBillingExcluded === 'true') member.socialBillingExcluded = true;
   const commissionMark = row.commission_household ?? row.commissionHousehold ?? row.meta?.commissionHousehold;
   if (commissionMark === true || commissionMark === 'true' || commissionMark === 't' || commissionMark === '1') {
     member.commissionHousehold = true;

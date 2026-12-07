@@ -8,6 +8,7 @@ import {
   memberJoinMonthKey,
 } from '../members/dues';
 import { attachHouseholdToMembers, isTitularMember } from '../members/households';
+import { isSocialBillingExcluded } from '../members/socialBillingExclusion';
 import {
   DUES_ADD_ON_TIER_IDS,
   DUES_LATE_TIER_IDS,
@@ -454,6 +455,8 @@ export function buildFeePeriodCharges(members = [], period, today = new Date(), 
       || adminFull
       || (/^\d{4}-\d{2}$/.test(coveredThrough) && periodKey <= coveredThrough);
     return duesChargeSlicesForMember(member, periodDate, { rules })
+      // Excluir solo la cuota social nueva; conservar los adicionales.
+      .filter((slice) => !isSocialBillingExcluded(member) || isAddOnDuesTierId(slice.tierId))
       .filter((slice) => !commissionHome || isAddOnDuesTierId(slice.tierId))
       .filter((slice) => !skipSocial || isAddOnDuesTierId(slice.tierId))
       .map((slice) => {
@@ -775,7 +778,9 @@ export function feePackLinesFromMembers(members = [], periodDate = new Date(), t
     const ids = parseCuotaCategories(member?.cuotaCategories || member?.meta?.cuotaCategories)
       .map((name) => slugifyTierId(name))
       .filter(Boolean);
-    [...new Set(ids)].forEach(add);
+    [...new Set(ids)]
+      .filter((id) => !isSocialBillingExcluded(member) || isAddOnDuesTierId(id))
+      .forEach(add);
   }
   return [...buckets.values()]
     .map((row) => ({ ...row, total: row.holders * row.amount }))
