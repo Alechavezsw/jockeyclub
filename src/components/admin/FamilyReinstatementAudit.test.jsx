@@ -109,13 +109,13 @@ describe('entrada de auditoría al trámite habitual', () => {
     render(<AuditDesk onConfirm={onConfirm} />);
     const start = await screen.findByRole('button',{name:'Iniciar reincorporación'});
     fireEvent.click(start);
-    await screen.findByRole('dialog',{name:'Reactivar socio'});
+    await screen.findByRole('dialog',{name:'Reincorporar socio'});
     expect(repos.getMember).toHaveBeenCalledWith(example.id);
     fireEvent.click(screen.getByRole('button',{name:'Cancelar'}));
     expect(onConfirm).not.toHaveBeenCalled();
     fireEvent.click(start);
-    fireEvent.click(await screen.findByRole('radio',{name:'Revisión administrativa'}));
-    const confirm = screen.getByRole('button',{name:'Confirmar reactivación'});
+    fireEvent.change(await within(screen.getByRole('dialog')).findByRole('combobox',{name:'Motivo de reincorporación *'}),{target:{value:'revision'}});
+    const confirm = screen.getByRole('button',{name:'Volver al circuito normal'});
     await waitFor(() => expect(confirm.disabled).toBe(false));
     fireEvent.click(confirm);
     await screen.findByText('Respuesta interrumpida');
@@ -134,12 +134,31 @@ describe('entrada de auditoría al trámite habitual', () => {
     const onConfirm = vi.fn();
     render(<AuditDesk onConfirm={onConfirm} />);
     fireEvent.click(await screen.findByRole('button',{name:'Iniciar reincorporación'}));
-    fireEvent.click(await screen.findByRole('radio',{name:'Revisión administrativa'}));
+    fireEvent.change(await within(screen.getByRole('dialog')).findByRole('combobox',{name:'Motivo de reincorporación *'}),{target:{value:'revision'}});
     expect(await screen.findByText('Ficha no disponible')).toBeTruthy();
     fireEvent.click(screen.getByRole('button',{name:'Volver a consultar'}));
     await screen.findByText(/No está de baja/);
-    expect(screen.getByRole('button',{name:'Confirmar reactivación'}).disabled).toBe(true);
+    expect(screen.getByRole('button',{name:'Volver al circuito normal'}).disabled).toBe(true);
     expect(onConfirm).not.toHaveBeenCalled();
+  });
+  it('presenta descuento autorizado y envía únicamente el saldo definitivo sin cuotas históricas duplicadas',async()=>{
+    const holder={...fresh,familyPrincipalNumber:'101',tier:'socio_familiar',outstandingBalance:70000};
+    repos.getMember.mockResolvedValue(holder);
+    const onConfirm=vi.fn().mockResolvedValue(undefined);
+    render(<MemberReactivateModal open initialMember={holder} members={[]} onClose={vi.fn()} onConfirm={onConfirm}/>);
+    const d=within(await screen.findByRole('dialog'));
+    const amount=await d.findByRole('spinbutton',{name:'Descuento autorizado ($)'});
+    const confirm=d.getByRole('button',{name:'Volver al circuito normal'});
+    fireEvent.change(d.getByRole('combobox',{name:'Motivo de reincorporación *'}),{target:{value:'revision'}});
+    fireEvent.change(amount,{target:{value:'80000'}});
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(amount,{target:{value:'20000'}});
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(d.getByRole('textbox',{name:'Referencia de autorización (acta o expediente) *'}),{target:{value:'Acta sintética de prueba'}});
+    expect(d.getByText(/Deuda definitiva:.*50.000/)).toBeTruthy();
+    fireEvent.click(confirm);
+    await waitFor(()=>expect(onConfirm).toHaveBeenCalledTimes(1));
+    expect(onConfirm.mock.calls[0][0]).toMatchObject({amount:50000,discount:20000,discountDetail:'Acta sintética de prueba',expectedAuxiliary:0,duesQuote:[]});
   });
   it.each([{status:'active',operational:true},{status:'pending',operational:false}])(
     'omite la acción para casos fuera del circuito %j',async fields => {
