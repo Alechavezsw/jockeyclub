@@ -39,16 +39,18 @@ describe('recuperación de titulares: interfaz administrativa', () => {
     fireEvent.change(d.getByLabelText('Motivo y respaldo administrativo'),{target:{value:'Acta de prueba verificada'}});
     expect(repos.recoverFamilyPrincipalMigration).not.toHaveBeenCalled();
     expect(confirm.disabled).toBe(false);
-    repos.listFamilyMigrationRecoveryCandidates.mockResolvedValue([{...candidate,operation:'finish'}]);
+    repos.listFamilyMigrationRecoveryCandidates.mockResolvedValue([]);
+    repos.recoverFamilyPrincipalMigration.mockResolvedValue({balance_after:70000,resume_from:'2027-01'});
     fireEvent.click(confirm);
     await screen.findByText(/Operación registrada. Saldo conservado/);
     expect(repos.recoverFamilyPrincipalMigration).toHaveBeenCalledTimes(1);
     expect(repos.recoverFamilyPrincipalMigration).toHaveBeenCalledWith(candidate.id,expect.objectContaining({
-      action:'recover',reason:'Recuperación por migración autorizada individualmente',evidence:'Acta de prueba verificada',
+      action:'recover_and_resume',reason:'Recuperación por migración autorizada individualmente',evidence:'Acta de prueba verificada',
       expectedBalance:70000,expectedUpdatedAt:candidate.updated_at,requestId:expect.any(String)
     }));
     expect(changed).toHaveBeenCalledTimes(1);
-    expect(await screen.findByRole('button',{name:'Volver al circuito normal'})).toBeTruthy();
+    expect(await screen.findByText(/No hay titulares pendientes de revisión/)).toBeTruthy();
+    expect(screen.getByText(/Liquidación desde 2027-01/)).toBeTruthy();
   });
   it('cancelar o buscar otro titular no genera mutaciones',async()=>{
     setup();const d=await open();

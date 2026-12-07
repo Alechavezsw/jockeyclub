@@ -2462,7 +2462,7 @@ export async function authorizePosCardFinancingServer(payload = {}) {
 export async function recoverFamilyPrincipalMigration(memberId, {
   action, reason, evidence, expectedBalance, expectedUpdatedAt, requestId,
 } = {}) {
-  if (!isUuid(memberId) || !['recover', 'finish'].includes(action) || !expectedUpdatedAt
+  if (!isUuid(memberId) || !['recover', 'finish', 'recover_and_resume'].includes(action) || !expectedUpdatedAt
       || expectedBalance == null || !requestId) throw new Error('Falta revisar la ficha y autorizar la operación.');
   const result = await unwrap(sb().rpc('recuperar_titular_migracion', {
     p_member_id: memberId, p_action: action, p_reason: reason, p_evidence: evidence,

@@ -18,7 +18,7 @@ function RecoveryDecision({ row, onClose, onSaved, onRefresh, formatCurrency }) 
     setBusy(true); setSubmitted(true); setError('');
     try {
       const result = await repos.recoverFamilyPrincipalMigration(row.id, {
-        action: row.operation, reason, evidence: evidence.trim(),
+        action: finish ? 'finish' : 'recover_and_resume', reason, evidence: evidence.trim(),
         expectedBalance: row.outstanding_balance, expectedUpdatedAt: row.updated_at, requestId,
       });
       onSaved(result);
@@ -34,7 +34,7 @@ function RecoveryDecision({ row, onClose, onSaved, onRefresh, formatCurrency }) 
       <h3 id="migration-recovery-title">{finish ? 'Volver al circuito normal' : 'Recuperar titular'}</h3>
       <strong>{row.full_name} · Nº {row.member_number}</strong>
       <p>{row.active_dependents} integrantes activos · Saldo actual: {formatCurrency(Number(row.outstanding_balance))}</p>
-      <p>{finish ? 'La cuota social vuelve a liquidarse desde el próximo mes. Si hay deuda social o un saldo sin conciliar, se requiere regularización o acuerdo vigente. El tenis comprobado no bloquea el cierre.' : 'El titular vuelve a estar activo. No se generan cuotas sociales nuevas.'}</p>
+      <p>{finish ? 'La cuota social vuelve a liquidarse desde el próximo mes. Si hay deuda social o un saldo sin conciliar, se requiere regularización o acuerdo vigente. El tenis comprobado no bloquea el cierre.' : 'El titular vuelve a estar activo, conserva su saldo y retoma la liquidación social desde el próximo mes. No se generan cuotas retroactivas.'}</p>
       <p><strong>Se conservan el saldo, los pagos y el grupo familiar.</strong> Los servicios siguen su circuito habitual.</p>
       <label>Motivo y respaldo administrativo<textarea className="form-input" value={evidence} onChange={e=>setEvidence(e.target.value)} placeholder={finish ? 'Ej.: revisión de cuenta y acuerdo vigente Nº…' : 'Ej.: error de migración verificado en padrón o expediente…'} required minLength={8} maxLength={1000} disabled={busy || submitted}/></label>
       <p>Al confirmar, autorizás esta decisión para este titular. Queda registrada en auditoría.</p>
@@ -76,7 +76,7 @@ export default function FamilyMigrationRecoveryPanel({ formatCurrency, onChanged
       <ul className="household-integrity-list">{visible.map(row=><li className="household-integrity-item" key={row.id}>
         <div><strong>{row.full_name} · Nº {row.member_number}</strong>
           <p>{row.active_dependents} integrantes activos · Saldo {formatCurrency(Number(row.outstanding_balance))}</p>
-          <p>{row.operation === 'finish' ? 'Activo · cuota social protegida' : 'Inactivo · requiere verificar migración'}</p>
+          <p>{row.operation === 'finish' ? 'Activo · cuota social protegida' : 'Inactivo · verificar migración y recuperar'}</p>
         </div><button type="button" className="btn btn-secondary btn-sm" onClick={()=>setTarget(row)}>{row.operation === 'finish' ? 'Volver al circuito normal' : 'Recuperar titular'}</button>
       </li>)}</ul>
     </>}
