@@ -2,15 +2,16 @@ import { useEffect, useState } from 'react';
 import { repos } from '../../data/bootstrap';
 import ModalDialog from '../ModalDialog';
 
-function RecoveryDecision({ row, onClose, onSaved, formatCurrency }) {
+function RecoveryDecision({ row, onClose, onSaved, onRefresh, formatCurrency }) {
   const [reason, setReason] = useState('');
   const [evidence, setEvidence] = useState('');
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [stale, setStale] = useState(false);
   const [requestId] = useState(() => crypto.randomUUID());
   const finish = row.operation === 'finish';
-  const ready = confirmed && reason.trim().length >= 8 && evidence.trim().length >= 8;
+  const ready = !stale && confirmed && reason.trim().length >= 8 && evidence.trim().length >= 8;
   async function submit(e) {
     e.preventDefault();
     if (!ready || busy) return;
@@ -22,7 +23,10 @@ function RecoveryDecision({ row, onClose, onSaved, formatCurrency }) {
       });
       onSaved(result);
     } catch (err) {
-      setError(err.message || 'No se pudo completar la operación.'); setBusy(false);
+      const message = err.message || 'No se pudo completar la operación.';
+      setError(message);
+      if (/ficha o el saldo cambi[oó]|ficha cambi[oó]|volv[eé] a revisar/i.test(message)) setStale(true);
+      setBusy(false);
     }
   }
   return <ModalDialog labelledBy="migration-recovery-title" onClose={() => { if (!busy) onClose(); }}>
@@ -30,11 +34,12 @@ function RecoveryDecision({ row, onClose, onSaved, formatCurrency }) {
       <h3 id="migration-recovery-title">{finish ? 'Volver al circuito normal' : 'Recuperar titular por migración'}</h3>
       <strong>{row.full_name} · Nº {row.member_number}</strong>
       <p>{row.active_dependents} integrantes activos · Saldo actual: {formatCurrency(Number(row.outstanding_balance))}</p>
-      <p>{finish ? 'Se retoma la liquidación social desde el próximo mes. Si existe deuda positiva se exige regularización o acuerdo vigente.' : 'Se recupera únicamente la condición operativa, sin nuevas cuotas sociales.'} No se alteran saldos, pagos ni vínculos. Los servicios mantienen sus propias reglas.</p>
+      <p>{finish ? 'Se retoma la liquidación social desde el próximo mes. Si existe deuda social o un saldo sin conciliar, se exige regularización o acuerdo vigente. El tenis comprobado no bloquea el cierre.' : 'Se recupera únicamente la condición operativa, sin nuevas cuotas sociales.'} No se alteran saldos, pagos ni vínculos. Los servicios mantienen sus propias reglas.</p>
       <label>Motivo de la decisión<textarea className="form-input" value={reason} onChange={e=>setReason(e.target.value)} required minLength={8} maxLength={1000} disabled={busy}/></label>
       <label>Referencia de evidencia<textarea className="form-input" value={evidence} onChange={e=>setEvidence(e.target.value)} required minLength={8} maxLength={1000} disabled={busy}/></label>
       <label><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/> Confirmo la revisión individual y la autorización administrativa.</label>
       {error && <p role="alert">{error}</p>}
+      {stale && <button type="button" className="btn btn-secondary btn-sm" onClick={onRefresh}>Volver a consultar ficha</button>}
       <div className="household-integrity-summary">
         <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>Cancelar</button>
         <button type="submit" className="btn btn-primary" disabled={!ready || busy}>{busy ? 'Registrando…' : finish ? 'Confirmar retorno' : 'Confirmar recuperación'}</button>
@@ -74,7 +79,7 @@ export default function FamilyMigrationRecoveryPanel({ formatCurrency, onChanged
         </div><button type="button" className="btn btn-secondary btn-sm" onClick={()=>setTarget(row)}>{row.operation === 'finish' ? 'Volver al circuito normal' : 'Revisar recuperación'}</button>
       </li>)}</ul>
     </>}
-    {target && <RecoveryDecision row={target} formatCurrency={formatCurrency} onClose={()=>setTarget(null)} onSaved={result=>{
+    {target && <RecoveryDecision row={target} formatCurrency={formatCurrency} onClose={()=>setTarget(null)} onRefresh={()=>{setTarget(null); setEpoch(n=>n+1);}} onSaved={result=>{
       setTarget(null); setNotice('Operación registrada. Saldo conservado: '+formatCurrency(Number(result.balance_after))+(result.resume_from ? ' · Liquidación desde '+result.resume_from : ''));
       setEpoch(n=>n+1); onChanged?.();
     }}/>}
