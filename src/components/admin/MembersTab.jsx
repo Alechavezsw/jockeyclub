@@ -52,6 +52,7 @@ import FoldableSection from './FoldableSection';
 import FamilyGroupsPadron from './FamilyGroupsPadron';
 import FamilyReinstatementAudit from './FamilyReinstatementAudit';
 import HouseholdIntegrityPanel from './HouseholdIntegrityPanel';
+import FamilyMigrationRecoveryPanel from './FamilyMigrationRecoveryPanel';
 import MemberTiersPanel from './MemberTiersPanel';
 import MembershipMovesSection from './MembershipMovesSection';
 import InactiveMembersSection from './InactiveMembersSection';
@@ -3493,6 +3494,16 @@ export default function MembersTab({
             refreshSearch();
           }}
         />
+      ) : null}
+
+      {activePanel === 'revision' && isSupabaseConfigured && allowPadronWrite
+        && (user?.role === 'superadmin' || user?.roles?.some?.(r => (typeof r === 'string' ? r : r?.roleKey || r?.key) === 'superadmin')) ? (
+        <FamilyMigrationRecoveryPanel formatCurrency={formatCurrency} onChanged={() => {
+          setPadronReview(null);
+          setReactivationEpoch(n=>n+1);
+          refreshSearch();
+          repos.listMembers({scope:'active'}).then(rows=>setMembers?.(rows)).catch(()=>setActionFlash('Operación registrada. Actualizá el padrón.'));
+        }}/>
       ) : null}
 
       {activePanel === 'revision' ? (

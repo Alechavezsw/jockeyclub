@@ -2452,3 +2452,9 @@ export async function recoverFamilyPrincipalMigration(memberId, {
   invalidateMemberSearchCache();
   return result;
 }
+
+export async function listFamilyMigrationRecoveryCandidates() {
+  const rows = await unwrap(sb().rpc('list_family_migration_recovery_candidates'), 'No se pudieron consultar los candidatos');
+  if (!Array.isArray(rows)) throw new Error('La base no confirmó los candidatos.');
+  return rows;
+}

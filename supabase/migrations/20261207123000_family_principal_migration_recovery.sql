@@ -123,3 +123,43 @@ end;
 $function$;
 revoke all on function public.recuperar_titular_migracion(uuid,text,text,text,numeric,timestamptz,text) from public,anon,authenticated;
 grant execute on function public.recuperar_titular_migracion(uuid,text,text,text,numeric,timestamptz,text) to authenticated;
+
+-- Cola de revisión: solo candidatos, no afirma que la migración haya sido errónea.
+create or replace function public.list_family_migration_recovery_candidates()
+returns table(id uuid, member_number text, full_name text, status text, tier text,
+  outstanding_balance numeric, updated_at timestamptz, active_dependents integer, operation text)
+language plpgsql stable security definer set search_path = ''
+as $function$
+begin
+  if auth.uid() is null or not coalesce(public.can_operate_inactive_reinstatement(),false)
+    or not coalesce(public.user_has_role('superadmin') or public.current_role()::text='superadmin',false) then
+    raise exception 'Sin permiso para revisar recuperación por migración.' using errcode='42501';
+  end if;
+  return query
+  select m.id,m.member_number,m.full_name,m.status::text,m.tier,m.outstanding_balance,m.updated_at,
+    d.n,case when m.status::text='inactive' then 'recover' else 'finish' end
+  from public.members m
+  cross join lateral (select count(*)::integer n from public.members x
+    where x.id<>m.id and x.meta->>'familyPrincipalNumber'=m.member_number
+      and x.tier like 'grupo_familiar_%' and public.member_is_operational(x,public.club_today())) d
+  where d.n>0 and m.meta->>'familyPrincipalNumber'=m.member_number
+    and m.tier in ('socio_individual','socio_familiar','socio_familiar_amet','grupo_familiar_familiar')
+    and nullif(btrim(m.meta->>'bajaFecha'),'') is null
+    and nullif(btrim(m.meta->>'bajaMotivo'),'') is null
+    and nullif(btrim(m.meta->>'bajaRegistradaAt'),'') is null
+    and lower(coalesce(m.meta->>'pendingBaja','')) not in ('true','t','1')
+    and not exists (select 1 from public.lila_grupo_familiar l where l.member_number=m.member_number
+      and (l.fecha_baja is not null or nullif(btrim(l.motivo_baja),'') is not null))
+    and not exists (select 1 from public.audit_logs a where a.entity_id=m.id
+      and (a.action in ('member.delete','member.administrative_inactivation_20261120')
+      or (a.action='cambiar_estado' and a.payload#>>'{new,status}'='inactive')))
+    and ( (m.status::text='inactive' and not public.member_is_operational(m,public.club_today())
+           and m.meta->'socialBillingExcluded' is distinct from 'true'::jsonb
+           and exists (select 1 from public.lila_grupo_familiar l where l.member_number=m.member_number))
+       or (public.member_is_operational(m,public.club_today()) and m.meta->'socialBillingExcluded'='true'::jsonb
+           and exists (select 1 from public.audit_logs a where a.entity_id=m.id and a.action='family_migration_recover')))
+  order by m.member_number;
+end;
+$function$;
+revoke all on function public.list_family_migration_recovery_candidates() from public,anon,authenticated;
+grant execute on function public.list_family_migration_recovery_candidates() to authenticated;
