@@ -3,6 +3,7 @@
 import { isDuesExemptMember, isMemberBillingActive } from '../members/dues';
 import { isTitularMember } from '../members/households';
 import { isSocialBillingExcluded } from '../members/socialBillingExclusion';
+import { todayAR } from '../../lib/arDate';
 import {
   findTier,
   getActiveTiers,
@@ -51,7 +52,7 @@ export function isLiquidationTitular(member) {
 }
 
 /** Cuántos socios activos hay en cada categoría. Una persona puede contar en varias. */
-export function holderCountsFromMembers(members = [], catalog = [], period = new Date().toISOString().slice(0, 7)) {
+export function holderCountsFromMembers(members = [], catalog = [], period = todayAR().slice(0, 7)) {
   if (!members?.length) return null;
   const counts = new Map();
   for (const member of members) {
