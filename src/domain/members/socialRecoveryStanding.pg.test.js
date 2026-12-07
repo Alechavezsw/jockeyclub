@@ -97,7 +97,7 @@ describe('recuperación social: vencimientos y adelantos del servidor',()=>{
     await expect(checkout(m,[],true)).rejects.toThrow(/recuperación/);
     await expect(checkout(m,[{scope:'cuota_social',dueOn:'2027-01-10'}])).rejects.toThrow(/no está habilitado/);
     await checkout(m,[{scope:'abono_tenis',dueOn:'2027-01-10'}]);
-    await expect(checkout(m,[],false,'authenticated')).rejects.toThrow(/permission denied|insufficient privilege/i);
+    await expect(checkout(m,[],false,'authenticated')).rejects.toMatchObject({code:'42501'});
   });
   it('los socios comunes conservan su circuito normal',async()=>{
     const m=await member(16,0);
