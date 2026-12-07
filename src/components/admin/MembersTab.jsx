@@ -1079,6 +1079,10 @@ export default function MembersTab({
   const [adhTier, setAdhTier] = useState(defaultTierId);
   const [adhDisciplines, setAdhDisciplines] = useState([]);
 
+  useEffect(() => {
+    if (altaSuccess) document.getElementById('members-alta-success')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  }, [altaSuccess]);
+
   const resetAltaNotice = () => {
     setFormError('');
     setPendingApplicationId(null);
@@ -1694,9 +1698,6 @@ export default function MembersTab({
     altaPayDraftRef.current = null;
     resetAltaNotice();
     setShowAddForm(false);
-    window.setTimeout(() => {
-      document.getElementById('members-alta-success')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 40);
   };
 
   const withAltaDues = (saved, draft) => {
