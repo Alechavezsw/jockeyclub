@@ -683,14 +683,18 @@ Deno.serve(async (req) => {
     let accountColoniaProof = null;
     if (kind === "dues") {
       const { data: held, error } = await admin.from("mp_intents")
-        .select("id, amount, provider_payment_id, breakdown:meta->chargeBreakdown")
+        .select("id, amount, provider_payment_id, breakdown:meta->chargeBreakdown, recovery:meta->socialRecoveryConflict")
         .eq("member_id", member?.id).eq("kind", "dues").eq("status", "approved")
         .is("applied_at", null).eq("meta->>reconciliationState", "pending");
       if (error) return json(503, { error: "No se pudo verificar si ya hay un pago en conciliación." });
       const items = requestingBreakdown ? body?.chargeBreakdown?.items : duesScheduleOf(body?.schedule)?.map(
         (row) => ({ scope: "cuota_social", dueOn: row.dueOn }),
       );
-      const existing = (held || []).find((row) => overlapsMpReconciliation(row.breakdown?.items, items));
+      const wantsSocial = requestingBreakdown
+        ? Array.isArray(items) && items.some((item: {scope?: string}) => item.scope === "cuota_social")
+        : true;
+      const existing = (held || []).find((row) => overlapsMpReconciliation(row.breakdown?.items, items)
+        || (wantsSocial && row.recovery === true));
       if (existing) return json(200, {
         id: existing.id, kind, status: "approved", amount: existing.amount,
         providerPaymentId: existing.provider_payment_id, reconciliationPending: true, relatedPayment: true,

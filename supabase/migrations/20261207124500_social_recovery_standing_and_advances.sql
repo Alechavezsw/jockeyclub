@@ -181,3 +181,83 @@ begin
   execute replace(v_definition,v_anchor,v_replacement);
 end;
 $patch$;
+
+-- Dinero ya acreditado: se registra la revisión sin cancelar ni inventar cuotas.
+-- Sólo para una intención social incompatible con el estado de recuperación.
+create or replace function app_private.social_recovery_approved_conflict(p_meta jsonb,p_kind text,p_intent_meta jsonb,p_member_id uuid)
+returns boolean language plpgsql stable set search_path = '' as $function$
+declare
+  items jsonb;
+  item jsonb;
+  d date;
+  scope text := coalesce(p_intent_meta->>'chargeScope','');
+  m public.members;
+begin
+  if p_kind not in ('dues','subscription') or not app_private.social_recovery_tracked(p_meta) then return false; end if;
+  if scope='abono_tenis' then return false; end if;
+  if scope in ('cuenta_colonia','cuenta_pileta','social_tenis') then
+    items := p_intent_meta#>'{chargeBreakdown,items}';
+    if jsonb_typeof(items)='array' then
+      select coalesce(jsonb_agg(x),'[]'::jsonb) into items
+      from jsonb_array_elements(items) x where x->>'scope'='cuota_social';
+      if jsonb_array_length(items)=0 and scope in ('cuenta_colonia','cuenta_pileta')
+         and coalesce(p_intent_meta->>'socialAmount','0') ~ '^[0-9]+(\.[0-9]+)?$'
+         and coalesce(p_intent_meta->>'socialAmount','0')::numeric<=0.009 then return false; end if;
+    end if;
+  else
+    items := p_intent_meta->'schedule';
+  end if;
+  if p_kind='subscription' and app_private.social_recovery_period_blocked(p_meta,public.club_today()) then return true; end if;
+  if jsonb_typeof(items) is distinct from 'array' or jsonb_array_length(items)=0 then
+    return app_private.social_recovery_period_blocked(p_meta,public.club_today());
+  end if;
+  select * into strict m from public.members where id=p_member_id;
+  for item in select value from jsonb_array_elements(items) loop
+    begin
+      d := (item->>'dueOn')::date;
+    exception when others then
+      return true;
+    end;
+    if d is null then return true; end if;
+    if app_private.social_recovery_period_blocked(p_meta,d)
+       and not exists(select 1 from app_private.gate_social_periods(m) g where g.due_on=d and g.capital>0.009) then
+      return true;
+    end if;
+  end loop;
+  return false;
+end;
+$function$;
+revoke all on function app_private.social_recovery_approved_conflict(jsonb,text,jsonb,uuid) from public,anon,authenticated;
+
+do $patch$
+declare
+  v_definition text := pg_get_functiondef('public.apply_mp_approved_payment(uuid,text,text,numeric)'::regprocedure);
+  v_anchor text := $anchor$  if abs(v_amount - round(v_intent.amount, 2)) > 0.009 then
+    raise exception 'Importe acreditado no coincide con el cobro (centavos).';
+  end if;$anchor$;
+  v_replacement text := $replacement$  if abs(v_amount - round(v_intent.amount, 2)) > 0.009 then
+    raise exception 'Importe acreditado no coincide con el cobro (centavos).';
+  end if;
+
+  -- recovery_mp_approved_v1: preservar la acreditación y derivar a conciliación.
+  if v_intent.kind in ('dues','subscription') and v_intent.member_id is not null then
+    select * into v_member from public.members where id=v_intent.member_id for update;
+    if found and app_private.social_recovery_approved_conflict(v_member.meta,v_intent.kind,v_intent.meta,v_member.id) then
+      update public.mp_intents set meta=coalesce(meta,'{}'::jsonb)||jsonb_build_object(
+        'reconciliationState','pending','reconciliationReason','Período social en recuperación; verificar destino de pago acreditado',
+        'socialRecoveryConflict',true,'reconciliationAt',now())
+      where id=v_intent.id;
+      insert into public.audit_logs(action,entity_type,entity_id,payload)
+      values('mp_social_recovery_reconciliation_pending','mp_intents',v_intent.id,jsonb_build_object(
+        'providerPaymentId',p_provider_payment_id,'amount',v_amount,'member',v_intent.member_number,'currency','ARS'));
+      return jsonb_build_object('ok',true,'applied',false,'reconciliationPending',true,'intent_id',v_intent.id);
+    end if;
+  end if;$replacement$;
+begin
+  if position('recovery_mp_approved_v1' in v_definition)>0 then return; end if;
+  if (length(v_definition)-length(replace(v_definition,v_anchor,'')))/length(v_anchor) <> 1 then
+    raise exception 'No coincide apply_mp_approved_payment; revisar la versión antes de publicar.';
+  end if;
+  execute replace(v_definition,v_anchor,v_replacement);
+end;
+$patch$;

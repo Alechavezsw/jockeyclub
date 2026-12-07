@@ -34,7 +34,7 @@ beforeAll(async()=>{
     create function auth.role() returns text language sql stable as $$select current_setting('test.role',true)$$;
     create function auth.uid() returns uuid language sql stable as $$select '11111111-1111-4111-8111-000000000999'::uuid$$;
     create function public.club_today() returns date language sql stable as $$select date '2026-12-07'$$;
-    create table public.members(id uuid primary key,member_number text unique,status text,tier text,outstanding_balance numeric not null,next_due_date date,meta jsonb not null default '{}',updated_at timestamptz,overdue_since date);
+    create table public.members(id uuid primary key,member_number text unique,status text,tier text,outstanding_balance numeric not null,next_due_date date,meta jsonb not null default '{}',updated_at timestamptz,overdue_since date,full_name text,payment_method text);
     create table public.member_dues_periods(member_id uuid,due_on date,capital numeric,capital_open numeric,late_base numeric,primary key(member_id,due_on));
     create table public.member_dues_frozen_agreements(id uuid,status text);
     create table public.member_dues_frozen_periods(agreement_id uuid,member_id uuid,due_on date,capital_authorized numeric);
@@ -42,6 +42,9 @@ beforeAll(async()=>{
     create table public.member_payments(id uuid primary key,member_id uuid,meta jsonb,paid_at date,amount numeric);
     create table public.dues_imputations(payment_id uuid,member_id uuid,due_on date,capital numeric,surcharge numeric,capital_open numeric,surcharge_open numeric,late_base_taken numeric,kind text,voided_at timestamptz);
     create table public.member_dues_entries(member_id uuid,amount numeric,kind text,source text);
+    create table public.mp_intents(id uuid primary key, member_id uuid,member_number text,kind text,status text,amount numeric,currency text,meta jsonb default '{}',provider_payment_id text,applied_at timestamptz,updated_at timestamptz,preapproval_id text,concept text);
+    create table public.audit_logs(action text,entity_type text,entity_id uuid,payload jsonb);
+
     create function public.member_is_dues_exempt(m public.members) returns boolean language sql stable as $$select false$$;
     create function public.member_id_is_dues_exempt(m uuid) returns boolean language sql stable as $$select false$$;
     create function public.member_is_amet_dues(m public.members) returns boolean language sql stable as $$select false$$;
@@ -101,6 +104,18 @@ describe('recuperación social: vencimientos y adelantos del servidor',()=>{
     expect(await standing(m)).toEqual({nextDue:'2026-12-10',overdueSince:null,monthsBehind:0,hold:false});
     await checkout(m,[{scope:'cuota_social',dueOn:'2027-01-10'}]);
     expect(await advance(m,'2027-01-10')).toBe(0);
+  });
+  it('un pago MP ya aprobado para un período excluido conserva acreditación y queda en conciliación una sola vez',async()=>{
+    const m=await member(18,0,{socialBillingExcluded:true}), intent=id(118);
+    await query("insert into public.mp_intents(id,member_id,member_number,kind,status,amount,currency,meta,concept) values($1,$2,'18','dues','pending',70000,'ARS',$3,'Cuota social')",[intent,m,{chargeScope:'cuota_social',schedule:[{dueOn:'2027-01-10',capital:70000}]}]);
+    const call=async()=>(await query("select public.apply_mp_approved_payment($1,'MP-TEST-RECOVERY','approved',70000) as result",[intent])).rows[0].result;
+    expect(await call()).toMatchObject({ok:true,applied:false,reconciliationPending:true});
+    expect(await call()).toMatchObject({ok:true,applied:false,reconciliationPending:true});
+    const row=(await query('select status,provider_payment_id,applied_at,meta from public.mp_intents where id=$1',[intent])).rows[0];
+    expect(row).toMatchObject({status:'approved',provider_payment_id:'MP-TEST-RECOVERY',applied_at:null,meta:{reconciliationState:'pending',socialRecoveryConflict:true}});
+    expect((await query("select count(*)::int n from public.audit_logs where entity_id=$1",[intent])).rows[0].n).toBe(1);
+    expect((await query("select count(*)::int n from public.member_payments where member_id=$1",[m])).rows[0].n).toBe(0);
+    expect((await query("select count(*)::int n from public.member_dues_periods where member_id=$1",[m])).rows[0].n).toBe(0);
   });
   it('imputador no inventa una cuota histórica de un calendario obsoleto',async()=>{
     const m=await member(17,70000,{socialBillingExcluded:true});

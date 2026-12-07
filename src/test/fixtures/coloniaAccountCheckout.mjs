@@ -18,7 +18,7 @@ const bookingQuote={reservationId,settleBalance:true,facilityId:'salon',date:'20
 let slotOccupied=false, receiveDuringPreference=false;
 let settleOrder = null, passPaidInCash = false;
 let staff=false, mayCollect=true, delegated=true, loseResponse=false;
-let handler,allowed=true,hold=false,external=0,charge;
+let handler,allowed=true,hold=false,external=0,charge,blockedSocial=false;
 globalThis.Deno={env:{get:key=>key==='SITE_URL'?'https://example.invalid':'fixture'},serve:fn=>{handler=fn;}};
 globalThis.fixtureDb={
   auth:{getUser:async()=>({data:{user:{id:randomUUID()}}})},
@@ -65,6 +65,10 @@ globalThis.fixtureDb={
         return allowed ? {data:{payer:member.id,quote:colony,held:hold?'retention':null}} : {error:{message:'Acceso denegado'}};
       case 'mp_cuenta_colonia_quote': return {data:{colonia:colony,student:'Alumno de prueba',periods:[],tennis:{months:[]}}};
       case 'mp_combined_reconciliation_ready': return {data:true};
+      case 'assert_social_recovery_checkout':
+        assert.equal(params.p_member_id,member.id);
+        assert.ok(Array.isArray(params.p_items) && params.p_items.every(item=>item.scope==='cuota_social'));
+        return blockedSocial ? {error:{code:'P0001',message:'Período social en recuperación'}} : {data:null};
       case 'cobro_period_surcharge_open': return {data:0};
       default: throw Error(name);
     }
@@ -139,6 +143,12 @@ allowed=true;hold=true;
 assert.equal((await checkout()).status,409);
 hold=false;
 assert.equal(external,0);
+blockedSocial=true;
+const rejectedRecovery=await checkout();
+assert.equal(rejectedRecovery.status,409,JSON.stringify(rejectedRecovery));
+assert.equal(external,0);
+assert.equal(intents.size,0);
+blockedSocial=false;
 const first=await checkout();
 assert.equal(first.status,200,JSON.stringify(first));
 assert.equal(first.body.initPoint,'https://example.invalid/preferencia');
