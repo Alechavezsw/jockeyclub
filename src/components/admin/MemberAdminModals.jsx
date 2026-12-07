@@ -26,6 +26,7 @@ import {
 import { isTitularMember, memberMatchesDirectoryQuery } from '../../domain/members/households';
 import { PADRON_BAJA_OPTIONS } from '../../domain/members/membershipMoves';
 import { money } from '../../domain/money';
+import { isHistoricalDuplicateMember } from '../../domain/members/memberDuplicates';
 import { appMonthlyDebtForMember } from '../../domain/accounting/appMonthlyDebts';
 import { downloadDuesDebtPdf } from '../../domain/accounting/exportDuesDebtPdf';
 import { collectionPeriodChoices, reactivateChargeQuote } from '../../domain/members/dues';
@@ -762,7 +763,8 @@ export function MemberReactivateModal({
 
   const reason = REACTIVATE_OPTIONS.find((opt) => opt.id === reasonId) || null;
   const reviewed = priced?.id === selected?.id && priced?.memberId === selected?.memberId ? priced : null;
-  const eligible = canReactivateMember(reviewed);
+  const historicalDuplicate = isHistoricalDuplicateMember(reviewed);
+  const eligible = canReactivateMember(reviewed) && !historicalDuplicate;
   const saldo = money(reviewed?.outstandingBalance || 0);
   const saldoLabel = new Intl.NumberFormat('es-AR', {
     style: 'currency',
@@ -929,7 +931,7 @@ export function MemberReactivateModal({
           {selected.memberId}
           {selected.documentNumber ? ` · DNI ${selected.documentNumber}` : ''}
           {bajaPrevia ? ` · Baja: ${bajaPrevia}` : ''}
-          {reviewed && !eligible ? ' · No está de baja' : ''}
+          {historicalDuplicate ? ' · Ficha histórica duplicada: requiere revisión' : reviewed && !eligible ? ' · No está de baja' : ''}
         </p>
       ) : hits.length > 0 ? (
         <ul className="members-search-requests" aria-label="Socios de baja" style={{ marginBottom: '0.75rem' }}>

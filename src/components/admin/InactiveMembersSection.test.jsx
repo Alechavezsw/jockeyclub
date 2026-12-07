@@ -27,12 +27,12 @@ describe('Listado simple de inactivos',()=>{
   expect(onReactivate).toHaveBeenCalledWith(expect.objectContaining({memberId:'10',outstandingBalance:70000}));
  });
  it('busca en todos los registros y pagina sin filtros',async()=>{
-  repos.listMembers.mockResolvedValue(Array.from({length:85},(_,i)=>row(String(100+i),'Socio '+String(i).padStart(2,'0'),0)));
+  repos.listMembers.mockResolvedValue(Array.from({length:85},(_,i)=>row(String(100+i),i===84?'Último Especial':'Socio '+String(i).padStart(2,'0'),0)));
   setup();await screen.findByText('Socio 00');
   fireEvent.click(screen.getByRole('button',{name:'Hoja siguiente'}));
   expect(screen.getByText('Socio 40')).toBeTruthy();
-  fireEvent.change(screen.getByRole('searchbox'),{target:{value:'Socio 84'}});
-  expect(screen.getByText('Socio 84')).toBeTruthy();
+  fireEvent.change(screen.getByRole('searchbox'),{target:{value:'Último Especial'}});
+  expect(screen.getByText('Último Especial')).toBeTruthy();
   expect(screen.queryByText('Socio 40')).toBeNull();
  });
 });
