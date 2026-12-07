@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   collectionTennisPeriodChoices,
   collectionTennisPreview,
+  confirmedTennisRemainder,
   memberCoveredTennisDueOns,
   memberHasTennisAbono,
 } from './dues';
@@ -115,5 +116,24 @@ describe('abono tenis regularizado — socio 10935', () => {
       chargeScope: 'abono_tenis',
       paidOn: TODAY,
     }).blocked).toBe(true);
+  });
+});
+
+
+describe('tenis de un titular en recuperación', () => {
+  it('un período excluido con obligación deportiva comprobada no se muestra como social ni como pago', () => {
+    const member = {
+      memberId: '99999001', tier: 'socio_familiar', status: 'active', outstandingBalance: 12000,
+      cuotaCategories: ['SOCIO FAMILIAR', 'ABONO TENIS'], meta: {socialBillingExcluded:true},
+      settledSocialDueOns: [], duesOpenPeriods: [{dueOn:'2026-12-10',capital:12000,capitalOpen:12000,lateBase:0}],
+      feeLedgerLines:[{date:'2026-12-01',type:'Cuota (ABONO TENIS)',amount:12000,pending:12000,collected:0}],
+    };
+    expect(confirmedTennisRemainder(member)).toBe(12000);
+    expect(collectionTennisPeriodChoices(member,new Date('2026-12-07T12:00:00-03:00')).map(r=>r.capital)).toEqual([12000]);
+    expect(confirmedTennisRemainder({...member,meta:{socialBillingExcluded:false,socialBillingResumeFrom:'2027-01'}})).toBe(12000);
+    expect(confirmedTennisRemainder({...member,meta:{}})).toBe(0);
+    expect(confirmedTennisRemainder({...member,duesOpenPeriods:[{dueOn:'2026-12-10',capitalOpen:12000,lateBase:70000}]})).toBe(0);
+    expect(confirmedTennisRemainder({...member,feeLedgerLines:[...member.feeLedgerLines,{date:'2026-12-01',type:'Cuota (SOCIO FAMILIAR)',amount:70000,pending:70000}]})).toBe(0);
+    expect(member.settledSocialDueOns).toEqual([]);
   });
 });

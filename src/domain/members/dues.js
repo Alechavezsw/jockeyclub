@@ -35,6 +35,7 @@ import {
 import {
   collectionChoicesFromFeeLedger,
   feeLedgerPendingCapital,
+  duesOpenPeriodsFromFeeLedger,
   listFeeLedgerAdminReconcileClears,
   socialExigibleCapitalForCollect,
   tennisLedgerByDueOn,
@@ -1385,17 +1386,29 @@ export function socialDuesStoredBalance(member, { entries = [] } = {}) {
 
 /** Remanente de la fila combinada que el auxiliar identifica como tenis. */
 export function confirmedTennisRemainder(member) {
-  if (!member?.settledSocialDueOns?.length) return 0;
-  const covered = new Set(member.settledSocialDueOns.map(date => date.slice(0, 7)));
+  const covered = new Set((member?.settledSocialDueOns || []).map(date => date.slice(0, 7)));
   const openByMonth = new Map();
+  const protectedOpen = new Map();
+  const socialMonths = new Set(duesOpenPeriodsFromFeeLedger(member, { chargeScope: 'social' })
+    .map(row => row.dueOn.slice(0, 7)));
   for (const row of duesOpenPeriodsOf(member) || []) {
+    if (!row || row.voidedAt) continue;
     const month = String(row.dueOn || row.due_on || '').slice(0, 7);
     const open = Number(row.capitalOpen ?? row.capital_open) || 0;
-    if (covered.has(month) && open > 0) openByMonth.set(month, (openByMonth.get(month) || 0) + open);
+    if (open <= 0) continue;
+    if (covered.has(month)) openByMonth.set(month, (openByMonth.get(month) || 0) + open);
+    else if (isSocialBillingExcluded(member, month) && !socialMonths.has(month)
+      && (Number(row.lateBase ?? row.late_base) || 0) <= 0.009) {
+      protectedOpen.set(month, (protectedOpen.get(month) || 0) + open);
+    }
   }
   let total = 0;
   for (const row of tennisLedgerByDueOn(member).values()) {
-    total += Math.min(openByMonth.get(row.dueOn.slice(0, 7)) || 0, row.pending);
+    const month = row.dueOn.slice(0, 7);
+    const protectedCapital = protectedOpen.get(month) || 0;
+    // La exclusión no es un pago social. Exigir coincidencia exacta del período deportivo.
+    total += covered.has(month) ? Math.min(openByMonth.get(month) || 0, row.pending)
+      : protectedCapital > 0.009 && Math.abs(protectedCapital - row.pending) <= 0.01 ? protectedCapital : 0;
   }
   return money(total);
 }

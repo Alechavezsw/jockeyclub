@@ -38,3 +38,5 @@ El webhook conserva status approved, provider_payment_id y el importe; si la int
 
 ## Aislamiento adicional verificado en staging
 El nuevo parche conserva el crédito social al liquidar exclusivamente tenis para titulares recuperados, identifica el cargo con alcance deportivo y no consume asignaciones sociales futuras. El cierre exige acuerdo solo si hay deuda social o saldo no conciliado; una deuda exclusivamente de tenis comprobada no lo bloquea. Los deltas mixtos incluyen capital deportivo para limitar la aplicación de crédito al componente social. No se reclasifican movimientos históricos ni se altera el flujo de socios ajenos a la recuperación. Verificar cobros, reversas y UI de conceptos mixtos antes de producción.
+
+En el portal el remanente deportivo durante un período excluido se reconoce únicamente cuando coinciden el período abierto, el auxiliar de tenis y la ausencia de una línea social del mismo mes. No se registra como cuota social pagada.
