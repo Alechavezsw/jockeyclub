@@ -2,7 +2,7 @@
 -- Existing recover/finish remain unchanged. No member is modified on installation.
 do $migration$
 declare
-  d text := pg_get_functiondef('public.recuperar_titular_migracion(uuid,text,text,numeric,timestamptz,text)'::regprocedure);
+  d text := pg_get_functiondef('public.recuperar_titular_migracion(uuid,text,text,text,numeric,timestamptz,text)'::regprocedure);
   a text;
   b text;
 begin
