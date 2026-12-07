@@ -1330,6 +1330,7 @@ export default function MembersTab({
   const selectMembersPanel = useCallback((panelId) => {
     if (!MEMBERS_PANEL_IDS.includes(panelId)) return;
     setMembersPanel(panelId);
+    if (panelId === 'inactive') setSearchQuery('');
     if (panelId === 'titulares') {
       setQuickFilter('activos');
       setTierFilter('todos');
@@ -2548,7 +2549,7 @@ export default function MembersTab({
           </button>
         </div>
       ) : null}
-      <div className="members-search-hero">
+      {activePanel !== 'inactive' && <div className="members-search-hero">
         <label className="members-search-label" htmlFor="members-search-input">
           {activePanel === 'requests' ? 'Buscar pedido o socio' : 'Buscar en el padrón'}
         </label>
@@ -2621,7 +2622,7 @@ export default function MembersTab({
             ))}
           </ul>
         ) : null}
-      </div>
+      </div>}
 
       {showPadronChrome ? (
       <div className="admin-filters members-toolbar" role="toolbar" aria-label="Herramientas del padrón">
@@ -2867,7 +2868,8 @@ export default function MembersTab({
           members={members}
           openToken={inactiveOpenToken || 1}
           loading={inactiveLoading}
-          externalQuery={searchQuery}
+          revision={reactivationEpoch}
+          totalCount={inactiveCount}
           onRequestLoad={loadInactiveMembers}
           onReactivate={allowPadronWrite && canOperateInactiveReinstatement(user) ? openReactivate : null}
           canSearchInactive={canOperateInactiveReinstatement(user)}

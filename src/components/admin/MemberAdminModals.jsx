@@ -892,10 +892,10 @@ export function MemberReactivateModal({
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginBottom: '0.85rem' }}>
         <div>
           <h4 id="member-reactivate-title" className="serif-font" style={{ margin: 0, color: 'var(--text-gold)' }}>
-            Reactivar socio
+            Reincorporar socio
           </h4>
           <p style={{ margin: '0.35rem 0 0', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-            Se reincorpora solo la persona elegida. La baja anterior queda en su historial.
+            Volver al padrón operativo conservando el historial y las validaciones de cuenta.
           </p>
         </div>
         <button type="button" className="btn btn-secondary btn-sm" onClick={onClose} disabled={busy} aria-label="Cerrar">
@@ -903,7 +903,7 @@ export function MemberReactivateModal({
         </button>
       </div>
 
-      <label className="form-group" style={{ display: 'block', marginBottom: '0.65rem' }}>
+      {!initialMember && <label className="form-group" style={{ display: 'block', marginBottom: '0.65rem' }}>
         <span className="form-label">Socio *</span>
         <div className="members-search-field">
           <Search size={16} aria-hidden="true" className="members-search-icon" />
@@ -920,7 +920,7 @@ export function MemberReactivateModal({
             disabled={busy}
           />
         </div>
-      </label>
+      </label>}
 
       {selected ? (
         <p style={{ margin: '0 0 0.75rem', fontSize: '0.88rem' }}>
@@ -959,67 +959,31 @@ export function MemberReactivateModal({
 
       {readError && <p role="alert">{readError} <button type="button" className="btn btn-secondary btn-sm"
         onClick={() => setReload(n => n + 1)}>Volver a consultar</button></p>}
-      <div className="members-stat-cards members-baja-reasons" role="radiogroup" aria-label="Motivo de reactivación" style={{ marginBottom: '0.45rem' }}>
-        {REACTIVATE_OPTIONS.map((opt) => (
-          <button
-            key={opt.id}
-            type="button"
-            role="radio"
-            aria-checked={reasonId === opt.id}
-            className={`members-stat-card${reasonId === opt.id ? ' is-on' : ''}`}
-            style={{ '--stat-accent': opt.color }}
-            onClick={() => setReasonId(opt.id)}
-            disabled={busy}
-          >
-            <span>{opt.label}</span>
-          </button>
-        ))}
-      </div>
-      <p style={{ margin: '0 0 0.85rem', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-        {reason ? `Motivo elegido: ${reason.label}. Queda en la ficha y en la auditoría.` : 'Elegí un motivo. Queda en la ficha y en la auditoría.'}
-      </p>
-
-      <label className="form-group" style={{ display: 'block', marginBottom: '0.65rem', maxWidth: '16rem' }}>
-        <span className="form-label">Fecha de la reactivación *</span>
-        <input
-          className="form-input"
-          type="date"
-          max={todayISODateAR()}
-          value={presentedOn}
-          onChange={(e) => setPresentedOn(e.target.value)}
-          disabled={busy}
-          required
-        />
+      {selected && <section aria-label="Deuda de la ficha" style={{ marginBottom: '1rem' }}>
+        <h4>Estado de cuenta</h4>
+        {!booksReady ? <p role="status">Consultando saldo y movimientos…</p> : <>
+          <p><strong>{saldo < -0.009 ? 'Saldo a favor: ' : 'Saldo Connect: '}{saldoLabel}</strong></p>
+          {chargeQuote.source === 'corte' && <p>Antecedente histórico LILA: {new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' }).format(owedTotal)}. No es un nuevo cobro ni un período mensual comprobado.</p>}
+          {owedChoices.length ? <table className="mp-moves"><caption>Desglose documentado</caption><thead><tr><th>Concepto / período</th><th>Capital</th><th>Recargo</th><th>Pendiente</th></tr></thead><tbody>
+            {owedChoices.map((row, index) => <tr key={row.dueOn + '-' + index}><td>{row.label || duesMonthLabel(row.dueOn)}</td><td>{money(row.capital).toLocaleString('es-AR')}</td><td>{money(row.surcharge).toLocaleString('es-AR')}</td><td>{money(row.payable).toLocaleString('es-AR')}</td></tr>)}
+          </tbody></table> : saldo > 0.009 ? <p>Saldo sin desglose mensual conciliado. No se inventan cuotas.</p> : <p>Sin cuotas pendientes verificadas en esta ficha.</p>}
+          {(reviewed?.familyPrincipalNumber || reviewed?.meta?.familyPrincipalNumber) && String(reviewed.familyPrincipalNumber || reviewed.meta?.familyPrincipalNumber) !== String(reviewed.memberId) && <p>La cuenta familiar corresponde al titular Nº {reviewed.familyPrincipalNumber || reviewed.meta?.familyPrincipalNumber}. No se duplica en este integrante.</p>}
+        </>}
+      </section>}
+      <label className="form-group" style={{ display: 'block', marginBottom: '0.75rem' }}>
+        <span className="form-label">Motivo de reincorporación *</span>
+        <select className="form-input" value={reasonId} onChange={e=>setReasonId(e.target.value)} disabled={busy}>
+          <option value="">Elegí el motivo</option>
+          {REACTIVATE_OPTIONS.map(opt=><option key={opt.id} value={opt.id}>{opt.label}</option>)}
+        </select>
       </label>
-      {selected ? (
-        <ReactivacionCuenta
-          member={reviewed || selected}
-          propia={booksReady ? owedTotal : 0}
-          lista={booksReady}
-          movimientos={booksReady ? (quoteMember?.feeLedgerLines || []) : null}
-        />
-      ) : null}
-      <label className="form-group" style={{ display: 'block', marginBottom: '0.55rem' }}>
-        <span className="form-label">Cuotas abiertas</span>
-        <textarea
-          className="form-input"
-          rows={Math.min(6, Math.max(2, owedChoices.length || 2))}
-          value={
-            !selected
-              ? ''
-              : (!booksReady
-                ? 'Leyendo la deuda de LILA…'
-                : (owedMonthsLabel
-                  || (saldo > 0.01 ? `Saldo de esta ficha · ${saldoLabel}` : 'Sin cuotas abiertas en esta ficha.')))
-          }
-          placeholder={selected ? 'Leyendo la deuda de LILA…' : 'Se calculan al elegir el socio'}
-          readOnly
-          aria-readonly="true"
-          aria-live="polite"
-          tabIndex={-1}
-          style={{ resize: 'none' }}
-        />
-      </label>
+      <details style={{ marginBottom: '0.85rem' }}>
+        <summary>Ver antecedentes, movimientos y opciones administrativas</summary>
+        <label className="form-group" style={{ display: 'block', marginBottom: '0.65rem', maxWidth: '16rem' }}>
+          <span className="form-label">Fecha de reincorporación</span>
+          <input className="form-input" type="date" max={todayISODateAR()} value={presentedOn} onChange={e=>setPresentedOn(e.target.value)} disabled={busy} required />
+        </label>
+        {selected && <ReactivacionCuenta member={reviewed || selected} propia={booksReady ? owedTotal : 0} lista={booksReady} movimientos={booksReady ? quoteMember?.feeLedgerLines || [] : null} />}
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginBottom: '0.85rem' }}>
         <button
           type="button"
@@ -1082,9 +1046,8 @@ export function MemberReactivateModal({
           />
         </label>
       </div>
-      <p style={{ margin: '-0.35rem 0 0.85rem', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-        El grupo y la deuda van en tablas aparte. Se cobra el saldo de Connect. Si Connect está en cero, se cobra la deuda del corte. El descuento no cambia el capital.
-      </p>
+      </details>
+      <p>La reincorporación no registra un pago. Si hay deuda, se aplica el circuito autorizado de regularización. El servidor verifica el saldo y el grupo antes de habilitar.</p>
 
       <label className="form-group" style={{ display: 'block', marginBottom: '0.85rem' }}>
         <span className="form-label">Detalle {reason?.id === 'otro' ? '*' : ''}</span>
@@ -1106,7 +1069,7 @@ export function MemberReactivateModal({
           Cancelar
         </button>
         <button type="button" className="btn btn-emerald" onClick={confirm} disabled={busy || !selected || !reason || !eligible || !booksReady}>
-          {busy ? 'Guardando…' : 'Confirmar reactivación'}
+          {busy ? 'Guardando…' : 'Volver al circuito normal'}
         </button>
       </div>
     </ModalDialog>
