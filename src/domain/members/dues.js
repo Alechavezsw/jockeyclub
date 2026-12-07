@@ -18,6 +18,7 @@ import {
 import { discountOnAmount, resolveDiscountRules } from '../accounting/discountApplication';
 import { familyPrincipalOf, isFamilyDependent, isTitularMember, memberNumberOf } from './households';
 import { familyDependentShouldLeave } from './familyStanding';
+import { isSocialBillingExcluded } from './socialBillingExclusion';
 import { todayAR } from '../../lib/arDate';
 import { money } from '../money';
 import { activeDuesPeriodAdjustments, applyDuesPeriodAdjustments } from './duesPeriodAdjustments';
@@ -2754,7 +2755,8 @@ function socialMonthIsNotAdvance(member, dueOn, paidSet) {
 export function advanceSocialPeriodChoices(member, today = new Date(), {
   months = ADVANCE_SOCIAL_MONTHS,
 } = {}) {
-  if (!member || isDuesExemptMember(member) || isFamilyDependent(member)) return [];
+  // No ofrecer cuotas nuevas a un titular excluido; sus obligaciones históricas siguen cobrables.
+  if (!member || isSocialBillingExcluded(member) || isDuesExemptMember(member) || isFamilyDependent(member)) return [];
   const paidOn = startOfDay(today);
   const paidSet = memberCoveredDueOns(member, { chargeScope: 'social' });
   const day = duesDueDayForMember(member);

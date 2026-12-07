@@ -17,3 +17,6 @@ No usar `duesFreeThrough` ni eximir la deuda existente.
 4. Revisar que la marca se preserve en las operaciones de ciclo de vida y sincronizaciones; no permitir la reactivación cuando haya una baja administrativa documentada.
 5. Revisión y despliegue autorizado de backend, frontend y Edge Function. No activar la marca antes de que todos estén compatibles.
 6. Prueba piloto autorizada, comparar snapshots de saldo, movimientos, períodos y vínculos antes/después; probar Caja y acceso. Solo después evaluar otros casos individualmente.
+
+## Regla transversal para servicios actuales y futuros
+La exclusión sólo controla la generación de nueva cuota social y la oferta de adelantos sociales; nunca es una exención universal ni una autorización de acceso. Los servicios nuevos deben usar obligaciones, identificadores, imputaciones, recibos, reversas y reglas de acceso propias. La caja puede combinar conceptos, pero no puede inferir el pago de cuota social desde el pago de otro servicio. Los tests de Colonia, pileta, reservas y tenis verifican escenarios con titulares marcados; no sustituyen una prueba integral de producción. La protección de adelantos en UI no valida por sí sola todos los endpoints ni el acceso QR.

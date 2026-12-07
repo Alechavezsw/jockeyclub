@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { feePackForPeriod } from './feePackConcepts';
+import { advanceSocialPeriodChoices } from '../members/dues';
 import {
   ACCESSIN_FEE_PERIODS,
   applyFeePackEdit,
@@ -668,4 +669,14 @@ describe('titular activo con exclusión de nuevas cuotas sociales', () => {
     const member = { ...principal, meta: undefined, socialBillingExcluded: true };
     expect(buildFeePeriodCharges([member], period, date)).toEqual([]);
   });
+});
+
+
+it('no ofrece adelantos sociales a titulares excluidos, sin modificar saldos', () => {
+  const date = new Date('2026-12-07T12:00:00-03:00');
+  const normal = { memberId: '900002', status: 'active', tier: 'socio_familiar', cuotaCategories: ['SOCIO FAMILIAR'], outstandingBalance: 70000 };
+  const excluded = { ...normal, meta: { socialBillingExcluded: true } };
+  expect(advanceSocialPeriodChoices(normal, date).length).toBeGreaterThan(0);
+  expect(advanceSocialPeriodChoices(excluded, date)).toEqual([]);
+  expect(excluded.outstandingBalance).toBe(70000);
 });
