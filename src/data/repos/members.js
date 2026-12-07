@@ -260,10 +260,15 @@ function yieldToUi() {
 
 const membersListInflight = { active: null, inactive: null };
 const membersListCache = { active: null, inactive: null };
+let membersListGeneration = 0;
 
 export function invalidateMembersListCache() {
+  membersListGeneration += 1;
   membersListCache.active = null;
   membersListCache.inactive = null;
+  // Una lectura anterior a la mutación no puede repoblar la caché ni pintar el padrón.
+  membersListInflight.active = null;
+  membersListInflight.inactive = null;
 }
 
 /**
@@ -417,9 +422,11 @@ export async function listAmetDeskMembers() {
 
 export async function listMembers({ onBatch, scope = 'active' } = {}) {
   const key = scope === 'inactive' ? 'inactive' : 'active';
+  const generation = membersListGeneration;
   if (scope === 'all') {
     const active = await listMembers({ onBatch, scope: 'active' });
     const inactive = await listMembers({ scope: 'inactive' });
+    if (generation !== membersListGeneration) return listMembers({ onBatch, scope });
     const rows = [...(active || []), ...(inactive || [])];
     onBatch?.(rows, { loaded: rows.length, total: rows.length, done: true });
     return rows;
@@ -438,22 +445,34 @@ export async function listMembers({ onBatch, scope = 'active' } = {}) {
   }
   if (membersListInflight[key]) {
     const shared = await membersListInflight[key];
+    if (generation !== membersListGeneration) return listMembers({ onBatch, scope });
     onBatch?.(shared, { loaded: shared.length, total: shared.length, done: true });
     return shared;
   }
 
-  membersListInflight[key] = downloadMembersList({ onBatch, scope: key })
+  const pending = downloadMembersList({
+    onBatch: (rows, progress) => {
+      if (generation === membersListGeneration) onBatch?.(rows, progress);
+    },
+    scope: key,
+  })
     .then((rows) => {
+      if (generation !== membersListGeneration) return listMembers({ onBatch, scope });
       const visible = (rows || []).filter((member) => (
         key === 'inactive' ? !isOperationalMember(member) : isOperationalMember(member)
       ));
       membersListCache[key] = visible;
       return visible;
     })
+    .catch((error) => {
+      if (generation !== membersListGeneration) return listMembers({ onBatch, scope });
+      throw error;
+    })
     .finally(() => {
-      membersListInflight[key] = null;
+      if (membersListInflight[key] === pending) membersListInflight[key] = null;
     });
-  return membersListInflight[key];
+  membersListInflight[key] = pending;
+  return pending;
 }
 
 async function downloadMembersListViaRpc({ onBatch, scope = 'active' } = {}) {
