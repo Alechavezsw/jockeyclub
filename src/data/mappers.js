@@ -32,6 +32,7 @@ export function adherentFromRow(row) {
     disciplines: row.disciplines || [],
     documentNumber: meta.documentNumber || meta.document_number || '',
     birthDate: meta.birthDate || meta.birth_date || '',
+    photo: meta.photo || '',
     memberId: memberId ? String(memberId) : undefined,
     fromPadron: meta.fromPadron === true || meta.fromPadron === 'true',
     meta,

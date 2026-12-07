@@ -2186,7 +2186,8 @@ export default function ClubPortal() {
     });
   };
 
-  const setMembersDb = (updater) => {
+  const setMembersDb = (updater, { alreadyPersisted = false } = {}) => {
+    if (alreadyPersisted) return setMembers(updater);
     setMembers((prev) => {
       const next = typeof updater === 'function' ? updater(prev) : updater;
       if (cloudMode && Array.isArray(next)) {
