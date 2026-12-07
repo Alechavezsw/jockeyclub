@@ -17,7 +17,7 @@ import {
   memberSearchPlan,
   operationalListFilter,
 } from '../../domain/members/operationalVisibility';
-import { householdIntegranteTierFor, resolveStoredMemberTier } from '../../domain/members/tiers';
+import { resolveStoredMemberTier } from '../../domain/members/tiers';
 import { todayAR } from '../../lib/arDate';
 import { isSupabaseConfigured, supabase } from '../../lib/supabase';
 import { isUuid, sb, fetchAllRows, fetchAllRowsParallel, audit } from './shared.js';
@@ -1362,7 +1362,7 @@ export async function listMemberAdherents(memberDbId) {
   const rows = await unwrap(
     sb()
       .from('member_adherents')
-      .select('id, full_name, relationship, tier, status, outstanding_balance, disciplines')
+      .select('id, full_name, relationship, tier, status, outstanding_balance, disciplines, meta')
       .eq('member_id', memberDbId)
       .order('full_name'),
     'No se pudieron cargar adherentes'
@@ -1444,7 +1444,7 @@ export async function applyCategoryDuesAdjust({
   );
 }
 
-export async function upsertMember(member) {
+export async function upsertMember(member, { registroId = null } = {}) {
   invalidateMembersListCache();
   const row = M.memberToRow(member);
   if (member.recordScope === 'list') {
@@ -1467,8 +1467,25 @@ export async function upsertMember(member) {
   if (member.profileId) row.profile_id = member.profileId;
   row.meta = { ...collectMemberMeta(member), ...(row.meta || {}) };
   let saved;
+  if (registroId) {
+    const existing = await getMember(registroId);
+    if (existing) {
+      if (member.chargeFirstDues) {
+        await registerFirstSocialQuota(existing.id, { joinDate: existing.joinDate || member.joinDate || null });
+        return getMember(existing.id);
+      }
+      return existing;
+    }
+    row.id = registroId;
+    if (member.adherents?.length) {
+      row.meta.solicitudAltaFamiliar = {
+        integrantes: member.adherents,
+        requiereCobro: member.chargeFirstDues === true,
+      };
+    }
+  }
   let targetId = member.id || null;
-  if (!targetId && member.memberId) {
+  if (!registroId && !targetId && member.memberId) {
     const existing = await unwrap(
       sb().from('members').select('id').eq('member_number', member.memberId).maybeSingle()
     );
@@ -1509,9 +1526,9 @@ export async function upsertMember(member) {
     );
   }
 
-  if (Array.isArray(member.adherents)) {
+  if (!registroId && member.recordScope !== 'list' && Array.isArray(member.adherents)) {
     const persistable = member.adherents.filter((a) => a && !a.fromPadron);
-    await sb().from('member_adherents').delete().eq('member_id', saved.id);
+    await unwrap(sb().from('member_adherents').delete().eq('member_id', saved.id), 'No se pudieron actualizar los adherentes');
     if (persistable.length) {
       await unwrap(
         sb().from('member_adherents').insert(
@@ -1523,6 +1540,8 @@ export async function upsertMember(member) {
             status: a.status || 'active',
             outstanding_balance: Number(a.outstandingBalance) || 0,
             disciplines: a.disciplines || [],
+            meta: { ...a.meta, documentNumber: a.documentNumber ?? a.meta?.documentNumber,
+              birthDate: a.birthDate ?? a.meta?.birthDate, photo: a.photo ?? a.meta?.photo },
           }))
         ),
         'No se pudieron guardar adherentes'
@@ -1533,7 +1552,7 @@ export async function upsertMember(member) {
     try {
       await registerFirstSocialQuota(saved.id, { joinDate: member.joinDate || null });
     } catch (err) {
-      await sb().from('members').delete().eq('id', saved.id);
+      if (!registroId) await sb().from('members').delete().eq('id', saved.id);
       throw err;
     }
   }
@@ -1559,39 +1578,23 @@ export async function upsertMember(member) {
   return withMemberCard(M.memberFromRow(full));
 }
 
-/** Integrantes del alta: ficha propia, categoría del grupo (AMET queda en GRUPO FAMILIAR AMET) y sin cuota. */
-export async function persistAltaHousehold(titular) {
-  const people = (titular?.adherents || []).filter((row) => row?.name && !row.memberId && !row.fromPadron);
-  const principal = String(titular?.memberId || '').trim();
-  if (!people.length || !principal) return [];
-  const tier = householdIntegranteTierFor(titular.tier);
-  const groupName = titular.familyGroupName || `Grupo ${principal}`;
-  const saved = [];
-  for (const person of people) {
-    const memberId = await nextClubMemberNumber();
-    const row = await upsertMember({
-      name: String(person.name || '').trim(),
-      memberId,
-      documentType: 'DNI',
-      documentNumber: person.documentNumber || '',
-      birthDate: person.birthDate || null,
-      photo: person.photo || '',
-      tier,
-      relationship: person.relationship || 'Grupo familiar',
-      status: 'active',
-      joinDate: titular.joinDate || todayAR(),
-      disciplines: person.disciplines || [],
-      familyPrincipalNumber: principal,
-      familyGroupName: groupName,
-      address: titular.address || '',
-      city: titular.city || '',
-      province: titular.province || '',
-      postalCode: titular.postalCode || '',
-      paymentMethod: titular.paymentMethod || '',
-    });
-    saved.push(row);
-  }
-  return saved;
+/** Confirma el lote pendiente o suma una persona desde la ficha del titular. */
+export async function persistAltaHousehold(principal, person = null) {
+  const rows = await unwrap(sb().rpc('sumar_integrantes_familia', {
+    p_titular: String(principal), p_integrante: person,
+  }), 'No se pudo completar el grupo familiar');
+  if (!Array.isArray(rows) || !rows.length) throw new Error('La base no confirmó los integrantes.');
+  invalidateMembersListCache();
+  return rows.map(row => M.memberFromRow(row));
+}
+
+export async function familyEnrollmentPaid(titularId) {
+  return unwrap(sb().rpc('alta_familiar_cobrada', { p_titular_id: titularId }), 'No se pudo verificar el cobro del alta');
+}
+
+export async function getPendingHousehold(titularId) {
+  return unwrap(sb().from('alta_familia_pendiente').select('titular_id, integrantes')
+    .eq('titular_id', titularId).is('completada_en', null).maybeSingle(), 'No se pudo consultar el alta familiar pendiente');
 }
 
 /**

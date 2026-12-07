@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Search, Filter, Plus, Check, CheckCircle2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Trash2, Users, UserMinus, UserPlus, X, CreditCard, Camera, FileDown, FileSpreadsheet, Pencil, KeyRound, MoreVertical } from 'lucide-react';
 import { collectionPeriodChoices, duesOnJoin, isAmetDuesMember, isDuesExemptMember, pinDuesDueDate, quotaHeadline, toWhatsAppPhone } from '../../domain/members/dues';
 import { duesMonthsPhrase } from '../../domain/members/duesImputations';
@@ -8,7 +8,7 @@ import { deliverPaymentReceipt } from '../../domain/payments/deliverPaymentRecei
 import { exportMembersExcel } from '../../domain/members/exportMembersExcel';
 import { exportMembersPdf } from '../../domain/members/exportMembersPdf';
 import { DISCIPLINE_OPTIONS } from '../../domain/sports/disciplines';
-import { findTier, getActiveTiers, getTierOptionLabel, getTierDisplayName, householdIntegranteTierFor, splitTierDisplayName, titularTierCarriesFamilyGroup, tierChipVars } from '../../domain/members/tiers';
+import { findTier, getActiveTiers, getTierOptionLabel, getTierDisplayName, householdIntegranteTierFor, splitTierDisplayName, tierChipVars } from '../../domain/members/tiers';
 import { filterOperationalMembers, isOperationalMember } from '../../domain/members/operationalVisibility';
 import {
   bajaEffectiveOn,
@@ -323,7 +323,9 @@ function PadronStatCard({ label, value, color, active, onClick }) {
 
 /** Alta de socio. El tipeo vive acá y no vuelve a dibujar el padrón. */
 function MemberAltaForm({ formError, onCancel, onSubmit, tiers, tierCatalog, disciplineOptions, formatCurrency }) {
-  const [form, setForm] = useState(() => emptyMemberForm());
+  const [form, setForm] = useState(() => ({ ...emptyMemberForm(), registroId: crypto.randomUUID() }));
+  const submitLock = useRef(false);
+  const [submitting, setSubmitting] = useState(false);
   const joinQuote = useMemo(
     () => duesOnJoin({
       tier: form.tier,
@@ -338,7 +340,7 @@ function MemberAltaForm({ formError, onCancel, onSubmit, tiers, tierCatalog, dis
   const updateForm = (field, value) => {
     setForm((prev) => {
       const next = { ...prev, [field]: value };
-      if (field === 'tier' && titularTierCarriesFamilyGroup(value)) {
+      if (field === 'tier') {
         const tier = householdIntegranteTierFor(value);
         next.familyGroup = (prev.familyGroup || []).map((row) => ({ ...row, tier }));
       }
@@ -382,11 +384,9 @@ function MemberAltaForm({ formError, onCancel, onSubmit, tiers, tierCatalog, dis
         ...prev.familyGroup,
         {
           ...EMPTY_FAMILY_MEMBER,
-          tier: titularTierCarriesFamilyGroup(prev.tier)
-            ? householdIntegranteTierFor(prev.tier)
-            : prev.tier,
+          tier: householdIntegranteTierFor(prev.tier),
           disciplines: [],
-          id: `tmp-${Date.now()}`,
+          id: crypto.randomUUID(),
         },
       ],
     }));
@@ -422,7 +422,14 @@ function MemberAltaForm({ formError, onCancel, onSubmit, tiers, tierCatalog, dis
   return (
 <form
           id="members-alta-form"
-          onSubmit={(event) => { event.preventDefault(); void onSubmit(form); }}
+          onSubmit={async (event) => {
+            event.preventDefault();
+            if (submitLock.current) return;
+            submitLock.current = true;
+            setSubmitting(true);
+            try { await onSubmit(form); }
+            finally { submitLock.current = false; setSubmitting(false); }
+          }}
           className="glass-panel fade-in"
           style={{
             padding: '1.5rem',
@@ -895,25 +902,12 @@ function MemberAltaForm({ formError, onCancel, onSubmit, tiers, tierCatalog, dis
                       </div>
                       <div className="form-group" style={{ marginBottom: 0 }}>
                         <label className="form-label">Categoría</label>
-                        {titularTierCarriesFamilyGroup(form.tier) ? (
-                          <input
-                            className="form-input"
-                            readOnly
-                            tabIndex={-1}
-                            aria-readonly="true"
-                            value={getTierDisplayName(householdIntegranteTierFor(form.tier), tierCatalog)}
-                          />
-                        ) : (
-                          <select
-                            className="form-input"
-                            value={row.tier}
-                            onChange={(e) => updateFamilyMember(index, 'tier', e.target.value)}
-                          >
-                            {tiers.map((t) => (
-                              <option key={t.id} value={t.id}>{t.name}</option>
-                            ))}
-                          </select>
-                        )}
+                        <input
+                          className="form-input"
+                          readOnly
+                          tabIndex={-1}
+                          value={getTierDisplayName(householdIntegranteTierFor(form.tier), tierCatalog)}
+                        />
                       </div>
                       <div className="form-group" style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
                         <label className="form-label">Disciplinas <span className="members-alta-optional">Opcional</span></label>
@@ -980,7 +974,7 @@ function MemberAltaForm({ formError, onCancel, onSubmit, tiers, tierCatalog, dis
             <button type="button" className="btn btn-secondary" onClick={onCancel}>
               Cancelar
             </button>
-            <button type="submit" className="btn btn-tan" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 180, justifyContent: 'center' }}>
+            <button type="submit" disabled={submitting} className="btn btn-tan" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 180, justifyContent: 'center' }}>
               <UserPlus size={16} />
               {joinQuote.outstandingBalance > 0.009 ? 'Cobrar cuota y registrar' : 'Registrar socio'}
             </button>
@@ -1017,6 +1011,7 @@ export default function MembersTab({
   onPadronOpsChange = null,
 }) {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const actorName = user?.fullName || user?.name || user?.email || '';
   const actorId = user?.id || '';
@@ -1057,6 +1052,7 @@ export default function MembersTab({
   const altaPayDraftRef = useRef(null);
   const altaPaySavedRef = useRef(null);
   const altaPayDoneRef = useRef(false);
+  const altaPayAttemptRef = useRef(false);
   const [lifecycleTarget, setLifecycleTarget] = useState(null); // { member, action }
   const [bajaOpen, setBajaOpen] = useState(false);
   const [reactivationEpoch, setReactivationEpoch] = useState(0);
@@ -1256,7 +1252,7 @@ export default function MembersTab({
           const hydrated = mergeMemberRecord(current, { ...full, recordScope: 'full' });
           if (idx < 0) return mergeMembersById(prev, [hydrated]);
           return prev.map((m, i) => (i === idx ? hydrated : m));
-        });
+        }, { alreadyPersisted: true });
       })
       .catch(() => {});
     return () => {
@@ -1545,7 +1541,10 @@ export default function MembersTab({
       return;
     }
 
-    // Grupo familiar opcional: solo se registran filas con nombre.
+    if ((form.familyGroup || []).some(f => !String(f.name || '').trim() && (f.documentNumber || f.birthDate || f.photo))) {
+      setFormError('Completá el nombre de cada integrante que tenga datos cargados.');
+      return;
+    }
     const familyReady = (form.familyGroup || []).filter((f) => String(f?.name || '').trim());
 
     let memberId = allocateNextMemberNumber(members);
@@ -1568,22 +1567,21 @@ export default function MembersTab({
     const mustPay = firstDues > 0.009;
     const nextDue = pinDuesDueDate(form.nextDueDate || dues.nextDueDate, { tier: form.tier });
 
-    const adherents = familyReady.map((f, idx) => ({
-      id: `adh-${Date.now()}-${idx}`,
+    const adherents = familyReady.map((f) => ({
+      id: f.id,
       name: f.name.trim(),
       photo: f.photo || '',
       relationship: f.relationship || 'Otro',
       documentNumber: (f.documentNumber || '').trim(),
       birthDate: f.birthDate || null,
-      tier: titularTierCarriesFamilyGroup(form.tier)
-        ? householdIntegranteTierFor(form.tier)
-        : (f.tier || form.tier),
+      tier: householdIntegranteTierFor(form.tier),
       disciplines: f.disciplines || [],
       outstandingBalance: 0,
       status: 'active',
     }));
 
     const newMember = {
+      registroId: form.registroId,
       name: form.name.trim(),
       photo: form.photo || '',
       memberId,
@@ -1639,15 +1637,39 @@ export default function MembersTab({
       altaPayDraftRef.current = newMember;
       altaPaySavedRef.current = null;
       altaPayDoneRef.current = false;
+      altaPayAttemptRef.current = false;
       setAltaPayDraft(newMember);
       return;
     }
 
-    setMembers([newMember, ...members]);
-    finishRegisteredAlta(newMember);
+    try {
+      if (isSupabaseConfigured && adherents.length) {
+        const saved = await repos.upsertMember(newMember, { registroId: newMember.registroId });
+        setMembers(prev => [saved, ...prev.filter(row => row.id !== saved.id)], { alreadyPersisted: true });
+        await finishRegisteredAlta(saved, newMember);
+      } else {
+        setMembers([newMember, ...members]);
+        await finishRegisteredAlta(newMember);
+      }
+    } catch (error) {
+      setFormError(error.message || 'No se pudo guardar el alta.');
+    }
   };
 
-  const finishRegisteredAlta = (registered) => {
+  const finishRegisteredAlta = async (registered, draft = registered) => {
+    let familyCount = draft.adherents?.length || 0;
+    let familyError = '';
+    if (isSupabaseConfigured && familyCount) {
+      try {
+        const rows = await repos.persistAltaHousehold(registered.memberId);
+        familyCount = rows.length;
+        const ids = new Set(rows.map(row => row.id));
+        setMembers(prev => [...rows, ...prev.filter(row => !ids.has(row.id))], { alreadyPersisted: true });
+      } catch (error) {
+        familyCount = 0;
+        familyError = error.message || 'El grupo familiar está pendiente.';
+      }
+    }
     if (pendingApplicationId) {
       const app = membershipApplications.find((a) => a.id === pendingApplicationId);
       if (app) {
@@ -1665,21 +1687,9 @@ export default function MembersTab({
     setAltaSuccess({
       name: registered.name,
       memberId: registered.memberId,
-      familyCount: (registered.adherents || []).length,
+      familyCount, familyError,
       member: registered,
     });
-    if (isSupabaseConfigured && (registered.adherents || []).some((row) => row?.name) && typeof repos.persistAltaHousehold === 'function') {
-      repos.persistAltaHousehold(registered).then((rows) => {
-        if (!rows?.length || typeof setMembers !== 'function') return;
-        setMembers((prev) => {
-          const ids = new Set((prev || []).map((item) => item.memberId));
-          const extra = rows.filter((row) => row?.memberId && !ids.has(row.memberId));
-          return extra.length ? [...extra, ...(prev || [])] : prev;
-        });
-      }).catch((err) => {
-        setFormError(err?.message || 'El titular quedó. No se pudieron crear las fichas del grupo familiar.');
-      });
-    }
     setAltaPayDraft(null);
     altaPayDraftRef.current = null;
     resetAltaNotice();
@@ -1691,6 +1701,7 @@ export default function MembersTab({
 
   const withAltaDues = (saved, draft) => {
     if (!saved) return draft;
+    if (draft?.adherents?.length && saved.id) return { ...draft, ...saved };
     const periods = Array.isArray(saved.duesOpenPeriods) && saved.duesOpenPeriods.length
       ? saved.duesOpenPeriods
       : draft?.duesOpenPeriods;
@@ -1705,23 +1716,36 @@ export default function MembersTab({
     };
   };
 
+  async function recoverPaidFamily(saved, draft) {
+    if (!draft.adherents?.length || !saved?.id || !isSupabaseConfigured) return false;
+    if (!await repos.familyEnrollmentPaid(saved.id)) return false;
+    const current = await repos.getMemberByNumber(saved.memberId, { withPayments: true }) || saved;
+    altaPayDoneRef.current = true;
+    setMembers(prev => [current, ...prev.filter(row => row.id !== current.id)], { alreadyPersisted: true });
+    await finishRegisteredAlta(current, draft);
+    return true;
+  }
+
   const prepareAltaAccount = async () => {
     const draft = altaPayDraftRef.current;
     if (!draft) return null;
     if (!isSupabaseConfigured) return draft;
-    if (altaPaySavedRef.current?.id) return altaPaySavedRef.current;
-    const saved = withAltaDues(await repos.upsertMember(draft), draft);
+    const saved = altaPaySavedRef.current || withAltaDues(await repos.upsertMember(draft, { registroId: draft.adherents?.length ? draft.registroId : null }), draft);
     altaPaySavedRef.current = saved;
+    if (await recoverPaidFamily(saved, draft)) throw new Error('El cobro del alta ya está registrado.');
+    // El QR puede acreditarse aun después de cerrar esta ventana.
+    if (draft.adherents?.length) altaPayAttemptRef.current = true;
     return saved;
   };
 
   const cancelAltaPayment = async () => {
     const saved = altaPaySavedRef.current;
     const done = altaPayDoneRef.current;
+    const familyPaymentAttempted = altaPayAttemptRef.current && altaPayDraftRef.current?.adherents?.length;
     setAltaPayDraft(null);
     altaPayDraftRef.current = null;
     altaPaySavedRef.current = null;
-    if (!done && saved?.id && isSupabaseConfigured && typeof repos.discardMember === 'function') {
+    if (!done && !familyPaymentAttempted && saved?.id && isSupabaseConfigured && typeof repos.discardMember === 'function') {
       try {
         await repos.discardMember(saved.id);
       } catch (err) {
@@ -1736,9 +1760,9 @@ export default function MembersTab({
     if (payload?.alreadyApplied) {
       altaPayDoneRef.current = true;
       let fresh = altaPaySavedRef.current || draft;
-      if (isSupabaseConfigured && draft.memberId) {
+      if (isSupabaseConfigured && fresh.memberId) {
         try {
-          fresh = await repos.getMemberByNumber(draft.memberId, { withPayments: true }) || fresh;
+          fresh = await repos.getMemberByNumber(fresh.memberId, { withPayments: true }) || fresh;
         } catch {
           /* el webhook ya acreditó; se muestra la ficha que quedó */
         }
@@ -1749,20 +1773,25 @@ export default function MembersTab({
           const idx = list.findIndex((row) => row.memberId === fresh.memberId);
           if (idx < 0) return [fresh, ...list];
           return list.map((row) => (row.memberId === fresh.memberId ? { ...row, ...fresh } : row));
-        });
+        }, { alreadyPersisted: true });
       }
-      finishRegisteredAlta(fresh);
+      await finishRegisteredAlta(fresh, draft);
       return;
     }
     let saved = altaPaySavedRef.current;
     if (isSupabaseConfigured && !saved?.id) {
-      saved = withAltaDues(await repos.upsertMember(draft), draft);
+      saved = withAltaDues(await repos.upsertMember(draft, { registroId: draft.adherents?.length ? draft.registroId : null }), draft);
       altaPaySavedRef.current = saved;
     }
+    if (await recoverPaidFamily(saved, draft)) return;
     const account = saved?.id ? saved : draft;
+    altaPayAttemptRef.current = true;
     try {
       const result = await persistDuesCollection(
-        recordDuesCollection(account, { ...payload, members, paymentPlans }),
+        recordDuesCollection(account, {
+          ...payload, members, paymentPlans,
+          operationId: draft.adherents?.length ? `alta-familiar-${draft.registroId}` : null,
+        }),
         { setMembers, updateMember, addJournalEntry, onAccountEntry },
       );
       altaPayDoneRef.current = true;
@@ -1780,15 +1809,15 @@ export default function MembersTab({
           kind: 'cuota',
         });
       }
-      finishRegisteredAlta(result.member || account);
+      await finishRegisteredAlta(result.member || account, draft);
     } catch (err) {
       const paidAnyway = err?.code === 'JOURNAL_POST_FAILED' || err?.code === 'JOURNAL_MISSING_HANDLER';
       if (paidAnyway) {
         altaPayDoneRef.current = true;
-        finishRegisteredAlta(account);
+        await finishRegisteredAlta(account, draft);
         return;
       }
-      if (saved?.id && isSupabaseConfigured && typeof repos.discardMember === 'function') {
+      if (!draft.adherents?.length && !altaPayDoneRef.current && saved?.id && isSupabaseConfigured && typeof repos.discardMember === 'function') {
         try {
           await repos.discardMember(saved.id);
           altaPaySavedRef.current = null;
@@ -2653,9 +2682,10 @@ export default function MembersTab({
             <CheckCircle2 size={28} />
           </div>
           <div className="members-alta-success-copy">
-            <p className="members-alta-success-kicker">Inscripción completa</p>
-            <h4>Alta Registrada</h4>
+            <p className="members-alta-success-kicker">{altaSuccess.familyError ? 'Titular registrado' : 'Inscripción completa'}</p>
+            <h4>{altaSuccess.familyError ? 'Grupo familiar pendiente' : 'Alta Registrada'}</h4>
             <p>
+              {altaSuccess.familyError && <span role="alert">{altaSuccess.familyError} Podés completar el grupo desde la ficha del titular. </span>}
               <strong>{altaSuccess.name}</strong>
               {altaSuccess.memberId ? <> · Nº {altaSuccess.memberId}</> : null}
               {altaSuccess.familyCount > 0
@@ -2944,7 +2974,7 @@ export default function MembersTab({
                                 item.memberId === m.memberId
                                   ? { ...item, adherents: fromPadron }
                                   : item
-                              )));
+                              )), { alreadyPersisted: true });
                             } else {
                               repos.listMemberAdherents(m.id).then((adherents) => {
                                 if (!adherents?.length) return;
@@ -2952,7 +2982,7 @@ export default function MembersTab({
                                   item.memberId === m.memberId
                                     ? { ...item, adherents }
                                     : item
-                                )));
+                                )), { alreadyPersisted: true });
                               }).catch(() => {});
                             }
                           }
@@ -3129,7 +3159,14 @@ export default function MembersTab({
                             <Users size={14} /> Grupo Familiar de {m.name}
                           </h5>
                           <button
-                            onClick={() => setShowAddAdherentId(showAddAdherentId === m.memberId ? null : m.memberId)}
+                            disabled={!allowPadronWrite}
+                            onClick={() => {
+                              if (isSupabaseConfigured) {
+                                navigate(`/panel/members/${encodeURIComponent(m.memberId)}?agregarIntegrante=1`);
+                              } else {
+                                setShowAddAdherentId(showAddAdherentId === m.memberId ? null : m.memberId);
+                              }
+                            }}
                             className="btn btn-secondary btn-sm"
                             style={{ padding: '0.2rem 0.5rem', fontSize: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.2rem' }}
                           >

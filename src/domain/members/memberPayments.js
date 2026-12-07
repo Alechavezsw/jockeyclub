@@ -1036,6 +1036,7 @@ export function accountPaymentPlan(member, amount, today = new Date(), periodDue
  */
 export function payMemberDues(member, {
   method = 'transferencia',
+  operationId = null,
   amount = null,
   today = new Date(),
   periodDueOns = null,
@@ -1165,7 +1166,7 @@ export function payMemberDues(member, {
     concept = `${concept} · saldo a favor ${creditLeftover}`;
   }
   const payment = {
-    id: `pay-${member.memberId}-${Date.now()}`,
+    id: operationId || `pay-${member.memberId}-${Date.now()}`,
     date,
     time,
     paidAt,
@@ -1475,7 +1476,7 @@ export function collectionPreview(member, today = new Date(), {
 }
 
 /** Anticipo de cuota cuando está al día (paga el próximo período). */
-export function payUpcomingDues(member, { method = 'transferencia', today = new Date() } = {}) {
+export function payUpcomingDues(member, { method = 'transferencia', today = new Date(), operationId = null } = {}) {
   if (!member) throw new Error('Socio no encontrado.');
   if (isFamilyDependent(member)) throw new Error('El cobro va a la cuenta del titular.');
   if (isDuesExemptMember(member)) throw new Error('Esta categoría no abona cuota social.');
@@ -1495,7 +1496,7 @@ export function payUpcomingDues(member, { method = 'transferencia', today = new 
   const futureOnly = dueOns.length > 0 && dueOns.every((dueOn) => !duesPeriodMonthStarted(dueOn, today));
   const prefix = futureOnly ? 'Cuota social anticipada' : 'Cuota social';
   const payment = {
-    id: `pay-${member.memberId}-${Date.now()}`,
+    id: operationId || `pay-${member.memberId}-${Date.now()}`,
     date,
     time,
     paidAt,
@@ -1545,6 +1546,7 @@ export function payUpcomingDues(member, { method = 'transferencia', today = new 
  */
 export function recordDuesCollection(member, {
   method = 'efectivo',
+  operationId = null,
   bankId = null,
   bankName = null,
   journalAccount = null,
@@ -1717,6 +1719,7 @@ export function recordDuesCollection(member, {
   const zeroBalanceOpenMonth = monthAlreadyOpen && !(operationalDue > 0.01) && !(due > 0);
   const paid = (operationalDue > 0.01 || due > 0 || hasOverdue || monthAlreadyOpen || chargingAdvance)
     ? payMemberDues(account, {
+      operationId,
       method: resolvedMethod,
       amount: combinesConcepts ? money(concession.gross - combinedAllocation.tennisAmount) : collectAmount,
       today,
@@ -1726,7 +1729,7 @@ export function recordDuesCollection(member, {
       skipSurcharge,
       chargeScope: combinesConcepts ? 'social' : chargeScope,
     })
-    : payUpcomingDues(account, { method: resolvedMethod, today });
+    : payUpcomingDues(account, { method: resolvedMethod, today, operationId });
 
   const label = mixed
     ? `Pago mixto (${mixed.splits.map((row) => row.label).join(' + ')})`

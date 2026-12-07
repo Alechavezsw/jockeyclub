@@ -1,5 +1,6 @@
+import PendingFamilyEnrollment from './PendingFamilyEnrollment';
 import { usePoolGateHolder } from '../../hooks/usePoolGateHolder';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft, User, CreditCard, Users, Wallet, DoorOpen, CalendarDays,
@@ -428,6 +429,8 @@ export default function MemberProfilePanel({
   const [cardMember, setCardMember] = useState(null);
   const [familyEdit, setFamilyEdit] = useState(null);
   const [familyEditMsg, setFamilyEditMsg] = useState('');
+  const [familySaving, setFamilySaving] = useState(false);
+  const familySaveLock = useRef(false);
   const [familyFix, setFamilyFix] = useState(null);
   const [familyFixBusy, setFamilyFixBusy] = useState(false);
   const [familyFixMsg, setFamilyFixMsg] = useState('');
@@ -875,7 +878,7 @@ export default function MemberProfilePanel({
     return { savedRows, effective, pending };
   };
 
-  const openAddFamily = () => {
+  const openAddFamily = useCallback(() => {
     setFamilyEditMsg('');
     setFamilyEdit({
       isNew: true,
@@ -891,12 +894,24 @@ export default function MemberProfilePanel({
         disciplines: [],
         photo: '',
         relationship: 'Grupo familiar',
-        memberId: allocateNextMemberNumber(members),
+        id: crypto.randomUUID(),
+        memberId: isSupabaseConfigured ? '' : allocateNextMemberNumber(members),
         regularidadStart: false,
         regularidadEnd: false,
       },
     });
-  };
+  }, [defaultFamilyTier, members]);
+
+  useEffect(() => {
+    if (!profileMemberId || !canEditFamily || searchParams.get('agregarIntegrante') !== '1') return;
+    setSection('familia');
+    openAddFamily();
+    setSearchParams(prev => {
+      const next = new URLSearchParams(prev);
+      next.delete('agregarIntegrante');
+      return next;
+    }, { replace: true });
+  }, [profileMemberId, canEditFamily, searchParams, openAddFamily, setSearchParams]);
 
   const traceFamilyMove = async (person, next) => {
     const entry = next?.meta?.familyGroupCorrection;
@@ -1000,26 +1015,16 @@ export default function MemberProfilePanel({
 
   const persistNewFamilyMember = async (form) => {
     const host = familyGroup.titular || member;
-    const principalId = familyPrincipalOf(host) || memberNumberOf(host);
-    const requested = String(form.memberId || '').replace(/\D/g, '');
-    let memberId = requested || allocateNextMemberNumber(members);
-    if (!requested && typeof repos.nextClubMemberNumber === 'function') {
-      try {
-        memberId = await repos.nextClubMemberNumber(members);
-      } catch {
-        /* correlativo local solo sin nube */
-      }
+    const principalId = householdPrincipal || familyPrincipalOf(host) || memberNumberOf(host);
+    const requested = String(form.memberId || '').trim();
+    if (isSupabaseConfigured) {
+      const certs = applyRegularidadForm({}, form);
+      const rows = await repos.persistAltaHousehold(principalId, { ...form, regularidadCertificates: certs.regularidadCertificates });
+      setMembers?.(prev => [...rows, ...prev.filter(row => row.id !== rows[0].id)], { alreadyPersisted: true });
+      return null;
     }
-    if (isSupabaseConfigured && typeof repos.getMemberByNumber === 'function') {
-      try {
-        const existing = await repos.getMemberByNumber(memberId);
-        if (existing) return 'Ya existe un socio con esa credencial.';
-      } catch {
-        /* si falla el lookup, el upsert de abajo responde */
-      }
-    } else if (findMemberByNumber(members, memberId)) {
-      return 'Ya existe un socio con esa credencial.';
-    }
+    const memberId = requested || allocateNextMemberNumber(members);
+    if (findMemberByNumber(members, memberId)) return 'Ya existe un socio con esa credencial.';
     const groupName = host?.familyGroupName || member?.familyGroupName || `Grupo ${principalId}`;
     const principalNum = Number.parseInt(principalId, 10);
     const familyPrincipalNumber = Number.isFinite(principalNum) ? principalNum : principalId;
@@ -1059,34 +1064,6 @@ export default function MemberProfilePanel({
         regularidadCertificates: withCerts.regularidadCertificates,
       }),
     };
-
-    if (isSupabaseConfigured) {
-      if (typeof repos.upsertMember !== 'function') {
-        return 'No hay conexión con la base para guardar el integrante.';
-      }
-      let saved;
-      try {
-        saved = await repos.upsertMember(newMember);
-      } catch (err) {
-        return err?.message || 'No se pudo guardar el integrante en la base.';
-      }
-      if (host && !familyPrincipalOf(host) && typeof updateMember === 'function') {
-        await updateMember({
-          ...host,
-          familyPrincipalNumber,
-          familyGroupName: groupName,
-          updatedAt: new Date().toISOString(),
-        });
-      }
-      if (typeof setMembers === 'function' && saved) {
-        setMembers((prev) => {
-          const id = memberNumberOf(saved);
-          const without = (prev || []).filter((row) => memberNumberOf(row) !== id);
-          return [saved, ...without];
-        });
-      }
-      return null;
-    }
 
     if (setMembers) {
       setMembers((prev) => [newMember, ...(prev || [])]);
@@ -2423,6 +2400,13 @@ export default function MemberProfilePanel({
                 </div>
               ) : null}
             </div>
+            {isSupabaseConfigured && canEditFamily && member?.id && householdPrincipal === memberNumberOf(member) && (
+              <PendingFamilyEnrollment key={member.id} titular={member} onComplete={rows => {
+                const ids = new Set(rows.map(row => row.id));
+                setMembers?.(prev => [...rows, ...prev.filter(row => !ids.has(row.id))], { alreadyPersisted: true });
+                setHouseholdEpoch(n => n + 1);
+              }} />
+            )}
             {!householdReady ? (
               <p className="mp-family-loading" role="status" aria-live="polite">
                 <Loader2 size={16} className="mp-family-loading-spin" />
@@ -3203,7 +3187,7 @@ export default function MemberProfilePanel({
 
       {familyEdit ? (
         <ModalDialog
-          onClose={() => setFamilyEdit(null)}
+          onClose={() => { if (!familySaveLock.current) setFamilyEdit(null); }}
           labelledBy="family-edit-title"
           contentClassName="modal-content glass-panel"
           contentStyle={{
@@ -3218,7 +3202,7 @@ export default function MemberProfilePanel({
             <h4 id="family-edit-title" className="serif-font" style={{ margin: 0, fontSize: '1.15rem', color: 'var(--text-gold)' }}>
               {familyEdit.isNew ? 'Agregar integrante' : 'Editar integrante'}
             </h4>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setFamilyEdit(null)}>
+            <button type="button" className="btn btn-secondary btn-sm" disabled={familySaving} onClick={() => setFamilyEdit(null)}>
               <X size={14} /> Cerrar
             </button>
           </div>
@@ -3233,6 +3217,9 @@ export default function MemberProfilePanel({
                 setFamilyEditMsg('El nombre es obligatorio.');
                 return;
               }
+              if (familySaveLock.current) return;
+              familySaveLock.current = true;
+              setFamilySaving(true);
               void (async () => {
                 if (familyEdit.isNew) {
                   const error = await persistNewFamilyMember({ ...form, name });
@@ -3272,7 +3259,8 @@ export default function MemberProfilePanel({
                 }
                 setFamilyEdit(null);
                 setHouseholdEpoch((n) => n + 1);
-              })();
+              })().catch(error => setFamilyEditMsg(error.message || 'No se pudo guardar el integrante.'))
+                .finally(() => { familySaveLock.current = false; setFamilySaving(false); });
             }}
           >
             <div className="mp-edit-field" style={{ gridColumn: '1 / -1' }}>
@@ -3307,6 +3295,7 @@ export default function MemberProfilePanel({
                 <label className="form-label">Credencial</label>
                 <input
                   className="form-input"
+                  placeholder="Automática al guardar"
                   value={familyEdit.form.memberId || ''}
                   onChange={(ev) => setFamilyEdit((curr) => curr ? { ...curr, form: { ...curr.form, memberId: ev.target.value } } : curr)}
                 />
@@ -3399,7 +3388,7 @@ export default function MemberProfilePanel({
                   value={familyEdit.form.tier}
                   onChange={(ev) => setFamilyEdit((curr) => curr ? { ...curr, form: { ...curr.form, tier: ev.target.value } } : curr)}
                 >
-                  {tiers.filter((t) => !String(t.id).startsWith('interes_por_transaccion')).map((t) => (
+                  {tiers.filter(t => familyEdit.isNew ? String(t.id).startsWith('grupo_familiar_') : !String(t.id).startsWith('interes_por_transaccion')).map((t) => (
                     <option key={t.id} value={t.id}>{t.name}</option>
                   ))}
                 </select>
@@ -3466,7 +3455,7 @@ export default function MemberProfilePanel({
               </div>
             </div>
             <div className="mp-edit-actions">
-              <button type="submit" className="btn btn-primary" disabled={!updateMember && !setMembers}>
+              <button type="submit" className="btn btn-primary" disabled={familySaving || (!updateMember && !setMembers)}>
                 {familyEdit.isNew ? 'Agregar al grupo' : 'Guardar'}
               </button>
               {familyEditMsg ? <span className="mp-edit-ok" style={{ color: '#f87171' }}>{familyEditMsg}</span> : null}
