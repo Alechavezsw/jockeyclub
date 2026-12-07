@@ -3480,6 +3480,19 @@ export default function MembersTab({
         />
       ) : null}
 
+      {activePanel === 'revision' && isSupabaseConfigured && allowPadronWrite
+        && (user?.role === 'superadmin' || user?.roles?.some?.(r => (typeof r === 'string' ? r : r?.roleKey || r?.key) === 'superadmin')) ? (
+        <FamilyMigrationRecoveryPanel formatCurrency={formatCurrency} onChanged={() => {
+          setPadronReview(null);
+          setReactivationEpoch(n=>n+1);
+          refreshSearch();
+          repos.listMembers({scope:'active'}).then(rows=>setMembers?.(rows)).catch(()=>setActionFlash('Operación registrada. Actualizá el padrón.'));
+        }}/>
+      ) : null}
+
+      {activePanel === 'revision' ? (
+        <details className="household-integrity-panel" open={!(isSupabaseConfigured && allowPadronWrite && (user?.role === 'superadmin' || user?.roles?.some?.(r => (typeof r === 'string' ? r : r?.roleKey || r?.key) === 'superadmin'))) || undefined}>
+          <summary><strong>Otras revisiones del padrón y bajas documentadas</strong></summary>
       {activePanel === 'revision' && isSupabaseConfigured && allowPadronWrite && canChangeHouseholdTitularidad(user) ? (
         <FamilyReinstatementAudit
           reactivationEpoch={reactivationEpoch}
@@ -3496,16 +3509,6 @@ export default function MembersTab({
         />
       ) : null}
 
-      {activePanel === 'revision' && isSupabaseConfigured && allowPadronWrite
-        && (user?.role === 'superadmin' || user?.roles?.some?.(r => (typeof r === 'string' ? r : r?.roleKey || r?.key) === 'superadmin')) ? (
-        <FamilyMigrationRecoveryPanel formatCurrency={formatCurrency} onChanged={() => {
-          setPadronReview(null);
-          setReactivationEpoch(n=>n+1);
-          refreshSearch();
-          repos.listMembers({scope:'active'}).then(rows=>setMembers?.(rows)).catch(()=>setActionFlash('Operación registrada. Actualizá el padrón.'));
-        }}/>
-      ) : null}
-
       {activePanel === 'revision' ? (
         <HouseholdIntegrityPanel
           embedded
@@ -3516,6 +3519,9 @@ export default function MembersTab({
           complete={isSupabaseConfigured && Array.isArray(padronReview)}
           onOpenProfile={onOpenProfile}
         />
+      ) : null}
+
+        </details>
       ) : null}
 
         </>

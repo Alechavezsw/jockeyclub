@@ -15,14 +15,12 @@ const candidate = {
 };
 const formatCurrency = n => '$'+n;
 const setup = (onChanged = vi.fn()) => render(<FamilyMigrationRecoveryPanel formatCurrency={formatCurrency} onChanged={onChanged}/>);
-async function open(name='Revisar recuperación') {
+async function open(name='Recuperar titular') {
   fireEvent.click(await screen.findByRole('button',{name}));
   return within(screen.getByRole('dialog'));
 }
 function authorize(d) {
-  fireEvent.change(d.getByLabelText('Motivo de la decisión'),{target:{value:'Revisión administrativa confirmada'}});
-  fireEvent.change(d.getByLabelText('Referencia de evidencia'),{target:{value:'Acta de prueba verificada'}});
-  fireEvent.click(d.getByRole('checkbox'));
+  fireEvent.change(d.getByLabelText('Motivo y respaldo administrativo'),{target:{value:'Acta de prueba verificada'}});
 }
 beforeEach(() => {
   repos.listFamilyMigrationRecoveryCandidates.mockResolvedValue([candidate]);
@@ -31,23 +29,22 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.resetAllMocks(); });
 
 describe('recuperación de titulares: interfaz administrativa', () => {
-  it('exige motivo, evidencia y confirmación individual; guarda versión y saldo originales', async () => {
+  it('exige un respaldo administrativo y confirmación individual; guarda versión y saldo originales', async () => {
     const changed=vi.fn(); setup(changed);
     const d=await open();
     const confirm=d.getByRole('button',{name:'Confirmar recuperación'});
     expect(confirm.disabled).toBe(true);
-    fireEvent.change(d.getByLabelText('Motivo de la decisión'),{target:{value:'Revisión administrativa confirmada'}});
+    fireEvent.change(d.getByLabelText('Motivo y respaldo administrativo'),{target:{value:'corto'}});
     expect(confirm.disabled).toBe(true);
-    fireEvent.change(d.getByLabelText('Referencia de evidencia'),{target:{value:'Acta de prueba verificada'}});
-    expect(confirm.disabled).toBe(true);
-    fireEvent.click(d.getByRole('checkbox'));
+    fireEvent.change(d.getByLabelText('Motivo y respaldo administrativo'),{target:{value:'Acta de prueba verificada'}});
+    expect(repos.recoverFamilyPrincipalMigration).not.toHaveBeenCalled();
     expect(confirm.disabled).toBe(false);
     repos.listFamilyMigrationRecoveryCandidates.mockResolvedValue([{...candidate,operation:'finish'}]);
     fireEvent.click(confirm);
     await screen.findByText(/Operación registrada. Saldo conservado/);
     expect(repos.recoverFamilyPrincipalMigration).toHaveBeenCalledTimes(1);
     expect(repos.recoverFamilyPrincipalMigration).toHaveBeenCalledWith(candidate.id,expect.objectContaining({
-      action:'recover',reason:'Revisión administrativa confirmada',evidence:'Acta de prueba verificada',
+      action:'recover',reason:'Recuperación por migración autorizada individualmente',evidence:'Acta de prueba verificada',
       expectedBalance:70000,expectedUpdatedAt:candidate.updated_at,requestId:expect.any(String)
     }));
     expect(changed).toHaveBeenCalledTimes(1);
@@ -58,7 +55,7 @@ describe('recuperación de titulares: interfaz administrativa', () => {
     authorize(d);fireEvent.click(d.getByRole('button',{name:'Cancelar'}));
     expect(repos.recoverFamilyPrincipalMigration).not.toHaveBeenCalled();
     fireEvent.change(screen.getByRole('searchbox'),{target:{value:'ausente'}});
-    expect(screen.queryByRole('button',{name:'Revisar recuperación'})).toBeNull();
+    expect(screen.queryByRole('button',{name:'Recuperar titular'})).toBeNull();
     expect(screen.getByText('0 de 1 candidatos.')).toBeTruthy();
   });
   it('una respuesta perdida conserva la clave de idempotencia al reintentar',async()=>{
@@ -66,6 +63,7 @@ describe('recuperación de titulares: interfaz administrativa', () => {
     setup();const d=await open();authorize(d);
     const confirm=d.getByRole('button',{name:'Confirmar recuperación'});
     fireEvent.click(confirm);await screen.findByRole('alert');
+    expect(d.getByLabelText('Motivo y respaldo administrativo').disabled).toBe(true);
     fireEvent.click(confirm);
     await screen.findByText(/Operación registrada/);
     expect(repos.recoverFamilyPrincipalMigration).toHaveBeenCalledTimes(2);
