@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { feePackForPeriod } from './feePackConcepts';
+import { advanceSocialPeriodChoices } from '../members/dues';
 import {
   ACCESSIN_FEE_PERIODS,
   applyFeePackEdit,
@@ -636,4 +637,59 @@ describe('liquidateFeePeriod', () => {
       expect.objectContaining({ memberId: '9624', addAmount: 70000, dueOn: '2027-02-10' }),
     ]);
   });
+});
+
+
+describe('titular activo con exclusión de nuevas cuotas sociales', () => {
+  const date = new Date('2026-12-01T12:00:00-03:00');
+  const period = { year: 2026, month: 12 };
+  const principal = {
+    memberId: '900001', status: 'active', tier: 'socio_familiar',
+    familyPrincipalNumber: '900001', cuotaCategories: ['SOCIO FAMILIAR'],
+    outstandingBalance: 140000, meta: { socialBillingExcluded: true },
+  };
+  it('no genera cuota social ni altera deuda histórica o vínculo familiar', () => {
+    const before = JSON.stringify(principal);
+    expect(buildFeePeriodCharges([principal], period, date)).toEqual([]);
+    expect(feePackLinesFromMembers([principal], date, date)).toEqual([]);
+    expect(JSON.stringify(principal)).toBe(before);
+  });
+  it('mantiene el adicional tenis y el saldo a favor', () => {
+    const member = { ...principal, outstandingBalance: -70000,
+      cuotaCategories: ['SOCIO FAMILIAR', 'ABONO TENIS'] };
+    expect(buildFeePeriodCharges([member], period, date).map((x) => x.tierId)).toEqual(['abono_tenis']);
+    expect(feePackLinesFromMembers([member], date, date).map((x) => x.tierId)).toEqual(['abono_tenis']);
+    expect(member.outstandingBalance).toBe(-70000);
+  });
+  it('no afecta a titulares activos sin la marca', () => {
+    const member = { ...principal, meta: {}, outstandingBalance: 0 };
+    expect(buildFeePeriodCharges([member], period, date).map((x) => x.tierId)).toContain('socio_familiar');
+  });
+  it('reconoce la marca del padrón liviano', () => {
+    const member = { ...principal, meta: undefined, socialBillingExcluded: true };
+    expect(buildFeePeriodCharges([member], period, date)).toEqual([]);
+  });
+});
+
+
+it('no ofrece adelantos sociales a titulares excluidos, sin modificar saldos', () => {
+  const date = new Date('2026-12-07T12:00:00-03:00');
+  const normal = { memberId: '900002', status: 'active', tier: 'socio_familiar', cuotaCategories: ['SOCIO FAMILIAR'], outstandingBalance: 70000 };
+  const excluded = { ...normal, meta: { socialBillingExcluded: true } };
+  expect(advanceSocialPeriodChoices(normal, date).length).toBeGreaterThan(0);
+  expect(advanceSocialPeriodChoices(excluded, date)).toEqual([]);
+  expect(excluded.outstandingBalance).toBe(70000);
+});
+
+
+it('retorno al circuito normal: solo liquida desde el mes autorizado y conserva adicionales', () => {
+  const member = { memberId: '900003', status: 'active', tier: 'socio_familiar',
+    familyPrincipalNumber: '900003', cuotaCategories: ['SOCIO FAMILIAR', 'ABONO TENIS'],
+    outstandingBalance: 70000, meta: { socialBillingExcluded: false, socialBillingResumeFrom: '2027-01' } };
+  const december = new Date('2026-12-01T12:00:00-03:00');
+  const january = new Date('2027-01-01T12:00:00-03:00');
+  expect(buildFeePeriodCharges([member], {year:2026,month:12}, december).map(x=>x.tierId)).toEqual(['abono_tenis']);
+  expect(buildFeePeriodCharges([member], {year:2027,month:1}, january).map(x=>x.tierId).sort()).toEqual(['abono_tenis','socio_familiar']);
+  expect(feePackLinesFromMembers([member], december, december).map(x=>x.tierId)).toEqual(['abono_tenis']);
+  expect(member.outstandingBalance).toBe(70000);
 });

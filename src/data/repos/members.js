@@ -68,6 +68,8 @@ const MEMBERS_LIST_SELECT = [
   'dues_open_periods:meta->duesOpenPeriods',
   'fecha_alta_raw:meta->>fechaAltaRaw',
   'dues_free_through:meta->>duesFreeThrough',
+  'social_billing_excluded:meta->socialBillingExcluded',
+  'social_billing_resume_from:meta->>socialBillingResumeFrom',
   'birth_date',
   'baja_fecha:meta->>bajaFecha',
   'pending_baja:meta->>pendingBaja',
@@ -166,6 +168,10 @@ function listRowToMember(row) {
     recordScope: 'list',
   };
   if (cats) member.cuotaCategories = cats;
+  const socialBillingExcluded = row.social_billing_excluded ?? row.socialBillingExcluded ?? row.meta?.socialBillingExcluded;
+  if (socialBillingExcluded === true || socialBillingExcluded === 'true') member.socialBillingExcluded = true;
+  const socialBillingResumeFrom = row.social_billing_resume_from ?? row.socialBillingResumeFrom ?? row.meta?.socialBillingResumeFrom;
+  if (socialBillingResumeFrom != null) member.socialBillingResumeFrom = socialBillingResumeFrom;
   const commissionMark = row.commission_household ?? row.commissionHousehold ?? row.meta?.commissionHousehold;
   if (commissionMark === true || commissionMark === 'true' || commissionMark === 't' || commissionMark === '1') {
     member.commissionHousehold = true;
@@ -254,10 +260,15 @@ function yieldToUi() {
 
 const membersListInflight = { active: null, inactive: null };
 const membersListCache = { active: null, inactive: null };
+let membersListGeneration = 0;
 
 export function invalidateMembersListCache() {
+  membersListGeneration += 1;
   membersListCache.active = null;
   membersListCache.inactive = null;
+  // Una lectura anterior a la mutación no puede repoblar la caché ni pintar el padrón.
+  membersListInflight.active = null;
+  membersListInflight.inactive = null;
 }
 
 /**
@@ -411,9 +422,11 @@ export async function listAmetDeskMembers() {
 
 export async function listMembers({ onBatch, scope = 'active' } = {}) {
   const key = scope === 'inactive' ? 'inactive' : 'active';
+  const generation = membersListGeneration;
   if (scope === 'all') {
     const active = await listMembers({ onBatch, scope: 'active' });
     const inactive = await listMembers({ scope: 'inactive' });
+    if (generation !== membersListGeneration) return listMembers({ onBatch, scope });
     const rows = [...(active || []), ...(inactive || [])];
     onBatch?.(rows, { loaded: rows.length, total: rows.length, done: true });
     return rows;
@@ -432,22 +445,34 @@ export async function listMembers({ onBatch, scope = 'active' } = {}) {
   }
   if (membersListInflight[key]) {
     const shared = await membersListInflight[key];
+    if (generation !== membersListGeneration) return listMembers({ onBatch, scope });
     onBatch?.(shared, { loaded: shared.length, total: shared.length, done: true });
     return shared;
   }
 
-  membersListInflight[key] = downloadMembersList({ onBatch, scope: key })
+  const pending = downloadMembersList({
+    onBatch: (rows, progress) => {
+      if (generation === membersListGeneration) onBatch?.(rows, progress);
+    },
+    scope: key,
+  })
     .then((rows) => {
+      if (generation !== membersListGeneration) return listMembers({ onBatch, scope });
       const visible = (rows || []).filter((member) => (
         key === 'inactive' ? !isOperationalMember(member) : isOperationalMember(member)
       ));
       membersListCache[key] = visible;
       return visible;
     })
+    .catch((error) => {
+      if (generation !== membersListGeneration) return listMembers({ onBatch, scope });
+      throw error;
+    })
     .finally(() => {
-      membersListInflight[key] = null;
+      if (membersListInflight[key] === pending) membersListInflight[key] = null;
     });
-  return membersListInflight[key];
+  membersListInflight[key] = pending;
+  return pending;
 }
 
 async function downloadMembersListViaRpc({ onBatch, scope = 'active' } = {}) {
@@ -1611,7 +1636,7 @@ export async function setMemberLifecycle(member, {
   actorEmail = '',
   presentedOn = '',
   amount,
-  duesQuote, discount, discountDetail, requestId,
+  duesQuote, discount, discountDetail, requestId, expectedAuxiliary,
 } = {}) {
   if (!member?.id && !member?.memberId) throw new Error('Socio inválido');
   const meta = buildLifecycleMeta(collectMemberMeta(member), {
@@ -1640,6 +1665,7 @@ export async function setMemberLifecycle(member, {
       expectedBaja: member.bajaFecha || member.meta?.bajaFecha || null,
       expectedPrincipal: member.familyPrincipalNumber || member.meta?.familyPrincipalNumber || null,
     });
+    if (Number(discount) > 0) meta.lastLifecycle.expectedAuxiliary = expectedAuxiliary;
     const solicitud = Object.fromEntries(Object.entries(meta).filter(([key]) =>
       key === 'lastLifecycle' || key.startsWith('reactivate')));
     await unwrap(sb().rpc('confirmar_reactivacion_padron', {
@@ -2430,4 +2456,25 @@ export async function authorizePosCardFinancingServer(payload = {}) {
     throw new Error(error.message || 'No se pudo autorizar la financiación POS');
   }
   return data;
+}
+
+/** Corrección de migración excepcional; no sustituye setMemberLifecycle. Requiere una ficha recién consultada. */
+export async function recoverFamilyPrincipalMigration(memberId, {
+  action, reason, evidence, expectedBalance, expectedUpdatedAt, requestId,
+} = {}) {
+  if (!isUuid(memberId) || !['recover', 'finish', 'recover_and_resume'].includes(action) || !expectedUpdatedAt
+      || expectedBalance == null || !requestId) throw new Error('Falta revisar la ficha y autorizar la operación.');
+  const result = await unwrap(sb().rpc('recuperar_titular_migracion', {
+    p_member_id: memberId, p_action: action, p_reason: reason, p_evidence: evidence,
+    p_expected_balance: expectedBalance, p_expected_updated_at: expectedUpdatedAt, p_request_id: requestId,
+  }), 'No se pudo recuperar el titular familiar');
+  invalidateMembersListCache();
+  invalidateMemberSearchCache();
+  return result;
+}
+
+export async function listFamilyMigrationRecoveryCandidates() {
+  const rows = await unwrap(sb().rpc('list_family_migration_recovery_candidates'), 'No se pudieron consultar los candidatos');
+  if (!Array.isArray(rows)) throw new Error('La base no confirmó los candidatos.');
+  return rows;
 }

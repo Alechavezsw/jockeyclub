@@ -683,14 +683,18 @@ Deno.serve(async (req) => {
     let accountColoniaProof = null;
     if (kind === "dues") {
       const { data: held, error } = await admin.from("mp_intents")
-        .select("id, amount, provider_payment_id, breakdown:meta->chargeBreakdown")
+        .select("id, amount, provider_payment_id, breakdown:meta->chargeBreakdown, recovery:meta->socialRecoveryConflict")
         .eq("member_id", member?.id).eq("kind", "dues").eq("status", "approved")
         .is("applied_at", null).eq("meta->>reconciliationState", "pending");
       if (error) return json(503, { error: "No se pudo verificar si ya hay un pago en conciliación." });
       const items = requestingBreakdown ? body?.chargeBreakdown?.items : duesScheduleOf(body?.schedule)?.map(
         (row) => ({ scope: "cuota_social", dueOn: row.dueOn }),
       );
-      const existing = (held || []).find((row) => overlapsMpReconciliation(row.breakdown?.items, items));
+      const wantsSocial = requestingBreakdown
+        ? Array.isArray(items) && items.some((item: {scope?: string}) => item.scope === "cuota_social")
+        : true;
+      const existing = (held || []).find((row) => overlapsMpReconciliation(row.breakdown?.items, items)
+        || (wantsSocial && row.recovery === true));
       if (existing) return json(200, {
         id: existing.id, kind, status: "approved", amount: existing.amount,
         providerPaymentId: existing.provider_payment_id, reconciliationPending: true, relatedPayment: true,
@@ -801,6 +805,16 @@ Deno.serve(async (req) => {
     if ((kind === "dues" || kind === "subscription")
        && isTennisCharge(concept, body?.chargeScope) && !combinedQuote) {
       return json(400, { error: "El pago necesita el desglose de cuota social y tenis." });
+    }
+    // Sólo valida nuevos cobros sociales; los servicios independientes y pagos aprobados no cambian.
+    if (member?.id && (kind === "dues" || kind === "subscription") &&
+        (!combinedQuote || Number(combinedQuote.socialAmount) > 0.009)) {
+      const items = combinedQuote ? combinedQuote.items.filter(item => item.scope === "cuota_social")
+        : (duesScheduleOf(body?.schedule) || []).map(row => ({ scope: "cuota_social", dueOn: row.dueOn }));
+      const { error } = await admin.rpc("assert_social_recovery_checkout", {
+        p_member_id: member.id, p_items: items, p_subscription: kind === "subscription",
+      });
+      if (error) return json(error.code === "P0001" ? 409 : 503, { error: error.message || "No se pudo verificar el período social." });
     }
     const guestName = String(body?.guestName || "").trim().slice(0, 80);
     const booking = body?.booking && typeof body.booking === "object"

@@ -91,6 +91,15 @@ describe('quoteHouseholdPoolSeason', () => {
     expect(quote.total).toBe(270000);
   });
 
+  it('la exclusión de cuota social no exime el canon de pileta ni cambia el saldo histórico', () => {
+    const excluded = { ...titular, outstandingBalance: 70000, meta: { socialBillingExcluded: true } };
+    const opts = { today: '2026-12-15', settings, members: [excluded, adulto, chico, bebe] };
+    const quote = quoteHouseholdPoolSeason(excluded, opts);
+    expect(quote.total).toBe(270000);
+    expect(quote.people.find((p) => p.memberId === '100').amount).toBe(90000);
+    expect(excluded.outstandingBalance).toBe(70000);
+  });
+
   it('tope 4 personas que pagan; la 5.ª queda libre', () => {
     const quote = quoteHouseholdPoolSeason(titular, {
       today: '2026-12-15',

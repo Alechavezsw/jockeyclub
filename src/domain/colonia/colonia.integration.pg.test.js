@@ -126,8 +126,8 @@ describe('colonia portal integration + financial isolation', () => {
     memberId = randomUUID();
 
     await query(
-      `insert into public.members (id, member_number, full_name, outstanding_balance, profile_id)
-       values ($1, '88001', 'Titular Deudor', 70000, $2)`,
+      `insert into public.members (id, member_number, full_name, outstanding_balance, profile_id, meta)
+       values ($1, '88001', 'Titular Deudor', 70000, $2, '{"socialBillingExcluded":true}')`,
       [memberId, profileId],
     );
     await query(`insert into public.member_dues_entries (member_id, amount) values ($1, 70000)`, [memberId]);
@@ -139,7 +139,7 @@ describe('colonia portal integration + financial isolation', () => {
     await stopEmbeddedPostgres({ cluster, databaseDir, pool });
   });
 
-  it('inscripción portal + pago Colonia deja deuda social en 70000 y Colonia en 0', async () => {
+  it('titular excluido: inscripción portal + pago Colonia deja deuda social en 70000 y Colonia en 0', async () => {
     await query(`
       update public.colonia_seasons
       set enrollment_opens_on = (current_date - 1),

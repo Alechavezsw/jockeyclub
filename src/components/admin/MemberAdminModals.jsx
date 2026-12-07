@@ -26,6 +26,7 @@ import {
 import { isTitularMember, memberMatchesDirectoryQuery } from '../../domain/members/households';
 import { PADRON_BAJA_OPTIONS } from '../../domain/members/membershipMoves';
 import { money } from '../../domain/money';
+import { isHistoricalDuplicateMember } from '../../domain/members/memberDuplicates';
 import { appMonthlyDebtForMember } from '../../domain/accounting/appMonthlyDebts';
 import { downloadDuesDebtPdf } from '../../domain/accounting/exportDuesDebtPdf';
 import { collectionPeriodChoices, reactivateChargeQuote } from '../../domain/members/dues';
@@ -762,7 +763,8 @@ export function MemberReactivateModal({
 
   const reason = REACTIVATE_OPTIONS.find((opt) => opt.id === reasonId) || null;
   const reviewed = priced?.id === selected?.id && priced?.memberId === selected?.memberId ? priced : null;
-  const eligible = canReactivateMember(reviewed);
+  const historicalDuplicate = isHistoricalDuplicateMember(reviewed);
+  const eligible = canReactivateMember(reviewed) && !historicalDuplicate;
   const saldo = money(reviewed?.outstandingBalance || 0);
   const saldoLabel = new Intl.NumberFormat('es-AR', {
     style: 'currency',
@@ -782,6 +784,13 @@ export function MemberReactivateModal({
     : { amount: 0, choices: [], source: 'pending' };
   const owedChoices = chargeQuote.choices;
   const owedTotal = chargeQuote.amount;
+  const discountValue = Number(discountInput || 0);
+  const principal = String(reviewed?.familyPrincipalNumber || reviewed?.meta?.familyPrincipalNumber || reviewed?.memberId || '');
+  const discountAllowed = isSupabaseConfigured && booksReady && eligible && saldo > 0.009
+    && chargeQuote.source === 'connect' && principal === String(reviewed?.memberId);
+  const validDiscount = Number.isFinite(discountValue) && discountValue >= 0 && discountValue <= Math.max(saldo, 0)
+    && (discountValue === 0 || (discountAllowed && discountDetail.trim().length >= 8));
+  const finalBalance = money(saldo - (validDiscount ? discountValue : 0));
   const owedMonthsLabel = owedChoices.map((row) => {
     const label = row.label || duesMonthLabel(row.dueOn);
     const amount = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 0 }).format(row.payable || 0);
@@ -829,13 +838,10 @@ export function MemberReactivateModal({
     setError('');
     try {
       operationKey.current ??= crypto.randomUUID();
-      const discountValue = money(discountInput === '' ? 0 : discountInput);
-      let concession = { discount: 0, detail: '' };
-      if (discountValue > 0.009) {
-        concession = collectionDiscount(owedTotal > 0.01 ? owedTotal : saldo, {
-          discount: discountValue, detail: discountDetail,
-        });
-      }
+      if (!validDiscount) throw new Error('Verificá el descuento y su respaldo administrativo.');
+      const concession = discountValue > 0.009
+        ? collectionDiscount(saldo, { discount: money(discountValue), detail: discountDetail })
+        : { discount: 0, detail: '' };
       await onConfirm({
         member: reviewed,
         requestId: operationKey.current,
@@ -843,9 +849,10 @@ export function MemberReactivateModal({
         reasonLabel: reason.label,
         detail: note,
         presentedOn: fecha,
-        amount: owedTotal > 0.01 ? owedTotal : saldo,
-        owedMonthsLabel,
-        duesQuote,
+        amount: concession.discount > 0 ? finalBalance : saldo,
+        owedMonthsLabel: concession.discount > 0 ? 'Saldo administrativo acordado; consultar el auxiliar actualizado.' : chargeQuote.source === 'connect' ? owedMonthsLabel : '',
+        duesQuote: concession.discount > 0 || chargeQuote.source !== 'connect' ? [] : duesQuote,
+        expectedAuxiliary: money((reviewed?.feeLedgerLines || []).reduce((sum, row) => sum + (Number(row.pending) || 0), 0)),
         discount: concession.discount,
         discountDetail: concession.detail,
       });
@@ -892,10 +899,10 @@ export function MemberReactivateModal({
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginBottom: '0.85rem' }}>
         <div>
           <h4 id="member-reactivate-title" className="serif-font" style={{ margin: 0, color: 'var(--text-gold)' }}>
-            Reactivar socio
+            Reincorporar socio
           </h4>
           <p style={{ margin: '0.35rem 0 0', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-            Se reincorpora solo la persona elegida. La baja anterior queda en su historial.
+            Volver al padrón operativo conservando el historial y las validaciones de cuenta.
           </p>
         </div>
         <button type="button" className="btn btn-secondary btn-sm" onClick={onClose} disabled={busy} aria-label="Cerrar">
@@ -903,7 +910,7 @@ export function MemberReactivateModal({
         </button>
       </div>
 
-      <label className="form-group" style={{ display: 'block', marginBottom: '0.65rem' }}>
+      {!initialMember && <label className="form-group" style={{ display: 'block', marginBottom: '0.65rem' }}>
         <span className="form-label">Socio *</span>
         <div className="members-search-field">
           <Search size={16} aria-hidden="true" className="members-search-icon" />
@@ -920,7 +927,7 @@ export function MemberReactivateModal({
             disabled={busy}
           />
         </div>
-      </label>
+      </label>}
 
       {selected ? (
         <p style={{ margin: '0 0 0.75rem', fontSize: '0.88rem' }}>
@@ -929,7 +936,7 @@ export function MemberReactivateModal({
           {selected.memberId}
           {selected.documentNumber ? ` · DNI ${selected.documentNumber}` : ''}
           {bajaPrevia ? ` · Baja: ${bajaPrevia}` : ''}
-          {reviewed && !eligible ? ' · No está de baja' : ''}
+          {historicalDuplicate ? ' · Ficha histórica duplicada: requiere revisión' : reviewed && !eligible ? ' · No está de baja' : ''}
         </p>
       ) : hits.length > 0 ? (
         <ul className="members-search-requests" aria-label="Socios de baja" style={{ marginBottom: '0.75rem' }}>
@@ -959,67 +966,44 @@ export function MemberReactivateModal({
 
       {readError && <p role="alert">{readError} <button type="button" className="btn btn-secondary btn-sm"
         onClick={() => setReload(n => n + 1)}>Volver a consultar</button></p>}
-      <div className="members-stat-cards members-baja-reasons" role="radiogroup" aria-label="Motivo de reactivación" style={{ marginBottom: '0.45rem' }}>
-        {REACTIVATE_OPTIONS.map((opt) => (
-          <button
-            key={opt.id}
-            type="button"
-            role="radio"
-            aria-checked={reasonId === opt.id}
-            className={`members-stat-card${reasonId === opt.id ? ' is-on' : ''}`}
-            style={{ '--stat-accent': opt.color }}
-            onClick={() => setReasonId(opt.id)}
-            disabled={busy}
-          >
-            <span>{opt.label}</span>
-          </button>
-        ))}
-      </div>
-      <p style={{ margin: '0 0 0.85rem', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-        {reason ? `Motivo elegido: ${reason.label}. Queda en la ficha y en la auditoría.` : 'Elegí un motivo. Queda en la ficha y en la auditoría.'}
-      </p>
-
-      <label className="form-group" style={{ display: 'block', marginBottom: '0.65rem', maxWidth: '16rem' }}>
-        <span className="form-label">Fecha de la reactivación *</span>
-        <input
-          className="form-input"
-          type="date"
-          max={todayISODateAR()}
-          value={presentedOn}
-          onChange={(e) => setPresentedOn(e.target.value)}
-          disabled={busy}
-          required
-        />
+      {selected && <section aria-label="Deuda de la ficha" style={{ marginBottom: '1rem' }}>
+        <h4>Estado de cuenta</h4>
+        {!booksReady ? <p role="status">Consultando saldo y movimientos…</p> : <>
+          <p><strong>{saldo < -0.009 ? 'Saldo a favor: ' : 'Saldo Connect: '}{saldoLabel}</strong></p>
+          {chargeQuote.source === 'corte' && <p>Antecedente histórico LILA: {new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' }).format(owedTotal)}. No es un nuevo cobro ni un período mensual comprobado.</p>}
+          {owedChoices.length ? <table className="mp-moves"><caption>Desglose documentado</caption><thead><tr><th>Concepto / período</th><th>Capital</th><th>Recargo</th><th>Pendiente</th></tr></thead><tbody>
+            {owedChoices.map((row, index) => <tr key={row.dueOn + '-' + index}><td>{row.label || duesMonthLabel(row.dueOn)}</td><td>{money(row.capital).toLocaleString('es-AR')}</td><td>{money(row.surcharge).toLocaleString('es-AR')}</td><td>{money(row.payable).toLocaleString('es-AR')}</td></tr>)}
+          </tbody></table> : saldo > 0.009 ? <p>Saldo sin desglose mensual conciliado. No se inventan cuotas.</p> : <p>Sin cuotas pendientes verificadas en esta ficha.</p>}
+          {(reviewed?.familyPrincipalNumber || reviewed?.meta?.familyPrincipalNumber) && String(reviewed.familyPrincipalNumber || reviewed.meta?.familyPrincipalNumber) !== String(reviewed.memberId) && <p>La cuenta familiar corresponde al titular Nº {reviewed.familyPrincipalNumber || reviewed.meta?.familyPrincipalNumber}. No se duplica en este integrante.</p>}
+        </>}
+      </section>}
+      {discountAllowed && <section aria-label="Descuento de reincorporación" style={{ marginBottom: '1rem' }}>
+        <label className="form-group">
+          <span className="form-label">Descuento autorizado ($)</span>
+          <input className="form-input" type="number" min="0" max={saldo} step="0.01" value={discountInput} onChange={e=>setDiscountInput(e.target.value)} disabled={busy} placeholder="0" />
+        </label>
+        {discountValue > 0 && <label className="form-group">
+          <span className="form-label">Referencia de autorización (acta o expediente) *</span>
+          <input className="form-input" value={discountDetail} onChange={e=>setDiscountDetail(e.target.value)} disabled={busy} required maxLength={1000} placeholder="Identificación del respaldo administrativo" />
+        </label>}
+        <p><strong>Deuda definitiva: {new Intl.NumberFormat('es-AR',{style:'currency',currency:'ARS'}).format(finalBalance)}</strong></p>
+        {!validDiscount && <p role="alert">El descuento no puede superar la deuda y requiere respaldo.</p>}
+        <p>Se aplica a la deuda existente, no a cuotas futuras ni servicios independientes.</p>
+      </section>}
+      <label className="form-group" style={{ display: 'block', marginBottom: '0.75rem' }}>
+        <span className="form-label">Motivo de reincorporación *</span>
+        <select className="form-input" value={reasonId} onChange={e=>setReasonId(e.target.value)} disabled={busy}>
+          <option value="">Elegí el motivo</option>
+          {REACTIVATE_OPTIONS.map(opt=><option key={opt.id} value={opt.id}>{opt.label}</option>)}
+        </select>
       </label>
-      {selected ? (
-        <ReactivacionCuenta
-          member={reviewed || selected}
-          propia={booksReady ? owedTotal : 0}
-          lista={booksReady}
-          movimientos={booksReady ? (quoteMember?.feeLedgerLines || []) : null}
-        />
-      ) : null}
-      <label className="form-group" style={{ display: 'block', marginBottom: '0.55rem' }}>
-        <span className="form-label">Cuotas abiertas</span>
-        <textarea
-          className="form-input"
-          rows={Math.min(6, Math.max(2, owedChoices.length || 2))}
-          value={
-            !selected
-              ? ''
-              : (!booksReady
-                ? 'Leyendo la deuda de LILA…'
-                : (owedMonthsLabel
-                  || (saldo > 0.01 ? `Saldo de esta ficha · ${saldoLabel}` : 'Sin cuotas abiertas en esta ficha.')))
-          }
-          placeholder={selected ? 'Leyendo la deuda de LILA…' : 'Se calculan al elegir el socio'}
-          readOnly
-          aria-readonly="true"
-          aria-live="polite"
-          tabIndex={-1}
-          style={{ resize: 'none' }}
-        />
-      </label>
+      <details style={{ marginBottom: '0.85rem' }}>
+        <summary>Ver antecedentes, movimientos y opciones administrativas</summary>
+        <label className="form-group" style={{ display: 'block', marginBottom: '0.65rem', maxWidth: '16rem' }}>
+          <span className="form-label">Fecha de reincorporación</span>
+          <input className="form-input" type="date" max={todayISODateAR()} value={presentedOn} onChange={e=>setPresentedOn(e.target.value)} disabled={busy} required />
+        </label>
+        {selected && <ReactivacionCuenta member={reviewed || selected} propia={booksReady ? owedTotal : 0} lista={booksReady} movimientos={booksReady ? quoteMember?.feeLedgerLines || [] : null} />}
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginBottom: '0.85rem' }}>
         <button
           type="button"
@@ -1057,34 +1041,8 @@ export function MemberReactivateModal({
           {pdfBusy ? 'PDF…' : 'Descargar PDF de meses'}
         </button>
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '0.65rem' }}>
-        <label className="form-group" style={{ display: 'block' }}>
-          <span className="form-label">Descuento</span>
-          <input
-            className="form-input"
-            type="number"
-            min="0"
-            step="1"
-            value={discountInput}
-            onChange={(e) => setDiscountInput(e.target.value)}
-            disabled={busy || !selected}
-            placeholder="0"
-          />
-        </label>
-        <label className="form-group" style={{ display: 'block' }}>
-          <span className="form-label">Por qué se descuenta</span>
-          <input
-            className="form-input"
-            value={discountDetail}
-            onChange={(e) => setDiscountDetail(e.target.value)}
-            disabled={busy || !selected}
-            placeholder="Detalle, si hay descuento"
-          />
-        </label>
-      </div>
-      <p style={{ margin: '-0.35rem 0 0.85rem', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-        El grupo y la deuda van en tablas aparte. Se cobra el saldo de Connect. Si Connect está en cero, se cobra la deuda del corte. El descuento no cambia el capital.
-      </p>
+      </details>
+      <p>La reincorporación no registra un pago. Si hay deuda, se aplica el circuito autorizado de regularización. El servidor verifica el saldo y el grupo antes de habilitar.</p>
 
       <label className="form-group" style={{ display: 'block', marginBottom: '0.85rem' }}>
         <span className="form-label">Detalle {reason?.id === 'otro' ? '*' : ''}</span>
@@ -1105,8 +1063,8 @@ export function MemberReactivateModal({
         <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>
           Cancelar
         </button>
-        <button type="button" className="btn btn-emerald" onClick={confirm} disabled={busy || !selected || !reason || !eligible || !booksReady}>
-          {busy ? 'Guardando…' : 'Confirmar reactivación'}
+        <button type="button" className="btn btn-emerald" onClick={confirm} disabled={busy || !selected || !reason || !eligible || !booksReady || !validDiscount}>
+          {busy ? 'Guardando…' : 'Volver al circuito normal'}
         </button>
       </div>
     </ModalDialog>

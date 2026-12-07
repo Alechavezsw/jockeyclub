@@ -18,6 +18,7 @@ import {
 import { discountOnAmount, resolveDiscountRules } from '../accounting/discountApplication';
 import { familyPrincipalOf, isFamilyDependent, isTitularMember, memberNumberOf } from './households';
 import { familyDependentShouldLeave } from './familyStanding';
+import { isSocialBillingExcluded } from './socialBillingExclusion';
 import { todayAR } from '../../lib/arDate';
 import { money } from '../money';
 import { activeDuesPeriodAdjustments, applyDuesPeriodAdjustments } from './duesPeriodAdjustments';
@@ -34,6 +35,7 @@ import {
 import {
   collectionChoicesFromFeeLedger,
   feeLedgerPendingCapital,
+  duesOpenPeriodsFromFeeLedger,
   listFeeLedgerAdminReconcileClears,
   socialExigibleCapitalForCollect,
   tennisLedgerByDueOn,
@@ -1384,17 +1386,29 @@ export function socialDuesStoredBalance(member, { entries = [] } = {}) {
 
 /** Remanente de la fila combinada que el auxiliar identifica como tenis. */
 export function confirmedTennisRemainder(member) {
-  if (!member?.settledSocialDueOns?.length) return 0;
-  const covered = new Set(member.settledSocialDueOns.map(date => date.slice(0, 7)));
+  const covered = new Set((member?.settledSocialDueOns || []).map(date => date.slice(0, 7)));
   const openByMonth = new Map();
+  const protectedOpen = new Map();
+  const socialMonths = new Set(duesOpenPeriodsFromFeeLedger(member, { chargeScope: 'social' })
+    .map(row => row.dueOn.slice(0, 7)));
   for (const row of duesOpenPeriodsOf(member) || []) {
+    if (!row || row.voidedAt) continue;
     const month = String(row.dueOn || row.due_on || '').slice(0, 7);
     const open = Number(row.capitalOpen ?? row.capital_open) || 0;
-    if (covered.has(month) && open > 0) openByMonth.set(month, (openByMonth.get(month) || 0) + open);
+    if (open <= 0) continue;
+    if (covered.has(month)) openByMonth.set(month, (openByMonth.get(month) || 0) + open);
+    else if (isSocialBillingExcluded(member, month) && !socialMonths.has(month)
+      && (Number(row.lateBase ?? row.late_base) || 0) <= 0.009) {
+      protectedOpen.set(month, (protectedOpen.get(month) || 0) + open);
+    }
   }
   let total = 0;
   for (const row of tennisLedgerByDueOn(member).values()) {
-    total += Math.min(openByMonth.get(row.dueOn.slice(0, 7)) || 0, row.pending);
+    const month = row.dueOn.slice(0, 7);
+    const protectedCapital = protectedOpen.get(month) || 0;
+    // La exclusión no es un pago social. Exigir coincidencia exacta del período deportivo.
+    total += covered.has(month) ? Math.min(openByMonth.get(month) || 0, row.pending)
+      : protectedCapital > 0.009 && Math.abs(protectedCapital - row.pending) <= 0.01 ? protectedCapital : 0;
   }
   return money(total);
 }
@@ -2754,7 +2768,8 @@ function socialMonthIsNotAdvance(member, dueOn, paidSet) {
 export function advanceSocialPeriodChoices(member, today = new Date(), {
   months = ADVANCE_SOCIAL_MONTHS,
 } = {}) {
-  if (!member || isDuesExemptMember(member) || isFamilyDependent(member)) return [];
+  // No ofrecer cuotas nuevas a un titular excluido; sus obligaciones históricas siguen cobrables.
+  if (!member || isSocialBillingExcluded(member) || isDuesExemptMember(member) || isFamilyDependent(member)) return [];
   const paidOn = startOfDay(today);
   const paidSet = memberCoveredDueOns(member, { chargeScope: 'social' });
   const day = duesDueDayForMember(member);
@@ -2765,6 +2780,7 @@ export function advanceSocialPeriodChoices(member, today = new Date(), {
     const cursor = new Date(paidOn.getFullYear(), paidOn.getMonth() + step, 1);
     const dueOn = toISODate(duesDateOnDueDay(cursor.getFullYear(), cursor.getMonth(), day));
     if (String(dueOn).slice(0, 7) <= currentKey) continue;
+    if (isSocialBillingExcluded(member, dueOn)) continue;
     if (socialMonthIsNotAdvance(member, dueOn, paidSet)) continue;
     if (duesPeriodMonthStarted(dueOn, paidOn)) continue;
     const choice = periodChoiceFromDue(member, dueOn, paidOn, 'advance', { chargeScope: 'social' });

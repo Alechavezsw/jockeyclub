@@ -52,6 +52,7 @@ import FoldableSection from './FoldableSection';
 import FamilyGroupsPadron from './FamilyGroupsPadron';
 import FamilyReinstatementAudit from './FamilyReinstatementAudit';
 import HouseholdIntegrityPanel from './HouseholdIntegrityPanel';
+import FamilyMigrationRecoveryPanel from './FamilyMigrationRecoveryPanel';
 import MemberTiersPanel from './MemberTiersPanel';
 import MembershipMovesSection from './MembershipMovesSection';
 import InactiveMembersSection from './InactiveMembersSection';
@@ -1329,6 +1330,7 @@ export default function MembersTab({
   const selectMembersPanel = useCallback((panelId) => {
     if (!MEMBERS_PANEL_IDS.includes(panelId)) return;
     setMembersPanel(panelId);
+    if (panelId === 'inactive') setSearchQuery('');
     if (panelId === 'titulares') {
       setQuickFilter('activos');
       setTierFilter('todos');
@@ -2547,7 +2549,7 @@ export default function MembersTab({
           </button>
         </div>
       ) : null}
-      <div className="members-search-hero">
+      {activePanel !== 'inactive' && <div className="members-search-hero">
         <label className="members-search-label" htmlFor="members-search-input">
           {activePanel === 'requests' ? 'Buscar pedido o socio' : 'Buscar en el padrón'}
         </label>
@@ -2620,7 +2622,7 @@ export default function MembersTab({
             ))}
           </ul>
         ) : null}
-      </div>
+      </div>}
 
       {showPadronChrome ? (
       <div className="admin-filters members-toolbar" role="toolbar" aria-label="Herramientas del padrón">
@@ -2866,7 +2868,8 @@ export default function MembersTab({
           members={members}
           openToken={inactiveOpenToken || 1}
           loading={inactiveLoading}
-          externalQuery={searchQuery}
+          revision={reactivationEpoch}
+          totalCount={inactiveCount}
           onRequestLoad={loadInactiveMembers}
           onReactivate={allowPadronWrite && canOperateInactiveReinstatement(user) ? openReactivate : null}
           canSearchInactive={canOperateInactiveReinstatement(user)}
@@ -3479,6 +3482,19 @@ export default function MembersTab({
         />
       ) : null}
 
+      {activePanel === 'revision' && isSupabaseConfigured && allowPadronWrite
+        && (user?.role === 'superadmin' || user?.roles?.some?.(r => (typeof r === 'string' ? r : r?.roleKey || r?.key) === 'superadmin')) ? (
+        <FamilyMigrationRecoveryPanel formatCurrency={formatCurrency} onChanged={() => {
+          setPadronReview(null);
+          setReactivationEpoch(n=>n+1);
+          refreshSearch();
+          repos.listMembers({scope:'active'}).then(rows=>setMembers?.(rows)).catch(()=>setActionFlash('Operación registrada. Actualizá el padrón.'));
+        }}/>
+      ) : null}
+
+      {activePanel === 'revision' ? (
+        <details className="household-integrity-panel" open={!(isSupabaseConfigured && allowPadronWrite && (user?.role === 'superadmin' || user?.roles?.some?.(r => (typeof r === 'string' ? r : r?.roleKey || r?.key) === 'superadmin'))) || undefined}>
+          <summary><strong>Otras revisiones del padrón y bajas documentadas</strong></summary>
       {activePanel === 'revision' && isSupabaseConfigured && allowPadronWrite && canChangeHouseholdTitularidad(user) ? (
         <FamilyReinstatementAudit
           reactivationEpoch={reactivationEpoch}
@@ -3505,6 +3521,9 @@ export default function MembersTab({
           complete={isSupabaseConfigured && Array.isArray(padronReview)}
           onOpenProfile={onOpenProfile}
         />
+      ) : null}
+
+        </details>
       ) : null}
 
         </>
