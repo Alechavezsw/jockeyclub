@@ -784,6 +784,13 @@ export function MemberReactivateModal({
     : { amount: 0, choices: [], source: 'pending' };
   const owedChoices = chargeQuote.choices;
   const owedTotal = chargeQuote.amount;
+  const discountValue = Number(discountInput || 0);
+  const principal = String(reviewed?.familyPrincipalNumber || reviewed?.meta?.familyPrincipalNumber || reviewed?.memberId || '');
+  const discountAllowed = isSupabaseConfigured && booksReady && eligible && saldo > 0.009
+    && chargeQuote.source === 'connect' && principal === String(reviewed?.memberId);
+  const validDiscount = Number.isFinite(discountValue) && discountValue >= 0 && discountValue <= Math.max(saldo, 0)
+    && (discountValue === 0 || (discountAllowed && discountDetail.trim().length >= 8));
+  const finalBalance = money(saldo - (validDiscount ? discountValue : 0));
   const owedMonthsLabel = owedChoices.map((row) => {
     const label = row.label || duesMonthLabel(row.dueOn);
     const amount = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 0 }).format(row.payable || 0);
@@ -831,13 +838,10 @@ export function MemberReactivateModal({
     setError('');
     try {
       operationKey.current ??= crypto.randomUUID();
-      const discountValue = money(discountInput === '' ? 0 : discountInput);
-      let concession = { discount: 0, detail: '' };
-      if (discountValue > 0.009) {
-        concession = collectionDiscount(owedTotal > 0.01 ? owedTotal : saldo, {
-          discount: discountValue, detail: discountDetail,
-        });
-      }
+      if (!validDiscount) throw new Error('Verificá el descuento y su respaldo administrativo.');
+      const concession = discountValue > 0.009
+        ? collectionDiscount(saldo, { discount: money(discountValue), detail: discountDetail })
+        : { discount: 0, detail: '' };
       await onConfirm({
         member: reviewed,
         requestId: operationKey.current,
@@ -845,9 +849,10 @@ export function MemberReactivateModal({
         reasonLabel: reason.label,
         detail: note,
         presentedOn: fecha,
-        amount: owedTotal > 0.01 ? owedTotal : saldo,
-        owedMonthsLabel,
-        duesQuote,
+        amount: concession.discount > 0 ? finalBalance : saldo,
+        owedMonthsLabel: concession.discount > 0 ? 'Saldo administrativo acordado; consultar el auxiliar actualizado.' : chargeQuote.source === 'connect' ? owedMonthsLabel : '',
+        duesQuote: concession.discount > 0 || chargeQuote.source !== 'connect' ? [] : duesQuote,
+        expectedAuxiliary: money((reviewed?.feeLedgerLines || []).reduce((sum, row) => sum + (Number(row.pending) || 0), 0)),
         discount: concession.discount,
         discountDetail: concession.detail,
       });
@@ -972,6 +977,19 @@ export function MemberReactivateModal({
           {(reviewed?.familyPrincipalNumber || reviewed?.meta?.familyPrincipalNumber) && String(reviewed.familyPrincipalNumber || reviewed.meta?.familyPrincipalNumber) !== String(reviewed.memberId) && <p>La cuenta familiar corresponde al titular Nº {reviewed.familyPrincipalNumber || reviewed.meta?.familyPrincipalNumber}. No se duplica en este integrante.</p>}
         </>}
       </section>}
+      {discountAllowed && <section aria-label="Descuento de reincorporación" style={{ marginBottom: '1rem' }}>
+        <label className="form-group">
+          <span className="form-label">Descuento autorizado ($)</span>
+          <input className="form-input" type="number" min="0" max={saldo} step="0.01" value={discountInput} onChange={e=>setDiscountInput(e.target.value)} disabled={busy} placeholder="0" />
+        </label>
+        {discountValue > 0 && <label className="form-group">
+          <span className="form-label">Referencia de autorización (acta o expediente) *</span>
+          <input className="form-input" value={discountDetail} onChange={e=>setDiscountDetail(e.target.value)} disabled={busy} required maxLength={1000} placeholder="Identificación del respaldo administrativo" />
+        </label>}
+        <p><strong>Deuda definitiva: {new Intl.NumberFormat('es-AR',{style:'currency',currency:'ARS'}).format(finalBalance)}</strong></p>
+        {!validDiscount && <p role="alert">El descuento no puede superar la deuda y requiere respaldo.</p>}
+        <p>Se aplica a la deuda existente, no a cuotas futuras ni servicios independientes.</p>
+      </section>}
       <label className="form-group" style={{ display: 'block', marginBottom: '0.75rem' }}>
         <span className="form-label">Motivo de reincorporación *</span>
         <select className="form-input" value={reasonId} onChange={e=>setReasonId(e.target.value)} disabled={busy}>
@@ -1023,31 +1041,6 @@ export function MemberReactivateModal({
           {pdfBusy ? 'PDF…' : 'Descargar PDF de meses'}
         </button>
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '0.65rem' }}>
-        <label className="form-group" style={{ display: 'block' }}>
-          <span className="form-label">Descuento</span>
-          <input
-            className="form-input"
-            type="number"
-            min="0"
-            step="1"
-            value={discountInput}
-            onChange={(e) => setDiscountInput(e.target.value)}
-            disabled={busy || !selected}
-            placeholder="0"
-          />
-        </label>
-        <label className="form-group" style={{ display: 'block' }}>
-          <span className="form-label">Por qué se descuenta</span>
-          <input
-            className="form-input"
-            value={discountDetail}
-            onChange={(e) => setDiscountDetail(e.target.value)}
-            disabled={busy || !selected}
-            placeholder="Detalle, si hay descuento"
-          />
-        </label>
-      </div>
       </details>
       <p>La reincorporación no registra un pago. Si hay deuda, se aplica el circuito autorizado de regularización. El servidor verifica el saldo y el grupo antes de habilitar.</p>
 
@@ -1070,7 +1063,7 @@ export function MemberReactivateModal({
         <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>
           Cancelar
         </button>
-        <button type="button" className="btn btn-emerald" onClick={confirm} disabled={busy || !selected || !reason || !eligible || !booksReady}>
+        <button type="button" className="btn btn-emerald" onClick={confirm} disabled={busy || !selected || !reason || !eligible || !booksReady || !validDiscount}>
           {busy ? 'Guardando…' : 'Volver al circuito normal'}
         </button>
       </div>

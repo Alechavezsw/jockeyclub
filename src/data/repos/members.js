@@ -1636,7 +1636,7 @@ export async function setMemberLifecycle(member, {
   actorEmail = '',
   presentedOn = '',
   amount,
-  duesQuote, discount, discountDetail, requestId,
+  duesQuote, discount, discountDetail, requestId, expectedAuxiliary,
 } = {}) {
   if (!member?.id && !member?.memberId) throw new Error('Socio inválido');
   const meta = buildLifecycleMeta(collectMemberMeta(member), {
@@ -1665,6 +1665,7 @@ export async function setMemberLifecycle(member, {
       expectedBaja: member.bajaFecha || member.meta?.bajaFecha || null,
       expectedPrincipal: member.familyPrincipalNumber || member.meta?.familyPrincipalNumber || null,
     });
+    if (Number(discount) > 0) meta.lastLifecycle.expectedAuxiliary = expectedAuxiliary;
     const solicitud = Object.fromEntries(Object.entries(meta).filter(([key]) =>
       key === 'lastLifecycle' || key.startsWith('reactivate')));
     await unwrap(sb().rpc('confirmar_reactivacion_padron', {
