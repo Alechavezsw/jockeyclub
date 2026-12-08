@@ -11,10 +11,32 @@ const BUCKETS = [
   { id: 'otros', label: 'Otros', test: null },
 ];
 
+const SOURCE_BUCKET = {
+  cuotas: 'cuotas',
+  conciliacion_cuotas: 'cuotas',
+  cuotas_rectificacion: 'cuotas',
+  pileta: 'pileta',
+  reservas: 'reservas',
+  eventos: 'reservas',
+  colonia: 'colonia',
+};
+
 export function incomeBucket(label) {
   const text = String(label || '');
   const hit = BUCKETS.find((bucket) => bucket.test && bucket.test.test(text));
   return hit ? hit.id : 'otros';
+}
+
+function bucketFor(entry, accountName) {
+  const source = String(entry?.sourceModule || entry?.source_module || '');
+  if (SOURCE_BUCKET[source]) return SOURCE_BUCKET[source];
+  const concept = `${entry?.concept || ''} ${entry?.description || ''}`;
+  if (/pilet/i.test(concept)) return 'pileta';
+  const text = `${accountName || ''} ${concept}`;
+  if ((source === 'otros_ingresos' || source === 'concessions') && /porter|estacionamiento/i.test(text)) {
+    return 'porteria';
+  }
+  return incomeBucket(text);
 }
 
 function arDay(value) {
@@ -55,8 +77,8 @@ export function gaugeCeiling(total) {
 
 /**
  * Dinero que entró en el día o en el mes, desglosado.
- * Prefiere créditos a cuentas de ingreso del diario. Si ese período no tiene
- * asientos de ingreso, usa los movimientos de caja.
+ * Prefiere créditos a cuentas de ingreso del diario. El rubro sale del origen
+ * del asiento: la pileta usa la cuenta de reservas y no es alquiler.
  */
 export function incomePulse({
   journalEntries = [],
@@ -86,8 +108,7 @@ export function incomePulse({
       if (seen.has(key)) return;
       seen.add(key);
       fromJournal = true;
-      const label = `${account.name} ${entry.concept || entry.description || ''}`;
-      const id = incomeBucket(label);
+      const id = bucketFor(entry, account.name);
       sums.set(id, (sums.get(id) || 0) + credit);
     });
   }

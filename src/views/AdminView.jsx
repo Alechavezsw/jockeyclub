@@ -2118,10 +2118,10 @@ export default function AdminView({
           { key: 'caja', label: 'Caja', icon: Wallet },
           { key: 'access', label: 'Ingresos', icon: DoorOpen },
           { key: 'messaging', label: 'Mensajes', icon: Phone },
-        ].filter((item) => permittedTabs.includes(item.key)).slice(0, 4).map((item) => {
+        ].filter((item) => permittedTabs.includes(item.key)).slice(0, 4).flatMap((item) => {
           const Icon = item.icon;
           const on = highlightTab === item.key || highlightTab.startsWith(`${item.key}_`);
-          return (
+          const button = (
             <button
               key={item.key}
               type="button"
@@ -2138,6 +2138,19 @@ export default function AdminView({
               <span>{item.label}</span>
             </button>
           );
+          if (item.key !== 'members' || !showOpsBooks) return [button];
+          return [
+            button,
+            <Suspense key="pulso" fallback={null}>
+              <IncomePulse
+                dock
+                journalEntries={journalEntries}
+                chartOfAccounts={chartOfAccounts}
+                cashMovements={erp.cashMovements || []}
+                formatCurrency={formatCurrency}
+              />
+            </Suspense>,
+          ];
         })}
         <button
           type="button"
@@ -2159,16 +2172,6 @@ export default function AdminView({
           aria-label="Cerrar menú"
           onClick={() => setRailMenuOpen(false)}
         />
-      ) : null}
-      {showOpsBooks ? (
-        <Suspense fallback={null}>
-          <IncomePulse
-            journalEntries={journalEntries}
-            chartOfAccounts={chartOfAccounts}
-            cashMovements={erp.cashMovements || []}
-            formatCurrency={formatCurrency}
-          />
-        </Suspense>
       ) : null}
       <JevFloatChat
         operatorName={user?.fullName || ''}
