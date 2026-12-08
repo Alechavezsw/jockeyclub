@@ -98,3 +98,51 @@ it('Enter durante una consulta lenta o fallida no registra un rechazo de porter�
     search.mockRestore();
   }
 });
+
+it('una consulta 401 del titular renueva la sesión y exige una lectura nueva antes de registrar el ingreso', async () => {
+  const context = await import('../context/AuthContext');
+  const checkGateSession = vi.fn().mockResolvedValue(true);
+  const spy = vi.spyOn(context, 'useOptionalAuth').mockReturnValue({
+    role: 'gate_operator', user: { id: 'operadora' }, checkGateSession,
+  });
+  const events = vi.fn();
+  const paidHolder = { ...holder, outstandingBalance: 0, gateSocialPeriods: [] };
+  getGateMember.mockResolvedValueOnce(child).mockRejectedValueOnce(Object.assign(new Error('Unauthorized'), { status: 401 }));
+  try {
+    render(<MemoryRouter><AccessControlView members={[child, paidHolder]} entryLogs={[]}
+      setEntryLogs={events} formatCurrency={String} /></MemoryRouter>);
+    const input = screen.getByLabelText('Buscar socio');
+    fireEvent.change(input, { target: { value: child.documentNumber } });
+    fireEvent.submit(input.closest('form'));
+    await screen.findByText('SESIÓN RECUPERADA');
+    expect(checkGateSession).toHaveBeenCalledWith(true);
+    expect(events).not.toHaveBeenCalled();
+    getGateMember.mockResolvedValueOnce(child).mockResolvedValueOnce(paidHolder);
+    fireEvent.change(input, { target: { value: child.documentNumber } });
+    fireEvent.submit(input.closest('form'));
+    await screen.findByText('ACCESO AUTORIZADO');
+    expect(events).toHaveBeenCalledTimes(1);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it('con sesión perdida pausa las lecturas y ofrece entrar con la cuenta operadora', async () => {
+  const context = await import('../context/AuthContext');
+  const logout = vi.fn();
+  const spy = vi.spyOn(context, 'useOptionalAuth').mockReturnValue({
+    role: 'gate_operator', user: { id: 'operadora' }, gateSessionIssue: 'login', logout,
+  });
+  const log = vi.fn();
+  try {
+    render(<MemoryRouter><AccessControlView members={[child]} entryLogs={[]}
+      setEntryLogs={log} formatCurrency={String} /></MemoryRouter>);
+    expect(screen.queryByLabelText('Buscar socio')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Abrir cámara' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a iniciar sesión' }));
+    expect(logout).toHaveBeenCalledOnce();
+    expect(log).not.toHaveBeenCalled();
+  } finally {
+    spy.mockRestore();
+  }
+});

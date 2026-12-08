@@ -83,6 +83,7 @@ export function createCredentialVerifier({
         verified.delete(id);
         return { status: 'invalid', source: 'server' };
       } catch (error) {
+        if (error?.status === 401) return { status: 'unauthenticated', source: 'server' };
         if (isMissingVerifyFunction(error) && typeof fetchMember === 'function') {
           try {
             const full = await fetchMember(id);
@@ -93,7 +94,8 @@ export function createCredentialVerifier({
             }
             verified.delete(id);
             return { status: 'invalid', source: 'fallback' };
-          } catch {
+          } catch (fallbackError) {
+            if (fallbackError?.status === 401) return { status: 'unauthenticated', source: 'fallback' };
             return { status: 'unreachable', source: 'fallback' };
           }
         }

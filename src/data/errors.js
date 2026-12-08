@@ -1,8 +1,9 @@
 export class DbError extends Error {
-  constructor(message, cause) {
+  constructor(message, cause, status) {
     super(message);
     this.name = 'DbError';
     this.cause = cause;
+    this.status = status;
   }
 }
 
@@ -21,15 +22,15 @@ export function reservationSlotTakenMessage(error) {
   return '';
 }
 
-export function throwOnError(error, fallback = 'Error de base de datos') {
+export function throwOnError(error, fallback = 'Error de base de datos', status) {
   if (!error) return;
   const taken = reservationSlotTakenMessage(error);
-  if (taken) throw new DbError(taken, error);
-  throw new DbError(error.message || fallback, error);
+  if (taken) throw new DbError(taken, error, status);
+  throw new DbError(error.message || fallback, error, status);
 }
 
 export async function unwrap(promise, fallback) {
-  const { data, error } = await promise;
-  throwOnError(error, fallback);
+  const { data, error, status } = await promise;
+  throwOnError(error, fallback, status);
   return data;
 }
