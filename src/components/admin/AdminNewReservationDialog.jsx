@@ -1,3 +1,4 @@
+import ModalDialog from '../ModalDialog';
 import { useEffect, useMemo, useState } from 'react';
 import { X, Search, Upload, CheckCircle2, AlertCircle } from 'lucide-react';
 import { FACILITIES, isDemoFacilityId, isPoolFacility } from '../../domain/reservations/facilities';
@@ -380,12 +381,17 @@ export default function AdminNewReservationDialog({
   const hideSubmitForMp = total > 0 && payMethod === 'mercadopago';
 
   return (
-    <div className="admin-new-res-overlay" role="presentation" onClick={onClose}>
+    <ModalDialog
+      overlayClassName="admin-new-res-overlay"
+      contentClassName="admin-new-res-dialog"
+      labelledBy="admin-new-res-title"
+      onClose={onClose}
+    >
       <style>{`
         .admin-new-res-overlay {
           position: fixed;
           inset: 0;
-          z-index: 80;
+          z-index: 5000;
           display: grid;
           place-items: center;
           padding: 1rem;
@@ -393,7 +399,7 @@ export default function AdminNewReservationDialog({
         }
         .admin-new-res-dialog {
           width: min(560px, 100%);
-          max-height: min(92vh, 820px);
+          max-height: min(92dvh, 820px);
           overflow: auto;
           border-radius: 14px;
           border: 1px solid var(--border-glass-hover);
@@ -721,6 +727,7 @@ export default function AdminNewReservationDialog({
         }
         .admin-new-res-actions {
           display: flex;
+          flex-wrap: wrap;
           justify-content: flex-end;
           gap: 0.55rem;
           margin-top: 0.25rem;
@@ -731,13 +738,6 @@ export default function AdminNewReservationDialog({
           .admin-new-res-methods { grid-template-columns: 1fr; }
         }
       `}</style>
-      <div
-        className="admin-new-res-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="admin-new-res-title"
-        onClick={(e) => e.stopPropagation()}
-      >
         <div className="admin-new-res-head">
           <h3 id="admin-new-res-title">Nueva reserva</h3>
           <button type="button" className="admin-new-res-close" onClick={onClose} aria-label="Cerrar">
@@ -1043,7 +1043,6 @@ export default function AdminNewReservationDialog({
             )}
           </div>
         </form>
-      </div>
-    </div>
+    </ModalDialog>
   );
 }
