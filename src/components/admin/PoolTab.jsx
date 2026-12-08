@@ -5,6 +5,7 @@ import {
   CheckCircle2, AlertTriangle, X, Trash2, FileHeart, ClipboardList, Download,
   ChevronLeft, ChevronRight,
 } from 'lucide-react';
+import { buildGateMemberIndex } from '../../domain/credentials/gateSearch';
 import { useAuth } from '../../context/AuthContext';
 import {
   DEFAULT_POOL_SETTINGS,
@@ -210,15 +211,16 @@ export default function PoolTab({
   const selected = gate.ready ? candidate : null;
 
 
+  const searchIndex = useMemo(() => buildGateMemberIndex(members), [members]);
   const searchHits = useMemo(() => {
     // Misma cota que Acceso / ingreso: pocas mejores coincidencias, no un listado largo.
     if (selected) return [];
-    return searchPoolMembers(members, query, { limit: 8 }).map((member) => ({
+    return searchPoolMembers(members, query, { limit: 8, index: searchIndex }).map((member) => ({
       member,
       snap: evaluatePoolAccess(member, { accesses: poolAccesses, today, settings, members }),
       dues: isSupabaseConfigured ? null : accessDuesDebt(member, members, { today }).owed,
     }));
-  }, [selected, members, query, poolAccesses, today, settings]);
+  }, [selected, members, query, poolAccesses, today, settings, searchIndex]);
 
   const householdPrincipal = selected
     ? (familyPrincipalOf(selected) || memberNumberOf(selected) || '')

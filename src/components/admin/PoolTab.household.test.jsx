@@ -22,6 +22,7 @@ vi.mock('../../data/repos/access', () => ({
 }));
 
 vi.mock('../../data/repos', () => ({
+  peekMembersDirectory: vi.fn(() => null),
   listMembersGateIndex: vi.fn(async () => []),
   searchMembersDirectory: vi.fn(async () => []),
   getMemberByNumber: vi.fn(async () => null),

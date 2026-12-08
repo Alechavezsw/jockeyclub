@@ -1066,17 +1066,16 @@ const POOL_MEDICAL_LOOKUP_SELECT = [
 ].join(', ');
 
 /** La búsqueda liviana no trae el apto. Lo completa para las filas que se están mostrando. */
-export async function attachPoolMedicalMarks(members = []) {
+export async function attachPoolMedicalMarks(members = [], { signal } = {}) {
   const list = (members || []).filter((row) => row?.memberId);
   const pending = list.filter((row) => !row.poolMedicalChecked && !M.poolMedicalPatchFromRow(row));
   if (!pending.length || !isSupabaseConfigured) {
     return list.map((row) => (row.poolMedicalChecked ? row : { ...row, poolMedicalChecked: true }));
   }
   const numbers = [...new Set(pending.map((row) => String(row.memberId)))].slice(0, 40);
-  const rows = await unwrap(
-    sb().from('members').select(POOL_MEDICAL_LOOKUP_SELECT).in('member_number', numbers),
-    'No se pudo leer el apto de pileta',
-  );
+  let request = sb().from('members').select(POOL_MEDICAL_LOOKUP_SELECT).in('member_number', numbers);
+  if (signal) request = request.abortSignal(signal);
+  const rows = await unwrap(request, 'No se pudo leer el apto de pileta');
   const byNumber = new Map((rows || []).map((row) => [String(row.member_number), row]));
   return list.map((member) => {
     const patch = M.poolMedicalPatchFromRow(byNumber.get(String(member.memberId)) || {});

@@ -27,8 +27,10 @@ export default function MemberLookupPanel({
   const shown = query.trim();
   const ready = directoryQueryReady(text.trim());
   const index = useMemo(() => buildMemberLookupIndex(members), [members]);
-  const { rows: remoteRows, busy } = useMemberDirectorySearch(shown);
+  const { rows: remoteRows, busy, error } = useMemberDirectorySearch(shown);
   const hits = useMemo(() => searchMemberLookup(index, remoteRows, shown), [index, remoteRows, shown]);
+
+  const current = text.trim() === shown;
 
   function openHit(member) {
     const id = member?.memberId;
@@ -81,11 +83,13 @@ export default function MemberLookupPanel({
         </div>
         <p className="members-search-hint">
           {!ready ? (
-            'Escribí al menos 2 letras o 3 dígitos.'
-          ) : busy && !hits.length ? (
+            'Escribí al menos 2 letras o 2 dígitos.'
+          ) : !current || (busy && !hits.length) ? (
             <span className="member-lookup-status">
               <Loader2 size={14} className="spin" aria-hidden="true" /> Buscando…
             </span>
+          ) : error ? (
+            <span role="status">{error}{hits.length ? ' Mostrando coincidencias locales.' : ''}</span>
           ) : !hits.length ? (
             'Sin coincidencias.'
           ) : hits.length >= MEMBER_LOOKUP_CAP ? (
@@ -101,7 +105,7 @@ export default function MemberLookupPanel({
         ) : null}
       </div>
 
-      {hits.length > 0 ? (
+      {current && hits.length > 0 ? (
         <ul className="payment-receipts-hits">
           {hits.map((row) => {
             const nro = memberNumberOf(row) || row.memberId;

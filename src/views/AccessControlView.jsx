@@ -36,10 +36,10 @@ import {
   getMemberByDocument,
   getMemberByNumber,
   coloniaMarkPresentFromGate,
-  searchMembersDirectory,
   verifyMemberCredential,
 } from '../data/repos';
 import { isSupabaseConfigured } from '../lib/supabase';
+import { useMemberDirectorySearch } from '../hooks/useMemberDirectorySearch';
 import { useWakeLock } from '../hooks/useWakeLock';
 import { useOptionalAuth } from '../context/AuthContext';
 import QrLiveScanner from '../components/QrLiveScanner';
@@ -132,7 +132,6 @@ export default function AccessControlView({
   const [result, setResult] = useState(null);
   const [showHistory, setShowHistory] = useState(false);
   const [manualCode, setManualCode] = useState('');
-  const [remoteHits, setRemoteHits] = useState([]);
   const [manualHint, setManualHint] = useState('');
   const [cameraLive, setCameraLive] = useState(false);
   const [scannerGen, setScannerGen] = useState(0);
@@ -304,7 +303,6 @@ export default function AccessControlView({
     });
     setManualCode('');
     setManualHint('');
-    setRemoteHits([]);
     beginCooldown(warning ? COOLDOWN_MS + 1200 : COOLDOWN_MS);
   }, [formatCurrency, recordLog, beginCooldown, clubDay, poolCfg, members, entryLogs, operatorName, coloniaGuestNumbers, showUnverified]);
 
@@ -564,35 +562,18 @@ export default function AccessControlView({
     () => queryGateMemberIndex(memberIndex, manualCode, 8),
     [memberIndex, manualCode],
   );
-  const hits = useMemo(
-    () => mergePoolSearchHits(localHits, remoteHits, { limit: 8 }),
-    [localHits, remoteHits],
+  const digits = manualCode.trim().replace(/[^0-9]/g, '');
+  const localExact = /^[\d.\s-]+$/.test(manualCode) && localHits.some(member => (
+    String(member.memberId || '').replace(/\D/g, '') === digits
+    || String(member.documentNumber || '').replace(/\D/g, '') === digits
+  ));
+  const { rows: remoteHits, busy: searching, error: searchError } = useMemberDirectorySearch(
+    manualCode, 'operational', !localExact, 12,
   );
-
-  useEffect(() => {
-    const raw = manualCode.trim();
-    const digits = raw.replace(/\D/g, '');
-    const enough = raw.length >= 2 || digits.length >= 3;
-    const localEnough = localHits.length >= 8 || (digits.length >= 7 && localHits.length > 0);
-    if (!enough || !isSupabaseConfigured || localEnough) {
-      setRemoteHits((curr) => (curr.length ? [] : curr));
-      return undefined;
-    }
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      searchMembersDirectory(raw, { limit: 12 })
-        .then((rows) => {
-          if (!cancelled) setRemoteHits(rows || []);
-        })
-        .catch(() => {
-          if (!cancelled) setRemoteHits([]);
-        });
-    }, 320);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [manualCode, localHits]);
+  const hits = useMemo(
+    () => mergePoolSearchHits(localHits, remoteHits, { limit: 8, query: manualCode }),
+    [localHits, remoteHits, manualCode],
+  );
 
   const pickExactHit = (list, raw) => {
     const digits = String(raw || '').replace(/\D/g, '');
@@ -765,6 +746,10 @@ export default function AccessControlView({
                 setManualHint('');
                 return;
               }
+              if (!localExact && (searching || searchError || (isSupabaseConfigured && raw.length < 2))) {
+                setManualHint(raw.length < 2 ? 'Escribí al menos dos caracteres.' : '');
+                return;
+              }
               const exact = pickExactHit(hits, raw);
               if (exact) {
                 admitMember(exact, { via: 'manual' });
@@ -842,7 +827,7 @@ export default function AccessControlView({
               </ul>
             ) : null}
             <p id="access-manual-hint" className="access-manual-hint">
-              {manualHint
+              {searchError || (searching ? 'Buscando en el padrón…' : manualHint)
                 || 'DNI, apellido o número. Con la pistola, Enter verifica solo.'}
             </p>
           </form>

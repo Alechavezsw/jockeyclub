@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useModalA11y } from '../../hooks/useModalA11y';
 import { createPortal } from 'react-dom';
 import { Gauge, X } from 'lucide-react';
 import { incomePulse } from '../../domain/accounting/incomePulse';
@@ -68,31 +69,45 @@ export default function IncomePulse({
 }) {
   const [open, setOpen] = useState(false);
   const [scope, setScope] = useState('day');
+  const sheetRef = useRef(null);
+  useModalA11y({ open, onClose: () => setOpen(false), containerRef: sheetRef });
+  useEffect(() => {
+    if (!open) return undefined;
+    const media = window.matchMedia?.('(max-width: 860px)');
+    if (!media) return undefined;
+    const closeOnDesktop = () => { if (!media.matches) setOpen(false); };
+    if (media.addEventListener) {
+      media.addEventListener('change', closeOnDesktop);
+      return () => media.removeEventListener('change', closeOnDesktop);
+    }
+    media.addListener(closeOnDesktop);
+    return () => media.removeListener(closeOnDesktop);
+  }, [open]);
   const today = todayISODateAR();
   const pulse = useMemo(
-    () => incomePulse({
+    () => open ? incomePulse({
       journalEntries,
       chartOfAccounts,
       cashMovements,
       scope,
       today,
-    }),
-    [journalEntries, chartOfAccounts, cashMovements, scope, today],
+    }) : null,
+    [open, journalEntries, chartOfAccounts, cashMovements, scope, today],
   );
   const money = typeof formatCurrency === 'function'
     ? formatCurrency
     : (amount) => `$${Math.round(Number(amount) || 0).toLocaleString('es-AR')}`;
   const title = scope === 'month' ? 'Este mes' : 'Hoy';
-  const source = pulse.source === 'diario'
+  const source = pulse?.source === 'diario'
     ? 'Según el diario'
-    : pulse.source === 'caja'
+    : pulse?.source === 'caja'
       ? 'Según la caja'
       : '';
 
   const sheet = open ? (
     <div className="income-pulse-layer" role="presentation">
       <button type="button" className="income-pulse-backdrop" aria-label="Cerrar resumen" onClick={() => setOpen(false)} />
-      <section className="income-pulse-sheet" role="dialog" aria-modal="true" aria-label="Resumen de ingresos">
+      <section ref={sheetRef} className="income-pulse-sheet" role="dialog" aria-modal="true" aria-label="Resumen de ingresos">
         <header className="income-pulse-head">
           <div>
             <p className="income-pulse-kicker">Dinero que entró</p>

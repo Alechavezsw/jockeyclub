@@ -605,7 +605,8 @@ export default function useErpStore({
   useEffect(() => persist('jockey-cash-movements', cashMovements), [cashMovements]);
   useEffect(() => persist('jockey-accessin-cash-movements-v1', accessinCashMovements), [accessinCashMovements]);
   useEffect(() => persist('jockey-accessin-cheques-v1', accessinCheques), [accessinCheques]);
-  useEffect(() => persist('jockey-accessin-cobranzas-v1', accessinCobranzas), [accessinCobranzas]);
+  // El histórico de cobranzas es de solo lectura y se recupera del snapshot.
+  // Duplicarlo en localStorage agota la cuota del navegador en el modo local.
   useEffect(() => persist('jockey-accessin-supplier-payments-v1', accessinSupplierPayments), [accessinSupplierPayments]);
   useEffect(() => persist('jockey-accessin-bank-accounts-v1', accessinBankAccounts), [accessinBankAccounts]);
   useEffect(() => persist('jockey-interest-generators-v1', interestGenerators), [interestGenerators]);

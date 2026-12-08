@@ -42,9 +42,21 @@ describe('memberLookup', () => {
       onOpenProfile: () => {},
     }));
     expect(html).toContain('Buscar socio');
-    expect(html).toContain('2 letras o 3 dígitos');
+    expect(html).toContain('2 letras o 2 dígitos');
     expect(html).not.toContain('Ana Laura');
     expect(html).not.toContain('Luis');
     expect(html).not.toContain('900202');
   });
+});
+
+it('encuentra el apellido después de más de 24 homónimos, en cualquier orden', () => {
+  const rows = Array.from({ length: 100 }, (_, i) => ({ memberId: String(i + 1000), name: 'María Alonso ' + i, status: 'active' }));
+  const last = { memberId: '2099', name: 'Zulueta María', status: 'active' };
+  expect(combineMemberLookup([...rows, last], [], 'maria zulu')).toEqual([last]);
+});
+
+it('encuentra el teléfono alternativo sin unir los dígitos de dos líneas', () => {
+  const row = { ...ana, phone: '2644001111', phoneAlt: '2995552222' };
+  expect(combineMemberLookup([row], [], '299555')).toEqual([row]);
+  expect(combineMemberLookup([row], [], '2644001111299')).toEqual([]);
 });
