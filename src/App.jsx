@@ -244,7 +244,7 @@ export default function ClubPortal() {
   const [members, setMembers] = useState([]);
 
   // Los snapshots Accessin del ERP solo se bajan con sesión operativa abierta.
-  const canLoadErpSeeds = !isSupabaseConfigured || (isAuthenticated && isOperativeRole);
+  const canLoadErpSeeds = isAuthenticated && isOperativeRole;
 
   const [reservations, setReservations] = useState(() => (
     isSupabaseConfigured ? [] : loadInitialReservations()

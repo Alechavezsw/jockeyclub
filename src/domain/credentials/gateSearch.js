@@ -87,12 +87,12 @@ export function memberByCredentialCode(members, code) {
 }
 
 /** Primeros socios que coinciden con DNI, número o apellido. El DNI completo no recorre el padrón. */
-export function queryGateMemberIndex(index, query, limit = 8) {
+export function queryGateMemberIndex(index, query, limit = 8, { singleExact = true } = {}) {
   if (!index?.rows) return [];
   const raw = String(query || '').trim();
   if (!raw) return [];
   const digits = raw.replace(/\D/g, '');
-  if (digits.length >= 7) {
+  if (singleExact && digits.length >= 7 && /^[\d.\s-]+$/.test(raw)) {
     const hit = index.exact.get(digits);
     if (hit && (hit.dni === digits || hit.nro === digits)) return [hit.member];
   }
@@ -129,6 +129,9 @@ export function queryGateMemberIndex(index, query, limit = 8) {
     const aa = scored[ia * stride + 2];
     const ab = scored[ib * stride + 2];
     if (aa !== ab) return aa - ab;
+    if (!singleExact) {
+      return String(scored[ia * stride].name || '').localeCompare(String(scored[ib * stride].name || ''), 'es');
+    }
     const na = scored[ia * stride + 3];
     const nb = scored[ib * stride + 3];
     if (na < nb) return -1;

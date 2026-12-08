@@ -1061,7 +1061,7 @@ export default function MembersTab({
   const [membersPanel, setMembersPanel] = useState(() => readMembersPanel('titulares'));
   const [searchQuery, setSearchQuery] = useState('');
   const [requestFocus, setRequestFocus] = useState(null);
-  const { rows: remoteHits, busy: remoteSearching, refresh: refreshSearch } = useMemberDirectorySearch(searchQuery);
+  const { rows: remoteHits, busy: remoteSearching, error: directoryError, refresh: refreshSearch } = useMemberDirectorySearch(searchQuery);
   const [page, setPage] = useState(1);
   const phoneLayout = usePhoneLayout();
   const pageSize = phoneLayout ? MEMBERS_PAGE_SIZE_PHONE : MEMBERS_PAGE_SIZE;
@@ -1329,11 +1329,9 @@ export default function MembersTab({
     // Duplicados históricos (ej. 10698 Yacante) no deben verse en padrón/búsqueda.
     const operational = filterOperationalSearchHits(hits, raw);
     if (!q) return operational;
-    return operational.toSorted((a, b) => {
-      const rank = rankMemberSearchHit(a, raw) - rankMemberSearchHit(b, raw);
-      if (rank !== 0) return rank;
-      return String(a.name || '').localeCompare(String(b.name || ''), 'es');
-    });
+    return operational.map(member => ({ member, rank: rankMemberSearchHit(member, raw) }))
+      .sort((a, b) => a.rank - b.rank || String(a.member.name || '').localeCompare(String(b.member.name || ''), 'es'))
+      .map(hit => hit.member);
   }, [listReady, searchDirectory, searchQuery, remoteHits, tierFilter, quickFilter, moveIds]);
 
   const requestHits = useMemo(
@@ -1385,10 +1383,12 @@ export default function MembersTab({
     Number(exactTitulares) || 0,
     Number(household.titularesActivos) || 0,
   );
+  const clubDay = todayAR();
+  const localActiveCount = useMemo(() => members.filter(member => isLiveMember(member, clubDay)).length, [members, clubDay]);
   const activosCount = Math.max(
     Number(exactActivos) || 0,
     Number(membersCount) || 0,
-    members.filter((m) => isLiveMember(m)).length,
+    localActiveCount,
   );
 
   useEffect(() => {
@@ -2601,7 +2601,7 @@ export default function MembersTab({
         </div>
         {searchQuery.trim() ? (
           <p className="members-search-hint">
-            {remoteSearching ? 'Buscando en el padrón… · ' : ''}
+            {directoryError ? directoryError + ' · Coincidencias locales: ' : remoteSearching ? 'Buscando en el padrón… · ' : ''}
             {filteredMembers.length.toLocaleString('es-AR')} socio{filteredMembers.length === 1 ? '' : 's'}
             {requestHits.length > 0
               ? ` · ${requestHits.length.toLocaleString('es-AR')} solicitud${requestHits.length === 1 ? '' : 'es'}`

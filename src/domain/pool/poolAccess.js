@@ -1,5 +1,6 @@
 /** Acceso a pileta: revisación médica, canon de temporada e invitados del día. */
 
+import { buildGateMemberIndex, queryGateMemberIndex } from '../credentials/gateSearch';
 import { isOperationalMember } from '../members/operationalVisibility';
 import { piletaPayAccess, seasonDuesGate } from './seasonDuesGate';
 import { todayAR } from '../../lib/arDate';
@@ -721,80 +722,20 @@ export function poolEntranceVerdict(member, eval_ = {}, dues = 0) {
   };
 }
 
-function foldSearch(value) {
-  return String(value || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
+export function searchPoolMembers(members, query, { limit = 40, index } = {}) {
+  if (!String(query || '').trim()) return [];
+  return queryGateMemberIndex(index || buildGateMemberIndex(members), query, limit, { singleExact: false });
 }
 
-function nameSearchParts(member) {
-  const name = foldSearch([member?.name, member?.firstName, member?.lastName].filter(Boolean).join(' '));
-  return { name, tokens: name.split(/\s+/).filter(Boolean) };
-}
-
-/** Cada palabra del texto tiene que aparecer en el nombre, en cualquier orden. */
-function scoreNameWords(member, textWords) {
-  if (!textWords.length) return 0;
-  const { name, tokens } = nameSearchParts(member);
-  if (!tokens.length) return 0;
-  const used = new Set();
-  let exact = 0;
-  let prefixes = 0;
-  for (const word of textWords) {
-    const exactAt = tokens.findIndex((token, index) => !used.has(index) && token === word);
-    if (exactAt >= 0) {
-      used.add(exactAt);
-      exact += 1;
-      prefixes += 1;
-      continue;
-    }
-    const prefixAt = tokens.findIndex((token, index) => !used.has(index) && token.startsWith(word));
-    if (prefixAt >= 0) {
-      used.add(prefixAt);
-      prefixes += 1;
-      continue;
-    }
-    if (word.length < 3 || !name.includes(word)) return 0;
-  }
-  if (name.startsWith(textWords.join(' '))) return 92;
-  if (exact === textWords.length) return 88;
-  if (prefixes === textWords.length) return 82;
-  return 64;
-}
-
-export function searchPoolMembers(members = [], query, { limit = 40 } = {}) {
-  const raw = String(query || '').trim();
-  if (!raw) return [];
-  const q = foldSearch(raw);
-  const digits = raw.replace(/\D/g, '');
-  const textWords = q.split(/\s+/).flatMap((word) => {
-    const letters = word.replace(/[^a-z]/g, '');
-    return letters ? [letters] : [];
-  });
-  const scored = [];
-  for (const member of members) {
-    const nro = String(member.memberId || '').replace(/\D/g, '');
-    const dni = String(member.documentNumber || '').replace(/\D/g, '');
-    let score = 0;
-    if (digits && dni === digits) score = 100;
-    else if (digits && nro === digits) score = 90;
-    else if (digits && digits.length >= 3 && (dni.includes(digits) || nro.includes(digits))) score = 70;
-    score = Math.max(score, scoreNameWords(member, textWords));
-    if (score > 0) scored.push({ member, score });
-  }
-  return scored
-    .toSorted((a, b) => b.score - a.score
-      || (a.member.status === 'active' ? 0 : 1) - (b.member.status === 'active' ? 0 : 1)
-      || String(a.member.name || '').localeCompare(String(b.member.name || ''), 'es'))
-    .slice(0, limit)
-    .map((row) => row.member);
-}
-
-export function mergePoolSearchHits(local = [], remote = [], { limit = 30 } = {}) {
+export function mergePoolSearchHits(local = [], remote = [], { limit = 30, query = '' } = {}) {
   const seen = new Set();
   const out = [];
-  for (const member of [...local, ...remote]) {
+  const rows = [...local, ...remote];
+  const digits = /^[\d.\s-]+$/.test(query) ? query.replace(/\D/g, '') : '';
+  const exact = digits ? rows.filter(row => [row?.memberId, row?.documentNumber].some(value => (
+    String(value || '').replace(/\D/g, '') === digits
+  ))) : [];
+  for (const member of [...exact, ...rows]) {
     const id = String(member?.memberId || '');
     if (!id || seen.has(id)) continue;
     seen.add(id);
