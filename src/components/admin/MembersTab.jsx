@@ -1473,7 +1473,7 @@ export default function MembersTab({
   const pageMembers = useMemo(() => {
     const start = (safePage - 1) * pageSize;
     return filteredMembers.slice(start, start + pageSize);
-  }, [filteredMembers, safePage]);
+  }, [filteredMembers, safePage, pageSize]);
 
   useEffect(() => {
     setPage(1);
