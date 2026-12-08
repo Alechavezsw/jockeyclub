@@ -670,8 +670,10 @@
   }
 
   .ops-dash .due-collect-money,
+  .ops-dash .due-unpaid,
   .ops-dash .ops-today,
-  .ops-dash .ops-tile--money {
+  .ops-dash .ops-tile--money,
+  .ops-dash .ops-tile--padron {
     display: none;
   }
 
