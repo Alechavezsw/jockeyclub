@@ -209,15 +209,23 @@ const RELATIONSHIP_OPTIONS = [
 const MEMBERS_PAGE_SIZE = 50;
 const MEMBERS_PAGE_SIZE_PHONE = 12;
 
+const PHONE_MEDIA_QUERY = '(max-width: 860px)';
+
 function usePhoneLayout() {
   const [phone, setPhone] = useState(() => (
-    typeof window !== 'undefined' && window.matchMedia('(max-width: 860px)').matches
+    typeof window !== 'undefined' && Boolean(window.matchMedia?.(PHONE_MEDIA_QUERY)?.matches)
   ));
   useEffect(() => {
-    const media = window.matchMedia('(max-width: 860px)');
+    const media = window.matchMedia?.(PHONE_MEDIA_QUERY);
+    if (!media) return;
     const sync = () => setPhone(media.matches);
-    media.addEventListener('change', sync);
-    return () => media.removeEventListener('change', sync);
+    sync();
+    if (media.addEventListener) {
+      media.addEventListener('change', sync);
+      return () => media.removeEventListener('change', sync);
+    }
+    media.addListener(sync);
+    return () => media.removeListener(sync);
   }, []);
   return phone;
 }
