@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React from 'react';
+import { StrictMode } from 'react';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AuthProvider, useAuth } from './AuthContext';
@@ -30,7 +30,7 @@ it('la pérdida de sesión en pleno turno pausa Portería y recupera la misma cu
     const { user, role, gateSessionIssue } = useAuth();
     return <p>{user ? role : 'sin usuario'} · {gateSessionIssue || 'lista'}</p>;
   }
-  render(<AuthProvider><Status /></AuthProvider>);
+  render(<StrictMode><AuthProvider><Status /></AuthProvider></StrictMode>);
   act(() => onAuth('INITIAL_SESSION', session));
   await screen.findByText('gate_operator · lista');
   supabase.auth.getSession.mockResolvedValue({ data: { session: null } });
