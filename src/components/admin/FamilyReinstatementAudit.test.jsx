@@ -17,6 +17,7 @@ vi.mock('./FamilyReinstatementWizard', () => ({ default: props => {
   wizard.member = props.member;
   return <section aria-label="Circuito familiar">
     <button type="button" onClick={props.onCancel}>Cancelar</button>
+    {props.onReviewFamily && <button type="button" onClick={() => props.onReviewFamily(props.member)}>Revisar vínculo familiar</button>}
   </section>;
 } }));
 const example = {
@@ -32,6 +33,14 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.resetAllMocks(); });
 
 describe('remediación en el padrón', () => {
+  it('abre la revisión del socio derivado desde reincorporación con una búsqueda de todos los inactivos', async () => {
+    render(<FamilyReinstatementAudit initialMemberNumber="101" />);
+    await screen.findByText(/Integrante de prueba · Nº 101/);
+    expect(repos.listFamilyAuditCases).toHaveBeenCalledWith({ status: 'inactivos', search: '101', page: 1 });
+    expect(screen.getByRole('combobox', { name: 'Estado de revisión' }).value).toBe('inactivos');
+    expect(screen.getByRole('searchbox', { name: 'Nombre, Nº de socio o titular' }).value).toBe('101');
+    expect(repos.resolveFamilyAuditCase).not.toHaveBeenCalled();
+  });
   it('requiere confirmar el titular y registrar el motivo antes de guardar y refrescar', async () => {
     const onCorrected = vi.fn();
     render(<FamilyReinstatementAudit onCorrected={onCorrected} />);
@@ -90,12 +99,12 @@ describe('remediación en el padrón', () => {
   });
 });
 
-function AuditDesk({ onCompleted }) {
+function AuditDesk({ onCompleted, onReviewFamily }) {
   const [selected,setSelected] = useState(null);
   return <>
     <FamilyReinstatementAudit onReactivate={setSelected} />
     <MemberReactivateModal open={Boolean(selected)} initialMember={selected}
-      members={[]} onClose={() => setSelected(null)} onCompleted={onCompleted} />
+      members={[]} onClose={() => setSelected(null)} onCompleted={onCompleted} onReviewFamily={onReviewFamily} />
   </>;
 }
 
@@ -123,6 +132,17 @@ describe('entrada de auditoría al trámite habitual', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(onCompleted).not.toHaveBeenCalled();
     expect(repos.resolveFamilyAuditCase).not.toHaveBeenCalled();
+  });
+
+  it('el modal permite devolver la ficha consultada a revisión sin modificar el grupo', async () => {
+    const onReviewFamily = vi.fn();
+    const onCompleted = vi.fn();
+    render(<AuditDesk onCompleted={onCompleted} onReviewFamily={onReviewFamily} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Iniciar reincorporación' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Revisar vínculo familiar' }));
+    expect(onReviewFamily).toHaveBeenCalledExactlyOnceWith({ ...fresh, feeLedgerLines: [] });
+    expect(repos.resolveFamilyAuditCase).not.toHaveBeenCalled();
+    expect(onCompleted).not.toHaveBeenCalled();
   });
 
   it('una lectura fallida o una ficha ya activa no abre el circuito financiero', async () => {

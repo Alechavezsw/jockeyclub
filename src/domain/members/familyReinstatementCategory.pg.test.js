@@ -147,6 +147,9 @@ beforeAll(async () => {
   if (!migration.trim()) throw new Error('La migración correctiva de categorías todavía está vacía.');
   await query(migration);
   await query(migration);
+  const generalMigration = read('../../../supabase/migrations/20261209171100_reincorporacion_todos_los_grupos.sql');
+  await query(generalMigration);
+  await query(generalMigration);
 }, 180000);
 
 beforeEach(async () => {

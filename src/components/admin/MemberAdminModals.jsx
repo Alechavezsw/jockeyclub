@@ -613,6 +613,7 @@ export function MemberReactivateModal({
   initialMember = null,
   onClose,
   onCompleted,
+  onReviewFamily,
 }) {
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState([]);
@@ -862,6 +863,7 @@ export function MemberReactivateModal({
         member={reviewed}
         onBusyChange={setBusy}
         onCancel={onClose}
+        onReviewFamily={onReviewFamily}
         onCompleted={async result => {
           setCompleted(true);
           await onCompleted?.(result);
