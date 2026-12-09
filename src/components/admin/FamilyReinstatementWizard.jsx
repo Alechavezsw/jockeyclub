@@ -71,6 +71,16 @@ function canReturn(person) {
   return person?.eligible === true && (person.reactivatable === true || !isOperational(person));
 }
 
+function validCategoryCorrection(correction) {
+  return correction && ['fromTier', 'toTier', 'fromLabel', 'toLabel', 'reason'].every(key =>
+    typeof correction[key] === 'string' && correction[key].trim())
+    && correction.fromTier !== correction.toTier;
+}
+
+function categoryCorrectionText(correction, confirmed = false) {
+  return `${confirmed ? 'Categoría corregida' : 'Categoría al confirmar'}: ${correction.fromLabel} → ${correction.toLabel}.`;
+}
+
 function updateRowsValid(update, balance) {
   if (!Array.isArray(update.rows) || !update.rows.length) return false;
   const nonnegative = ['originalCapital', 'originalSurcharge', 'originalTotal', 'capital', 'surcharge', 'total'];
@@ -113,6 +123,10 @@ function accountPreview(data, requestedId) {
   }
   if (data.update?.available && !updateRowsValid(data.update, data.balance)) {
     throw new Error('No se pudo verificar el desglose mensual de la actualización. Volvé a consultar antes de aplicarla.');
+  }
+  if ([data.member, ...data.household].some(person => person?.categoryCorrection != null
+    && !validCategoryCorrection(person.categoryCorrection))) {
+    throw new Error('No se pudo verificar la corrección de categoría del grupo. Volvé a consultar antes de confirmar.');
   }
   return data;
 }
@@ -321,6 +335,9 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
     efectivo: 'Confirmo que recibí el efectivo', transferencia: 'Confirmo que la transferencia está acreditada',
     pos: 'Confirmo que el cupón POS está aprobado',
   };
+  const confirmedCorrections = Array.isArray(result?.categoryCorrections)
+    ? result.categoryCorrections.filter(correction => validCategoryCorrection(correction)
+      && result.householdIds.includes(correction.memberId)) : [];
 
   if (!member?.id) return null;
   return <section className="family-reinstatement" aria-labelledby={`${uid}-title`} aria-busy={busyNow}>
@@ -367,7 +384,10 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
 
     {preview && step === 'family' && <>
       <h5>Elegí quiénes se reincorporan</h5>
-      <p>La cuota familiar corresponde a la cuenta del titular. Los integrantes sin deuda propia pueden incluirse.</p>
+      <p>La cuota social del grupo corresponde a la cuenta del titular. Elegí los integrantes habilitados para reincorporar.</p>
+      {household.some(person => person.eligible && person.categoryCorrection) && <p className="family-reinstatement-note">
+        Las categorías indicadas se corrigen al confirmar este trámite. Si hay deuda, primero debe quedar pagada o incluida en un plan.
+      </p>}
       <fieldset className="family-reinstatement-household" disabled={busyNow}><legend>Integrantes del grupo</legend>
         {household.map(person => {
           const principal = person.id === principalId;
@@ -381,6 +401,8 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
               <small>{principal ? 'Titular de la cuenta' : 'Integrante'} · {person.pendingBaja && person.reactivatable
                 ? 'Baja programada a cancelar' : active ? 'Ya está activo' : person.eligible ? 'Disponible para reincorporar' : 'Requiere revisión'}</small>
               {!person.eligible && person.reason && <small>{person.reason}</small>}
+              {person.eligible && person.categoryCorrection && <><small>{categoryCorrectionText(person.categoryCorrection)}</small>
+                <small>{person.categoryCorrection.reason}</small></>}
               <small>Saldo propio: {moneyLabel(person.balance)}</small></span>
           </label>;
         })}
@@ -471,6 +493,7 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
       <ul className="family-reinstatement-review-people">{review.people.map(person => <li key={person.id}>
         <strong>{person.name} · Nº {person.memberNumber}</strong>{person.pendingBaja && person.reactivatable
           ? ' · cancela la baja programada' : isOperational(person) ? ' · conserva su estado activo' : ' · vuelve al padrón'}
+        {person.categoryCorrection && <p className="family-reinstatement-note">{categoryCorrectionText(person.categoryCorrection)} {person.categoryCorrection.reason}</p>}
       </li>)}</ul>
       {review.payload.updateDebt && <DebtUpdateBreakdown update={preview.update} />}
       <dl className="family-reinstatement-totals">
@@ -505,6 +528,11 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
         <dt>Saldo actual</dt><dd>{moneyLabel(result.balanceAfter)}</dd>
         {result.payment && <><dt>Pago registrado</dt><dd>{moneyLabel(result.payment.amount)}</dd><dt>Recibo</dt><dd>{result.payment.receiptNumber || result.payment.id}</dd></>}
       </dl>
+      {confirmedCorrections.length > 0 && <>
+        <h5>Categorías familiares confirmadas</h5>
+        <ul className="family-reinstatement-review-people">{confirmedCorrections.map(correction =>
+          <li key={correction.memberId}>Nº {correction.memberNumber} · {categoryCorrectionText(correction, true)}</li>)}</ul>
+      </>}
       {result.plan && <>
         <p><strong>Plan {PLAN_STATUS[result.plan.status] || result.plan.status}</strong> · pendiente {moneyLabel(result.plan.outstandingAmount)}</p>
         <div className="family-reinstatement-scroll"><table className="family-reinstatement-table"><caption>Plan registrado</caption>

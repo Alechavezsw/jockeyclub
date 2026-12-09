@@ -103,6 +103,9 @@ beforeAll(async () => {
   const updateMigration = read('../../../supabase/migrations/20261209153754_reincorporacion_actualizacion_70000_por_mes.sql');
   await query(updateMigration);
   await query(updateMigration);
+  const categoryMigration = read('../../../supabase/migrations/20261209161928_reincorporacion_categorias_familiares_verificadas.sql');
+  await query(categoryMigration);
+  await query(categoryMigration);
 }, 180000);
 beforeEach(async () => {
   await query('begin');

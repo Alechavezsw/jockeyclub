@@ -45,6 +45,19 @@ function makeUpdate(overrides = {}) {
     ...overrides,
   };
 }
+function makeCategoryPreview() {
+  const source = makePreview();
+  const household = source.household.map((person, index) => ({
+    ...person, name: index === 0 ? member.name : `Familiar de prueba ${index}`,
+    status: 'inactive', operational: false, reactivatable: true, eligible: true, reason: null,
+    tier: 'socio_individual', balance: index === 0 ? source.balance : 0,
+    categoryCorrection: { fromTier: 'socio_individual', fromLabel: 'SOCIO INDIVIDUAL',
+      toTier: index === 0 ? 'socio_familiar' : 'grupo_familiar_familiar',
+      toLabel: index === 0 ? 'SOCIO FAMILIAR' : 'GRUPO FAMILIAR (Familiar)',
+      reason: 'La categoría familiar ya está documentada en la ficha.' },
+  }));
+  return { ...source, member: { ...source.member, tier: 'socio_individual', categoryCorrection: household[0].categoryCorrection }, household };
+}
 function success(payload) {
   return { alreadyApplied: false, operational: true, memberId: payload.memberId,
     householdIds: payload.householdIds, balanceBefore: payload.expectedBalance, balanceAfter: 0, discount: payload.discount.amount,
@@ -82,6 +95,104 @@ function cash() {
 function review() { fireEvent.click(screen.getByRole('button', { name: 'Revisar y confirmar' })); }
 
 describe('trámite familiar con cierre atómico', () => {
+  it.each(['pago', 'plan'])('permite seleccionar tres integrantes validados y confirma sus categorías familiares junto con el %s', async mode => {
+    const data = makeCategoryPreview();
+    const original = structuredClone(data);
+    repos.prepareFamilyReinstatement.mockResolvedValue(data);
+    repos.confirmFamilyReinstatement.mockImplementation(async payload => {
+      const saved = success(payload);
+      return { ...saved, balanceAfter: payload.plan ? 100000 : 0,
+        plan: saved.plan ? { ...saved.plan, originalAmount: 100000, outstandingAmount: 100000 } : null,
+        categoryCorrections: data.household.filter(person => payload.householdIds.includes(person.id))
+          .map(person => ({ memberId: person.id, memberNumber: person.memberNumber, ...person.categoryCorrection })),
+      };
+    });
+    const { onCompleted } = await start();
+    family();
+    expect(screen.getAllByText(/^Categoría al confirmar:/)).toHaveLength(4);
+    expect(screen.getByText(/Las categorías indicadas se corrigen al confirmar este trámite/)).toBeTruthy();
+    for (const person of data.household.slice(1)) {
+      const checkbox = screen.getByRole('checkbox', { name: new RegExp(`Nº ${person.memberNumber}`) });
+      expect(checkbox.disabled).toBe(false);
+      expect(checkbox.checked).toBe(false);
+      fireEvent.click(checkbox);
+    }
+    expect(repos.confirmFamilyReinstatement).not.toHaveBeenCalled();
+    expect(data).toEqual(original);
+    discountStep(); settlement(); reason();
+    if (mode === 'pago') {
+      expect(screen.getByRole('button', { name: 'Revisar y confirmar' }).disabled).toBe(true);
+      cash();
+    } else {
+      fireEvent.click(screen.getByRole('radio', { name: 'Acordar un plan de pagos' }));
+      expect(screen.getByRole('button', { name: 'Revisar y confirmar' }).disabled).toBe(true);
+      fireEvent.change(screen.getByRole('textbox', { name: 'Referencia del acuerdo' }), { target: { value: 'Convenio familiar de prueba 90001' } });
+    }
+    review();
+    expect(screen.getAllByText(/^Categoría al confirmar:/)).toHaveLength(4);
+    expect(onCompleted).not.toHaveBeenCalled();
+    expect(repos.confirmFamilyReinstatement).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: mode === 'pago' ? 'Cobrar y reincorporar grupo' : 'Confirmar plan y reincorporar grupo' }));
+    await screen.findByText('Grupo reincorporado');
+    expect(repos.confirmFamilyReinstatement).toHaveBeenCalledOnce();
+    const payload = repos.confirmFamilyReinstatement.mock.calls[0][0];
+    expect(payload.householdIds).toEqual(ids);
+    expect(payload.resolution).toBe(mode === 'pago' ? 'pay' : 'plan');
+    expect(payload).not.toHaveProperty('categoryCorrections');
+    expect(payload).not.toHaveProperty('tier');
+    expect(screen.getByText('Categorías familiares confirmadas')).toBeTruthy();
+    expect(screen.getAllByText(/Categoría corregida:/)).toHaveLength(4);
+    expect(data).toEqual(original);
+    expect(onCompleted).toHaveBeenCalledOnce();
+  });
+
+  it('no habilita un integrante por tener saldo cero ni por una corrección propuesta si el servidor lo declaró no elegible', async () => {
+    const data = makeCategoryPreview();
+    data.household[1] = { ...data.household[1], eligible: false, categoryCorrection: null,
+      reason: 'Falta evidencia de categoría familiar.' };
+    data.household[2] = { ...data.household[2], eligible: false, reason: 'El vínculo requiere revisión.' };
+    repos.prepareFamilyReinstatement.mockResolvedValue(data);
+    await start(); family();
+    for (const number of ['90002', '90003']) {
+      const checkbox = screen.getByRole('checkbox', { name: new RegExp(`Nº ${number}`) });
+      expect(checkbox.disabled).toBe(true);
+      checkbox.click();
+      expect(checkbox.checked).toBe(false);
+    }
+    expect(screen.getByText('Falta evidencia de categoría familiar.')).toBeTruthy();
+    expect(screen.getByText('El vínculo requiere revisión.')).toBeTruthy();
+    expect(repos.confirmFamilyReinstatement).not.toHaveBeenCalled();
+  });
+
+  it('un pago rechazado mantiene las categorías como propuesta y no anuncia la reincorporación', async () => {
+    const data = makeCategoryPreview();
+    const original = structuredClone(data);
+    repos.prepareFamilyReinstatement.mockResolvedValue(data);
+    repos.confirmFamilyReinstatement.mockRejectedValueOnce(new Error('No se pudo verificar el pago.'));
+    const { onCompleted } = await start();
+    family();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Nº 90002/ }));
+    discountStep(); settlement(); reason(); cash(); review();
+    expect(screen.getAllByText(/^Categoría al confirmar:/)).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Cobrar y reincorporar grupo' }));
+    await screen.findByText('No se pudo verificar el pago.');
+    expect(screen.queryByText('Categorías familiares confirmadas')).toBeNull();
+    expect(screen.queryByText('Grupo reincorporado')).toBeNull();
+    expect(data).toEqual(original);
+    expect(onCompleted).not.toHaveBeenCalled();
+  });
+
+  it('no ofrece confirmar una corrección de categoría sin una descripción verificable', async () => {
+    const data = makeCategoryPreview();
+    data.household[1].categoryCorrection = { fromTier: 'socio_individual', toTier: 'grupo_familiar_familiar' };
+    repos.prepareFamilyReinstatement.mockResolvedValue(data);
+    render(<FamilyReinstatementWizard member={member} onCancel={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Actualización de deuda' }));
+    await screen.findByText(/No se pudo verificar la corrección de categoría del grupo/);
+    expect(screen.queryByRole('button', { name: 'Reincorporar grupo familiar' })).toBeNull();
+    expect(repos.confirmFamilyReinstatement).not.toHaveBeenCalled();
+  });
+
   it('muestra el detalle enviado por el servidor, conserva parciales, saldados, crédito y saldo sin mes aunque la categoría anterior sea individual', async () => {
     const source = makePreview();
     const update = makeUpdate({ balanceAfter: 280000, adjustment: 42000, capitalTotal: 240000,
