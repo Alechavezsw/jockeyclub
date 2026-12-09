@@ -242,7 +242,7 @@ export function createOtherIncome({
   bookNumber = '',
 }) {
   if (!OTHER_INCOME_PAYERS[payerType]) throw new Error('Origen inválido.');
-  if (!OTHER_INCOME_PAYMENT_METHODS[paymentMethod]) throw new Error('Medio de cobro inválido.');
+  if (!(group === 'porteria' && paymentMethod === 'mixto') && !OTHER_INCOME_PAYMENT_METHODS[paymentMethod]) throw new Error('Medio de cobro inválido.');
   if (!OTHER_INCOME_GROUPS[group]) throw new Error('Grupo inválido.');
 
   const name = String(payerName || '').trim();
@@ -278,7 +278,7 @@ export function createOtherIncome({
     group,
     groupLabel: OTHER_INCOME_GROUPS[group],
     paymentMethod,
-    paymentMethodLabel: OTHER_INCOME_PAYMENT_METHODS[paymentMethod],
+    paymentMethodLabel: paymentMethod === 'mixto' ? 'Efectivo y Mercado Pago' : OTHER_INCOME_PAYMENT_METHODS[paymentMethod],
     amount: Math.round(rawAmount * 100) / 100,
     lines: cleanLines,
     documentId: String(documentId || '').trim(),
@@ -359,7 +359,9 @@ export function journalForOtherIncome(item, chart) {
     date: String(item.date || '').slice(0, 10),
     description,
     lines: [
-      { accountId: treasuryId, debit: amount, credit: 0 },
+      ...(item.shift ? Object.entries(item.shift.totals).filter(([, value]) => value > 0)
+        .map(([method, value]) => ({ accountId: treasuryAccountIdForMethod(method), debit: value, credit: 0 }))
+        : [{ accountId: treasuryId, debit: amount, credit: 0 }]),
       { accountId: incomeId, debit: 0, credit: amount },
     ],
     sourceModule: 'otros_ingresos',

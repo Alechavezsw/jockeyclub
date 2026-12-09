@@ -1,3 +1,4 @@
+import './PorteriaIncomePanel.css';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Banknote, ChevronLeft, ChevronRight, Download, Loader2,
@@ -8,24 +9,12 @@ import {
   isPorteriaIncomeItem,
   OTHER_INCOME_PAYMENT_METHODS,
   PORTERIA_TABLE_PAGE_SIZE,
-  porteriaGuestBookChoices,
-  porteriaGuestBookTotal,
-  totalAmountHintFromNotes,
 } from '../../domain/accounting/otherIncomes';
-import { mergePoolSettings } from '../../domain/pool/poolAccess';
+import { poolGuestQuote } from '../../domain/pool/poolAccess';
+import { SHIFT_CATEGORIES, SHIFT_METHODS, shiftBreakdown } from '../../domain/accounting/porterShift';
 import { downloadPorteriaIncomeReceiptPdf } from '../../domain/accounting/exportPorteriaIncomeReceiptPdf';
 import { repos } from '../../data/bootstrap';
 import { formatInstantAR, todayAR } from '../../lib/arDate';
-
-const KINDS = [
-  { id: 'porteria', label: 'Portería', concept: 'Rendición portería' },
-  { id: 'estacionamiento', label: 'Estacionamiento', concept: 'Rendición estacionamiento' },
-];
-
-const PAY_METHODS = [
-  { id: 'efectivo', label: OTHER_INCOME_PAYMENT_METHODS.efectivo },
-  { id: 'mercadopago', label: OTHER_INCOME_PAYMENT_METHODS.mercadopago },
-];
 
 function entryLabel(item) {
   const name = String(item?.renderedBy || item?.payerName || '').trim();
@@ -46,13 +35,11 @@ export default function PorteriaIncomePanel({
   poolSettings,
 }) {
   const [date, setDate] = useState(todayAR);
-  const [kind, setKind] = useState('porteria');
-  const [paymentMethod, setPaymentMethod] = useState('efectivo');
-  const [amount, setAmount] = useState('');
+  const [values, setValues] = useState({});
   const [detail, setDetail] = useState('');
   const [bookNumber, setBookNumber] = useState('');
-  const [guestBookId, setGuestBookId] = useState('');
-  const [guestQty, setGuestQty] = useState(1);
+  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  const [showOther, setShowOther] = useState(false);
   const [porters, setPorters] = useState([]);
   const [porterId, setPorterId] = useState('');
   const [tablePage, setTablePage] = useState(0);
@@ -123,11 +110,8 @@ export default function PorteriaIncomePanel({
     return () => { cancelled = true; };
   }, [rendererId, rendererName, rendererIsPorter]);
 
-  const guestBooks = useMemo(
-    () => porteriaGuestBookChoices(mergePoolSettings(poolSettings)),
-    [poolSettings],
-  );
-  const selectedGuestBook = guestBooks.find((item) => item.id === guestBookId) || null;
+  let shift;
+  try { shift = shiftBreakdown(values, poolSettings); } catch { shift = null; }
   const selectedPorter = porters.find((row) => row.id === porterId) || null;
   const whoReceives = String(receiverName || rendererName || '').trim();
 
@@ -154,32 +138,16 @@ export default function PorteriaIncomePanel({
       setError('Elegí el portero que rinde.');
       return;
     }
-    const booked = kind === 'porteria' ? selectedGuestBook : null;
-    const bookedTotal = booked ? porteriaGuestBookTotal(booked, guestQty) : null;
-    const description = (bookedTotal?.detail || detail).trim();
-    const book = bookNumber.trim();
-    if (!description) {
-      setError('Escribí la descripción.');
+    if (!shift?.amount) {
+      setError('Cargá las entradas vendidas o el importe rendido.');
       return;
     }
-    if (!book) {
-      setError('Indicá el número de talonario.');
+    if (shift.lines.some(line => line.category === 'other') && !detail.trim()) {
+      setError('Describí el otro ingreso.');
       return;
     }
-    const entered = bookedTotal ? bookedTotal.amount : Number(amount);
-    if (!(entered > 0)) {
-      setError('Indicá el importe.');
-      return;
-    }
-    const hinted = totalAmountHintFromNotes(description);
-    if (hinted && Math.abs(hinted - entered) >= 1) {
-      setError(
-        `La descripción habla de un total de ${formatCurrency(hinted)} y el importe cargado es ${formatCurrency(entered)}. Igualalos antes de registrar.`,
-      );
-      return;
-    }
-    const preset = KINDS.find((item) => item.id === kind) || KINDS[0];
-    const method = PAY_METHODS.some((item) => item.id === paymentMethod) ? paymentMethod : 'efectivo';
+    const method = shift.totals.efectivo && shift.totals.mercadopago ? 'mixto'
+      : shift.totals.efectivo ? 'efectivo' : 'mercadopago';
     setBusy(true);
     try {
       const income = createOtherIncome({
@@ -190,23 +158,23 @@ export default function PorteriaIncomePanel({
         renderedById: selectedPorter.id,
         receivedBy: whoReceives,
         receivedById: String(receiverId || rendererId || '').trim(),
-        concept: preset.concept,
+        concept: 'Rendición de turno de portería',
         group: 'porteria',
         paymentMethod: method,
-        amount: entered,
-        notes: description,
-        bookNumber: book,
+        amount: shift.amount,
+        notes: detail.trim(),
+        bookNumber,
       });
       if (typeof onCreate !== 'function') throw new Error('Guardado no disponible.');
-      const saved = await onCreate(income);
-      const receipt = saved && typeof saved === 'object' ? { ...income, ...saved } : income;
-      setOk(`${preset.label} · ${income.paymentMethodLabel} · talonario ${book} · rindió ${name} · ${formatCurrency(income.amount)}`);
-      setAmount('');
+      const submitted = { ...income, id: requestId, shift };
+      const saved = await onCreate(submitted);
+      const receipt = saved && typeof saved === 'object' ? { ...submitted, ...saved } : submitted;
+      setOk('Rendición registrada · ' + name + ' · ' + formatCurrency(income.amount));
+      setValues({});
       setDetail('');
       setBookNumber('');
-      setGuestBookId('');
-      setGuestQty(1);
-      setPaymentMethod('efectivo');
+      setShowOther(false);
+      setRequestId(crypto.randomUUID());
       try {
         await downloadPorteriaIncomeReceiptPdf(receipt);
       } catch {
@@ -222,156 +190,15 @@ export default function PorteriaIncomePanel({
   return (
     <div className="fade-in gate-income">
       <form className="glass-card gate-income-form" onSubmit={submit}>
+        <fieldset disabled={busy} className="shift-fields">
         <div className="gate-income-head">
           <h4 className="serif-font gate-income-title">
-            <Banknote size={18} aria-hidden="true" /> Ingresos de portería
+            <Banknote size={18} aria-hidden="true" /> Rendición de turno
           </h4>
-          <p>
-            Efectivo a caja · Mercado Pago a la cuenta MP. El asiento nombra al portero que rinde.
-            Al registrar se descarga el recibo para enviárselo.
-          </p>
         </div>
-
-        <div className="gate-income-kinds" role="radiogroup" aria-label="Qué se rinde">
-          {KINDS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              role="radio"
-              aria-checked={kind === item.id}
-              className={`gate-income-kind${kind === item.id ? ' is-on' : ''}`}
-              onClick={() => {
-                setKind(item.id);
-                if (item.id !== 'porteria') {
-                  setGuestBookId('');
-                  setGuestQty(1);
-                }
-              }}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="gate-income-kinds" role="radiogroup" aria-label="Tipo de pago">
-          {PAY_METHODS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              role="radio"
-              aria-checked={paymentMethod === item.id}
-              className={`gate-income-kind${paymentMethod === item.id ? ' is-on' : ''}`}
-              onClick={() => setPaymentMethod(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-
-        {kind === 'porteria' ? (
-          <div className="gate-income-kinds is-books" role="radiogroup" aria-label="Talonarios de invitados">
-            <button
-              type="button"
-              role="radio"
-              aria-checked={!guestBookId}
-              className={`gate-income-kind${!guestBookId ? ' is-on' : ''}`}
-              onClick={() => {
-                setGuestBookId('');
-                setGuestQty(1);
-              }}
-            >
-              Otro ingreso
-            </button>
-            {guestBooks.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                role="radio"
-                aria-checked={guestBookId === item.id}
-                className={`gate-income-kind${guestBookId === item.id ? ' is-on' : ''}`}
-                onClick={() => {
-                  setGuestBookId(item.id);
-                  setGuestQty(1);
-                  setAmount(String(item.amount));
-                  setDetail(item.label);
-                }}
-              >
-                {item.label} · {formatCurrency(item.amount)}
-              </button>
-            ))}
-          </div>
-        ) : null}
-
-        <label className="gate-income-field">
-          <span>Fecha</span>
-          <input
-            type="date"
-            className="form-input"
-            required
-            value={date}
-            onChange={(event) => setDate(event.target.value)}
-          />
-        </label>
-        {selectedGuestBook ? (
-          <label className="gate-income-field">
-            <span>Cantidad de talonarios</span>
-            <input
-              type="number"
-              min="1"
-              step="1"
-              className="form-input"
-              required
-              inputMode="numeric"
-              value={guestQty}
-              onChange={(event) => {
-                const next = Math.max(1, Math.floor(Number(event.target.value) || 1));
-                const total = porteriaGuestBookTotal(selectedGuestBook, next);
-                setGuestQty(next);
-                setAmount(String(total.amount));
-                setDetail(total.detail);
-              }}
-            />
-          </label>
-        ) : null}
-        <label className="gate-income-field">
-          <span>Importe</span>
-          <input
-            type="number"
-            min="0.01"
-            step="0.01"
-            className="form-input"
-            required
-            inputMode="decimal"
-            value={selectedGuestBook ? String(porteriaGuestBookTotal(selectedGuestBook, guestQty).amount) : amount}
-            placeholder="0"
-            readOnly={Boolean(selectedGuestBook)}
-            onChange={(event) => setAmount(event.target.value)}
-          />
-        </label>
-        <label className="gate-income-field">
-          <span>Descripción</span>
-          <input
-            className="form-input"
-            required
-            value={selectedGuestBook ? porteriaGuestBookTotal(selectedGuestBook, guestQty).detail : detail}
-            placeholder="Qué se está rindiendo"
-            readOnly={Boolean(selectedGuestBook)}
-            onChange={(event) => setDetail(event.target.value)}
-          />
-        </label>
-        <label className="gate-income-field">
-          <span>Nº de talonario</span>
-          <input
-            className="form-input"
-            required
-            value={bookNumber}
-            inputMode="numeric"
-            placeholder="145"
-            onChange={(event) => setBookNumber(event.target.value)}
-          />
-        </label>
-        <label className="gate-income-field">
-          <span>Portero</span>
+        <div className="shift-identification">
+        <label className="gate-income-field shift-porter">
+          <span>Portero que rinde</span>
           <select
             className="form-input"
             required
@@ -386,14 +213,53 @@ export default function PorteriaIncomePanel({
           </select>
         </label>
 
+        <label className="gate-income-field">
+          <span>Fecha del turno</span>
+          <input type="date" className="form-input" required value={date} onChange={e => setDate(e.target.value)} />
+        </label>
+        <label className="gate-income-field"><span>N.º de talonario</span>
+          <input className="form-input" required value={bookNumber} onChange={e => setBookNumber(e.target.value)} /></label>
+        </div>
+        {whoReceives && <p className="shift-receiver">Recibe en Administración · {whoReceives}</p>}
+        <div className="shift-sales">
+        {Object.entries(SHIFT_CATEGORIES).filter(([key]) => key !== 'other' || showOther).map(([key, label]) => {
+          const guest = key === 'guestWithout' || key === 'guestWith';
+          return <fieldset key={key} className="shift-category">
+            <legend>{label}</legend>
+            <p>{guest ? 'Cada entrada · ' + formatCurrency(poolGuestQuote(poolSettings, { withPool: key === 'guestWith' }).amount) : 'Total cobrado por medio de pago'}</p>
+            <div className="shift-methods">{Object.entries(SHIFT_METHODS).map(([method, title]) => (
+              <label key={method} className="gate-income-field"><span>{title}</span>
+                <span className="shift-unit-input">
+                <input className="form-input" type="number" min="0" step={guest ? 1 : 0.01}
+                  inputMode={guest ? 'numeric' : 'decimal'} aria-label={label + ' · ' + title} placeholder="0"
+                  value={values[key]?.[method] ?? ''} onChange={e => {
+                    const input = e.target.value;
+                    setValues(prev => ({ ...prev, [key]: { ...prev[key], [method]: input } }));
+                  }} />
+                <span aria-hidden="true">{guest ? 'entradas' : 'pesos'}</span>
+                </span>
+              </label>
+            ))}</div>
+          </fieldset>;
+        })}
+        </div>
+        {!showOther && <button type="button" className="btn btn-secondary" onClick={() => setShowOther(true)}>Agregar otro ingreso</button>}
+        {showOther && <label className="gate-income-field"><span>Descripción del otro ingreso</span>
+          <input className="form-input" value={detail} onChange={e => setDetail(e.target.value)} /></label>}
+        <div className="shift-summary" aria-live="polite">
+          {Object.entries(SHIFT_METHODS).map(([key, label]) => <div key={key}>{key === 'efectivo' ? 'Efectivo a recibir' : label}<strong>{shift ? formatCurrency(shift.totals[key]) : '—'}</strong></div>)}
+          <div>Total del turno<strong>{shift ? formatCurrency(shift.amount) : '—'}</strong></div>
+        </div>
         {error ? <p className="gate-income-error" role="alert">{error}</p> : null}
         {ok ? <p className="gate-income-ok" role="status">{ok}</p> : null}
 
         <button type="submit" className="btn btn-primary" disabled={busy}>
           {busy ? 'Registrando…' : 'Registrar rendición'}
         </button>
+        </fieldset>
       </form>
 
+      <h4 className="shift-history-title">Rendiciones registradas</h4>
       <div className="table-responsive">
         <table className="admin-table">
           <thead>

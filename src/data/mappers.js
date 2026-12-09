@@ -1175,6 +1175,7 @@ export function otherIncomeFromRow(row) {
     renderedById: meta.renderedById || '',
     receivedBy: meta.receivedBy || '',
     receivedById: meta.receivedById || '',
+    shift: meta.shift || undefined,
     bookNumber: meta.bookNumber || '',
     signatureLegend: meta.signatureLegend || '',
     attachments: Array.isArray(meta.attachments) ? meta.attachments : [],

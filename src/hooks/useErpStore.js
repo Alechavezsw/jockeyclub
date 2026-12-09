@@ -1487,6 +1487,12 @@ export default function useErpStore({
 
   const createOtherIncomeRecord = useCallback(async (item) => {
     if (cloud()) {
+      if (item.shift) {
+        const { income, journal } = await repos.recordPorterShift(item);
+        setJournalEntries(prev => [journal, ...prev.filter(row => row.id !== journal.id)]);
+        setOtherIncomes(prev => [income, ...prev.filter(row => row.id !== income.id)]);
+        return income;
+      }
       // Primero el ingreso (UUID real), después el asiento con sourceId = id.
       let saved = await repos.upsertOtherIncome({ ...item, journalEntryId: null });
       const entry = journalForOtherIncome({ ...item, ...saved, id: saved.id }, chartOfAccounts);
