@@ -24,8 +24,24 @@ function makePreview(overrides = {}) {
       { id: ids[3], memberNumber: '90004', name: 'Ficha a revisar', status: 'inactive', balance: 10000, eligible: false, reason: 'Tiene una cuenta propia que requiere revisión', principal: false },
     ],
     snapshot: 'snapshot-1', balance: 100000,
-    update: { available: true, balanceAfter: 120000, adjustment: 20000, periods: ['2026-10', '2026-11'], reason: 'Períodos documentados y validados.' },
+    update: { available: false, reason: 'Saldo revisado; se conserva.' },
     canDiscount: true, blockers: [], plan: null, activationOnly: false, canActivateWithoutPayment: false,
+    ...overrides,
+  };
+}
+function makeUpdate(overrides = {}) {
+  return {
+    available: true, balanceAfter: 154000, adjustment: 54000, periods: ['2026-10', '2026-11'],
+    capitalTotal: 140000, surchargeTotal: 14000, unallocatedBalance: 0, creditsPreserved: 0,
+    policy: 'reinstatement_70000_oct2026', reason: 'Períodos documentados; tarifa autorizada para reincorporación.',
+    rows: [
+      { period: '2026-10', dueOn: '2026-10-10', status: 'full', source: 'ledger',
+        originalCapital: 50000, originalSurcharge: 0, originalTotal: 50000,
+        capital: 70000, surcharge: 7000, total: 77000, adjustment: 27000, reason: 'Mes completo vencido.' },
+      { period: '2026-11', dueOn: '2026-11-10', status: 'full', source: 'history',
+        originalCapital: 50000, originalSurcharge: 0, originalTotal: 50000,
+        capital: 70000, surcharge: 7000, total: 77000, adjustment: 27000, reason: 'Mes completo vencido.' },
+    ],
     ...overrides,
   };
 }
@@ -66,10 +82,159 @@ function cash() {
 function review() { fireEvent.click(screen.getByRole('button', { name: 'Revisar y confirmar' })); }
 
 describe('trámite familiar con cierre atómico', () => {
+  it('muestra el detalle enviado por el servidor, conserva parciales, saldados, crédito y saldo sin mes aunque la categoría anterior sea individual', async () => {
+    const source = makePreview();
+    const update = makeUpdate({ balanceAfter: 280000, adjustment: 42000, capitalTotal: 240000,
+      surchargeTotal: 10000, unallocatedBalance: 40000, creditsPreserved: 10000,
+      periods: ['2026-09', '2026-10', '2026-12'], rows: [
+        { period: '2026-08', dueOn: '2026-08-10', status: 'settled', source: 'period',
+          originalCapital: 0, originalSurcharge: 0, originalTotal: 0, capital: 0, surcharge: 0, total: 0,
+          adjustment: 0, reason: 'La obligación ya fue cubierta.' },
+        { period: '2026-09', dueOn: '2026-09-10', status: 'full', source: 'history',
+          originalCapital: 50000, originalSurcharge: 0, originalTotal: 50000, capital: 70000, surcharge: 0,
+          total: 70000, adjustment: 20000, reason: 'Cuota anterior a octubre de 2026.' },
+        { period: '2026-10', dueOn: '2026-10-10', status: 'full', source: 'ledger',
+          originalCapital: 50000, originalSurcharge: 5000, originalTotal: 55000, capital: 70000, surcharge: 7000,
+          total: 77000, adjustment: 22000, reason: 'El recargo anterior se reemplaza por el propuesto.' },
+        { period: '2026-11', dueOn: '2026-11-10', status: 'partial', source: 'period',
+          originalCapital: 30000, originalSurcharge: 3000, originalTotal: 33000, capital: 30000, surcharge: 3000,
+          total: 33000, adjustment: 0, reason: 'Se conserva lo que falta del mes.' },
+        { period: '2026-12', dueOn: '2026-12-10', status: 'full', source: 'ledger',
+          originalCapital: 70000, originalSurcharge: 0, originalTotal: 70000, capital: 70000, surcharge: 0,
+          total: 70000, adjustment: 0, reason: 'Mes vigente dentro del vencimiento.' },
+        { period: null, dueOn: null, status: 'unallocated', source: 'balance',
+          originalCapital: 40000, originalSurcharge: 0, originalTotal: 40000, capital: 40000, surcharge: 0,
+          total: 40000, adjustment: 0, reason: 'Ajuste histórico sin período documentado.' },
+      ],
+    });
+    repos.prepareFamilyReinstatement.mockResolvedValue(makePreview({ balance: 238000, update,
+      member: { ...source.member, tier: 'socio_individual', balance: 238000 } }));
+    await start();
+    const table = screen.getByRole('table', { name: 'Propuesta de actualización por mes' });
+    const cellsFor = name => within(within(table).getByRole('rowheader', { name }).closest('tr')).getAllByRole('cell').map(cell => cell.textContent);
+    expect(cellsFor(/septiembre de 2026/).slice(1, 4)).toEqual(['$\u00a070.000,00', '$\u00a00,00', '$\u00a070.000,00']);
+    expect(cellsFor(/octubre de 2026/)[0]).toContain('Recargo: $\u00a05.000,00');
+    expect(cellsFor(/octubre de 2026/).slice(1, 4)).toEqual(['$\u00a070.000,00', '$\u00a07.000,00', '$\u00a077.000,00']);
+    expect(cellsFor(/noviembre de 2026/).slice(1, 4)).toEqual(['$\u00a030.000,00', '$\u00a03.000,00', '$\u00a033.000,00']);
+    expect(cellsFor(/agosto de 2026/).slice(1, 4)).toEqual(['$\u00a00,00', '$\u00a00,00', '$\u00a00,00']);
+    expect(screen.getByRole('table', { name: 'Saldo histórico sin período' }).textContent).toContain('40.000,00');
+    expect(table.textContent).not.toContain('40.000,00');
+    expect(screen.getByText('Crédito ya reflejado en el saldo').nextElementSibling.textContent).toContain('10.000,00');
+    expect(screen.getByText('Total actualizado').nextElementSibling.textContent).toContain('280.000,00');
+    expect(screen.getByRole('checkbox', { name: 'Aplicar actualización de deuda documentada' }).checked).toBe(true);
+    expect(repos.confirmFamilyReinstatement).not.toHaveBeenCalled();
+    family(); discountStep(); settlement(); reason(); cash(); review();
+    fireEvent.click(screen.getByRole('button', { name: 'Cobrar y reincorporar grupo' }));
+    await screen.findByText('Grupo reincorporado');
+    expect(repos.confirmFamilyReinstatement.mock.calls[0][0]).toMatchObject({ expectedBalance: 238000,
+      updateDebt: true, payment: { amount: 280000 }, discount: { amount: 0 } });
+  });
+
+  it('recalcula diciembre al consultar y utiliza el nuevo total y snapshot sin escribir antes de confirmar', async () => {
+    const december = { ...makeUpdate().rows[0], period: '2026-12', dueOn: '2026-12-10',
+      capital: 70000, surcharge: 0, total: 70000, adjustment: 20000, reason: 'Hasta el día 10 inclusive.' };
+    const before = makePreview({ balance: 50000, update: makeUpdate({ balanceAfter: 70000, adjustment: 20000,
+      capitalTotal: 70000, surchargeTotal: 0, periods: ['2026-12'], rows: [december] }) });
+    const after = makePreview({ balance: 50000, snapshot: 'snapshot-diciembre-vencido', update: makeUpdate({
+      balanceAfter: 77000, adjustment: 27000, capitalTotal: 70000, surchargeTotal: 7000, periods: ['2026-12'],
+      rows: [{ ...december, surcharge: 7000, total: 77000, adjustment: 27000, reason: 'Vencido desde el día 11.' }],
+    }) });
+    vi.setSystemTime(new Date('2026-12-10T12:00:00Z'));
+    repos.prepareFamilyReinstatement.mockResolvedValueOnce(before).mockResolvedValueOnce(after);
+    await start();
+    expect(screen.getByText('Total actualizado').nextElementSibling.textContent).toContain('70.000,00');
+    vi.setSystemTime(new Date('2026-12-11T12:00:00Z'));
+    fireEvent.click(screen.getByRole('button', { name: 'Recalcular actualización' }));
+    await screen.findByText('Vencido desde el día 11.');
+    expect(repos.prepareFamilyReinstatement).toHaveBeenCalledTimes(2);
+    expect(repos.confirmFamilyReinstatement).not.toHaveBeenCalled();
+    expect(screen.getByText('Total actualizado').nextElementSibling.textContent).toContain('77.000,00');
+    family(); discountStep(); settlement(); reason(); cash(); review();
+    fireEvent.click(screen.getByRole('button', { name: 'Cobrar y reincorporar grupo' }));
+    await screen.findByText('Grupo reincorporado');
+    expect(repos.confirmFamilyReinstatement.mock.calls[0][0]).toMatchObject({
+      snapshot: 'snapshot-diciembre-vencido', expectedBalance: 50000, updateDebt: true, payment: { amount: 77000 },
+    });
+  });
+
+  it('actualiza sólo siete meses comprobados y deja el acumulado y recargo sin mes en conciliación', async () => {
+    const rows = [
+      ['2026-02', 50000], ['2026-03', 50000], ['2026-04', 50000],
+      ['2026-06', 60000], ['2026-07', 60000], ['2026-08', 60000], ['2026-09', 60000],
+    ].map(([period, originalCapital]) => ({ period, dueOn: `${period}-10`, status: 'full', source: 'history',
+      originalCapital, originalSurcharge: 0, originalTotal: originalCapital,
+      capital: 70000, surcharge: 0, total: 70000, adjustment: 70000 - originalCapital,
+      reason: 'Mes completo documentado.' }));
+    rows.push({ period: null, dueOn: null, status: 'unallocated', source: 'balance',
+      originalCapital: 90000, originalSurcharge: 20000, originalTotal: 110000,
+      capital: 90000, surcharge: 20000, total: 110000, adjustment: 0,
+      reason: 'Acumulado y recargo histórico sin atribución mensual.' });
+    repos.prepareFamilyReinstatement.mockResolvedValue(makePreview({ balance: 500000, update: makeUpdate({
+      rows, balanceAfter: 600000, adjustment: 100000, capitalTotal: 490000, surchargeTotal: 0,
+      unallocatedBalance: 110000, periods: rows.filter(row => row.period).map(row => row.period),
+    }) }));
+    await start();
+    const monthly = screen.getByRole('table', { name: 'Propuesta de actualización por mes' });
+    expect(within(monthly).getAllByRole('rowheader')).toHaveLength(7);
+    expect(within(monthly).queryByRole('rowheader', { name: /mayo|octubre|noviembre|diciembre/ })).toBeNull();
+    const residual = screen.getByRole('table', { name: 'Saldo histórico sin período' });
+    expect(residual.textContent).toContain('110.000,00');
+    expect(residual.textContent).toContain('Recargo histórico registrado: $\u00a020.000,00');
+    expect(screen.getByText('Total actualizado').nextElementSibling.textContent).toContain('600.000,00');
+    expect(repos.confirmFamilyReinstatement).not.toHaveBeenCalled();
+  });
+
+  it('permite desmarcar la propuesta y conserva el saldo anterior para el pago', async () => {
+    repos.prepareFamilyReinstatement.mockResolvedValue(makePreview({ update: makeUpdate() }));
+    await start();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Aplicar actualización de deuda documentada' }));
+    expect(screen.getByText(/La propuesta no está seleccionada/)).toBeTruthy();
+    family(); discountStep(); settlement(); reason(); cash(); review();
+    expect(screen.queryByRole('table', { name: 'Propuesta de actualización por mes' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Cobrar y reincorporar grupo' }));
+    await screen.findByText('Grupo reincorporado');
+    expect(repos.confirmFamilyReinstatement.mock.calls[0][0]).toMatchObject({ updateDebt: false, payment: { amount: 100000 } });
+  });
+
+  it.each([
+    ['sin filas', makeUpdate({ rows: undefined })],
+    ['con totales generales contradictorios', makeUpdate({ balanceAfter: 153999 })],
+    ['con un total mensual contradictorio', makeUpdate({ rows: [
+      { ...makeUpdate().rows[0], total: 76000 }, makeUpdate().rows[1],
+    ] })],
+  ])('rechaza una propuesta %s y no permite aplicarla', async (_, update) => {
+    repos.prepareFamilyReinstatement.mockResolvedValue(makePreview({ update }));
+    render(<FamilyReinstatementWizard member={member} onCancel={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Actualización de deuda' }));
+    await screen.findByText(/No se pudo verificar el desglose mensual de la actualización/);
+    expect(screen.queryByRole('button', { name: 'Reincorporar grupo familiar' })).toBeNull();
+    expect(repos.confirmFamilyReinstatement).not.toHaveBeenCalled();
+  });
+
+  it('conserva un saldo actualizado a favor sin cobrarlo ni descontar dos veces su crédito', async () => {
+    repos.prepareFamilyReinstatement.mockResolvedValue(makePreview({ balance: -100000,
+      update: makeUpdate({ creditsPreserved: 200000, balanceAfter: -46000 }), canActivateWithoutPayment: true }));
+    repos.confirmFamilyReinstatement.mockImplementation(async payload => ({ ...success(payload), balanceAfter: -46000 }));
+    await start();
+    expect(screen.getByText('Total actualizado').nextElementSibling.textContent).toContain('-$\u00a046.000,00');
+    family(); discountStep(); settlement(); reason();
+    expect(screen.queryByRole('combobox', { name: 'Medio de pago' })).toBeNull();
+    review();
+    fireEvent.click(screen.getByRole('button', { name: 'Reincorporar grupo familiar' }));
+    await screen.findByText('Grupo reincorporado');
+    expect(repos.confirmFamilyReinstatement.mock.calls[0][0]).toMatchObject({
+      expectedBalance: -100000, updateDebt: true, discount: { amount: 0 }, payment: null, plan: null,
+    });
+  });
+
   it('respeta el orden, selecciona personas aptas y registra actualización, descuento, pago y grupo solo al confirmar', async () => {
+    repos.prepareFamilyReinstatement.mockResolvedValue(makePreview({ update: makeUpdate() }));
     const { onCompleted } = await start();
     expect(repos.prepareFamilyReinstatement).toHaveBeenCalledWith(member.id);
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Aplicar actualización de deuda documentada' }));
+    expect(screen.getByRole('checkbox', { name: 'Aplicar actualización de deuda documentada' }).checked).toBe(true);
+    const updateTable = screen.getByRole('table', { name: 'Propuesta de actualización por mes' });
+    expect(within(updateTable).getByRole('row', { name: /octubre de 2026/ }).textContent).toContain('77.000,00');
+    expect(repos.confirmFamilyReinstatement).not.toHaveBeenCalled();
     family();
     const principal = screen.getByRole('checkbox', { name: /Titular sintético/ });
     expect(principal.checked).toBe(true); expect(principal.disabled).toBe(true);
@@ -87,6 +252,7 @@ describe('trámite familiar con cierre atómico', () => {
     expect(screen.getByRole('button', { name: 'Revisar y confirmar' }).disabled).toBe(true);
     cash(); review();
     expect(screen.getByText('Revisá la operación completa')).toBeTruthy();
+    expect(screen.getByRole('table', { name: 'Propuesta de actualización por mes' }).textContent).toContain('noviembre de 2026');
     expect(repos.confirmFamilyReinstatement).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Cobrar y reincorporar grupo' }));
     await screen.findByText('Grupo reincorporado');
@@ -94,14 +260,14 @@ describe('trámite familiar con cierre atómico', () => {
     const payload = repos.confirmFamilyReinstatement.mock.calls[0][0];
     expect(payload).toMatchObject({ memberId: member.id, snapshot: 'snapshot-1', expectedBalance: 100000,
       householdIds: [ids[0], ids[1]], updateDebt: true, discount: { amount: 20000, reason: 'Acta de prueba 90001' },
-      resolution: 'pay', payment: { method: 'efectivo', amount: 100000, verified: true }, plan: null });
+      resolution: 'pay', payment: { method: 'efectivo', amount: 134000, verified: true }, plan: null });
     expect(payload.requestId).toMatch(/^[\da-f-]{36}$/);
     expect(screen.getByText('REC-TEST-90001')).toBeTruthy();
     expect(onCompleted).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole('button', { name: 'Descargar recibo' }));
     await waitFor(() => expect(downloadPaymentReceiptPdf).toHaveBeenCalledOnce());
     expect(downloadPaymentReceiptPdf.mock.calls[0][0]).toMatchObject({ member: { memberId: '90001', name: member.name },
-      payment: { id: 'payment-test', receiptNumber: 'REC-TEST-90001', amount: 100000 } });
+      payment: { id: 'payment-test', receiptNumber: 'REC-TEST-90001', amount: 134000 } });
     expect(repos.confirmFamilyReinstatement).toHaveBeenCalledOnce();
   });
 

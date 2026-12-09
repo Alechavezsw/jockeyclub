@@ -2,14 +2,17 @@
 
 La reincorporación se confirma en una sola transacción. Consultar la deuda,
 seleccionar integrantes y preparar un calendario no modifica la cuenta ni activa
-fichas. La regla maestra de cuotas y cobranzas sigue siendo aplicable.
+fichas. La regla maestra de cuotas y cobranzas sigue siendo aplicable, con la
+tarifa de actualización autorizada para este trámite que se detalla abajo.
 
 ## Secuencia en Administración
 
-1. **Actualización de deuda** consulta una revisión del titular, su grupo, los
-   saldos, los antecedentes y las obligaciones existentes. La actualización
-   automática solo se ofrece cuando hay períodos comprobados y una tarifa
-   compatible. Un saldo acumulado sin mes no se transforma en cuotas inventadas.
+1. **Actualización de deuda** consulta al servidor una revisión del titular, su
+   grupo, los saldos, los antecedentes y las obligaciones existentes. Muestra una
+   tabla por mes con el pendiente anterior, su capital y recargo registrados,
+   el capital propuesto, el recargo propuesto y el total. La propuesta aplicable
+   queda seleccionada y puede desmarcarse antes de continuar. **Recalcular
+   actualización** obtiene una nueva revisión sin escribir en la cuenta.
 2. **Reincorporar grupo familiar** permite elegir los integrantes que vuelven.
    La cuenta social se resuelve una sola vez, en el titular. Las fichas ajenas al
    grupo, duplicadas, dadas de baja por fallecimiento o con deuda propia sin
@@ -19,13 +22,59 @@ fichas. La regla maestra de cuotas y cobranzas sigue siendo aplicable.
 4. **Pago o plan** permite cobrar el saldo final o distribuirlo entre 1 y 24
    cuotas, con vencimientos editables. El plan admite una entrega inicial real. La suma del
    calendario y la entrega debe coincidir exactamente con la deuda final.
-5. **Revisión final** muestra el grupo y los importes antes de confirmar. El
-   servidor vuelve a verificar la revisión y aplica todas las operaciones juntas.
+5. **Revisión final** vuelve a mostrar el desglose mensual seleccionado, el grupo
+   y los importes antes de confirmar. El servidor verifica la revisión y aplica
+   todas las operaciones juntas.
 
 La operación no genera una cuota social adicional por el solo hecho de activar.
 Las cuotas sociales posteriores siguen su circuito habitual. El plan conserva
 la deuda como saldo financiado: formalizarlo no registra un ingreso ni equivale
 a pagar las cuotas originales.
+
+## Regla de actualización de este trámite
+
+La actualización autorizada utiliza **$70.000 de capital por mes completo
+comprobado**, también cuando la categoría histórica era individual. Esta regla
+pertenece al trámite de reincorporación; no cambia la categoría de la ficha ni
+las tarifas del catálogo o del cobro ordinario.
+
+| Mes completo comprobado | Capital propuesto | Recargo propuesto | Total propuesto |
+| --- | ---: | ---: | ---: |
+| Anterior a octubre de 2026 | $70.000 | $0 | $70.000 |
+| Octubre de 2026 | $70.000 | $7.000 | $77.000 |
+| Noviembre de 2026 | $70.000 | $7.000 | $77.000 |
+| Diciembre de 2026, hasta el día 10 inclusive | $70.000 | $0 | $70.000 |
+| Diciembre de 2026, desde el día 11 | $70.000 | $7.000 | $77.000 |
+
+El servidor determina los meses comprobados y el vencimiento con la fecha del
+club. El navegador presenta su propuesta: no reconstruye cuotas dividiendo el
+saldo ni decide recargos con su reloj. Si cambia la fecha o la cuenta después de
+consultar, la confirmación exige volver a revisar la propuesta vigente.
+
+Un **mes con pago parcial** conserva sus importes pendientes reales. Un **mes
+saldado** permanece en cero. El detalle identifica esos estados para que no se
+confundan con una nueva cuota completa. El recargo anterior atribuible se muestra
+con el pendiente histórico; el recargo propuesto forma parte del nuevo total y
+no se suma otra vez sobre el anterior.
+
+El **saldo histórico sin período** aparece en una tabla propia, con su importe
+anterior y el pendiente conservado. No se convierte en un mes, no recibe la
+tarifa mensual y no genera recargo. Una categoría histórica contradictoria no
+impide por sí sola aplicar la tarifa especial a meses con evidencia suficiente.
+Los recargos históricos que carecen de atribución mensual permanecen en ese
+saldo de conciliación y se identifican cuando el servidor informa su composición.
+No se distribuyen entre meses ni se agregan nuevamente a la propuesta mensual.
+
+El total actualizado es el saldo anterior más los cambios documentados de cada
+mes. También se muestran el capital mensual, los recargos, el saldo sin período
+y cualquier crédito o conciliación que ya estuviera reflejado en la cuenta. Ese
+crédito se conserva en el total recibido del servidor; no se descuenta una
+segunda vez al pagar. Si el saldo final es a favor, se mantiene con su signo y
+no se crea un pago.
+
+Consultar y recalcular sólo prepara la propuesta. La actualización seleccionada
+se aplica en la confirmación final junto con el grupo, el descuento autorizado
+y el pago o plan. Si el operador la desmarca, continúa con el saldo anterior.
 
 ## Interfaces de servidor
 
@@ -40,6 +89,14 @@ Cada escritura recibe un `requestId` estable. Un reintento de la misma solicitud
 recupera el resultado; usar la misma identificación con otra solicitud se rechaza.
 Las confirmaciones incluyen la revisión y los saldos esperados. Si la cuenta
 cambió, el operador debe consultar y revisar nuevamente antes de confirmar.
+
+La respuesta de preparación incluye `update.rows` con período, vencimiento,
+estado (`full`, `partial`, `settled` o `unallocated`), fuente, capital y recargo
+anteriores, total anterior, capital y recargo propuestos, total, diferencia y
+explicación. `capitalTotal`, `surchargeTotal`, `unallocatedBalance`,
+`creditsPreserved`, `balanceAfter` y `adjustment` son los totales del servidor.
+Los primeros dos suman sólo las filas mensuales. La interfaz exige un desglose
+válido para ofrecer una actualización y lo vuelve a mostrar en la revisión final.
 
 El cliente no encadena escrituras a la ficha, al plan y al pago. Tampoco guarda
 el convenio mediante el editor anterior de `member_payment_plans`.
