@@ -1,0 +1,31 @@
+.shift-fields, .shift-category { min-width: 0; margin: 0; }
+.shift-fields { display: grid; gap: 1rem; padding: 0; border: 0; }
+.shift-category { border: 1px solid var(--glass-border, #52635b); border-radius: 12px; padding: .8rem; }
+.shift-category legend { font-weight: 700; padding: 0 .3rem; }
+.shift-category p { margin: 0 0 .6rem; font-size: .88rem; }
+.shift-methods { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .7rem; }
+.shift-methods input { width: 100%; min-width: 0; box-sizing: border-box; }
+.shift-summary { display: grid; gap: .4rem; font-variant-numeric: tabular-nums; }
+.shift-summary div { display: flex; justify-content: space-between; }
+.shift-summary div:last-child { border-top: 1px solid currentColor; padding-top: .5rem; font-weight: bold; }
+
+.gate-income .shift-identification { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: .75rem; }
+.shift-identification > label, .shift-identification .form-input { min-width: 0; width: 100%; box-sizing: border-box; }
+.shift-receiver { margin: -.4rem 0 0; color: var(--text-secondary); font-size: .85rem; }
+.shift-sales { display: grid; gap: .9rem; }
+.shift-sales .shift-category { border-color: var(--border-color); padding: .7rem 1rem 1rem; }
+.shift-sales .shift-category legend { font-size: 1.05rem; }
+.shift-sales .shift-category p { color: var(--text-secondary); }
+.shift-unit-input { position: relative; display: block; }
+.shift-unit-input input { padding-inline-end: 4.6rem; min-height: 44px; font-variant-numeric: tabular-nums; }
+.shift-unit-input > span { position: absolute; inset-inline-end: .7rem; top: 50%; transform: translateY(-50%); pointer-events: none; font-size: .75rem; color: var(--text-secondary); }
+.shift-summary { padding: 1rem; border-radius: .75rem; background: color-mix(in srgb, var(--emerald-accent, #269675) 12%, transparent); }
+.shift-summary div:last-child { margin-top: .3rem; border-color: var(--border-color); font-size: 1.12rem; }
+.shift-history-title { margin: .5rem 0 -.5rem; }
+@media (max-width: 600px) {
+  .gate-income .shift-identification { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .shift-porter { grid-column: 1 / -1; }
+  .gate-income-form { padding: 1rem .8rem; }
+  .shift-sales .shift-category { padding-inline: .65rem; }
+  .shift-unit-input input { font-size: 1rem; }
+}

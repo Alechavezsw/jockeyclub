@@ -778,3 +778,18 @@ export async function replaceTableRows(table, rows) {
   const saved = await unwrap(sb().from(table).insert(rows).select());
   return saved || [];
 }
+
+export async function recordPorterShift(item) {
+  const result = await unwrap(sb().rpc('record_porter_shift', {
+    request_id: item.id,
+    turn_day: item.date,
+    porter_id: item.renderedById,
+    book: item.bookNumber,
+    detail: item.notes,
+    breakdown: item.shift.lines,
+  }), 'No se pudo registrar la rendición');
+  return {
+    income: M.otherIncomeFromRow(result.income),
+    journal: M.journalFromRow(result.journal.entry, result.journal.lines),
+  };
+}
