@@ -36,6 +36,25 @@ function historicalPlan(overrides = {}) {
 }
 
 const corte = { total: 500000, capital: 480000, recargos: 20000, intereses: 0, sinImputar: 0, periodos: 8, corte: '2026-11-03' };
+const corteWithCredit = {
+  total: 740000.45, capital: 751000, recargos: 24000.45,
+  intereses: 0, sinImputar: -35000, periodos: 16, corte: '2026-11-03',
+};
+
+function historyWithCredit() {
+  return historicalPlan({
+    month_count: 16, original_capital: 751000, original_surcharge: 24000.45,
+    credits_applied: 0, flags: ['contradictory_category'],
+    periods: [
+      ['2025-03', 35000], ['2025-04', 41000], ['2025-05', 41000], ['2025-06', 41000],
+      ['2025-07', 41000], ['2025-08', 41000], ['2025-09', 41000], ['2025-10', 50000],
+      ['2025-11', 50000], ['2025-12', 50000], ['2026-01', 50000], ['2026-02', 50000],
+      ['2026-03', 50000], ['2026-04', 50000], ['2026-05', 60000], ['2026-06', 60000],
+    ].map(([period, capital]) => ({
+      period, capital, blocked: true, complete: false, evidence: 'deudas-mes', lineKind: 'monthly',
+    })),
+  });
+}
 
 describe('reinstatementDebtBreakdown', () => {
   it('explica los $500.000 de una cuenta de prueba con importes históricos sin usar la simulación ni fabricar cuotas', () => {
@@ -154,5 +173,53 @@ describe('reinstatementDebtBreakdown', () => {
     expect(result.history.documentedTotal).toBe(100.51);
     expect(result.history.unallocated).toBe(50.20);
     expect(result.history.difference).toBe(0);
+  });
+
+  it('desglosa 751.000 + 24.000,45 − 35.000 como 740.000,45 sin cambiar saldo ni meses', () => {
+    const account = { ...member, outstandingBalance: 740000.45 };
+    const plan = historyWithCredit();
+    const before = structuredClone({ account, plan, corteWithCredit });
+    const result = reinstatementDebtBreakdown(account, { plan, corte: corteWithCredit });
+    expect(result.balance).toBe(740000.45);
+    expect(result.current.rows).toEqual([]);
+    expect(result.history).toMatchObject({
+      capital: 751000, surcharge: 24000.45, credit: 35000, unallocated: 0,
+      total: 740000.45, documentedTotal: 740000.45, difference: 0,
+    });
+    expect(result.history.rows.filter(row => row.period)).toHaveLength(16);
+    expect(result.history.rows.find(row => row.key === 'history:credit')).toMatchObject({
+      period: '', concept: 'Crédito histórico incluido en el total', amount: -35000,
+      detail: 'Importe acreedor informado en el corte de LILA, ya descontado del total histórico.',
+    });
+    expect(result.history.flags).not.toContain('La suma del detalle histórico difiere del total del antecedente. Requiere conciliación.');
+    expect({ account, plan, corteWithCredit }).toEqual(before);
+  });
+
+  it('explica el mismo crédito con un corte sin meses, sin descontarlo dos veces del capital', () => {
+    const result = reinstatementDebtBreakdown({ ...member, outstandingBalance: 740000.45 }, { corte: corteWithCredit });
+    expect(result.history.rows).toHaveLength(3);
+    expect(result.history.rows.every(row => row.period === '')).toBe(true);
+    expect(result.history.rows.find(row => row.key === 'history:unallocated').amount).toBe(751000);
+    expect(result.history.rows.find(row => row.key === 'history:credit').amount).toBe(-35000);
+    expect(result.history.documentedTotal).toBe(740000.45);
+    expect(result.history.difference).toBe(0);
+  });
+
+  it('conserva una discrepancia real aunque el corte también documente un crédito', () => {
+    const plan = historyWithCredit();
+    plan.periods[0].capital += 1000;
+    const result = reinstatementDebtBreakdown({ ...member, outstandingBalance: 740000.45 }, { plan, corte: corteWithCredit });
+    expect(result.history.credit).toBe(35000);
+    expect(result.history.total).toBe(740000.45);
+    expect(result.history.documentedTotal).toBe(741000.45);
+    expect(result.history.flags).toContain('La suma del detalle histórico difiere del total del antecedente. Requiere conciliación.');
+  });
+
+  it('sin corte no convierte el crédito simulado del plan en una deducción histórica', () => {
+    const result = reinstatementDebtBreakdown(member, { plan: historicalPlan({ credits_applied: 35000 }) });
+    expect(result.history.credit).toBe(0);
+    expect(result.history.rows.some(row => row.key === 'history:credit')).toBe(false);
+    expect(result.history.total).toBe(500000);
+    expect(result.history.documentedTotal).toBe(500000);
   });
 });

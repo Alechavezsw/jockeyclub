@@ -94,6 +94,46 @@ describe('desglose visible al reincorporar', () => {
     expect(screen.getByText(/Diferencia entre el saldo actual y estos movimientos/).textContent).toContain('30.000');
   });
 
+  it('muestra y exporta el crédito histórico separado sin presentar una diferencia falsa', async () => {
+    const account = { ...member, outstandingBalance: 740000.45 };
+    repos.getMember.mockResolvedValue(account);
+    repos.listFeeLedgerLinesByMemberNumber.mockResolvedValue([]);
+    repos.getLilaDeudaAnterior.mockResolvedValue({
+      total: 740000.45, capital: 751000, recargos: 24000.45, intereses: 0, sinImputar: -35000, periodos: 16,
+    });
+    repos.getInactiveDebtPlan.mockResolvedValue({
+      ...plan, original_capital: 751000, original_surcharge: 24000.45, credits_applied: 0,
+      flags: ['contradictory_category'],
+      periods: [
+        ['2025-03', 35000], ['2025-04', 41000], ['2025-05', 41000], ['2025-06', 41000],
+        ['2025-07', 41000], ['2025-08', 41000], ['2025-09', 41000], ['2025-10', 50000],
+        ['2025-11', 50000], ['2025-12', 50000], ['2026-01', 50000], ['2026-02', 50000],
+        ['2026-03', 50000], ['2026-04', 50000], ['2026-05', 60000], ['2026-06', 60000],
+      ].map(([period, capital]) => ({
+        period, capital, blocked: true, complete: false, evidence: 'deudas-mes', lineKind: 'monthly',
+      })),
+    });
+    mount(account);
+    const table = await historyTable();
+    const credit = within(table).getByText('Crédito histórico incluido en el total').closest('tr');
+    expect(within(credit).getAllByRole('cell')[1].textContent).toMatch(/^-\$\s*35\.000,00$/);
+    expect(credit.textContent).toContain('ya descontado del total histórico');
+    expect(screen.getByText(/Saldo Connect:.*740\.000,45/)).toBeTruthy();
+    expect(screen.queryByText(/Diferencia con el total histórico/)).toBeNull();
+    expect(screen.queryByText(/La suma del detalle histórico difiere/)).toBeNull();
+    expect(screen.getByText(/El total histórico coincide con el saldo actual/)).toBeTruthy();
+    const pdf = screen.getByRole('button', { name: 'Descargar desglose en PDF' });
+    await waitFor(() => expect(pdf.disabled).toBe(false));
+    fireEvent.click(pdf);
+    await waitFor(() => expect(downloadReinstatementDebtPdf).toHaveBeenCalledOnce());
+    expect(downloadReinstatementDebtPdf.mock.calls[0][0].breakdown.history).toMatchObject({
+      credit: 35000, total: 740000.45, documentedTotal: 740000.45,
+      rows: expect.arrayContaining([expect.objectContaining({ key: 'history:credit', amount: -35000 })]),
+    });
+    expect(wizard.member.outstandingBalance).toBe(740000.45);
+    expect(wizard.member.duesQuote).toBeUndefined();
+  });
+
   it('el historial de una cuenta saldada no se presenta como deuda nueva ni se envía como cuotas', async () => {
     repos.getMember.mockResolvedValue({ ...member, outstandingBalance: 0 });
     mount();
