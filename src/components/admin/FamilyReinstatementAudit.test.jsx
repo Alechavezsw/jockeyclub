@@ -10,7 +10,7 @@ vi.mock('../../lib/supabase', () => ({ isSupabaseConfigured: true, supabase: nul
 vi.mock('../../data/bootstrap', () => ({ repos: {
   listFamilyAuditCases: vi.fn(), resolveFamilyAuditCase: vi.fn(), getMember: vi.fn(),
   listFeeLedgerLinesByMemberNumber: vi.fn(),getLilaDeudaAnterior: vi.fn(),listHouseholdByPrincipal: vi.fn(),
-  getMemberByNumber: vi.fn(),getLilaGrupoFamiliar: vi.fn(),
+  getMemberByNumber: vi.fn(),getLilaGrupoFamiliar: vi.fn(),getInactiveDebtPlan: vi.fn(),
 } }));
 const example = {
   id:'ficha-ficticia',member_number:'101',full_name:'Integrante de prueba',signals:['lila'],
@@ -99,6 +99,7 @@ describe('entrada de auditoría al trámite habitual', () => {
     repos.getMember.mockResolvedValue(fresh);
     repos.listFeeLedgerLinesByMemberNumber.mockResolvedValue([]);
     repos.getLilaDeudaAnterior.mockResolvedValue(null);
+    repos.getInactiveDebtPlan.mockResolvedValue(null);
     repos.getLilaGrupoFamiliar.mockResolvedValue(null);
     repos.getMemberByNumber.mockResolvedValue(null);
     repos.listHouseholdByPrincipal.mockResolvedValue([]);

@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Copy, Eye, EyeOff, FileDown, KeyRound, Mail, RefreshCw, Search, Sparkles, X } from 'lucide-react';
 
 const LilaArchiveModal = lazy(() => import('./LilaArchiveModal'));
+const EMPTY_MEMBERS = Object.freeze([]);
 import { openJevFloat } from './jevFloatBus';
 import { collectionDiscount } from '../../domain/members/memberPayments';
 
@@ -27,45 +28,15 @@ import { isTitularMember, memberMatchesDirectoryQuery } from '../../domain/membe
 import { PADRON_BAJA_OPTIONS } from '../../domain/members/membershipMoves';
 import { money } from '../../domain/money';
 import { isHistoricalDuplicateMember } from '../../domain/members/memberDuplicates';
-import { appMonthlyDebtForMember } from '../../domain/accounting/appMonthlyDebts';
-import { downloadDuesDebtPdf } from '../../domain/accounting/exportDuesDebtPdf';
-import { collectionPeriodChoices, reactivateChargeQuote } from '../../domain/members/dues';
-import { duesMonthLabel, duesMonthsPhrase } from '../../domain/members/duesImputations';
+import { downloadReinstatementDebtPdf } from '../../domain/accounting/exportReinstatementDebtPdf';
+import { reinstatementDebtBreakdown } from '../../domain/members/reinstatementDebtBreakdown';
+import { reactivateChargeQuote } from '../../domain/members/dues';
+import { duesMonthLabel } from '../../domain/members/duesImputations';
 import { todayISODateAR } from '../../lib/arDate';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { repos } from '../../data/bootstrap';
 import ReactivacionCuenta from './ReactivacionCuenta';
-
-function reactivateDebtPdfPayload(member) {
-  if (!member) return null;
-  const fromStanding = appMonthlyDebtForMember(member, { today: new Date() });
-  if (fromStanding?.months?.length) return fromStanding;
-  const choices = collectionPeriodChoices(member, new Date());
-  const months = choices.map((row) => ({
-    periodKey: String(row.dueOn).slice(0, 7),
-    periodLabel: row.label || duesMonthLabel(row.dueOn),
-    dueOn: row.dueOn,
-    capital: money(row.capital),
-    interest: money(row.surcharge),
-  }));
-  const capital = months.reduce((sum, row) => sum + money(row.capital), 0);
-  const interest = months.reduce((sum, row) => sum + money(row.interest), 0);
-  const ficha = money(Math.max(0, Number(member.outstandingBalance) || 0));
-  const totalDebt = money(Math.max(ficha, capital + interest));
-  if (!(totalDebt > 0.01) && !months.length) return null;
-  return {
-    memberNumber: member.memberId || member.memberNumber,
-    memberName: member.name,
-    dni: member.documentNumber || member.dni || '',
-    socialFee: member.tier || '',
-    standing: totalDebt > 0.01 ? 'Con saldo' : 'Al día',
-    capital: capital || ficha,
-    interest,
-    unallocated: months.length ? Math.max(0, money(ficha - capital)) : ficha,
-    totalDebt,
-    months,
-  };
-}
+import ReinstatementDebtBreakdown from './ReinstatementDebtBreakdown';
 
 /**
  * Modal de motivo (suspender / activar / baja) — queda auditado.
@@ -641,7 +612,7 @@ export function HouseholdGroupBajaModal({
  */
 export function MemberReactivateModal({
   open,
-  members = [],
+  members = EMPTY_MEMBERS,
   initialMember = null,
   onClose,
   onConfirm,
@@ -655,6 +626,7 @@ export function MemberReactivateModal({
   const [readError, setReadError] = useState('');
   const [priced, setPriced] = useState(null);
   const [corteDebt, setCorteDebt] = useState(undefined);
+  const [historyRead, setHistoryRead] = useState(null);
   const [reasonId, setReasonId] = useState('');
   const [presentedOn, setPresentedOn] = useState(() => todayISODateAR());
   const [detail, setDetail] = useState('');
@@ -673,6 +645,7 @@ export function MemberReactivateModal({
     setSelected(initialMember || null);
     setPriced(null);
     setReadError('');
+    setHistoryRead(null);
     setDiscountInput('');
     setDiscountDetail('');
     operationKey.current = null;
@@ -728,6 +701,7 @@ export function MemberReactivateModal({
 
   useEffect(() => {
     setReadError('');
+    setHistoryRead(null);
     if (!open || !selected || !isSupabaseConfigured) {
       setPriced(selected);
       setCorteDebt(null);
@@ -736,6 +710,12 @@ export function MemberReactivateModal({
     let cancelled = false;
     setPriced(null);
     setCorteDebt(undefined);
+    repos.getInactiveDebtPlan(selected.memberId, selected.id).then(plan => {
+      if (!cancelled) setHistoryRead({ id: selected.id, memberNumber: selected.memberId, plan, error: '' });
+    }).catch(err => {
+      if (!cancelled) setHistoryRead({ id: selected.id, memberNumber: selected.memberId, plan: null,
+        error: err?.message || 'No se pudo consultar el desglose histórico.' });
+    });
     Promise.all([
       repos.getMember(selected.id),
       repos.listFeeLedgerLinesByMemberNumber(selected.memberId),
@@ -776,6 +756,15 @@ export function MemberReactivateModal({
   const ledgerReady = !isSupabaseConfigured || Array.isArray(quoteMember?.feeLedgerLines);
   const corteReady = !isSupabaseConfigured || corteDebt !== undefined;
   const booksReady = Boolean(reviewed && ledgerReady && corteReady && !readError);
+  const historyMatches = Boolean(historyRead && selected && historyRead.id === selected.id
+    && String(historyRead.memberNumber) === String(selected.memberId));
+  const historyLoading = Boolean(isSupabaseConfigured && selected && !historyMatches);
+  const historyError = historyMatches ? historyRead.error : '';
+  const debtBreakdown = booksReady ? reinstatementDebtBreakdown(reviewed, {
+    ledgerLines: reviewed.feeLedgerLines || [],
+    corte: corteDebt || null,
+    plan: historyMatches ? historyRead.plan : null,
+  }) : null;
   const chargeQuote = selected && booksReady
     ? reactivateChargeQuote(quoteMember, {
       ledgerLines: quoteMember?.feeLedgerLines || [],
@@ -783,7 +772,6 @@ export function MemberReactivateModal({
     })
     : { amount: 0, choices: [], source: 'pending' };
   const owedChoices = chargeQuote.choices;
-  const owedTotal = chargeQuote.amount;
   const discountValue = Number(discountInput || 0);
   const principal = String(reviewed?.familyPrincipalNumber || reviewed?.meta?.familyPrincipalNumber || reviewed?.memberId || '');
   const discountAllowed = isSupabaseConfigured && booksReady && eligible && saldo > 0.009
@@ -863,22 +851,16 @@ export function MemberReactivateModal({
   };
 
   const downloadDebtPdf = async () => {
-    if (!selected) {
-      setError('Elegí el socio.');
+    if (!booksReady || historyLoading || historyError || !debtBreakdown) {
+      setError('Esperá a que termine la consulta del desglose de esta ficha.');
       return;
     }
     setPdfBusy(true);
     setError('');
     try {
-      let priced = selected;
-      if (selected?.id && typeof repos.listFrozenDuesAgreement === 'function') {
-        const agreement = await repos.listFrozenDuesAgreement(selected.id).catch(() => null);
-        if (agreement) priced = { ...selected, frozenDuesAgreement: agreement };
-      }
-      const debt = reactivateDebtPdfPayload(priced);
-      await downloadDuesDebtPdf({ member: priced, debt, asOf: new Date() });
+      await downloadReinstatementDebtPdf({ member: reviewed, breakdown: debtBreakdown, asOf: new Date() });
     } catch (err) {
-      setError(err?.message || 'No se pudo generar el PDF de meses adeudados.');
+      setError(err?.message || 'No se pudo generar el PDF del desglose.');
     } finally {
       setPdfBusy(false);
     }
@@ -890,7 +872,7 @@ export function MemberReactivateModal({
       onClose={busy ? undefined : onClose}
       labelledBy="member-reactivate-title"
       contentStyle={{
-        width: 'min(94vw, 640px)',
+          width: 'min(94vw, 760px)',
         padding: '1.25rem',
         background: 'var(--bg-secondary)',
         border: '1px solid var(--border-glass)',
@@ -970,11 +952,13 @@ export function MemberReactivateModal({
         <h4>Estado de cuenta</h4>
         {!booksReady ? <p role="status">Consultando saldo y movimientos…</p> : <>
           <p><strong>{saldo < -0.009 ? 'Saldo a favor: ' : 'Saldo Connect: '}{saldoLabel}</strong></p>
-          {chargeQuote.source === 'corte' && <p>Antecedente histórico LILA: {new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' }).format(owedTotal)}. No es un nuevo cobro ni un período mensual comprobado.</p>}
-          {owedChoices.length ? <table className="mp-moves"><caption>Desglose documentado</caption><thead><tr><th>Concepto / período</th><th>Capital</th><th>Recargo</th><th>Pendiente</th></tr></thead><tbody>
-            {owedChoices.map((row, index) => <tr key={row.dueOn + '-' + index}><td>{row.label || duesMonthLabel(row.dueOn)}</td><td>{money(row.capital).toLocaleString('es-AR')}</td><td>{money(row.surcharge).toLocaleString('es-AR')}</td><td>{money(row.payable).toLocaleString('es-AR')}</td></tr>)}
-          </tbody></table> : saldo > 0.009 ? <p>Saldo sin desglose mensual conciliado. No se inventan cuotas.</p> : <p>Sin cuotas pendientes verificadas en esta ficha.</p>}
-          {(reviewed?.familyPrincipalNumber || reviewed?.meta?.familyPrincipalNumber) && String(reviewed.familyPrincipalNumber || reviewed.meta?.familyPrincipalNumber) !== String(reviewed.memberId) && <p>La cuenta familiar corresponde al titular Nº {reviewed.familyPrincipalNumber || reviewed.meta?.familyPrincipalNumber}. No se duplica en este integrante.</p>}
+          <ReinstatementDebtBreakdown breakdown={debtBreakdown} historyLoading={historyLoading}
+            historyError={historyError} onRetry={() => setReload(n => n + 1)} />
+          <button type="button" className="btn btn-secondary btn-sm" onClick={downloadDebtPdf}
+            disabled={busy || pdfBusy || historyLoading || Boolean(historyError)}>
+            <FileDown size={14} aria-hidden="true" />
+            {pdfBusy ? 'PDF…' : 'Descargar desglose en PDF'}
+          </button>
         </>}
       </section>}
       {discountAllowed && <section aria-label="Descuento de reincorporación" style={{ marginBottom: '1rem' }}>
@@ -1003,7 +987,7 @@ export function MemberReactivateModal({
           <span className="form-label">Fecha de reincorporación</span>
           <input className="form-input" type="date" max={todayISODateAR()} value={presentedOn} onChange={e=>setPresentedOn(e.target.value)} disabled={busy} required />
         </label>
-        {selected && <ReactivacionCuenta member={reviewed || selected} propia={booksReady ? owedTotal : 0} lista={booksReady} movimientos={booksReady ? quoteMember?.feeLedgerLines || [] : null} />}
+        {selected && <ReactivacionCuenta member={reviewed || selected} lista={booksReady} movimientos={booksReady ? quoteMember?.feeLedgerLines || [] : null} />}
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginBottom: '0.85rem' }}>
         <button
           type="button"
@@ -1030,15 +1014,6 @@ export function MemberReactivateModal({
         >
           <Sparkles size={14} aria-hidden="true" />
           Que JEV busque
-        </button>
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          onClick={downloadDebtPdf}
-          disabled={busy || pdfBusy || !selected}
-        >
-          <FileDown size={14} aria-hidden="true" />
-          {pdfBusy ? 'PDF…' : 'Descargar PDF de meses'}
         </button>
       </div>
       </details>

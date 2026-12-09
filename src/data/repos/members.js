@@ -2440,6 +2440,27 @@ export async function getLilaDeudaAnterior(memberNumber) {
   };
 }
 
+/** Antecedentes mensuales de la auditoría de inactivos; no genera cuotas ni modifica saldos. */
+export async function getInactiveDebtPlan(memberNumber, memberId = null) {
+  const normalizeNumber = value => String(value || '').replace(/\D/g, '').replace(/^0+/, '');
+  const key = normalizeNumber(memberNumber);
+  if (!key || !isSupabaseConfigured) return null;
+  const rows = await unwrap(sb().rpc('list_inactive_debt_plan', {
+    p_klass: null,
+    p_number: key,
+  }), 'No se pudo leer el desglose histórico de deuda.');
+  if (rows == null || (Array.isArray(rows) && rows.length === 0)) return null;
+  if (!Array.isArray(rows) || rows.length !== 1) {
+    throw new Error('No se pudo verificar a qué ficha corresponde el desglose de deuda.');
+  }
+  const row = rows[0];
+  if (normalizeNumber(row?.member_number) !== key
+      || (memberId != null && String(row?.member_id || '').toLowerCase() !== String(memberId).toLowerCase())) {
+    throw new Error('El desglose de deuda no corresponde a la ficha seleccionada. Volvé a consultar el socio.');
+  }
+  return row;
+}
+
 /** Autorización de financiación POS en servidor (catálogo app_settings). */
 export async function authorizePosCardFinancingServer(payload = {}) {
   const { data, error } = await sb().rpc('authorize_pos_card_financing', {
