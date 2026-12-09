@@ -12,6 +12,13 @@ vi.mock('../../data/bootstrap', () => ({ repos: {
   listFeeLedgerLinesByMemberNumber: vi.fn(),getLilaDeudaAnterior: vi.fn(),listHouseholdByPrincipal: vi.fn(),
   getMemberByNumber: vi.fn(),getLilaGrupoFamiliar: vi.fn(),getInactiveDebtPlan: vi.fn(),
 } }));
+const wizard = vi.hoisted(() => ({ member: null }));
+vi.mock('./FamilyReinstatementWizard', () => ({ default: props => {
+  wizard.member = props.member;
+  return <section aria-label="Circuito familiar">
+    <button type="button" onClick={props.onCancel}>Cancelar</button>
+  </section>;
+} }));
 const example = {
   id:'ficha-ficticia',member_number:'101',full_name:'Integrante de prueba',signals:['lila'],
   principal:null,lila:'202',corte:'2026-11-03',target_name:'Titular de prueba',target_operational:true,
@@ -83,12 +90,12 @@ describe('remediación en el padrón', () => {
   });
 });
 
-function AuditDesk({ onConfirm }) {
+function AuditDesk({ onCompleted }) {
   const [selected,setSelected] = useState(null);
   return <>
     <FamilyReinstatementAudit onReactivate={setSelected} />
     <MemberReactivateModal open={Boolean(selected)} initialMember={selected}
-      members={[]} onClose={() => setSelected(null)} onConfirm={onConfirm} />
+      members={[]} onClose={() => setSelected(null)} onCompleted={onCompleted} />
   </>;
 }
 
@@ -105,66 +112,35 @@ describe('entrada de auditoría al trámite habitual', () => {
     repos.listHouseholdByPrincipal.mockResolvedValue([]);
   });
 
-  it('abre la ficha exacta, permite cancelar y pide confirmación expresa para esa persona',async () => {
-    const onConfirm = vi.fn().mockRejectedValueOnce(Error('Respuesta interrumpida')).mockResolvedValue(undefined);
-    render(<AuditDesk onConfirm={onConfirm} />);
-    const start = await screen.findByRole('button',{name:'Iniciar reincorporación'});
-    fireEvent.click(start);
-    await screen.findByRole('dialog',{name:'Reincorporar socio'});
+  it('abre la ficha exacta desde auditoría y cancelar no inicia una reincorporación', async () => {
+    const onCompleted = vi.fn();
+    render(<AuditDesk onCompleted={onCompleted} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Iniciar reincorporación' }));
+    await screen.findByRole('region', { name: 'Circuito familiar' });
     expect(repos.getMember).toHaveBeenCalledWith(example.id);
-    fireEvent.click(screen.getByRole('button',{name:'Cancelar'}));
-    expect(onConfirm).not.toHaveBeenCalled();
-    fireEvent.click(start);
-    fireEvent.change(await within(screen.getByRole('dialog')).findByRole('combobox',{name:'Motivo de reincorporación *'}),{target:{value:'revision'}});
-    const confirm = screen.getByRole('button',{name:'Volver al circuito normal'});
-    await waitFor(() => expect(confirm.disabled).toBe(false));
-    fireEvent.click(confirm);
-    await screen.findByText('Respuesta interrumpida');
-    fireEvent.click(confirm);
-    await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(2));
-    const [payload] = onConfirm.mock.calls[0];
-    expect(payload.member).toMatchObject(fresh);
-    expect(payload.requestId).toBeTruthy();
-    expect(onConfirm.mock.calls[1][0].requestId).toBe(payload.requestId);
+    expect(wizard.member).toMatchObject(fresh);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(onCompleted).not.toHaveBeenCalled();
     expect(repos.resolveFamilyAuditCase).not.toHaveBeenCalled();
   });
 
-  it('una lectura fallida y una ficha ya reactivada no se pueden confirmar',async () => {
+  it('una lectura fallida o una ficha ya activa no abre el circuito financiero', async () => {
     repos.getMember.mockRejectedValueOnce(Error('Ficha no disponible'))
-      .mockResolvedValueOnce({...fresh,status:'active',bajaFecha:null});
-    const onConfirm = vi.fn();
-    render(<AuditDesk onConfirm={onConfirm} />);
-    fireEvent.click(await screen.findByRole('button',{name:'Iniciar reincorporación'}));
-    fireEvent.change(await within(screen.getByRole('dialog')).findByRole('combobox',{name:'Motivo de reincorporación *'}),{target:{value:'revision'}});
+      .mockResolvedValueOnce({ ...fresh, status: 'active', bajaFecha: null });
+    render(<AuditDesk onCompleted={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Iniciar reincorporación' }));
     expect(await screen.findByText('Ficha no disponible')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button',{name:'Volver a consultar'}));
+    expect(screen.queryByRole('region', { name: 'Circuito familiar' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a consultar' }));
     await screen.findByText(/No está de baja/);
-    expect(screen.getByRole('button',{name:'Volver al circuito normal'}).disabled).toBe(true);
-    expect(onConfirm).not.toHaveBeenCalled();
-  });
-  it('presenta descuento autorizado y envía únicamente el saldo definitivo sin cuotas históricas duplicadas',async()=>{
-    const holder={...fresh,familyPrincipalNumber:'101',tier:'socio_familiar',outstandingBalance:70000};
-    repos.getMember.mockResolvedValue(holder);
-    const onConfirm=vi.fn().mockResolvedValue(undefined);
-    render(<MemberReactivateModal open initialMember={holder} members={[]} onClose={vi.fn()} onConfirm={onConfirm}/>);
-    const d=within(await screen.findByRole('dialog'));
-    const amount=await d.findByRole('spinbutton',{name:'Descuento autorizado ($)'});
-    const confirm=d.getByRole('button',{name:'Volver al circuito normal'});
-    fireEvent.change(d.getByRole('combobox',{name:'Motivo de reincorporación *'}),{target:{value:'revision'}});
-    fireEvent.change(amount,{target:{value:'80000'}});
-    expect(confirm.disabled).toBe(true);
-    fireEvent.change(amount,{target:{value:'20000'}});
-    expect(confirm.disabled).toBe(true);
-    fireEvent.change(d.getByRole('textbox',{name:'Referencia de autorización (acta o expediente) *'}),{target:{value:'Acta sintética de prueba'}});
-    expect(d.getByText(/Deuda definitiva:.*50.000/)).toBeTruthy();
-    fireEvent.click(confirm);
-    await waitFor(()=>expect(onConfirm).toHaveBeenCalledTimes(1));
-    expect(onConfirm.mock.calls[0][0]).toMatchObject({amount:50000,discount:20000,discountDetail:'Acta sintética de prueba',expectedAuxiliary:0,duesQuote:[]});
+    expect(screen.queryByRole('region', { name: 'Circuito familiar' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Volver al circuito normal' })).toBeNull();
   });
   it.each([{status:'active',operational:true},{status:'pending',operational:false}])(
     'omite la acción para casos fuera del circuito %j',async fields => {
       repos.listFamilyAuditCases.mockResolvedValue(page({...example,...fields,baja:null}));
-      render(<AuditDesk onConfirm={vi.fn()} />);
+      render(<AuditDesk onCompleted={vi.fn()} />);
       await screen.findByText(/Integrante de prueba · Nº 101/);
       expect(screen.queryByRole('button',{name:'Iniciar reincorporación'})).toBeNull();
     });

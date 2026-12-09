@@ -11,6 +11,9 @@ import {
 } from 'lucide-react';
 import MemberColoniaPanel from './MemberColoniaPanel';
 import MemberPaymentPlanSection from './MemberPaymentPlanSection';
+import FamilyReinstatementPlanSection from './FamilyReinstatementPlanSection';
+import { useFamilyReinstatementPlan } from '../../hooks/useFamilyReinstatementPlan';
+import { ordinaryDuesMember } from '../../domain/members/familyReinstatementPlan';
 import { planImputationsForDueOns } from '../../domain/members/paymentPlan';
 import { coloniaBadgeForHouseholdMember } from '../../domain/colonia/coloniaPortal';
 import { isSupabaseConfigured } from '../../lib/supabase';
@@ -40,7 +43,7 @@ import {
   membershipTenureLabel,
   shouldOfferVitalicio,
 } from '../../domain/members/membership';
-import { canAdjustMemberBalance, canChangeHouseholdTitularidad, canRemoveDuesSurcharge, canVoidDuesPayment, hasSystemAdminRole } from '../../domain/auth/roles';
+import { canAdjustMemberBalance, canChangeHouseholdTitularidad, canCollectDues, canRemoveDuesSurcharge, canVoidDuesPayment, hasSystemAdminRole } from '../../domain/auth/roles';
 import { profileEmailDisplay } from '../../domain/messaging/clubMailSearch';
 import { useAuth } from '../../context/AuthContext';
 import { formatDateTimeAR, formatInstantAR, todayISODateAR } from '../../lib/arDate';
@@ -459,6 +462,7 @@ export default function MemberProfilePanel({
   const [duesAdjustments, setDuesAdjustments] = useState(null);
   const [duesBooks, setDuesBooks] = useState(null);
   const [planReload, setPlanReload] = useState(0);
+  const familyPlanState = useFamilyReinstatementPlan(member, { reloadToken: planReload });
   const [lilaCorte, setLilaCorte] = useState(null);
   const setMembersRef = useRef(setMembers);
   setMembersRef.current = setMembers;
@@ -1490,13 +1494,14 @@ export default function MemberProfilePanel({
   const status = STATUS_COPY[member.status] || STATUS_COPY.pending;
   const appAccess = memberAppAccess(member);
   const duesExempt = isDuesExemptMember(member);
-  const duesBooksReady = selfService || !isSupabaseConfigured || duesBooks !== null;
-  const duesStanding = memberDuesStandingSummary({
+  const duesBooksReady = (selfService || !isSupabaseConfigured || duesBooks !== null) && familyPlanState.ready;
+  const duesStanding = memberDuesStandingSummary(ordinaryDuesMember({
     ...member,
+    familyReinstatementPlan: familyPlanState.plan,
     ...(Array.isArray(duesAdjustments) ? { duesPeriodAdjustments: duesAdjustments } : {}),
     ...(duesBooks?.lines?.length ? { feeLedgerLines: duesBooks.lines } : {}),
     ...(duesBooks?.agreement ? { frozenDuesAgreement: duesBooks.agreement } : {}),
-  });
+  }));
   const balance = duesStanding.clear ? 0 : duesStanding.totalDebt;
   const hasDebt = !duesStanding.clear && balance > 0;
   const debtMonthCount = (duesStanding.months || []).length;
@@ -1559,6 +1564,8 @@ export default function MemberProfilePanel({
 
   return (
     <div className="glass-card fade-in member-profile">
+      {familyPlanState.error && <p role="alert">{familyPlanState.error} <button type="button" className="btn btn-secondary btn-sm" onClick={familyPlanState.reload}>Volver a consultar el plan</button></p>}
+      {familyPlanState.plan?.status === 'active' && <p className="mp-balance-hint">Plan de reincorporación vigente · pendiente {formatCurrency(familyPlanState.plan.outstandingAmount)}. <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSection('plan')}>Ver calendario del plan</button></p>}
       <header className="mp-hero">
         <div className="mp-hero-main">
           <div className="mp-hero-toolbar">
@@ -2606,16 +2613,27 @@ export default function MemberProfilePanel({
         )}
 
         {section === 'plan' && (
-          <MemberPaymentPlanSection
-            member={member}
-            ledgerLines={duesBooks?.lines || []}
-            agreement={duesBooks?.agreement || null}
-            corte={lilaCorte?.deuda || null}
-            adjustments={duesAdjustments}
-            formatCurrency={formatCurrency}
-            selfService={selfService}
-            onCollect={() => setCollectOpen(true)}
-            reloadToken={planReload}
+          <FamilyReinstatementPlanSection key={member.id} member={member} planState={familyPlanState}
+            formatCurrency={formatCurrency} selfService={selfService}
+            canCollect={canCollect && canCollectDues({ roles, role })}
+            onPaid={async () => {
+              const fresh = await repos.getMember(member.id, { withPayments: true });
+              if (fresh) {
+                setMembers?.(previous => (previous || []).map(row => row.id === fresh.id ? { ...row, ...fresh } : row));
+              }
+              setPlanReload(value => value + 1);
+            }}
+            empty={<MemberPaymentPlanSection
+              member={member}
+              ledgerLines={duesBooks?.lines || []}
+              agreement={duesBooks?.agreement || null}
+              corte={lilaCorte?.deuda || null}
+              adjustments={duesAdjustments}
+              formatCurrency={formatCurrency}
+              selfService={selfService}
+              onCollect={() => setCollectOpen(true)}
+              reloadToken={planReload}
+            />}
           />
         )}
 

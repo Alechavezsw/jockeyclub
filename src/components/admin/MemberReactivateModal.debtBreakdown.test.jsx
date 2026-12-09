@@ -10,6 +10,11 @@ vi.mock('../../data/bootstrap', () => ({ repos: {
   getMember: vi.fn(), listFeeLedgerLinesByMemberNumber: vi.fn(),
   getLilaDeudaAnterior: vi.fn(), getInactiveDebtPlan: vi.fn(), searchMembersForReactivate: vi.fn(),
 } }));
+const wizard = vi.hoisted(() => ({ member: null }));
+vi.mock('./FamilyReinstatementWizard', () => ({ default: props => {
+  wizard.member = props.member;
+  return <section aria-label="Circuito familiar" />;
+} }));
 vi.mock('./ReactivacionCuenta', () => ({ default: () => null }));
 vi.mock('../../domain/accounting/exportReinstatementDebtPdf', () => ({ downloadReinstatementDebtPdf: vi.fn() }));
 
@@ -31,6 +36,7 @@ const plan = {
 const corte = { total: 500000, capital: 480000, recargos: 20000, intereses: 0, sinImputar: 0, periodos: 8 };
 
 beforeEach(() => {
+  wizard.member = null;
   repos.getMember.mockResolvedValue(member);
   repos.listFeeLedgerLinesByMemberNumber.mockResolvedValue([
     { id: 'paid-january', date: '2026-01-10', type: 'Cuota social', amount: 50000, collected: 50000, pending: 0 },
@@ -41,14 +47,14 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.resetAllMocks(); });
 
-function mount(initialMember = member, onConfirm = vi.fn().mockResolvedValue(undefined)) {
-  return { ...render(<MemberReactivateModal open initialMember={initialMember} onClose={vi.fn()} onConfirm={onConfirm} />), onConfirm };
+function mount(initialMember = member) {
+  return render(<MemberReactivateModal open initialMember={initialMember} onClose={vi.fn()} onCompleted={vi.fn()} />);
 }
 const historyTable = () => screen.findByRole('table', { name: 'Desglose por período y concepto del historial' });
 
 describe('desglose visible al reincorporar', () => {
   it('muestra el detalle real sin desplegar antecedentes y exporta la misma cuenta fresca', async () => {
-    const { onConfirm } = mount({ ...member, outstandingBalance: 1 });
+    mount({ ...member, outstandingBalance: 1 });
     const table = await historyTable();
     expect(table.closest('details')).toBeNull();
     expect(within(table).getByText(/febrero.*2026/i).closest('tr').textContent).toContain('50.000');
@@ -68,10 +74,10 @@ describe('desglose visible al reincorporar', () => {
     expect(downloadReinstatementDebtPdf.mock.calls[0][0]).toMatchObject({
       member, breakdown: { balance: 500000, current: { total: 0 }, history: { total: 500000 } },
     });
-    fireEvent.change(screen.getByRole('combobox', { name: 'Motivo de reincorporación *' }), { target: { value: 'revision' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Volver al circuito normal' }));
-    await waitFor(() => expect(onConfirm).toHaveBeenCalledOnce());
-    expect(onConfirm.mock.calls[0][0]).toMatchObject({ amount: 500000, duesQuote: [], discount: 0, expectedAuxiliary: 0 });
+    expect(wizard.member.outstandingBalance).toBe(500000);
+    expect(wizard.member.feeLedgerLines).toHaveLength(1);
+    expect(wizard.member.feeLedgerLines[0].pending).toBe(0);
+    expect(wizard.member.duesQuote).toBeUndefined();
   });
 
   it('mantiene visibles los movimientos parciales aunque no sumen el saldo de ficha', async () => {
@@ -90,14 +96,12 @@ describe('desglose visible al reincorporar', () => {
 
   it('el historial de una cuenta saldada no se presenta como deuda nueva ni se envía como cuotas', async () => {
     repos.getMember.mockResolvedValue({ ...member, outstandingBalance: 0 });
-    const { onConfirm } = mount();
+    mount();
     await historyTable();
     expect(screen.getByText(/La ficha no tiene deuda actual/)).toBeTruthy();
     expect(screen.queryByRole('table', { name: 'Movimientos pendientes en Connect' })).toBeNull();
-    fireEvent.change(screen.getByRole('combobox', { name: 'Motivo de reincorporación *' }), { target: { value: 'revision' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Volver al circuito normal' }));
-    await waitFor(() => expect(onConfirm).toHaveBeenCalledOnce());
-    expect(onConfirm.mock.calls[0][0]).toMatchObject({ amount: 0, duesQuote: [], discount: 0 });
+    expect(wizard.member.outstandingBalance).toBe(0);
+    expect(wizard.member.duesQuote).toBeUndefined();
   });
 
   it('muestra el error histórico, permite reintentar y evita exportar un detalle incompleto', async () => {
@@ -123,7 +127,7 @@ describe('desglose visible al reincorporar', () => {
     repos.getLilaDeudaAnterior.mockResolvedValue(null);
     repos.getInactiveDebtPlan.mockResolvedValue({ member_id: other.id, member_number: '204', original_capital: 40000,
       periods: [{ period: '2026-11', capital: 40000, lineKind: 'monthly', complete: true }] });
-    rerender(<MemberReactivateModal open initialMember={other} onClose={vi.fn()} onConfirm={vi.fn()} />);
+    rerender(<MemberReactivateModal open initialMember={other} onClose={vi.fn()} onCompleted={vi.fn()} />);
     await screen.findByText('Segunda persona');
     await waitFor(() => expect(screen.getByRole('table', { name: 'Desglose por período y concepto del historial' }).textContent).toMatch(/noviembre/i));
     finishOld(plan);
@@ -132,7 +136,7 @@ describe('desglose visible al reincorporar', () => {
   });
 
   it('abre el buscador antes de elegir socio sin acceder a una cuenta indefinida', () => {
-    render(<MemberReactivateModal open onClose={vi.fn()} onConfirm={vi.fn()} />);
+    render(<MemberReactivateModal open onClose={vi.fn()} onCompleted={vi.fn()} />);
     expect(screen.getByRole('searchbox')).toBeTruthy();
     expect(repos.getInactiveDebtPlan).not.toHaveBeenCalled();
   });

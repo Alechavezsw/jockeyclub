@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Search, Filter, Plus, Check, CheckCircle2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Trash2, Users, UserMinus, UserPlus, X, CreditCard, Camera, FileDown, FileSpreadsheet, Pencil, KeyRound, MoreVertical } from 'lucide-react';
-import { collectionPeriodChoices, duesOnJoin, isAmetDuesMember, isDuesExemptMember, pinDuesDueDate, quotaHeadline, toWhatsAppPhone } from '../../domain/members/dues';
-import { duesMonthsPhrase } from '../../domain/members/duesImputations';
+import { duesOnJoin, isAmetDuesMember, isDuesExemptMember, pinDuesDueDate, toWhatsAppPhone } from '../../domain/members/dues';
 import { persistDuesCollection, recordDuesCollection } from '../../domain/members/memberPayments';
 import { deliverPaymentReceipt } from '../../domain/payments/deliverPaymentReceipt';
 import { exportMembersExcel } from '../../domain/members/exportMembersExcel';
@@ -18,7 +17,7 @@ import {
   memberAppAccess,
   reasonLabel as lifecycleReasonLabel,
 } from '../../domain/members/memberAdminActions';
-import { buildBajaCertificate, buildReactivacionCertificate } from '../../domain/members/bajaCertificate';
+import { buildBajaCertificate } from '../../domain/members/bajaCertificate';
 import { exportBajaCertificatePdf } from '../../domain/members/exportBajaCertificatePdf';
 import {
   duesStandingDisplayAmount,
@@ -32,7 +31,6 @@ import {
   accessInviteMailError,
   buildAccessInvite,
   markAccessApproved,
-  applyJoinApplicationToMember,
   markApplicationApproved,
   matchMemberForAccessRequest,
   portalLoginUrl,
@@ -1052,7 +1050,7 @@ export default function MembersTab({
   ));
   const [exactTitulares, setExactTitulares] = useState(null);
   const [exactActivos, setExactActivos] = useState(() => Number(membersCount) || 0);
-  const [inactiveOpenToken, setInactiveOpenToken] = useState(0);
+  const [inactiveOpenToken] = useState(0);
   const [inactiveCount, setInactiveCount] = useState(null);
   const [inactiveReady, setInactiveReady] = useState(false);
   const [inactiveLoading, setInactiveLoading] = useState(false);
@@ -1906,6 +1904,10 @@ export default function MembersTab({
 
   const openLifecycle = (member, action) => {
     if (!allowPadronWrite) return;
+    if (action === 'activate') {
+      openReactivate(member);
+      return;
+    }
     setLifecycleError('');
     setLifecycleTarget({ member, action });
   };
@@ -1935,21 +1937,8 @@ export default function MembersTab({
       setTimeout(() => setActionFlash(''), 3200);
       return savedMember;
     }
-    if (action === 'activate' && isSupabaseConfigured) {
-      const saved = await repos.setMemberLifecycle(member, {
-        ...payload, status: 'active', action, actorName, actorId, actorEmail,
-      });
-      // La transacción ya persistió esta ficha. Actualizar las vistas no vuelve a guardarla.
-      const full = { ...saved, recordScope: 'full' };
-      const merge = rows => rows.some(row => row.id === full.id)
-        ? rows.map(row => row.id === full.id ? mergeMemberRecord(row, full) : row)
-        : [...rows, full];
-      setMembers?.(merge);
-      setPadronReview(rows => rows && merge(rows));
-      refreshSearch();
-      setReactivationEpoch(n => n + 1);
-      setActionFlash(`Reincorporación confirmada · ${full.name} volvió al padrón operativo.`);
-      return full;
+    if (action === 'activate') {
+      throw new Error('Usá el circuito de actualización de deuda y reincorporación familiar.');
     }
     const baseMember = action === 'delete' ? prepareFamilyMemberForBaja(member) : member;
     const nextMeta = buildLifecycleMeta(collectMemberMeta(baseMember), {
@@ -2077,35 +2066,31 @@ export default function MembersTab({
     setReactivateOpen(true);
   };
 
-  const handleReactivateConfirm = async (payload) => {
-    const member = payload.member;
-    const saved = await commitLifecycle(member, 'activate', payload);
-    if (!isOperationalMember(saved)) throw new Error('La ficha no quedó operativa.');
-    const certificateMember = saved || member;
-    const owedMonthsLabel = String(payload.owedMonthsLabel || '').trim()
-      || duesMonthsPhrase(
-        collectionPeriodChoices(certificateMember, new Date()).map((row) => String(row.dueOn).slice(0, 10)),
-      );
-    const certificate = buildReactivacionCertificate({
-      member: certificateMember,
-      reasonLabel: payload.reasonLabel,
-      detail: payload.detail,
-      presentedOn: payload.presentedOn,
-      amount: payload.amount,
-      owedMonthsLabel,
-      actorName: saved?.reactivateActorName || actorName,
-      registeredAt: saved?.reactivateRegistradaAt,
-      tierLabel: getTierDisplayName(payload.member.tier, tierCatalog),
-      club: libreDeudaClub(),
-    });
-    try {
-      await exportBajaCertificatePdf(certificate);
-    } catch {
-      setActionFlash(`Reactivación registrada: ${member.name}. No se pudo generar el PDF.`);
-      setTimeout(() => setActionFlash(''), 4200);
+  const handleReinstatementCompleted = async (result) => {
+    // La RPC ya confirmó pago/convenio y todo el grupo. Aquí solo se actualizan las vistas.
+    const ids = [...new Set(result.householdIds || [])];
+    const reads = await Promise.allSettled(ids.map(id => repos.getMember(id)));
+    const fresh = reads.flatMap((read, index) => (
+      read.status === 'fulfilled' && read.value?.id === ids[index] && isOperationalMember(read.value)
+        ? [{ ...read.value, recordScope: 'full' }] : []
+    ));
+    const byId = new Map(fresh.map(member => [member.id, member]));
+    const merge = (rows = []) => {
+      const existing = new Set(rows.map(row => row.id));
+      return [
+        ...rows.map(row => byId.has(row.id) ? mergeMemberRecord(row, byId.get(row.id)) : row),
+        ...fresh.filter(row => !existing.has(row.id)),
+      ];
+    };
+    if (fresh.length) {
+      setMembers?.(merge);
+      setPadronReview(rows => rows && merge(rows));
     }
-    setReactivateOpen(false);
-    setReactivateMember(null);
+    refreshSearch();
+    setReactivationEpoch(n => n + 1);
+    const resolution = result.plan ? 'Plan registrado' : result.payment ? 'Pago registrado' : 'Cuenta revisada';
+    const refreshNote = fresh.length === ids.length ? '' : ' Actualizá el padrón para ver todas las fichas.';
+    setActionFlash(`${resolution}. Reincorporación familiar confirmada.${refreshNote}`);
   };
 
   const openCredentials = (member) => {
@@ -3638,7 +3623,7 @@ export default function MembersTab({
           setReactivateOpen(false);
           setReactivateMember(null);
         }}
-        onConfirm={handleReactivateConfirm}
+        onCompleted={handleReinstatementCompleted}
       />
 
       <MemberLifecycleModal

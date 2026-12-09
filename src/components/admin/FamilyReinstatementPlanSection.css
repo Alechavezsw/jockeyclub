@@ -1,0 +1,19 @@
+.family-plan { display: grid; gap: 1rem; min-width: 0; }
+.family-plan-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: start; gap: .75rem; }
+.family-plan-head h3, .family-plan-head p, .family-plan-receipt p { margin: 0 0 .4rem; }
+.family-plan-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .7rem; margin: 0; }
+.family-plan-summary > div { padding: .8rem; border: 1px solid var(--border-glass); border-radius: .65rem; background: var(--bg-secondary); }
+.family-plan-summary dt, .family-plan-note { color: var(--text-secondary); font-size: .85rem; }
+.family-plan-summary dd { margin: .4rem 0 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+.family-plan-table { overflow-x: auto; max-width: 100%; }
+.family-plan-table table { min-width: 470px; }
+.family-plan-table td, .family-plan-table th { font-variant-numeric: tabular-nums; }
+.family-plan-payment { display: grid; gap: .8rem; padding: 1rem; border: 1px solid var(--border-glass); border-radius: .7rem; }
+.family-plan-payment h4 { margin: 0; }
+.family-plan-fields { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; }
+.family-plan-payment label { display: grid; gap: .35rem; font-size: .9rem; }
+.family-plan-payment .family-plan-confirm { display: flex; align-items: center; gap: .5rem; }
+.family-plan-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
+.family-plan-error { color: var(--danger, #b42318); }
+.family-plan-receipt { border: 1px solid var(--border-glass); padding: .8rem; border-radius: .6rem; }
+@media (max-width: 560px) { .family-plan-summary, .family-plan-fields { grid-template-columns: 1fr; } .family-plan-payment { padding: .7rem; } }

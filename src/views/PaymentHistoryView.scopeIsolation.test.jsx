@@ -72,6 +72,27 @@ afterEach(() => {
 });
 
 describe('Portal del socio: cobrar solo cuota social', () => {
+  it('mantiene visible un adicional del mes financiado y no lo incluye en el QR ordinario', () => {
+    const current = fixture({ tennisPending: 0 });
+    current.cuotaCategories = ['SOCIO FAMILIAR'];
+    current.outstandingBalance = 160000;
+    current.feeLedgerLines = [
+      { id: 'fixture-original', date: '2026-11-01', type: 'Cuota (SOCIO FAMILIAR)', amount: 70000, pending: 70000, collected: 0 },
+      { id: 'fixture-added', date: '2026-11-15', type: 'Cuota (SOCIO FAMILIAR)', amount: 20000, pending: 20000, collected: 0 },
+      { id: 'fixture-current', date: '2026-12-01', type: 'Cuota (SOCIO FAMILIAR)', amount: 70000, pending: 70000, collected: 0 },
+    ];
+    current.duesOpenPeriods = [];
+    current.familyReinstatementPlan = { id: 'fixture-formal-plan', memberId: current.id, status: 'active',
+      accountBalance: 160000, outstandingAmount: 70000, remainingFinanced: 70000,
+      coveredPeriods: [{ dueOn: '2026-11-10', amount: 70000, pending: 70000 }],
+      ledgerSources: [{ id: 'fixture-original', pending: 70000 }], installments: [], unallocatedFinanced: 0 };
+    standin(current);
+    expect(screen.getByText(/20.000.*pendientes de conciliación/)).toBeTruthy();
+    const qr = screen.getByTestId('checkout-dues');
+    expect(qr.dataset.amount).toBe('70000');
+    expect(JSON.parse(qr.dataset.schedule)).toEqual([expect.objectContaining({ dueOn, capital: 70000 })]);
+  });
+
   it('desglosa $82.000: QR y adhesión social son $70.000, no incluyen tenis', () => {
     standin(fixture());
     const qr = screen.getByTestId('checkout-dues');
