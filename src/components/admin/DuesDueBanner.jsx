@@ -1,4 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { Banknote, ChevronDown } from 'lucide-react';
 import { buildWhatsAppDuesUrl, duesDueMoment } from '../../domain/members/dues';
@@ -251,6 +252,7 @@ export default function DuesDueBanner({
   cashMovements = null,
   afterCollect = null,
   unpaidTo = '',
+  unpaidHost,
 }) {
   const moment = duesDueMoment(today);
   const deferredMembers = useDeferredValue(members);
@@ -461,7 +463,9 @@ export default function DuesDueBanner({
           ) : null,
         })
         : unpaidTo ? (
-          <DueUnpaidAmountLink rows={unpaidRows} to={unpaidTo} />
+          unpaidHost
+            ? createPortal(<DueUnpaidAmountLink rows={unpaidRows} to={unpaidTo} />, unpaidHost)
+            : (unpaidHost === undefined ? <DueUnpaidAmountLink rows={unpaidRows} to={unpaidTo} /> : null)
         ) : (
           <>
             {afterCollect}

@@ -2,7 +2,7 @@ import { usePoolGateHolder } from '../../hooks/usePoolGateHolder';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  ArrowLeft, User, CreditCard, Users, Wallet, DoorOpen, CalendarDays,
+  ArrowLeft, User, CreditCard, Users, Wallet, DoorOpen, CalendarDays, Receipt,
   MessageSquare, ClipboardList, Activity, Phone, Mail, MapPin,
   Pencil, FileText, Ticket, Bell, IdCard, Cake, Heart, Flag, Clock,
   ShieldCheck, CalendarClock, Banknote, Building2, AlertTriangle,
@@ -114,6 +114,7 @@ const SECTIONS = [
   { id: 'colonia', label: 'Colonia', icon: Baby },
   { id: 'plan', label: 'Plan de pagos', icon: CalendarClock },
   { id: 'movimientos', label: 'Movimientos', icon: Wallet },
+  { id: 'cuenta', label: 'Cuenta corriente', icon: Receipt },
   { id: 'entradas', label: 'Entradas', icon: DoorOpen },
   { id: 'asistencia', label: 'Asistencia', icon: CalendarDays },
   { id: 'reclamos', label: 'Reclamos', icon: ClipboardList },
@@ -144,6 +145,18 @@ const TAX_LABELS = {
   responsable_inscripto: 'Responsable inscripto',
   exento: 'Exento',
 };
+
+function paymentAccountKind(payment) {
+  const scope = String(payment?.chargeScope || payment?.meta?.chargeScope || '').toLowerCase();
+  const text = `${payment?.concept || ''} ${payment?.periodLabel || ''}`.toLowerCase();
+  const tennis = Number(payment?.meta?.tennis || 0);
+  const quota = Number(payment?.quota || 0);
+  if (scope === 'abono_tenis' || (tennis > 0 && !(quota > 0)) || (/tenis/.test(text) && scope !== 'mixto' && scope !== 'social')) return 'Tenis';
+  if (scope === 'mixto' && tennis > 0) return 'Cuota y tenis';
+  if (scope === 'pileta' || scope === 'cuenta_pileta' || /pilet/.test(text)) return 'Pileta';
+  if (scope.includes('colonia') || /colonia/.test(text)) return 'Colonia';
+  return 'Cuota social';
+}
 
 function titleCase(value) {
   if (!value) return null;
@@ -237,6 +250,106 @@ function ContactRow({ icon: Icon, label, value, href }) {
 
 function Empty({ text }) {
   return <p className="mp-empty">{text}</p>;
+}
+
+function CuentaCorriente({ payments = [], pileta = [], colonia = [], formatCurrency }) {
+  const seen = new Set();
+  const rows = [];
+  const push = (row) => {
+    const key = `${row.kind}|${row.when}|${row.amount}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    rows.push(row);
+  };
+  for (const payment of payments) {
+    if (String(payment.status || '') === 'void') continue;
+    push({
+      id: payment.id || `${payment.date}-${payment.amount}`,
+      kind: paymentAccountKind(payment),
+      when: formatPaymentWhen(payment),
+      sort: paymentWhenStamp(payment) || payment.date || '',
+      detail: payment.concept || duesMethodLabel(payment.method, payment.bankName),
+      amount: Number(payment.amount) || 0,
+    });
+  }
+  for (const pass of pileta) {
+    const amount = Number(pass.payment_amount) || 0;
+    if (!(amount > 0)) continue;
+    push({
+      id: `pileta-${pass.id}`,
+      kind: 'Pileta',
+      when: formatShortDate(pass.access_date),
+      sort: pass.access_date || '',
+      detail: pass.payment_concept || 'Canon de pileta',
+      amount,
+    });
+  }
+  for (const pay of colonia) {
+    const amount = Number(pay.amount) || 0;
+    if (!(amount > 0) || String(pay.status || '') === 'void') continue;
+    push({
+      id: `colonia-${pay.id}`,
+      kind: 'Colonia',
+      when: formatShortDate(pay.created_at),
+      sort: pay.created_at || '',
+      detail: 'Pago de Colonia',
+      amount,
+    });
+  }
+  rows.sort((a, b) => String(b.sort).localeCompare(String(a.sort)));
+  if (!rows.length) return <Empty text="Sin pagos de cuota, tenis, pileta ni colonia." />;
+  return (
+    <div>
+      <p className="mp-section-lead">Todo lo cobrado: cuota social, tenis, pileta y colonia.</p>
+      {rows.map((row) => (
+        <div key={row.id} className="mp-list-row">
+          <span className="mp-list-when">{row.when}</span>
+          <span className="mp-list-main">
+            <strong>{row.kind}</strong>
+            <div className="mp-list-sub">{row.detail}</div>
+          </span>
+          <strong className="mp-list-amount">{formatCurrency(row.amount)}</strong>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function AsistenciaSocio({ ready, pileta = [], colonia = [], bookings = [] }) {
+  const visits = pileta.filter((row) => row.payment_method === 'asistencia' || row.source === 'attendance' || !(Number(row.payment_amount) > 0));
+  const coloniaDays = colonia.filter((row) => row.status && row.status !== 'ausente');
+  if (!ready) return <Empty text="Leyendo la asistencia…" />;
+  if (!visits.length && !coloniaDays.length && !bookings.length) {
+    return <Empty text="Sin asistencia de pileta, colonia ni reservas." />;
+  }
+  return (
+    <div>
+      <p className="mp-section-lead">Pileta, colonia y reservas de este socio.</p>
+      {visits.map((row) => (
+        <div key={`p-${row.id}`} className="mp-list-row">
+          <span className="mp-list-when">{formatShortDate(row.access_date)}</span>
+          <span className="mp-list-main">Pileta</span>
+          <strong className="tone-ok">{row.status === 'active' ? 'Ingresó' : titleCase(row.status)}</strong>
+        </div>
+      ))}
+      {coloniaDays.map((row) => (
+        <div key={`c-${row.id}`} className="mp-list-row">
+          <span className="mp-list-when">{formatShortDate(row.day)}</span>
+          <span className="mp-list-main">Colonia{row.note ? ` · ${row.note}` : ''}</span>
+          <strong className="tone-ok">{titleCase(row.status)}</strong>
+        </div>
+      ))}
+      {bookings.map((row) => (
+        <div key={`r-${row.id}`} className="mp-list-row">
+          <span className="mp-list-when">{formatShortDate(row.date)} {row.time}</span>
+          <span className="mp-list-main">{row.facilityName || 'Reserva'}</span>
+          <strong className={row.status === 'confirmed' ? 'tone-ok' : 'tone-warn'}>
+            {row.status === 'confirmed' ? 'Confirmada' : titleCase(row.status)}
+          </strong>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 const FAMILY_RELATIONSHIPS = ['Titular', 'Cónyuge', 'Hijo/a', 'Padre/Madre', 'Hermano/a', 'Nieto/a', 'Grupo familiar', 'Otro'];
@@ -452,6 +565,9 @@ export default function MemberProfilePanel({
   const [householdEpoch, setHouseholdEpoch] = useState(0);
   const [groupPrincipal, setGroupPrincipal] = useState({ memberId: '', number: '' });
   const [coloniaEnrollments, setColoniaEnrollments] = useState([]);
+  const [accountExtras, setAccountExtras] = useState({ pileta: [], colonia: [] });
+  const [attendanceRows, setAttendanceRows] = useState({ pileta: [], colonia: [], ready: false });
+  const profileBodyRef = useRef(null);
   const [fichaPdfBusy, setFichaPdfBusy] = useState(false);
   const [duesAdjustments, setDuesAdjustments] = useState(null);
   const [duesBooks, setDuesBooks] = useState(null);
@@ -468,7 +584,7 @@ export default function MemberProfilePanel({
   const allowEdit = canEditMember && Boolean(updateMember || setMembers);
   const visibleSections = SECTIONS.filter((s) => {
     if (s.memberOnly && !selfService) return false;
-    if (hideCurrentAccount && s.id === 'movimientos') return false;
+    if (hideCurrentAccount && (s.id === 'movimientos' || s.id === 'cuenta')) return false;
     if (!allowEdit && s.id === 'editar') return false;
     return true;
   });
@@ -655,6 +771,29 @@ export default function MemberProfilePanel({
     })();
     return () => { cancelled = true; };
   }, [member?.id, householdEpoch]);
+
+  useEffect(() => {
+    if (!member?.id || !isSupabaseConfigured || (section !== 'cuenta' && section !== 'asistencia')) return undefined;
+    let cancelled = false;
+    const enrollmentIds = (coloniaEnrollments || []).map((row) => row.id || row.enrollment_id).filter(Boolean);
+    setAttendanceRows((prev) => ({ ...prev, ready: false }));
+    Promise.all([
+      typeof repos.listMemberPoolAccesses === 'function'
+        ? repos.listMemberPoolAccesses(member.id, member.memberId).catch(() => [])
+        : Promise.resolve([]),
+      enrollmentIds.length && typeof repos.listColoniaPaymentsForEnrollments === 'function'
+        ? repos.listColoniaPaymentsForEnrollments(enrollmentIds).catch(() => [])
+        : Promise.resolve([]),
+      enrollmentIds.length && typeof repos.listColoniaAttendanceForEnrollments === 'function'
+        ? repos.listColoniaAttendanceForEnrollments(enrollmentIds).catch(() => [])
+        : Promise.resolve([]),
+    ]).then(([pileta, coloniaPays, coloniaDays]) => {
+      if (cancelled) return;
+      setAccountExtras({ pileta: pileta || [], colonia: coloniaPays || [] });
+      setAttendanceRows({ pileta: pileta || [], colonia: coloniaDays || [], ready: true });
+    });
+    return () => { cancelled = true; };
+  }, [section, member?.id, member?.memberId, coloniaEnrollments]);
 
   const titularidadQuery = titularidad?.query || '';
   useEffect(() => {
@@ -1808,6 +1947,9 @@ export default function MemberProfilePanel({
                   setEditForm(editFormFromMember(member, disciplineOptions));
                   setEditMsg('');
                 }
+                requestAnimationFrame(() => {
+                  profileBodyRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+                });
               }}
               className={`mp-nav-btn${active ? ' is-active' : ''}`}
             >
@@ -2004,7 +2146,7 @@ export default function MemberProfilePanel({
       </section>
       ) : null}
 
-      <div className="mp-panel glass-panel">
+      <div className="mp-panel glass-panel" ref={profileBodyRef}>
         {section === 'ficha' && (
           <div className="mp-dossier">
             <section className="mp-sheet mp-sheet--id">
@@ -2833,6 +2975,15 @@ export default function MemberProfilePanel({
           </div>
         )}
 
+        {section === 'cuenta' && (
+          <CuentaCorriente
+            payments={member?.paymentHistory || []}
+            pileta={accountExtras.pileta}
+            colonia={accountExtras.colonia}
+            formatCurrency={formatCurrency}
+          />
+        )}
+
         {section === 'entradas' && (
           <div>
             {entries.length === 0 ? (
@@ -2852,29 +3003,12 @@ export default function MemberProfilePanel({
         )}
 
         {section === 'asistencia' && (
-          <div>
-            <p className="mp-section-lead">
-              Reservas e instalaciones usadas por el socio.
-            </p>
-            {bookings.length === 0 ? (
-              <Empty text="Sin reservas registradas." />
-            ) : (
-              bookings.map((r) => (
-                <div key={r.id} className="mp-list-row">
-                  <span className="mp-list-when">{formatShortDate(r.date)} {r.time}</span>
-                  <span className="mp-list-main">
-                    <strong>{r.facilityName}</strong>
-                    {r.guestNames && (
-                      <div className="mp-list-sub">Invitados: {r.guestNames}</div>
-                    )}
-                  </span>
-                  <span className={r.status === 'confirmed' ? 'tone-ok' : 'tone-warn'}>
-                    {r.status === 'confirmed' ? 'Confirmada' : titleCase(r.status)}
-                  </span>
-                </div>
-              ))
-            )}
-          </div>
+          <AsistenciaSocio
+            ready={attendanceRows.ready}
+            pileta={attendanceRows.pileta}
+            colonia={attendanceRows.colonia}
+            bookings={bookings}
+          />
         )}
 
         {section === 'reclamos' && (

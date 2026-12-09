@@ -4,7 +4,7 @@ import {
   Users, Calendar, DollarSign, Activity, ShieldAlert,
   BookOpen, Book, ClipboardList, MessageSquare, Phone, Wallet, PieChart,
   FileSpreadsheet, Radio, Database, BellRing, PartyPopper, Trophy, Store, DoorOpen, QrCode, Newspaper, CreditCard,
-  LayoutDashboard, ChevronRight, Briefcase, Headset, Settings, SlidersHorizontal, Building2, Waves, GraduationCap, Sparkles, TicketCheck, Banknote, Smartphone, BadgePercent, BarChart3, CircleDot, NotebookTabs, Menu, X, Sun, Search, UserMinus,
+  LayoutDashboard, ChevronRight, Briefcase, Headset, Settings, SlidersHorizontal, Building2, Waves, GraduationCap, Sparkles, TicketCheck, Banknote, Smartphone, BadgePercent, BarChart3, CircleDot, NotebookTabs, Menu, X, Sun, Search, UserMinus, Link2,
 } from 'lucide-react';
 import { DEFAULT_POOL_SETTINGS } from '../domain/pool/poolAccess';
 import { DEFAULT_CHART_OF_ACCOUNTS, resolveAccountId } from '../domain/accounting/chartOfAccounts';
@@ -60,6 +60,7 @@ const AmetMembersPanel = lazy(() => import('../components/admin/AmetMembersPanel
 const TenisMembersPanel = lazy(() => import('../components/admin/TenisMembersPanel'));
 const MembersStatsPanel = lazy(() => import('../components/admin/MembersStatsPanel'));
 const BajasLicenciasPage = lazy(() => import('../components/admin/BajasLicenciasPage'));
+const HouseholdReviewPage = lazy(() => import('../components/admin/HouseholdReviewPage'));
 const MemberProfilePanel = lazy(() => import('../components/admin/MemberProfilePanel'));
 const StaffProfilePanel = lazy(() => import('../components/admin/StaffProfilePanel'));
 const BookingsTab = lazy(() => import('../components/admin/BookingsTab'));
@@ -107,6 +108,7 @@ const TAB_PREFETCH = {
   members_tenis: () => import('../components/admin/TenisMembersPanel'),
   members_stats: () => import('../components/admin/MembersStatsPanel'),
   members_bajas: () => import('../components/admin/BajasLicenciasPage'),
+  members_vinculos: () => import('../components/admin/HouseholdReviewPage'),
   settings: () => import('../components/admin/SystemSettingsTab'),
   settings_bookings: () => import('../components/admin/ClubFacilitiesPanel'),
   settings_colonia: () => import('../components/admin/ColoniaTab'),
@@ -280,6 +282,7 @@ export default function AdminView({
       || (routeTab === 'members_tenis' && permittedTabs.includes('members'))
       || (routeTab === 'members_stats' && permittedTabs.includes('members'))
       || (routeTab === 'members_bajas' && permittedTabs.includes('members'))
+      || (routeTab === 'members_vinculos' && permittedTabs.includes('members'))
       || (routeTab === 'pool_gate' && permittedTabs.includes('pool'))
       || (routeTab === 'pool_day' && permittedTabs.includes('pool'))
       || (routeTab === 'pool_stats' && permittedTabs.includes('pool'))
@@ -757,6 +760,7 @@ export default function AdminView({
             children: [
               { key: 'members_search', icon: Search, label: 'Buscar' },
               { key: 'members_bajas', icon: UserMinus, label: 'Bajas y licencias' },
+              { key: 'members_vinculos', icon: Link2, label: 'Revisión de vínculos' },
               { key: 'members_app', icon: Smartphone, label: 'Socios con app' },
               { key: 'members_amet', icon: BadgePercent, label: 'AMET' },
               { key: 'members_tenis', icon: CircleDot, label: 'Tenis' },
@@ -885,7 +889,7 @@ export default function AdminView({
             const children = tab.children.filter((child) => {
               if (child.key === 'pool_gate' || child.key === 'pool_day' || child.key === 'pool_stats') return permittedTabs.includes('pool');
               if (child.key === 'gate_porter_books') return permittedTabs.includes('gate_income');
-              if (child.key === 'members_search' || child.key === 'members_app' || child.key === 'members_amet' || child.key === 'members_tenis' || child.key === 'members_stats' || child.key === 'members_bajas') {
+              if (child.key === 'members_search' || child.key === 'members_app' || child.key === 'members_amet' || child.key === 'members_tenis' || child.key === 'members_stats' || child.key === 'members_bajas' || child.key === 'members_vinculos') {
                 return permittedTabs.includes('members');
               }
               if (child.key === 'settings_bookings' || child.key === 'settings_colonia') {
@@ -1237,11 +1241,11 @@ export default function AdminView({
 
         /* Sub-tabla Adherentes */
         .adherents-subtable-box {
-          background: rgba(0, 0, 0, 0.25);
-          border: 1px solid var(--border-glass);
-          border-radius: 8px;
-          padding: 1rem;
-          margin-top: 0.5rem;
+          background: color-mix(in srgb, var(--emerald-accent) 8%, var(--bg-tertiary));
+          border: 1px solid color-mix(in srgb, var(--emerald-accent) 18%, var(--border-glass));
+          border-radius: 12px;
+          padding: 0.85rem 0.9rem;
+          margin-top: 0.35rem;
           animation: slideDownFast 0.25s ease-out;
         }
         @keyframes slideDownFast {
@@ -1424,7 +1428,7 @@ export default function AdminView({
       <div className="admin-main">
       <div className="page-stage">
       {/* Cabecera solo fuera del Inicio (el dashboard ya trae su propia intro) */}
-      {screenTab !== 'dashboard' && screenTab !== 'events' && screenTab !== 'accounting' && screenTab !== 'books' && screenTab !== 'informes' && screenTab !== 'caja' && screenTab !== 'operation' && screenTab !== 'jev' && screenTab !== 'messaging' && screenTab !== 'members_search' && screenTab !== 'members_app' && screenTab !== 'members_amet' && screenTab !== 'members_tenis' && screenTab !== 'members_stats' && screenTab !== 'members_bajas' && screenTab !== 'colonia' && screenTab !== 'settings_bookings' && screenTab !== 'settings_colonia' && screenTab !== 'gate_porter_books' && (
+      {screenTab !== 'dashboard' && screenTab !== 'events' && screenTab !== 'accounting' && screenTab !== 'books' && screenTab !== 'informes' && screenTab !== 'caja' && screenTab !== 'operation' && screenTab !== 'jev' && screenTab !== 'messaging' && screenTab !== 'members_search' && screenTab !== 'members_app' && screenTab !== 'members_amet' && screenTab !== 'members_tenis' && screenTab !== 'members_stats' && screenTab !== 'members_bajas' && screenTab !== 'members_vinculos' && screenTab !== 'colonia' && screenTab !== 'settings_bookings' && screenTab !== 'settings_colonia' && screenTab !== 'gate_porter_books' && (
         <div className="page-header" style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}>
           <div>
             <h1 className="page-title">{panelMeta.title}</h1>
@@ -1715,6 +1719,13 @@ export default function AdminView({
       <WarmPane on={screenTab === 'members_bajas'}>
         <BajasLicenciasPage
           canEdit={manageMembers}
+          setMembers={manageMembers ? setMembers : null}
+        />
+      </WarmPane>
+
+      <WarmPane on={screenTab === 'members_vinculos'}>
+        <HouseholdReviewPage
+          members={members}
           setMembers={manageMembers ? setMembers : null}
         />
       </WarmPane>

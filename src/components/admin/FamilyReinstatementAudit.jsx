@@ -72,7 +72,7 @@ function CaseDecision({ row, action, onClose, onSaved, onRefresh }) {
   );
 }
 
-export default function FamilyReinstatementAudit({ onOpenProfile, onCorrected, onReactivate, reactivationEpoch = 0 }) {
+export default function FamilyReinstatementAudit({ onOpenProfile, onCorrected, onReactivate, onOpenLinks, reactivationEpoch = 0 }) {
   const [status, setStatus] = useState('pendientes');
   const [search, setSearch] = useState('');
   const [input, setInput] = useState('');
@@ -116,8 +116,13 @@ export default function FamilyReinstatementAudit({ onOpenProfile, onCorrected, o
         <label>Nombre, Nº de socio o titular
           <input className="form-input" type="search" value={input} onChange={e => setInput(e.target.value)} />
         </label>
-        <button type="submit" className="btn btn-secondary">Buscar</button>
-        <button type="button" className="btn btn-secondary" onClick={refresh}>Actualizar</button>
+        <button type="submit" className="btn btn-secondary btn-sm">Buscar</button>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={refresh}>Actualizar</button>
+        {onOpenLinks ? (
+          <button type="button" className="btn btn-primary btn-sm" onClick={onOpenLinks}>
+            Vínculos y fichas
+          </button>
+        ) : null}
       </form>
       {notice && <p role="status">{notice}</p>}
       {error ? <p role="alert">{error}</p> : !pack ? <p role="status">Consultando el padrón…</p> : <>
