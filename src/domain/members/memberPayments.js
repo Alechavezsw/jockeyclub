@@ -59,6 +59,7 @@ import {
   authorizePosCardFinancing,
   buildPosJournalLines,
   computePosFinancing,
+  posAmountsAfterDiscount,
   POS_CARD_RECEIVABLE_ACCOUNT,
   POS_DUES_INCOME_ACCOUNT,
   POS_FINANCING_INCOME_ACCOUNT,
@@ -1678,12 +1679,21 @@ export function recordDuesCollection(member, {
       skipSurcharge: false,
       chargeScope,
     });
+    const hasPosSplit = (paymentSplits || []).some((row) => isCardPosDuesMethod(row?.method));
+    const mixedPosAmounts = hasPosSplit ? posAmountsAfterDiscount({
+      capitalAmount: combinesConcepts
+        ? money(socialPartPreview.quota + tennisPartPreview.quota)
+        : mixedPreview.quota,
+      surchargeAmount: combinesConcepts ? socialPartPreview.surcharge : mixedPreview.surcharge,
+      discount: concession.discount,
+      creditApplied: combinesConcepts ? socialPartPreview.creditApplied : mixedPreview.creditApplied,
+    }) : null;
     mixed = validatePaymentSplits(paymentSplits, previewCash > 0 ? previewCash : amount, {
       treasuryMatch,
       plans: paymentPlans || [],
       operatorRole,
-      capital: mixedPreview.quota,
-      surcharge: mixedPreview.surcharge,
+      capital: mixedPosAmounts?.financingBase ?? mixedPreview.quota,
+      surcharge: mixedPosAmounts?.surchargeAmount ?? mixedPreview.surcharge,
     });
   }
 
@@ -1838,13 +1848,17 @@ export function recordDuesCollection(member, {
   };
 
   if (!mixed && isCardPosDuesMethod(resolvedMethod)) {
-    // B10: financiar solo capital (quota); la mora no entra en la tasa.
-    const capitalBase = money(payment.quota != null ? payment.quota : payment.amount);
-    const surchargePart = money(payment.surcharge || 0);
+    // El descuento baja el cupón, sin reescribir capital/mora ya imputados.
+    const posAmounts = posAmountsAfterDiscount({
+      capitalAmount: payment.quota != null ? payment.quota : payment.amount,
+      surchargeAmount: payment.surcharge || 0,
+      discount: payment.discount || 0,
+      creditApplied: payment.creditApplied || 0,
+    });
     const fin = resolveCardFinancingForPos({
-      socialAmount: capitalBase,
-      financingBase: capitalBase,
-      surchargeAmount: surchargePart,
+      socialAmount: posAmounts.financingBase,
+      financingBase: posAmounts.financingBase,
+      surchargeAmount: posAmounts.surchargeAmount,
       paymentPlanId,
       plans: paymentPlans || [],
       percent: financingPercent,
@@ -2558,6 +2572,14 @@ export function normalizeCobroDueOns(src) {
 export function cobroPeriods(member, payment) {
   const tennisOnly = paymentIsTennisAbonoOnly(payment);
   const skipSurcharge = tennisOnly || duesMethodSkipsSurcharge(payment?.method);
+  const posAmounts = duesCollectionNeedsPosAtomicCommit(payment) && payment.quota != null
+    ? posAmountsAfterDiscount({
+      capitalAmount: payment.quota || 0,
+      surchargeAmount: skipSurcharge ? 0 : (payment.surcharge || 0),
+      discount: payment.discount || 0,
+      creditApplied: payment.creditApplied || 0,
+    })
+    : null;
   const selectedSchedule = payment.tennisAmount > 0 && Array.isArray(payment.socialSchedule)
     ? payment.socialSchedule : cobroSchedule(member, payment);
   const schedule = selectedSchedule.map((row) => (
@@ -2600,12 +2622,14 @@ export function cobroPeriods(member, payment) {
     receiptParse: payment.receiptParse || null,
     journalAccount: payment.journalAccount || null,
     paymentSplits: payment.paymentSplits || null,
-    // B10: base POS = capital; mora aparte (el servidor no financia surcharge).
+    // Base neta del cupón, también en mixto; quota/surcharge conservan el bruto.
     financingBase: payment.cardFinancing?.financingBase
       ?? payment.cardFinancing?.baseAmount
+      ?? posAmounts?.financingBase
       ?? payment.quota
       ?? null,
     surchargeAmount: payment.cardFinancing?.surchargeAmount
+      ?? posAmounts?.surchargeAmount
       ?? payment.surcharge
       ?? 0,
     financingPercent: payment.cardFinancing?.percent ?? null,
