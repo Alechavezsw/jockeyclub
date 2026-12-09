@@ -134,6 +134,7 @@ function historyFor(member, plan, corte, balance) {
   const surcharge = finiteAmount(corte?.recargos) ?? finiteAmount(source?.original_surcharge) ?? 0;
   const interest = finiteAmount(corte?.intereses) ?? 0;
   const sourceUnallocated = finiteAmount(corte?.sinImputar) ?? 0;
+  const historicalCredit = money(Math.max(0, -sourceUnallocated));
   const total = finiteAmount(corte?.total) ?? money(capital + surcharge + interest + sourceUnallocated);
   const addUnassigned = (key, concept, amount, detail) => {
     if (Math.abs(amount) <= EPS) return;
@@ -151,11 +152,13 @@ function historyFor(member, plan, corte, balance) {
     'Importe histórico sin distribución mensual. No autoriza un nuevo recargo.');
   addUnassigned('history:interest', 'Intereses históricos', interest,
     'Importe histórico sin distribución mensual. No autoriza un nuevo interés.');
-  // Explain only the remainder of the authoritative historical total. Do not
-  // add sinImputar again if it is already included in capital or in that total.
-  const unallocated = money(Math.max(0, total - periodsCapital - surcharge - interest));
+  // El crédito del corte ya está incluido en el total neto: se repone sólo para
+  // explicar el capital sin detalle y se deduce una vez en su propia fila.
+  const unallocated = money(Math.max(0, total + historicalCredit - periodsCapital - surcharge - interest));
   addUnassigned('history:unallocated', 'Saldo histórico sin período identificado', unallocated,
     'Parte del antecedente que todavía no tiene detalle mensual.');
+  addUnassigned('history:credit', 'Crédito histórico incluido en el total', -historicalCredit,
+    'Importe acreedor informado en el corte de LILA, ya descontado del total histórico.');
   const documentedTotal = money(rows.reduce((sum, row) => sum + row.amount, 0));
   if (Math.abs(total - documentedTotal) > EPS) {
     flags.push('La suma del detalle histórico difiere del total del antecedente. Requiere conciliación.');
@@ -165,6 +168,7 @@ function historyFor(member, plan, corte, balance) {
     capital,
     surcharge,
     interest,
+    credit: historicalCredit,
     unallocated,
     total,
     documentedTotal,
