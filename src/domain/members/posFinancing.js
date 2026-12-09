@@ -32,6 +32,12 @@ function money(value) {
   return Math.round(n * 100) / 100;
 }
 
+function amountsMatch(left, right, tolerance = POS_VOUCHER_TOLERANCE) {
+  // Comparar centavos enteros evita rechazar un centavo por el error binario de JS.
+  return Math.abs(Math.round(Number(left) * 100) - Math.round(Number(right) * 100))
+    <= Math.round(Number(tolerance) * 100);
+}
+
 function finiteOrThrow(value, label) {
   if (value == null || value === '') return null;
   const n = Number(value);
@@ -94,7 +100,38 @@ export function posFinancingPortalSummary(payment) {
 }
 
 /**
- * Calcula financiación sobre la base de capital (sin mora, sin descuento).
+ * Base efectiva del cupón después de aplicar descuento y saldo a favor.
+ * Se reduce primero el capital financiable y luego la mora del cupón. El capital,
+ * la mora y el descuento originales conservan sus imputaciones contables.
+ */
+export function posAmountsAfterDiscount({
+  capitalAmount = 0,
+  surchargeAmount = 0,
+  discount = 0,
+  creditApplied = 0,
+} = {}) {
+  const capital = money(finiteOrThrow(capitalAmount, 'Capital POS'));
+  const surcharge = money(finiteOrThrow(surchargeAmount, 'Mora POS'));
+  const cut = money(finiteOrThrow(discount, 'Descuento POS'));
+  const credit = money(finiteOrThrow(creditApplied, 'Saldo a favor POS'));
+  if ([capital, surcharge, cut, credit].some((value) => value < 0)
+    || Math.round((cut + credit) * 100) > Math.round((capital + surcharge) * 100) + 1) {
+    const err = new Error('El descuento o saldo a favor supera el cobro POS.');
+    err.code = 'POS_FINANCING_INVALID';
+    throw err;
+  }
+  const reduction = money(cut + credit);
+  const financingBase = money(Math.max(0, capital - reduction));
+  const surchargeRemaining = money(Math.max(0, surcharge - Math.max(0, reduction - capital)));
+  return {
+    financingBase,
+    surchargeAmount: surchargeRemaining,
+    cashAmount: money(financingBase + surchargeRemaining),
+  };
+}
+
+/**
+ * Calcula financiación sobre el capital efectivo, ya descontado y sin mora.
  * 1 cuota → financiación 0.
  * NO interpreta automáticamente la diferencia del comprobante como interés (B2).
  * B10: la tasa nunca se aplica sobre mora u otros cargos.
@@ -214,7 +251,7 @@ export function assertPosVoucherMatchesComputed({
   if (receiptVoucher == null || receiptVoucher === '') return null;
   const receipt = money(finiteOrThrow(receiptVoucher, 'Cupón del comprobante'));
   const computed = money(computedVoucher);
-  if (Math.abs(receipt - computed) <= tolerance) {
+  if (amountsMatch(receipt, computed, tolerance)) {
     return { receiptVoucher: receipt, computedVoucher: computed, matched: true };
   }
   const err = new Error(
@@ -229,6 +266,7 @@ export function assertPosVoucherMatchesComputed({
 /** Meta persistible vinculada al pago / tramo POS. */
 export function buildCardFinancingMeta(computed, extras = {}) {
   if (!computed) return null;
+  const receiptVoucher = extras.receiptVoucher != null ? money(extras.receiptVoucher) : null;
   return {
     mode: computed.mode,
     percent: computed.percent,
@@ -246,7 +284,8 @@ export function buildCardFinancingMeta(computed, extras = {}) {
     planLabel: computed.planLabel,
     authReference: extras.authReference || null,
     operatorUserId: extras.operatorUserId || null,
-    receiptVoucher: extras.receiptVoucher != null ? money(extras.receiptVoucher) : null,
+    receiptVoucher,
+    voucherRoundingAdjustment: receiptVoucher != null ? money(receiptVoucher - computed.voucherTotal) : 0,
     authorizedAt: extras.authorizedAt || new Date().toISOString(),
     authorizedByServer: extras.authorizedByServer === true,
     paymentPlanSnapshot: extras.paymentPlanSnapshot || (computed.planId
@@ -357,7 +396,7 @@ export function authorizePosCardFinancing({
   if (
     declared != null
     && parsed != null
-    && Math.abs(declared - parsed) > POS_VOUCHER_TOLERANCE
+    && !amountsMatch(declared, parsed)
   ) {
     const err = new Error(
       `El cupón declarado (${declared.toLocaleString('es-AR')}) no coincide con el monto del comprobante (${parsed.toLocaleString('es-AR')}).`,
@@ -377,7 +416,7 @@ export function authorizePosCardFinancing({
       computedVoucher: computed.voucherTotal,
     });
   }
-  const voucherFromReceipt = declared != null ? declared : parsed;
+  const voucherFromReceipt = parsed != null ? parsed : declared;
 
   const meta = buildCardFinancingMeta(computed, {
     authReference: authReference || receiptParse?.reference || null,
@@ -392,8 +431,8 @@ export function authorizePosCardFinancing({
     const clientFin = money(clientCardFinancing.financingAmount);
     const clientVoucher = money(clientCardFinancing.voucherTotal);
     if (
-      Math.abs(clientFin - meta.financingAmount) > POS_VOUCHER_TOLERANCE
-      || Math.abs(clientVoucher - meta.voucherTotal) > POS_VOUCHER_TOLERANCE
+      !amountsMatch(clientFin, meta.financingAmount)
+      || !amountsMatch(clientVoucher, meta.voucherTotal)
       || (clientCardFinancing.mode && clientCardFinancing.mode !== meta.mode)
     ) {
       const err = new Error(
@@ -487,6 +526,9 @@ export function assertJournalLinesBalanced(lines = []) {
 
 /** Cupón efectivo a mostrar / persistir (ya autorizado). */
 export function resolvePosVoucherAmount(socialAmount, cardFinancing, fallbackVoucher = null) {
+  if (cardFinancing?.receiptVoucher != null && Number(cardFinancing.receiptVoucher) > 0) {
+    return money(cardFinancing.receiptVoucher);
+  }
   if (cardFinancing?.voucherTotal != null && Number(cardFinancing.voucherTotal) > 0) {
     return money(cardFinancing.voucherTotal);
   }

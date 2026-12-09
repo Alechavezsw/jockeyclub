@@ -294,6 +294,88 @@ describe('exportPaymentReceiptPdf helpers', () => {
       'INTERÉS: Sin interés',
     ]);
   });
+
+  it.each([
+    [602704.76, /602\.704,76$/, /0,01$/],
+    [602704.74, /602\.704,74$/, /-\s*\$\s*0,01$/],
+  ])('el recibo conserva el cupón real %s y separa el centavo de financiación', (actual, total, rounding) => {
+    const payment = {
+      method: 'tarjeta',
+      amount: 510000,
+      quota: 560000,
+      surcharge: 14000,
+      discount: 64000,
+      discountDetail: 'Convenio autorizado',
+      voucherAmount: 602704.75,
+      cardFinancing: {
+        planLabel: 'Visa 12 cuotas',
+        installments: 12,
+        mode: 'issuer_keeps',
+        baseAmount: 496000,
+        surchargeAmount: 14000,
+        financingAmount: 92704.75,
+        voucherTotal: 602704.75,
+        receiptVoucher: actual,
+        authReference: '1496319',
+      },
+    };
+    const rows = Object.fromEntries(receiptCardPlanRows(payment));
+    expect(rows['TOTAL CUPÓN']).toMatch(total);
+    expect(rows['CUPÓN CALCULADO']).toMatch(/602\.704,75$/);
+    expect(rows['REDONDEO CUPÓN']).toMatch(rounding);
+    expect(rows['FINANCIACIÓN TARJETA']).toMatch(/92\.704,75$/);
+    expect(rows['REF. POS']).toBe('1496319');
+    expect(rows.MODALIDAD).toBe('B · emisor retiene');
+    expect(receiptDiscountLine(payment).amount).toBe(64000);
+    expect(payment.amount).toBe(510000);
+    expect(payment.cardFinancing.voucherTotal).toBe(602704.75);
+    expect(payment.cardFinancing.financingAmount).toBe(92704.75);
+  });
+
+  it('un recibo POS sin diferencia conserva el cálculo y no inventa redondeo', () => {
+    const rows = Object.fromEntries(receiptCardPlanRows({
+      amount: 510000,
+      cardFinancing: {
+        planLabel: 'Visa 12 cuotas',
+        installments: 12,
+        baseAmount: 496000,
+        surchargeAmount: 14000,
+        financingAmount: 92704.75,
+        voucherTotal: 602704.75,
+      },
+    }));
+    expect(rows['TOTAL CUPÓN']).toMatch(/602\.704,75$/);
+    expect(rows['CUPÓN CALCULADO']).toBeUndefined();
+    expect(rows['REDONDEO CUPÓN']).toBeUndefined();
+  });
+
+  it('el tramo POS de un recibo mixto conserva cupón real, cálculo e interés por separado', () => {
+    const cardFinancing = {
+      planLabel: 'Visa 12 cuotas',
+      installments: 12,
+      mode: 'issuer_keeps',
+      baseAmount: 496000,
+      surchargeAmount: 14000,
+      financingAmount: 92704.75,
+      voucherTotal: 602704.75,
+      receiptVoucher: 602704.76,
+    };
+    const splits = receiptPaymentSplits({
+      method: 'mixto',
+      paymentSplits: [
+        { method: 'efectivo', amount: 10000 },
+        { method: 'tarjeta', amount: 510000, voucherAmount: 602704.75, cardFinancing },
+      ],
+    });
+    expect(splits[0].voucherAmount).toBe(0);
+    expect(splits[0].voucherRoundingAdjustment).toBe(0);
+    expect(splits[1]).toMatchObject({
+      amount: 510000,
+      voucherAmount: 602704.76,
+      voucherRoundingAdjustment: 0.01,
+      cardFinancing: { voucherTotal: 602704.75, financingAmount: 92704.75 },
+    });
+  });
 });
 
 

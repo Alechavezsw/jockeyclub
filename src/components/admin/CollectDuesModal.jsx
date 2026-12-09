@@ -50,7 +50,7 @@ import {
 import { todayISODateAR } from '../../lib/arDate';
 import { billingAccountMember, memberNumberOf } from '../../domain/members/households';
 import { activePaymentPlans, paymentPlanIsInterestFree } from '../../domain/system/paymentPlans';
-import { computePosFinancing } from '../../domain/members/posFinancing';
+import { computePosFinancing, posAmountsAfterDiscount, resolvePosVoucherAmount } from '../../domain/members/posFinancing';
 import { signedDuesReceiptUrl, uploadDuesReceipt } from '../../data/storage';
 import { fileFromStoredReceipt, parseDuesReceipt } from '../../data/parseDuesReceipt';
 import { matchReceiptToDuesMonths } from '../../domain/members/receiptDuesMatch';
@@ -950,19 +950,22 @@ export default function CollectDuesModal({
   const selectedPlan = plans.find((row) => row.id === planId) || null;
   const posFinancingPreview = useMemo(() => {
     if (!isCardPosDuesMethod(method) || !selectedPlan) return null;
-    // B10: tasa solo sobre capital social; mora viaja aparte en el cupón.
-    const capitalBase = money(split.quota || 0);
-    const surchargePart = money(split.surcharge || 0);
+    const posAmounts = posAmountsAfterDiscount({
+      capitalAmount: split.quota || 0,
+      surchargeAmount: split.surcharge || 0,
+      discount: discountOver ? 0 : discountValue,
+      creditApplied: split.creditApplied || 0,
+    });
     return computePosFinancing({
-      socialAmount: capitalBase,
-      financingBase: capitalBase,
-      surchargeAmount: surchargePart,
+      socialAmount: posAmounts.financingBase,
+      financingBase: posAmounts.financingBase,
+      surchargeAmount: posAmounts.surchargeAmount,
       plan: selectedPlan,
       percent: financingPercent === '' ? null : financingPercent,
       fixedAmount: financingFixed === '' ? null : financingFixed,
       voucherAmount: receiptParse?.amount,
     });
-  }, [method, selectedPlan, split.quota, split.surcharge, financingPercent, financingFixed, receiptParse?.amount]);
+  }, [method, selectedPlan, split.quota, split.surcharge, split.creditApplied, discountValue, discountOver, financingPercent, financingFixed, receiptParse?.amount]);
 
   useEffect(() => {
     if (!plans.length) return;
@@ -973,7 +976,7 @@ export default function CollectDuesModal({
 
   useEffect(() => {
     setConfirmPosTotal(false);
-  }, [planId, financingPercent, financingFixed, cash, method]);
+  }, [planId, financingPercent, financingFixed, cash, method, posFinancingPreview?.voucherTotal]);
   const mixTotal = useMemo(
     () => mixLines.reduce((sum, row) => sum + (Number(row.amount) || 0), 0),
     [mixLines],
@@ -1024,9 +1027,15 @@ export default function CollectDuesModal({
         return Math.abs(money(cap + sur) - money(row.amount)) > 0.009;
       });
       if (!needsFill) return prev;
+      const posAmounts = posAmountsAfterDiscount({
+        capitalAmount: split.quota || 0,
+        surchargeAmount: split.surcharge || 0,
+        discount: discountOver ? 0 : discountValue,
+        creditApplied: split.creditApplied || 0,
+      });
       const suggested = suggestMixCapitalSurchargeAllocation(filled, {
-        capital: money(split.quota || 0),
-        surcharge: money(split.surcharge || 0),
+        capital: posAmounts.financingBase,
+        surcharge: posAmounts.surchargeAmount,
       });
       const byKey = new Map(suggested.map((row) => [row.key, row]));
       return prev.map((row) => {
@@ -1039,7 +1048,7 @@ export default function CollectDuesModal({
         };
       });
     });
-  }, [isMixed, mixAllocKey, split.quota, split.surcharge]);
+  }, [isMixed, mixAllocKey, split.quota, split.surcharge, split.creditApplied, discountValue, discountOver]);
 
   const clearReceipt = () => {
     setReceiptMode('file');
@@ -1297,6 +1306,12 @@ export default function CollectDuesModal({
       }
       if (money(split.surcharge || 0) > 0.009 && filled.some((row) => isCardPosDuesMethod(row.method))) {
         try {
+          const posAmounts = posAmountsAfterDiscount({
+            capitalAmount: split.quota || 0,
+            surchargeAmount: split.surcharge || 0,
+            discount: concession.discount,
+            creditApplied: split.creditApplied || 0,
+          });
           assertMixedPosMoraAllocation(
             filled.map((row) => ({
               method: row.method,
@@ -1304,7 +1319,7 @@ export default function CollectDuesModal({
               capitalAmount: mixLineCapital(row),
               surchargeAmount: mixLineSurcharge(row),
             })),
-            { capital: money(split.quota || 0), surcharge: money(split.surcharge || 0) },
+            { capital: posAmounts.financingBase, surcharge: posAmounts.surchargeAmount },
           );
         } catch (allocErr) {
           setError(allocErr?.message || 'Completá capital y mora de cada tramo del mixto.');
@@ -1378,7 +1393,7 @@ export default function CollectDuesModal({
             paymentPlanLabel: isCardPosDuesMethod(row.method) ? (plan?.label || null) : null,
             paymentPlanSnapshot: cardFinancing?.paymentPlanSnapshot || null,
             voucherAmount: isCardPosDuesMethod(row.method)
-              ? (cardFinancing?.voucherTotal || Number(row.receiptParse?.amount) || null)
+              ? resolvePosVoucherAmount(lineAmount, cardFinancing, row.receiptParse?.amount)
               : null,
             cardFinancing,
             financingPercent: isCardPosDuesMethod(row.method)
@@ -1447,13 +1462,19 @@ export default function CollectDuesModal({
           : (tennisOnly || (tennisDueOns.length && !socialDueOns.length))
             ? tennisDueOns
             : socialDueOns;
-        const capitalBase = money(split.quota || 0);
-        const surchargePart = money(split.surcharge || 0);
+        const posAmounts = isCardPosDuesMethod(recordMethod)
+          ? posAmountsAfterDiscount({
+            capitalAmount: split.quota || 0,
+            surchargeAmount: split.surcharge || 0,
+            discount: concession.discount,
+            creditApplied: split.creditApplied || 0,
+          })
+          : null;
         const cardFinancing = isCardPosDuesMethod(recordMethod)
           ? resolveCardFinancingForPos({
-            socialAmount: capitalBase,
-            financingBase: capitalBase,
-            surchargeAmount: surchargePart,
+            socialAmount: posAmounts.financingBase,
+            financingBase: posAmounts.financingBase,
+            surchargeAmount: posAmounts.surchargeAmount,
             plan: selectedPlan,
             paymentPlanId: selectedPlan?.id,
             plans,
@@ -1487,7 +1508,7 @@ export default function CollectDuesModal({
           paymentPlanLabel: isCardPosDuesMethod(recordMethod) ? (selectedPlan?.label || null) : null,
           paymentPlanSnapshot: cardFinancing?.paymentPlanSnapshot || null,
           voucherAmount: isCardPosDuesMethod(recordMethod)
-            ? (cardFinancing?.voucherTotal || Number(receiptParse?.amount) || null)
+            ? resolvePosVoucherAmount(concession.cash, cardFinancing, receiptParse?.amount)
             : null,
           cardFinancing,
           financingPercent: isCardPosDuesMethod(recordMethod)
@@ -2200,9 +2221,13 @@ export default function CollectDuesModal({
               ) : null}
               {posFinancingPreview ? (
                 <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', display: 'grid', gap: 4 }}>
-                  <div>Capital imputado a cuota: <strong style={{ color: 'var(--text-primary)' }}>{formatCurrency(posFinancingPreview.base)}</strong></div>
+                  <div>Importe a deuda del club: <strong style={{ color: 'var(--text-primary)' }}>{formatCurrency(cash)}</strong></div>
+                  <div>Capital para financiación: <strong style={{ color: 'var(--text-primary)' }}>{formatCurrency(posFinancingPreview.base)}</strong></div>
+                  {posFinancingPreview.surchargeAmount > 0 ? (
+                    <div>Recargo incluido, sin financiación: <strong style={{ color: 'var(--text-primary)' }}>{formatCurrency(posFinancingPreview.surchargeAmount)}</strong></div>
+                  ) : null}
                   <div>Financiación tarjeta: <strong style={{ color: 'var(--text-primary)' }}>{formatCurrency(posFinancingPreview.financingAmount)}</strong></div>
-                  <div>Total cupón: <strong style={{ color: 'var(--emerald-accent)' }}>{formatCurrency(posFinancingPreview.voucherTotal)}</strong></div>
+                  <div>Total cupón calculado: <strong style={{ color: 'var(--emerald-accent)' }}>{formatCurrency(posFinancingPreview.voucherTotal)}</strong></div>
                   {posFinancingPreview.installments > 1 ? (
                     <div>
                       Cuota tarjeta est. ({posFinancingPreview.installments}):{' '}
@@ -2223,7 +2248,7 @@ export default function CollectDuesModal({
                   />
                   <span>
                     Confirmo el total del cupón {formatCurrency(posFinancingPreview.voucherTotal)}
-                    {' '}(capital + financiación de tarjeta).
+                    {' '}(deuda neta + financiación de tarjeta).
                   </span>
                 </label>
               ) : null}
