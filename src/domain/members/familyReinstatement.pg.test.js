@@ -100,6 +100,9 @@ beforeAll(async () => {
   const migration = read('../../../supabase/migrations/20261209144714_reincorporacion_familiar_atomica.sql');
   await query(migration);
   await query(migration); // Reaplicar no duplica triggers ni inyecciones.
+  const updateMigration = read('../../../supabase/migrations/20261209153754_reincorporacion_actualizacion_70000_por_mes.sql');
+  await query(updateMigration);
+  await query(updateMigration);
 }, 180000);
 beforeEach(async () => {
   await query('begin');
@@ -342,15 +345,15 @@ describe('reincorporación familiar atómica y plan formal', () => {
     await query("insert into inactive_debt_plan(member_id,member_number,klass,month_count,original_capital,simulated_capital,simulated_total,periods) values($1,'91800','A',1,60000,70000,70000,$2)",
       [parent, JSON.stringify([{ period: '2026-10', lineKind: 'monthly', blocked: false, capital: 60000, surcharge: 0 }])]);
     const preview = await rpc('preparar_reincorporacion_familiar', parent);
-    expect(preview.update).toMatchObject({ available: true, balanceAfter: 70000, adjustment: 10000, periods: ['2026-10'] });
+    expect(preview.update).toMatchObject({ available: true, balanceAfter: 77000, adjustment: 17000, periods: ['2026-10'] });
     expect(await balance(parent)).toBe(60000);
     expect((await query('select count(*)::int n from inactive_reinstatement_runs')).rows[0].n).toBe(0);
-    const r = await formal(parent, { updateDebt: true, plan: { installments: [{ dueOn: '2026-12-20', amount: 70000 }],
+    const r = await formal(parent, { updateDebt: true, plan: { installments: [{ dueOn: '2026-12-20', amount: 77000 }],
       documentReference: 'Convenio ficticio actualizado', conditions: 'Capital actualizado documentado' } });
-    expect(r.balanceAfter).toBe(70000);
-    expect(r.plan).toMatchObject({ remainingFinanced: 70000, unallocatedFinanced: 10000 });
-    expect(r.plan.coveredPeriods).toEqual([{ dueOn: '2026-10-10', amount: 60000, pending: 60000 }]);
-    expect((await query('select adjustment::float a from inactive_reinstatement_runs')).rows).toEqual([{ a: 10000 }]);
+    expect(r.balanceAfter).toBe(77000);
+    expect(r.plan).toMatchObject({ remainingFinanced: 77000, unallocatedFinanced: 0 });
+    expect(r.plan.coveredPeriods).toEqual([{ dueOn: '2026-10-10', amount: 77000, pending: 77000 }]);
+    expect((await query("select (quote->>'adjustment')::float a from app_private.reinstatement_update_runs")).rows).toEqual([{ a: 17000 }]);
     expect((await query('select count(*)::int n from member_dues_periods')).rows[0].n).toBe(1);
   });
 
