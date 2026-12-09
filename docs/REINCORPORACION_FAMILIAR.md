@@ -30,6 +30,9 @@ resolver la cuenta del titular.
 4. **Pago o plan** permite cobrar el saldo final o distribuirlo entre 1 y 24
    cuotas, con vencimientos editables. El plan admite una entrega inicial real. La suma del
    calendario y la entrega debe coincidir exactamente con la deuda final.
+   Superadministración también puede elegir **Regularización administrativa con deuda pendiente**.
+   Esta opción conserva el saldo y las cuotas exigibles del titular. El motivo queda asociado al operador
+   y a los integrantes seleccionados. La autorización se consume al reincorporarlos.
 5. **Revisión final** vuelve a mostrar el desglose mensual seleccionado, el grupo
    y los importes antes de confirmar. El servidor verifica la revisión y aplica
    todas las operaciones juntas.
