@@ -16,7 +16,9 @@ tarifa de actualización autorizada para este trámite que se detalla abajo.
 2. **Reincorporar grupo familiar** permite elegir los integrantes que vuelven.
    La cuenta social se resuelve una sola vez, en el titular. Las fichas ajenas al
    grupo, duplicadas, dadas de baja por fallecimiento o con deuda propia sin
-   conciliar no se incorporan por este trámite.
+   conciliar no se incorporan por este trámite. Si existe una categoría familiar
+   documentada que contradice el campo de categoría general, la pantalla muestra
+   la corrección validada que se aplicará al confirmar.
 3. **Descuento** es opcional. Requiere el permiso vigente de superadministración
    y una referencia de autorización. Se registra como ajuste, separado del pago.
 4. **Pago o plan** permite cobrar el saldo final o distribuirlo entre 1 y 24
@@ -31,12 +33,39 @@ Las cuotas sociales posteriores siguen su circuito habitual. El plan conserva
 la deuda como saldo financiado: formalizarlo no registra un ingreso ni equivale
 a pagar las cuotas originales.
 
+## Corrección de categorías familiares documentadas
+
+Una ficha puede tener el vínculo familiar y la categoría de cuota correctos,
+pero conservar `socio_individual` en el campo general `tier`. El servidor puede
+validar su corrección dentro de este trámite cuando la ficha está inactiva y la
+evidencia ya existe:
+
+- El titular con categoría de cuota `SOCIO FAMILIAR` pasa a `socio_familiar`.
+- El integrante con categoría de cuota `GRUPO FAMILIAR (Familiar)`, vinculado
+  exactamente al titular y sin deuda propia pendiente, pasa a
+  `grupo_familiar_familiar`.
+
+El saldo cero por sí solo no demuestra el vínculo ni autoriza una categoría.
+La selección respeta la elegibilidad informada por el servidor; el navegador no
+deduce parentescos ni cambia categorías. Cada corrección se muestra junto a la
+persona y vuelve a aparecer en la revisión final si fue seleccionada.
+
+La normalización se aplica únicamente a las fichas seleccionadas, después de
+resolver el pago o formalizar el plan del titular y antes de activarlas, dentro
+de la misma transacción. No agrega un paso ni exige otra confirmación. Si falla
+la regularización, no quedan categorías corregidas ni fichas activadas a medias.
+Se conserva `cuotaCategories`, incluidos los servicios adicionales, y la cuota
+social de los integrantes continúa en la cuenta del titular. El resultado
+confirmado informa las correcciones efectivamente realizadas.
+
 ## Regla de actualización de este trámite
 
 La actualización autorizada utiliza **$70.000 de capital por mes completo
-comprobado**, también cuando la categoría histórica era individual. Esta regla
-pertenece al trámite de reincorporación; no cambia la categoría de la ficha ni
-las tarifas del catálogo o del cobro ordinario.
+comprobado**, también cuando la categoría histórica era individual. La
+actualización del importe por sí sola no cambia la categoría de la ficha ni las
+tarifas del catálogo o del cobro ordinario. La corrección de una categoría
+familiar ya documentada se valida por separado, como se describe arriba, y se
+confirma dentro de la misma operación.
 
 | Mes completo comprobado | Capital propuesto | Recargo propuesto | Total propuesto |
 | --- | ---: | ---: | ---: |
@@ -97,6 +126,11 @@ explicación. `capitalTotal`, `surchargeTotal`, `unallocatedBalance`,
 `creditsPreserved`, `balanceAfter` y `adjustment` son los totales del servidor.
 Los primeros dos suman sólo las filas mensuales. La interfaz exige un desglose
 válido para ofrecer una actualización y lo vuelve a mostrar en la revisión final.
+
+Cada persona del grupo puede incluir `categoryCorrection` con `fromTier`,
+`toTier`, `fromLabel`, `toLabel` y `reason`. La interfaz presenta esos datos sin
+decidir la categoría de destino. La confirmación devuelve `categoryCorrections`
+con las correcciones realizadas y el identificador de cada ficha seleccionada.
 
 El cliente no encadena escrituras a la ficha, al plan y al pago. Tampoco guarda
 el convenio mediante el editor anterior de `member_payment_plans`.

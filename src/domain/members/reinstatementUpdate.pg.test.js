@@ -157,6 +157,9 @@ beforeAll(async () => {
   if (!migration.trim()) throw new Error('La migración de actualización todavía está vacía.');
   await query(migration);
   await query(migration);
+  const categoryMigration = read('../../../supabase/migrations/20261209161928_reincorporacion_categorias_familiares_verificadas.sql');
+  await query(categoryMigration);
+  await query(categoryMigration);
 }, 180000);
 
 beforeEach(async () => {
