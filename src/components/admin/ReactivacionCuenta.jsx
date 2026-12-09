@@ -21,7 +21,7 @@ function money(value) {
  * Grupo y deuda de esta ficha, cada uno en su tabla.
  * Si es integrante, la cuenta de la titular va aparte y no se cobra acá.
  */
-export default function ReactivacionCuenta({ member, propia, lista, movimientos = null }) {
+export default function ReactivacionCuenta({ member, lista, movimientos = null }) {
   const [pack, setPack] = useState(undefined);
   const memberNumber = digits(member?.memberId);
   const principal = digits(member?.familyPrincipalNumber || member?.meta?.familyPrincipalNumber) || memberNumber;
@@ -62,7 +62,7 @@ export default function ReactivacionCuenta({ member, propia, lista, movimientos 
   const saldoTitular = Number.isFinite(saldoTitularFicha)
     ? saldoTitularFicha
     : (Number.isFinite(saldoTitularLista) ? saldoTitularLista : 0);
-  const seCobra = lista ? money(propia) : '…';
+  const saldoActual = lista ? money(saldoPropio) : '…';
   const nombreGrupo = fichaGroup;
   const grupoCorte = [String(grupo?.groupName || '').trim(), corteTitular ? `titular Nº ${corteTitular}` : ''].filter(Boolean).join(' · ');
   const grupoConnect = [nombreGrupo, dependiente && principal ? `titular Nº ${principal}` : '', dependiente && titular?.name ? titular.name : ''].filter(Boolean).join(' · ');
@@ -118,12 +118,12 @@ export default function ReactivacionCuenta({ member, propia, lista, movimientos 
           <tr>
             <th>Connect</th>
             <td className="is-num">{money(saldoPropio)}</td>
-            <td>Saldo de esta ficha. Es el que manda si es mayor a cero.</td>
+            <td>Saldo vigente de esta ficha, con sus pagos y ajustes registrados.</td>
           </tr>
           <tr>
-            <th>Se cobra</th>
-            <td className="is-num">{seCobra}</td>
-            <td>{dependiente && !(Number(propia) > 0.01) ? 'En esta ficha no hay cuota. La de la titular no se cobra acá.' : 'Este es el importe de la reactivación.'}</td>
+            <th>Referencia de cuenta</th>
+            <td className="is-num">{saldoActual}</td>
+            <td>{dependiente && !(saldoPropio > 0.01) ? 'En esta ficha no hay cuota. La de la titular no se cobra acá.' : 'El antecedente histórico no se agrega al saldo actual. Reincorporar no registra un cobro.'}</td>
           </tr>
         </tbody>
       </table>
