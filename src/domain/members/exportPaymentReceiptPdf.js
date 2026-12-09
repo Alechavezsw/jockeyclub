@@ -12,6 +12,7 @@ import { getTierDisplayName } from './tiers';
 import { duesMonthLabel, duesMonthsPhrase } from './duesImputations';
 import { paymentPlanIsInterestFree } from '../system/paymentPlans';
 import { resolvePosVoucherAmount } from './posFinancing';
+import { poolReceiptTotals } from '../pool/poolReceipt';
 
 export function isTennisAbonoPayment(payment) {
   return paymentIsTennisAbonoOnly(payment);
@@ -762,21 +763,22 @@ async function buildPaymentReceiptDoc({ member, payment: sourcePayment, kind = '
     }
   }
 
-  const cardInterest = Number(payment?.cardFinancing?.financingAmount) || 0;
   const poolReceipt = payment?.kind === 'pileta' || /pileta/i.test(corresponds);
-  if (poolReceipt && cardInterest > 0.01) {
-    bodyRows.push(['', 'Intereses tarjeta', formatCurrency(cardInterest), formatCurrency(cardInterest)]);
+  const poolTotals = poolReceipt ? poolReceiptTotals(payment) : null;
+  for (const card of poolTotals?.cards || []) {
+    bodyRows.push(['', `Financiación tarjeta · ${card.label}`, formatCurrency(card.financingAmount), formatCurrency(card.financingAmount)]);
   }
-  const paidTotal = poolReceipt && cardInterest > 0.01
-    ? (Number(payment.cardFinancing?.voucherTotal) || (Number(payment.amount) || 0) + cardInterest)
-    : payment.amount;
+  if (poolTotals?.roundingAdjustment) {
+    bodyRows.push(['', 'Redondeo cupón', formatCurrency(poolTotals.roundingAdjustment), formatCurrency(poolTotals.roundingAdjustment)]);
+  }
+  const paidTotal = poolTotals ? poolTotals.paidTotal : payment.amount;
 
   autoTable(doc, {
     startY: y + 4,
     head: [['FECHA', 'CORRESPONDE A', 'MONTO', 'ABONADO']],
     body: bodyRows,
     foot: [
-      ['', '', onAccount ? 'ENTREGADO' : 'TOTAL PAGO', formatCurrency(paidTotal)],
+      ['', '', onAccount ? 'ENTREGADO' : poolTotals && !poolTotals.complete ? 'IMPORTE SERVICIO' : 'TOTAL PAGO', formatCurrency(paidTotal)],
     ],
     styles: { fontSize: 9, cellPadding: 2.4 },
     headStyles: { fillColor: BRAND.green, textColor: BRAND.cream, fontStyle: 'bold' },

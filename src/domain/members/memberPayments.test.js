@@ -1023,7 +1023,10 @@ describe('payMemberDues', () => {
     expect(result.payment.amount).toBe(0);
     expect(result.payment.creditApplied).toBeGreaterThan(0);
     expect(result.member.outstandingBalance).toBe(-(100000 - result.payment.creditApplied));
-    expect(result.journalEntry).toBeNull();
+    expect(result.journalEntry.lines).toEqual([
+      { account: 'Cuotas Sociales Cobradas por Adelantado', type: 'debit', amount: result.payment.creditApplied },
+      { account: 'Cuotas Sociales', type: 'credit', amount: result.payment.creditApplied },
+    ]);
   });
 
   it('si cobra un adherente, baja el saldo del titular', () => {

@@ -35,6 +35,7 @@ import {
 } from './duesImputations';
 import {
   collectionChoicesFromFeeLedger,
+  verifiedDuesTariffRemainders,
   feeLedgerPendingCapital,
   duesOpenPeriodsFromFeeLedger,
   listFeeLedgerAdminReconcileClears,
@@ -1169,9 +1170,9 @@ export function openPeriodUncoveredCapital(member, dueOn, openCapital, {
   const ficha = money(Math.max(0, Number(member?.outstandingBalance) || 0));
   // El snapshot guarda en `capital` lo que falta. Si el cobro de ese mes es más grande
   // que ese resto (y la ficha sigue debiendo), el cobro ya está descontado: no se resta otra vez.
-  const remainderAlreadyNet = !hasOpenField
-    && ficha > 0.01
-    && paid > money(cap * 1.1) + 0.01;
+  const remainderAlreadyNet = verifiedDuesTariffRemainders(member)
+    .some((remainder) => remainder.dueOn === target && (remainder.periodCapitalOpen ?? remainder.capitalOpen) === cap)
+    || (!hasOpenField && ficha > 0.01 && paid > money(cap * 1.1) + 0.01);
   let rem = remainderAlreadyNet ? cap : money(Math.max(0, cap - paidExtra));
   if (rem <= 0.01) return 0;
 
@@ -2631,7 +2632,8 @@ function baseCollectionPeriodChoices(member, today = new Date(), { chargeScope =
   // Si ficha = 0, el pending del auxiliar es conciliación histórica — no reabre cobro.
   const fichaBalance = money(Math.max(0, Number(member?.outstandingBalance) || 0));
   const hasLedger = Array.isArray(member?.feeLedgerLines) && member.feeLedgerLines.length > 0;
-  if ((scope === 'social' || scope === 'all') && fichaBalance > 0.01 && hasLedger) {
+  if ((scope === 'social' || scope === 'all') && hasLedger
+    && (fichaBalance > 0.01 || verifiedDuesTariffRemainders(member).length > 0)) {
     const ledgerChoices = collectionChoicesFromFeeLedger(member, paidOn, {
       // 'all' permite una sola operación con cuota + tenis sin sumar mora a tenis.
       // 'social' se conserva para cotizaciones de cuota social exclusivamente.

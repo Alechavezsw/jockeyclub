@@ -2248,7 +2248,7 @@ export async function requestDuesPaymentVoids(ids, reason) {
 }
 
 /** Devuelve al saldo el capital que había bajado ese cobro. Exige un motivo. */
-export async function revertDuesPayment(paymentId, reason, { voidedByName = null } = {}) {
+export async function revertDuesPayment(paymentId, reason, { voidedByName = null, withFinancialState = false } = {}) {
   const why = String(reason || '').trim();
   const result = await requestDuesPaymentVoids([paymentId], why);
   if (result.reviewPending) return result;
@@ -2284,7 +2284,10 @@ export async function revertDuesPayment(paymentId, reason, { voidedByName = null
       /* el saldo ya volvió; la trazabilidad de nombre es best-effort */
     }
   }
-  return value;
+  const operation = result.operations?.[paymentId];
+  return withFinancialState && operation && typeof operation === 'object' && !Array.isArray(operation)
+    ? { ...operation, outstandingBalance: value }
+    : value;
 }
 
 /** Recibo, imputación de períodos y saldo, en una sola transacción. */
@@ -2314,6 +2317,8 @@ export async function registrarCobro({ memberId, amount, periods, idempotencyKey
     journal: data.journal || null,
     idempotent: Boolean(data.idempotent),
     imputations,
+    financialState: data.financialState && typeof data.financialState === 'object' && !Array.isArray(data.financialState)
+      ? data.financialState : null,
   };
 }
 
@@ -2394,6 +2399,8 @@ export async function registrarCobroPos({
     imputations,
     journal: data.journal || null,
     authorized: data.authorized === true,
+    financialState: data.financialState && typeof data.financialState === 'object' && !Array.isArray(data.financialState)
+      ? data.financialState : null,
   };
 }
 

@@ -193,6 +193,7 @@ export default function ClubRoutes({
         setPoolAccesses={setPoolAccessesDb}
         recordPoolCanon={erp.recordPoolCanon}
         recordPoolSeasonSale={erp.recordPoolSeasonSale}
+        recordPoolGuestSale={erp.recordPoolGuestSale}
         poolSettings={poolSettings}
         setPoolSettings={setPoolSettings}
         clubSettings={clubSettings}
@@ -305,6 +306,7 @@ export default function ClubRoutes({
       formatCurrency={formatCurrency}
       recordPoolCanon={erp.recordPoolCanon}
       recordPoolSeasonSale={erp.recordPoolSeasonSale}
+      recordPoolGuestSale={erp.recordPoolGuestSale}
       onUpsertMemberAccountEntry={erp.upsertMemberAccountEntryRecord}
       cashSessions={erp.cashSessions || []}
       cashRegisters={erp.cashRegisters || []}

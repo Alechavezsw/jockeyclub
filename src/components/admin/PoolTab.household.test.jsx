@@ -30,6 +30,8 @@ vi.mock('../../data/repos', () => ({
   listHouseholdByPrincipal: vi.fn(async () => []),
   listHouseholdPoolPasses: vi.fn(async () => []),
   listPoolAccesses: vi.fn(async () => []),
+  getPoolGuestTariff: vi.fn(async () => ({enabled:false,reason:'Invitados deshabilitados'})),
+  getPoolSaleReceipt: vi.fn(),
 }));
 
 vi.mock('../../domain/members/exportPaymentReceiptPdf', () => ({
@@ -137,7 +139,8 @@ describe('grupo familiar de pileta', () => {
     const member = { ...person('980600','Titular de prueba','1981-05-01','980600'),
       id: '22222222-2222-4222-8222-222222222222', outstandingBalance: 12000 };
     const pass = { id:'pase', memberId:member.memberId, journalEntryId:'asiento', payment:{amount:90000,method:'efectivo'} };
-    const response = { passes:[pass], tenders:[{method:'efectivo',amount:90000}] };
+    const response = { passes:[pass], tenders:[{method:'efectivo',amount:90000}],
+      journal:{id:'asiento',date:'2026-12-09',concept:'Derecho a pileta temporada'} };
     const sale = vi.fn().mockRejectedValueOnce(scenario === 'respuesta perdida' ? Error('Respuesta perdida')
       : Object.assign(Error('Ya tiene pase'), {cause:{code:'JC001'}})).mockResolvedValue(response);
     const legacy = vi.fn(), merge = vi.fn();
