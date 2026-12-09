@@ -95,6 +95,21 @@ function cash() {
 function review() { fireEvent.click(screen.getByRole('button', { name: 'Revisar y confirmar' })); }
 
 describe('trámite familiar con cierre atómico', () => {
+  it('muestra el saldo íntegro al elegir la autorización administrativa y envía solo esa operación', async () => {
+    repos.prepareFamilyReinstatement.mockResolvedValue(makePreview({ canReinstateWithOpenDebt: true }));
+    await start(); family(); discountStep(); settlement();
+    fireEvent.click(screen.getByRole('radio', { name: /Regularización administrativa con deuda pendiente/ }));
+    expect(screen.queryByRole('combobox', { name: 'Medio de pago' })).toBeNull();
+    reason(); review();
+    expect(screen.getByText('Saldo que conserva la cuenta').nextElementSibling.textContent).toContain('100.000,00');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar reincorporación administrativa' }));
+    await screen.findByText('Grupo reincorporado');
+    expect(repos.confirmFamilyReinstatement).toHaveBeenCalledWith(expect.objectContaining({
+      resolution: 'administrative', expectedBalance: 100000, updateDebt: false, discount: { amount: 0, reason: '' },
+      payment: null, plan: null,
+    }));
+  });
+
   it.each([
     ['AMET', 'socio_familiar_amet', 'grupo_familiar_amet', 100000],
     ['vitalicio', 'socio_vitalicio', 'grupo_familiar_vitalicio', 0],

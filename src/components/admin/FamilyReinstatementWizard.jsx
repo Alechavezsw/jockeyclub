@@ -201,7 +201,9 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
     attempt.current = null;
     setReview(null);
     setError('');
-    setForm(previous => ({ ...previous, ...patch, ...(invalidatePayment ? { verified: false } : {}) }));
+    setForm(previous => ({ ...previous,
+      ...(previous.resolution === 'administrative' && ('updateDebt' in patch || 'discount' in patch) ? { resolution: 'pay' } : {}),
+      ...patch, ...(invalidatePayment ? { verified: false } : {}) }));
   }
 
   async function refresh({ afterChange = false } = {}) {
@@ -245,7 +247,9 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
   const downPayment = amountInput(form.downPayment);
   const isPlan = form.resolution === 'plan' && !activationOnly && debt > 0;
   const keepingAccount = activationOnly && preview?.canActivateWithoutPayment === true;
-  const paymentAmount = keepingAccount ? 0 : isPlan ? downPayment : debt;
+  const administrative = form.resolution === 'administrative';
+  const preservesBalance = keepingAccount || administrative;
+  const paymentAmount = preservesBalance ? 0 : isPlan ? downPayment : debt;
   const remainder = isPlan ? round(debt - downPayment) : 0;
   const schedule = scheduleFor(remainder, form.count, form.firstDueOn, form.dates);
   const household = preview?.household || [];
@@ -268,7 +272,9 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
     && Math.round(schedule.reduce((sum, installment) => sum + installment.amount, 0) * 100) === Math.round(remainder * 100);
   const planValid = !isPlan || (!hasExistingPlan && Number.isFinite(downPayment) && downPayment >= 0 && downPayment < debt
     && scheduleValid && form.planReference.trim().length >= 8 && form.conditions.trim().length >= 8);
-  const resolutionValid = activationOnly ? keepingAccount : debt <= 0 || form.resolution === 'pay' || (form.resolution === 'plan' && debt > 0);
+  const administrativeAllowed = preview?.canReinstateWithOpenDebt === true && !activationOnly
+    && !hasExistingPlan && Number(preview.balance) > 0;
+  const resolutionValid = administrative ? administrativeAllowed && !form.updateDebt && discount === 0 : activationOnly ? keepingAccount : debt <= 0 || form.resolution === 'pay' || (form.resolution === 'plan' && debt > 0);
   const canReview = Boolean(preview && !needsFamilyReview && !blockers.length && selectionValid && discountValid && resolutionValid
     && paymentValid && planValid && form.reason.trim().length >= 8);
 
@@ -282,7 +288,7 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
       expectedBalance: Number(preview.balance), householdIds: [...form.householdIds],
       updateDebt: canUpdate && form.updateDebt,
       discount: { amount: discount, reason: discount > 0 ? form.discountReason.trim() : '' },
-      resolution: isPlan ? 'plan' : 'pay',
+      resolution: administrative ? 'administrative' : isPlan ? 'plan' : 'pay',
       payment: paymentAmount > 0 ? {
         method: form.method, amount: round(paymentAmount), verified: form.method === 'mercadopago' ? false : form.verified,
         reference: form.reference.trim(),
@@ -309,7 +315,7 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
       }
       setResult(saved); setStep('done'); setNotice('');
       try { await onCompleted?.(saved); } catch {
-        if (requestEpoch === epoch.current) setNotice('Reincorporación confirmada; actualizá la vista para consultar el padrón. El pago o acuerdo ya quedó registrado.');
+        if (requestEpoch === epoch.current) setNotice('Reincorporación confirmada; actualizá la vista para consultar el padrón. La operación ya quedó registrada.');
       }
     } catch (err) {
       if (requestEpoch !== epoch.current) return;
@@ -333,7 +339,7 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
 
   const busyNow = Boolean(busy);
   const stepIndex = STEPS.findIndex(([key]) => key === step);
-  const confirmLabel = review?.payload.plan ? 'Confirmar plan y reincorporar grupo'
+  const confirmLabel = administrative ? 'Confirmar reincorporación administrativa' : review?.payload.plan ? 'Confirmar plan y reincorporar grupo'
     : review?.payload.payment ? 'Cobrar y reincorporar grupo' : 'Reincorporar grupo familiar';
   const paymentChecks = {
     efectivo: 'Confirmo que recibí el efectivo', transferencia: 'Confirmo que la transferencia está acreditada',
@@ -452,6 +458,9 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
               onChange={() => edit({ resolution: 'pay' }, true)} />Pagar toda la deuda</label>
             <label className="family-reinstatement-choice"><input type="radio" name={`${uid}-resolution`} checked={form.resolution === 'plan'}
               onChange={() => edit({ resolution: 'plan' }, true)} disabled={hasExistingPlan} />Acordar un plan de pagos</label>
+            {administrativeAllowed && <label className="family-reinstatement-choice"><input type="radio" name={`${uid}-resolution`} checked={administrative}
+              onChange={() => edit({ resolution: 'administrative', updateDebt: false, discount: '', discountReason: '' }, true)} />
+              Regularización administrativa con deuda pendiente · conservar {moneyLabel(preview.balance)}</label>}
           </fieldset>}
       {hasExistingPlan && <p className="family-reinstatement-note">Plan registrado: {PLAN_STATUS[preview.plan.status] || preview.plan.status} · pendiente {moneyLabel(preview.plan.outstandingAmount)}. Se conserva hasta que la cuenta sea regularizada.</p>}
 
@@ -506,6 +515,7 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
           ? ' · cancela la baja programada' : isOperational(person) ? ' · conserva su estado activo' : ' · vuelve al padrón'}
         {person.categoryCorrection && <p className="family-reinstatement-note">{categoryCorrectionText(person.categoryCorrection)} {person.categoryCorrection.reason}</p>}
       </li>)}</ul>
+      {administrative && <p>Regularización administrativa. La deuda queda pendiente a cargo del titular.</p>}
       {review.payload.updateDebt && <DebtUpdateBreakdown update={preview.update} />}
       <dl className="family-reinstatement-totals">
         <dt>Saldo actual de la cuenta</dt><dd>{moneyLabel(review.payload.expectedBalance)}</dd>
@@ -513,8 +523,8 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
         <dt>Descuento autorizado</dt><dd>{moneyLabel(review.payload.discount.amount)}</dd>
         <dt>Saldo después de la regularización</dt><dd>{moneyLabel(review.finalBalance)}</dd>
         <dt>Pago a registrar</dt><dd>{moneyLabel(review.payload.payment?.amount || 0)}{review.payload.payment ? ` · ${METHODS[review.payload.payment.method]}` : ''}</dd>
-        <dt>{review.payload.plan ? 'Deuda incluida en el plan' : keepingAccount ? 'Saldo que conserva la cuenta' : 'Saldo después del pago'}</dt>
-        <dd>{moneyLabel(review.payload.plan ? remainder : keepingAccount ? review.finalBalance : Math.min(review.finalBalance, 0))}</dd>
+        <dt>{review.payload.plan ? 'Deuda incluida en el plan' : preservesBalance ? 'Saldo que conserva la cuenta' : 'Saldo después del pago'}</dt>
+        <dd>{moneyLabel(review.payload.plan ? remainder : preservesBalance ? review.finalBalance : Math.min(review.finalBalance, 0))}</dd>
       </dl>
       {review.payload.discount.amount > 0 && <p>Respaldo del descuento: {review.payload.discount.reason}</p>}
       {review.payload.payment?.reference && <p>Comprobante: {review.payload.payment.reference}</p>}

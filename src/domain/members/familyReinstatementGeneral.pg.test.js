@@ -184,6 +184,9 @@ beforeAll(async () => {
   if (!migration.trim()) throw new Error('La migración general todavía está vacía.');
   await query(migration);
   await query(migration);
+  const administrative = read('../../../supabase/migrations/20261209230552_reincorporacion_administrativa_con_deuda.sql');
+  await query(administrative);
+  await query(administrative);
 }, 180000);
 
 beforeEach(async () => {
@@ -194,6 +197,34 @@ afterEach(async () => { if (client) await query('rollback'); });
 afterAll(async () => { client?.release(); if (db) await stopEmbeddedPostgres(db); }, 180000);
 
 describe('reincorporación general de grupos familiares', () => {
+  it('reactiva con deuda exigible solo bajo autorización administrativa y conserva todas las partidas', async () => {
+    const group = await family(600, TYPES[0], { balance: 416000.06 });
+    const prepare = () => rpc('preparar_reincorporacion_familiar', group.principal);
+    const confirm = payload => rpc('confirmar_reincorporacion_familiar', payload);
+    let preview = await prepare();
+    expect(preview.canReinstateWithOpenDebt).toBe(false);
+    const requestFor = data => ({ ...confirmation(data, group.ids), resolution: 'administrative', payment: null });
+    await expect(confirm(requestFor(preview))).rejects.toMatchObject({ code: '42501' });
+    await query("select set_config('test.role','superadmin',true)");
+    preview = await prepare();
+    expect(preview.canReinstateWithOpenDebt).toBe(true);
+    const request = requestFor(preview);
+    for (const extra of [{ payment: cash(1) }, { updateDebt: true }, { plan: {} }, { discount: { amount: 1 } }]) {
+      await expect(confirm({ ...request, ...extra })).rejects.toMatchObject({ code: '22023' });
+    }
+    const before = await snapshot();
+    const result = await confirm(request);
+    expect(result).toMatchObject({ resolution: 'administrative', operational: true, balanceAfter: 416000.06, payment: null, plan: null });
+    expect((await members(group.ids)).every(row => row.status === 'active')).toBe(true);
+    const after = await snapshot();
+    for (const key of ['entries','ledger','periods','payments','plans','installments','journals','cases']) {
+      expect(after[key]).toEqual(before[key]);
+    }
+    await assertOneDebt(group.principal, group.children, 416000.06);
+    expect((await confirm(request)).alreadyApplied).toBe(true);
+    expect(await snapshot()).toEqual(after);
+  });
+
   it.each(TYPES)('confirma la familia $name ya categorizada sin exigir acuerdos propios a sus integrantes', async type => {
     const household = await family(100, type);
     const preview = await rpc('preparar_reincorporacion_familiar', household.child);
