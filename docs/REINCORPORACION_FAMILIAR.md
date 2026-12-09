@@ -5,6 +5,12 @@ seleccionar integrantes y preparar un calendario no modifica la cuenta ni activa
 fichas. La regla maestra de cuotas y cobranzas sigue siendo aplicable, con la
 tarifa de actualización autorizada para este trámite que se detalla abajo.
 
+El circuito es general para socios individuales y grupos familiares. La
+categoría familiar ordinaria, AMET, vitalicia o fundadora se conserva según la
+evidencia de cada ficha; no depende de una lista de nombres o números de socio.
+Cada trámite reincorpora únicamente a las personas seleccionadas después de
+resolver la cuenta del titular.
+
 ## Secuencia en Administración
 
 1. **Actualización de deuda** consulta al servidor una revisión del titular, su
@@ -40,10 +46,20 @@ pero conservar `socio_individual` en el campo general `tier`. El servidor puede
 validar su corrección dentro de este trámite cuando la ficha está inactiva y la
 evidencia ya existe:
 
-- El titular con categoría de cuota `SOCIO FAMILIAR` pasa a `socio_familiar`.
-- El integrante con categoría de cuota `GRUPO FAMILIAR (Familiar)`, vinculado
-  exactamente al titular y sin deuda propia pendiente, pasa a
-  `grupo_familiar_familiar`.
+| Tipo de familia documentado | Categoría del titular | Categoría del integrante |
+| --- | --- | --- |
+| Familiar ordinario | `socio_familiar` | `grupo_familiar_familiar` |
+| AMET | `socio_familiar_amet` | `grupo_familiar_amet` |
+| Vitalicio | `socio_vitalicio` | `grupo_familiar_vitalicio` |
+| Fundador | `fundador` | `grupo_familiar_fundador` |
+
+El integrante debe estar vinculado exactamente al titular y no tener saldo ni
+conceptos propios pendientes. El servidor verifica también que las categorías
+de destino existan y estén activas en el catálogo. Las categorías vitalicia y
+fundadora conservan su exención; una corrección no genera una cuota social.
+Los servicios reconocidos que acompañan a la categoría social se conservan.
+Una categoría social contradictoria o una ficha operativa con una decisión
+administrativa diferente requiere revisión y no se recategoriza automáticamente.
 
 El saldo cero por sí solo no demuestra el vínculo ni autoriza una categoría.
 La selección respeta la elegibilidad informada por el servidor; el navegador no
@@ -57,6 +73,26 @@ la regularización, no quedan categorías corregidas ni fichas activadas a media
 Se conserva `cuotaCategories`, incluidos los servicios adicionales, y la cuota
 social de los integrantes continúa en la cuenta del titular. El resultado
 confirmado informa las correcciones efectivamente realizadas.
+
+## Integrantes sin titular comprobado
+
+La categoría de cuota de integrante también se reconoce cuando el campo `tier`
+quedó individual durante la migración. Si falta el titular externo, el trámite
+informa `needsFamilyReview: true`, explica qué vínculo debe revisarse e impide
+continuar como si esa persona fuera un titular independiente.
+
+El botón **Revisar vínculo familiar**, disponible para quienes ya pueden
+administrar vínculos, abre **Socios → Revisión vínculos** con la búsqueda de esa
+ficha y el filtro **Todos los inactivos**. Cuando el contenedor no ofrece esa
+navegación, la pantalla muestra el mismo recorrido por escrito. Abrir la revisión
+no escribe vínculos, categorías, pagos ni estados.
+
+La auditoría existente compara Connect, el corte de LILA y el titular registrado
+al dar la baja. La decisión documentada corrige el vínculo conservando el saldo
+y el estado. Después se inicia nuevamente la reincorporación, que ya consulta
+la cuenta y el grupo actualizados. Un titular inexistente o una cadena de
+integrantes también requiere resolver el vínculo; no se inventa un hogar ni se
+genera una cuota individual para poder avanzar.
 
 ## Regla de actualización de este trámite
 
@@ -131,6 +167,8 @@ Cada persona del grupo puede incluir `categoryCorrection` con `fromTier`,
 `toTier`, `fromLabel`, `toLabel` y `reason`. La interfaz presenta esos datos sin
 decidir la categoría de destino. La confirmación devuelve `categoryCorrections`
 con las correcciones realizadas y el identificador de cada ficha seleccionada.
+`needsFamilyReview` indica que debe resolverse el vínculo antes de avanzar al
+grupo. El cliente presenta la derivación y conserva la validación del servidor.
 
 El cliente no encadena escrituras a la ficha, al plan y al pago. Tampoco guarda
 el convenio mediante el editor anterior de `member_payment_plans`.

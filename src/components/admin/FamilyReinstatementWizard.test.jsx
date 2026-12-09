@@ -95,6 +95,78 @@ function cash() {
 function review() { fireEvent.click(screen.getByRole('button', { name: 'Revisar y confirmar' })); }
 
 describe('trámite familiar con cierre atómico', () => {
+  it.each([
+    ['AMET', 'socio_familiar_amet', 'grupo_familiar_amet', 100000],
+    ['vitalicio', 'socio_vitalicio', 'grupo_familiar_vitalicio', 0],
+    ['fundador', 'fundador', 'grupo_familiar_fundador', 0],
+  ])('presenta la categoría %s validada por el servidor y conserva el circuito de su cuenta', async (label, principalTier, dependentTier, balance) => {
+    const data = makeCategoryPreview();
+    data.balance = balance;
+    data.canDiscount = false;
+    data.canActivateWithoutPayment = balance === 0;
+    data.household = data.household.map((person, index) => ({ ...person, balance: index === 0 ? balance : 0,
+      categoryCorrection: { ...person.categoryCorrection, toTier: index === 0 ? principalTier : dependentTier,
+        toLabel: index === 0 ? `Titular ${label}` : `Integrante ${label}` } }));
+    data.member = { ...data.member, balance, categoryCorrection: data.household[0].categoryCorrection };
+    repos.prepareFamilyReinstatement.mockResolvedValue(data);
+    await start(); family();
+    expect(screen.getByText(`Categoría al confirmar: SOCIO INDIVIDUAL → Titular ${label}.`)).toBeTruthy();
+    for (const person of data.household.slice(1)) fireEvent.click(screen.getByRole('checkbox', { name: new RegExp(`Nº ${person.memberNumber}`) }));
+    discountStep(); settlement(); reason();
+    if (balance) cash();
+    else expect(screen.queryByRole('combobox', { name: 'Medio de pago' })).toBeNull();
+    review();
+    expect(screen.getAllByText(/^Categoría al confirmar:/)).toHaveLength(4);
+    fireEvent.click(screen.getByRole('button', { name: balance ? 'Cobrar y reincorporar grupo' : 'Reincorporar grupo familiar', exact: true }));
+    await screen.findByText('Grupo reincorporado');
+    const payload = repos.confirmFamilyReinstatement.mock.calls[0][0];
+    expect(payload.householdIds).toEqual(ids);
+    expect(payload.payment).toEqual(balance ? expect.objectContaining({ amount: balance }) : null);
+    expect(payload.updateDebt).toBe(false);
+    expect(payload).not.toHaveProperty('tier');
+    expect(payload).not.toHaveProperty('categoryCorrections');
+  });
+
+  it('deriva una ficha sin titular comprobado a revisión sin cobrar ni activar', async () => {
+    const onReviewFamily = vi.fn();
+    repos.prepareFamilyReinstatement.mockResolvedValue(makePreview({ needsFamilyReview: true, blockers: [] }));
+    const { onCompleted } = await start({ onReviewFamily });
+    expect(screen.getByText(/Ficha a revisar:/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Reincorporar grupo familiar' }).disabled).toBe(true);
+    expect(screen.getByRole('note', { name: 'Revisión del vínculo familiar' }).textContent).toMatch(/Socios → Revisión vínculos/);
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar vínculo familiar' }));
+    expect(onReviewFamily).toHaveBeenCalledExactlyOnceWith(member);
+    expect(repos.confirmFamilyReinstatement).not.toHaveBeenCalled();
+    expect(onCompleted).not.toHaveBeenCalled();
+    expect(screen.queryByText('Grupo reincorporado')).toBeNull();
+  });
+
+  it('explica cómo revisar el vínculo cuando el contenedor no ofrece navegación directa', async () => {
+    repos.prepareFamilyReinstatement.mockResolvedValue(makePreview({ needsFamilyReview: true,
+      blockers: ['Falta verificar al titular documentado.'] }));
+    await start();
+    expect(screen.getByText(/Primero identificá al titular del grupo/)).toBeTruthy();
+    expect(screen.getByText(/Socios → Revisión vínculos/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Revisar vínculo familiar' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Reincorporar grupo familiar' }).disabled).toBe(true);
+    expect(repos.confirmFamilyReinstatement).not.toHaveBeenCalled();
+  });
+
+  it('una ficha activa con vínculo roto se presenta para revisión y no como titular confirmado', async () => {
+    const data = makePreview({ needsFamilyReview: true, activationOnly: true,
+      blockers: ['El titular documentado no tiene ficha en Connect.'] });
+    data.member = { ...data.member, status: 'active', operational: true };
+    repos.prepareFamilyReinstatement.mockResolvedValue(data);
+    const onReviewFamily = vi.fn();
+    await start({ onReviewFamily });
+    expect(screen.getByText(/Ficha a revisar:/)).toBeTruthy();
+    expect(screen.queryByText(/El titular ya está activo/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Reincorporar grupo familiar' }).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar vínculo familiar' }));
+    expect(onReviewFamily).toHaveBeenCalledExactlyOnceWith(member);
+    expect(repos.confirmFamilyReinstatement).not.toHaveBeenCalled();
+  });
+
   it.each(['pago', 'plan'])('permite seleccionar tres integrantes validados y confirma sus categorías familiares junto con el %s', async mode => {
     const data = makeCategoryPreview();
     const original = structuredClone(data);

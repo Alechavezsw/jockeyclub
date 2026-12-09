@@ -141,8 +141,9 @@ beforeAll(async () => {
       ('1.1.09','Tarjetas a cobrar','asset'),('4.1.01','Cuotas Sociales','income');
     insert into fiscal_periods(name,year,starts_on,ends_on) values('Ejercicio ficticio',2026,'2026-01-01','2027-12-31');
     insert into app_settings(key,value) values('member_tiers','[
-      {"id":"socio_familiar","monthlyDues":70000,"isActive":true},
-      {"id":"socio_individual","monthlyDues":40000,"isActive":true}]');
+      {"id":"socio_familiar","name":"SOCIO FAMILIAR","monthlyDues":70000,"isActive":true},
+      {"id":"grupo_familiar_familiar","name":"GRUPO FAMILIAR","monthlyDues":0,"isActive":true},
+      {"id":"socio_individual","name":"SOCIO INDIVIDUAL","monthlyDues":40000,"isActive":true}]');
     create function app_private.social_recovery_tracked(meta jsonb) returns boolean language sql stable as $$select meta ?| array['socialBillingExcluded','socialBillingResumeFrom']$$;
     create function app_private.social_recovery_approved_conflict(jsonb,text,jsonb,uuid) returns boolean language sql stable as $$select false$$;
     create function public.portal_identity_block_reason(uuid,text,text,uuid) returns text language sql stable as $$select null::text$$;
@@ -160,6 +161,9 @@ beforeAll(async () => {
   const categoryMigration = read('../../../supabase/migrations/20261209161928_reincorporacion_categorias_familiares_verificadas.sql');
   await query(categoryMigration);
   await query(categoryMigration);
+  const generalMigration = read('../../../supabase/migrations/20261209171100_reincorporacion_todos_los_grupos.sql');
+  await query(generalMigration);
+  await query(generalMigration);
 }, 180000);
 
 beforeEach(async () => {

@@ -72,10 +72,10 @@ function CaseDecision({ row, action, onClose, onSaved, onRefresh }) {
   );
 }
 
-export default function FamilyReinstatementAudit({ onOpenProfile, onCorrected, onReactivate, reactivationEpoch = 0 }) {
-  const [status, setStatus] = useState('pendientes');
-  const [search, setSearch] = useState('');
-  const [input, setInput] = useState('');
+export default function FamilyReinstatementAudit({ onOpenProfile, onCorrected, onReactivate, reactivationEpoch = 0, initialMemberNumber = '' }) {
+  const [status, setStatus] = useState(initialMemberNumber ? 'inactivos' : 'pendientes');
+  const [search, setSearch] = useState(initialMemberNumber);
+  const [input, setInput] = useState(initialMemberNumber);
   const [page, setPage] = useState(1);
   const [epoch, setEpoch] = useState(0);
   const [pack, setPack] = useState(null);

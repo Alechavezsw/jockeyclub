@@ -128,6 +128,9 @@ function accountPreview(data, requestedId) {
     && !validCategoryCorrection(person.categoryCorrection))) {
     throw new Error('No se pudo verificar la corrección de categoría del grupo. Volvé a consultar antes de confirmar.');
   }
+  if (data.needsFamilyReview != null && typeof data.needsFamilyReview !== 'boolean') {
+    throw new Error('No se pudo verificar el vínculo familiar. Volvé a consultar antes de continuar.');
+  }
   return data;
 }
 
@@ -173,7 +176,7 @@ function DebtUpdateBreakdown({ update }) {
 }
 
 /** El grupo vuelve al padrón únicamente cuando el servidor confirma la operación completa. */
-function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChange }) {
+function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChange, onReviewFamily }) {
   const uid = useId();
   const [step, setStep] = useState('start');
   const [preview, setPreview] = useState(null);
@@ -231,7 +234,8 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
   }
 
   const activationOnly = preview?.activationOnly === true;
-  const canUpdate = preview?.update?.available === true && !activationOnly;
+  const needsFamilyReview = preview?.needsFamilyReview === true;
+  const canUpdate = preview?.update?.available === true && !activationOnly && !needsFamilyReview;
   const baseBalance = round(form.updateDebt && canUpdate ? preview?.update?.balanceAfter : preview?.balance);
   const discount = amountInput(form.discount);
   const discountValid = Number.isFinite(discount) && discount <= Math.max(baseBalance, 0)
@@ -265,7 +269,7 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
   const planValid = !isPlan || (!hasExistingPlan && Number.isFinite(downPayment) && downPayment >= 0 && downPayment < debt
     && scheduleValid && form.planReference.trim().length >= 8 && form.conditions.trim().length >= 8);
   const resolutionValid = activationOnly ? keepingAccount : debt <= 0 || form.resolution === 'pay' || (form.resolution === 'plan' && debt > 0);
-  const canReview = Boolean(preview && !blockers.length && selectionValid && discountValid && resolutionValid
+  const canReview = Boolean(preview && !needsFamilyReview && !blockers.length && selectionValid && discountValid && resolutionValid
     && paymentValid && planValid && form.reason.trim().length >= 8);
 
   function go(next) { setError(''); setStep(next); }
@@ -351,7 +355,7 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
     {busy === 'prepare' && <p role="status">Consultando saldo, actualización y grupo familiar…</p>}
 
     {step === 'start' && <>
-      <p>Primero revisá la deuda y después elegí quiénes vuelven al padrón.</p>
+      <p>El mismo trámite permite reincorporar socios individuales y grupos familiares, respetando su categoría. Primero revisá la deuda y después elegí quiénes vuelven al padrón.</p>
       <button type="button" className="btn btn-emerald" onClick={() => refresh()} disabled={busyNow}>
         <RefreshCw size={15} aria-hidden="true" /> Actualización de deuda
       </button>
@@ -359,9 +363,9 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
 
     {preview && step === 'update' && <>
       <h5>Actualización de deuda</h5>
-      <p>Cuenta del titular: <strong>{preview.member.name} · Nº {preview.member.memberNumber}</strong></p>
+      <p>{needsFamilyReview ? 'Ficha a revisar' : 'Cuenta del titular'}: <strong>{preview.member.name} · Nº {preview.member.memberNumber}</strong></p>
       <dl className="family-reinstatement-totals"><dt>Saldo actual</dt><dd>{moneyLabel(preview.balance)}</dd></dl>
-      {activationOnly ? <p className="family-reinstatement-note">El titular ya está activo. Se conserva su cuenta y se revisa el regreso de los integrantes seleccionados.</p>
+      {activationOnly && !needsFamilyReview ? <p className="family-reinstatement-note">El titular ya está activo. Se conserva su cuenta y se revisa el regreso de los integrantes seleccionados.</p>
         : canUpdate ? <>
           <p className="family-reinstatement-note">En este trámite, cada mes completo comprobado pasa a $70.000. Octubre y noviembre de 2026 quedan en $77.000. Diciembre de 2026 queda en $70.000 hasta el día 10 inclusive y en $77.000 desde el 11. Los meses parciales conservan su remanente y los saldados siguen en cero.</p>
           <DebtUpdateBreakdown update={preview.update} />
@@ -378,8 +382,15 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
         </>}
       <p className="family-reinstatement-note">Los saldos históricos sin respaldo mensual quedan identificados para conciliación.</p>
       {blockers.length > 0 && <div className="family-reinstatement-error" role="alert"><strong>Antes de continuar</strong><ul>{blockers.map((blocker, index) => <li key={index}>{blocker}</li>)}</ul></div>}
+      {needsFamilyReview && <div className="family-reinstatement-note" role="note" aria-label="Revisión del vínculo familiar">
+        <strong>Primero identificá al titular del grupo</strong>
+        <p>El vínculo familiar de esta ficha necesita revisión. En Socios → Revisión vínculos, revisá el titular documentado y confirmá el vínculo. Después iniciá nuevamente la reincorporación con la cuenta del titular.</p>
+        <p>La revisión del vínculo conserva el saldo y el estado de la ficha.</p>
+        {onReviewFamily && <button type="button" className="btn btn-secondary" disabled={busyNow}
+          onClick={() => onReviewFamily(member)}>Revisar vínculo familiar</button>}
+      </div>}
       <div className="family-reinstatement-actions"><button type="button" className="btn btn-secondary" onClick={() => refresh()} disabled={busyNow}>Recalcular actualización</button>
-        <button type="button" className="btn btn-emerald" onClick={() => go('family')} disabled={busyNow || blockers.length > 0}>Reincorporar grupo familiar</button></div>
+        <button type="button" className="btn btn-emerald" onClick={() => go('family')} disabled={busyNow || needsFamilyReview || blockers.length > 0}>Reincorporar grupo familiar</button></div>
     </>}
 
     {preview && step === 'family' && <>
