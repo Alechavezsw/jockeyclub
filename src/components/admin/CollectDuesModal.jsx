@@ -121,6 +121,7 @@ function emptyMixLine(method = 'efectivo', amount = '') {
     planId: '',
     financingPercent: '',
     financingFixed: '',
+    confirmedPosTotal: null,
     receiptMode: 'file',
     receiptFile: null,
     receiptName: '',
@@ -138,6 +139,38 @@ function mixLineCapital(row) {
 function mixLineSurcharge(row) {
   if (row?.surchargeAmount !== '' && row?.surchargeAmount != null) return money(row.surchargeAmount);
   return null;
+}
+
+function posFinancingPreviewResult(options) {
+  try {
+    return { financing: computePosFinancing(options), error: '' };
+  } catch (err) {
+    return { financing: null, error: err?.message || 'Revisá los importes de financiación POS.' };
+  }
+}
+
+function mixedPosPreview(line, plans, cash) {
+  const plan = plans.find((row) => row.id === (line.planId || plans[0]?.id)) || null;
+  const financingBase = mixLineCapital(line) ?? (Number(line.amount) || 0);
+  const surchargeOnCard = mixLineSurcharge(line) ?? 0;
+  const result = posFinancingPreviewResult({
+    financingBase,
+    surchargeAmount: surchargeOnCard,
+    plan,
+    percent: line.financingPercent === '' ? null : line.financingPercent,
+    fixedAmount: line.financingFixed === '' ? null : line.financingFixed,
+  });
+  return {
+    ...result,
+    plan,
+    financingBase,
+    surchargeOnCard,
+    // La confirmación corresponde a este tramo y a las condiciones que se ven.
+    confirmationKey: result.financing ? JSON.stringify([
+      cash, line.method, line.amount, line.capitalAmount, line.surchargeAmount,
+      line.planId, line.financingPercent, line.financingFixed, result.financing,
+    ]) : null,
+  };
 }
 
 function blankManualReceipt({ amount, bankOrCard, payerName, method }) {
@@ -948,24 +981,35 @@ export default function CollectDuesModal({
 
   const selectedBank = CLUB_BANK_ACCOUNTS.find((b) => b.id === bankId) || CLUB_BANK_ACCOUNTS[0];
   const selectedPlan = plans.find((row) => row.id === planId) || null;
-  const posFinancingPreview = useMemo(() => {
-    if (!isCardPosDuesMethod(method) || !selectedPlan) return null;
-    const posAmounts = posAmountsAfterDiscount({
-      capitalAmount: split.quota || 0,
-      surchargeAmount: split.surcharge || 0,
-      discount: discountOver ? 0 : discountValue,
-      creditApplied: split.creditApplied || 0,
-    });
-    return computePosFinancing({
-      socialAmount: posAmounts.financingBase,
-      financingBase: posAmounts.financingBase,
-      surchargeAmount: posAmounts.surchargeAmount,
-      plan: selectedPlan,
-      percent: financingPercent === '' ? null : financingPercent,
-      fixedAmount: financingFixed === '' ? null : financingFixed,
-      voucherAmount: receiptParse?.amount,
-    });
-  }, [method, selectedPlan, split.quota, split.surcharge, split.creditApplied, discountValue, discountOver, financingPercent, financingFixed, receiptParse?.amount]);
+  const { financing: posFinancingPreview, error: posFinancingError } = useMemo(() => {
+    if (!isCardPosDuesMethod(method) || !selectedPlan) return { financing: null, error: '' };
+    try {
+      const posAmounts = posAmountsAfterDiscount({
+        capitalAmount: split.quota || 0,
+        surchargeAmount: split.surcharge || 0,
+        discount: discountOver ? 0 : discountValue,
+        creditApplied: split.creditApplied || 0,
+      });
+      return posFinancingPreviewResult({
+        financingBase: posAmounts.financingBase,
+        surchargeAmount: posAmounts.surchargeAmount,
+        plan: selectedPlan,
+        percent: financingPercent === '' ? null : financingPercent,
+        fixedAmount: financingFixed === '' ? null : financingFixed,
+      });
+    } catch (err) {
+      return { financing: null, error: err?.message || 'Revisá los importes de financiación POS.' };
+    }
+  }, [method, selectedPlan, split.quota, split.surcharge, split.creditApplied, discountValue, discountOver, financingPercent, financingFixed]);
+  const mixPosPreviews = useMemo(() => new Map(mixLines
+    .filter((line) => isCardPosDuesMethod(line.method))
+    .map((line) => [line.key, mixedPosPreview(line, plans, cash)])), [mixLines, plans, cash]);
+  const invalidPosPreview = isMixed
+    ? mixLines.find((line) => Number(line.amount) > 0 && mixPosPreviews.get(line.key)?.error)
+    : null;
+  const posPreviewError = invalidPosPreview
+    ? `Pago ${mixLines.indexOf(invalidPosPreview) + 1}: ${mixPosPreviews.get(invalidPosPreview.key).error}`
+    : posFinancingError;
 
   useEffect(() => {
     if (!plans.length) return;
@@ -976,6 +1020,9 @@ export default function CollectDuesModal({
 
   useEffect(() => {
     setConfirmPosTotal(false);
+    setMixLines((prev) => prev.some((line) => line.confirmedPosTotal != null)
+      ? prev.map((line) => ({ ...line, confirmedPosTotal: null }))
+      : prev);
   }, [planId, financingPercent, financingFixed, cash, method, posFinancingPreview?.voucherTotal]);
   const mixTotal = useMemo(
     () => mixLines.reduce((sum, row) => sum + (Number(row.amount) || 0), 0),
@@ -1045,6 +1092,7 @@ export default function CollectDuesModal({
           ...row,
           capitalAmount: String(hit.capitalAmount),
           surchargeAmount: String(hit.surchargeAmount),
+          confirmedPosTotal: null,
         };
       });
     });
@@ -1087,7 +1135,12 @@ export default function CollectDuesModal({
   };
 
   const patchMixLine = (key, patch) => {
-    setMixLines((prev) => prev.map((row) => (row.key === key ? { ...row, ...patch } : row)));
+    setMixLines((prev) => prev.map((row) => {
+      if (row.key !== key) return row;
+      const changed = ['method', 'amount', 'capitalAmount', 'surchargeAmount', 'planId', 'financingPercent', 'financingFixed']
+        .some((field) => Object.hasOwn(patch, field) && patch[field] !== row[field]);
+      return { ...row, ...patch, ...(changed ? { confirmedPosTotal: null } : {}) };
+    }));
   };
 
   const setMixReceiptMode = (key, mode) => {
@@ -1202,6 +1255,10 @@ export default function CollectDuesModal({
       return;
     }
     setError('');
+    if (posPreviewError) {
+      setError(posPreviewError);
+      return;
+    }
     if (!tennisOnly && !selectedTennisOnly && isDuesExemptMember(account)) {
       setError('Esta categoría no abona cuota social.');
       return;
@@ -1281,25 +1338,32 @@ export default function CollectDuesModal({
           return;
         }
         if (isCardPosDuesMethod(row.method)) {
-          const plan = plans.find((p) => p.id === row.planId) || null;
-          const lineCap = mixLineCapital(row);
-          const lineSur = mixLineSurcharge(row);
-          const financingBase = lineCap != null ? lineCap : (Number(row.amount) || 0);
-          const surchargeOnCard = lineSur != null ? lineSur : 0;
-          const fin = resolveCardFinancingForPos({
-            socialAmount: financingBase,
-            financingBase,
-            surchargeAmount: surchargeOnCard,
-            plan,
-            plans,
-            paymentPlanId: row.planId,
-            percent: row.financingPercent === '' ? null : row.financingPercent,
-            fixedAmount: row.financingFixed === '' ? null : row.financingFixed,
-            voucherAmount: row.receiptParse?.amount,
-            receiptParse: row.receiptParse,
-          });
-          if (fin?.financingAmount > 0.009 && !confirmPosTotal) {
-            setError('Confirmá el total del cupón POS (incluye financiación) antes de registrar.');
+          const number = mixLines.indexOf(row) + 1;
+          try {
+            const plan = plans.find((p) => p.id === row.planId) || null;
+            const lineCap = mixLineCapital(row);
+            const lineSur = mixLineSurcharge(row);
+            const financingBase = lineCap != null ? lineCap : (Number(row.amount) || 0);
+            const surchargeOnCard = lineSur != null ? lineSur : 0;
+            const fin = resolveCardFinancingForPos({
+              socialAmount: financingBase,
+              financingBase,
+              surchargeAmount: surchargeOnCard,
+              plan,
+              plans,
+              paymentPlanId: row.planId,
+              percent: row.financingPercent === '' ? null : row.financingPercent,
+              fixedAmount: row.financingFixed === '' ? null : row.financingFixed,
+              voucherAmount: row.receiptParse?.amount,
+              receiptParse: row.receiptParse,
+            });
+            const preview = mixPosPreviews.get(row.key);
+            if (fin?.financingAmount > 0.009 && (!preview?.confirmationKey || row.confirmedPosTotal !== preview.confirmationKey)) {
+              setError(`Pago ${number}: Confirmá el total del cupón POS (incluye financiación) antes de registrar.`);
+              return;
+            }
+          } catch (err) {
+            setError(`Pago ${number}: ${err?.message || 'No se pudo validar el cupón POS.'}`);
             return;
           }
         }
@@ -2193,6 +2257,7 @@ export default function CollectDuesModal({
                       className="form-input"
                       type="number"
                       min="0"
+                      max="100"
                       step="0.01"
                       value={financingPercent}
                       placeholder={selectedPlan.financingPercent != null ? String(selectedPlan.financingPercent) : '0'}
@@ -2219,6 +2284,9 @@ export default function CollectDuesModal({
                   </label>
                 </div>
               ) : null}
+              {posFinancingError && <p role="alert" style={{ margin: 0, color: '#ef4444', fontSize: '0.82rem' }}>
+                {posFinancingError}
+              </p>}
               {posFinancingPreview ? (
                 <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', display: 'grid', gap: 4 }}>
                   <div>Importe a deuda del club: <strong style={{ color: 'var(--text-primary)' }}>{formatCurrency(cash)}</strong></div>
@@ -2267,6 +2335,8 @@ export default function CollectDuesModal({
               return (
                 <div
                   key={line.key}
+                  role="group"
+                  aria-label={`Pago ${index + 1}`}
                   style={{
                     padding: '0.85rem',
                     borderRadius: 10,
@@ -2383,22 +2453,8 @@ export default function CollectDuesModal({
                         </select>
                       </label>
                       {(() => {
-                        const mixPlan = plans.find((p) => p.id === (line.planId || plans[0]?.id)) || null;
-                        const lineCap = mixLineCapital(line);
-                        const lineSur = mixLineSurcharge(line);
-                        const financingBase = lineCap != null ? lineCap : (Number(line.amount) || 0);
-                        const surchargeOnCard = lineSur != null ? lineSur : 0;
-                        const mixFin = mixPlan
-                          ? computePosFinancing({
-                            socialAmount: financingBase,
-                            financingBase,
-                            surchargeAmount: surchargeOnCard,
-                            plan: mixPlan,
-                            percent: line.financingPercent === '' ? null : line.financingPercent,
-                            fixedAmount: line.financingFixed === '' ? null : line.financingFixed,
-                            voucherAmount: line.receiptParse?.amount,
-                          })
-                          : null;
+                        const { plan: mixPlan, financing: mixFin, financingBase, surchargeOnCard,
+                          error: mixError, confirmationKey } = mixPosPreviews.get(line.key);
                         return (
                           <>
                             {mixPlan?.allowOperatorOverride && (mixPlan.installments || 1) > 1 && !paymentPlanIsInterestFree(mixPlan) ? (
@@ -2409,6 +2465,7 @@ export default function CollectDuesModal({
                                     className="form-input"
                                     type="number"
                                     min="0"
+                                    max="100"
                                     step="0.01"
                                     value={line.financingPercent || ''}
                                     onChange={(e) => patchMixLine(line.key, {
@@ -2433,6 +2490,9 @@ export default function CollectDuesModal({
                                 </label>
                               </div>
                             ) : null}
+                            {mixError && <p role="alert" style={{ margin: 0, color: '#ef4444', fontSize: '0.82rem' }}>
+                              Pago {index + 1}: {mixError}
+                            </p>}
                             {mixFin ? (
                               <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
                                 Cupón {formatCurrency(mixFin.voucherTotal)}
@@ -2451,11 +2511,13 @@ export default function CollectDuesModal({
                               <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: '0.78rem' }}>
                                 <input
                                   type="checkbox"
-                                  checked={confirmPosTotal}
-                                  onChange={(e) => setConfirmPosTotal(e.target.checked)}
+                                  checked={Boolean(confirmationKey && line.confirmedPosTotal === confirmationKey)}
+                                  onChange={(e) => patchMixLine(line.key, {
+                                    confirmedPosTotal: e.target.checked ? confirmationKey : null,
+                                  })}
                                   style={{ marginTop: 2 }}
                                 />
-                                <span>Confirmo total cupón POS del tramo</span>
+                                <span>Confirmo total cupón POS del tramo {index + 1}: {formatCurrency(mixFin.voucherTotal)}</span>
                               </label>
                             ) : null}
                           </>
@@ -2702,6 +2764,7 @@ export default function CollectDuesModal({
                 hydrating
                 || submitting
                 || collectionBlocked
+                || Boolean(posPreviewError)
                 || (tennisReview > 0 && !selectedRows.length)
                 || noticeBlocked
                 || readingReceipt

@@ -13,6 +13,7 @@ export default function PoolControlView({
   formatCurrency,
   recordPoolCanon,
   recordPoolSeasonSale,
+  recordPoolGuestSale,
   onUpsertMemberAccountEntry = null,
   cashSessions = [],
   cashRegisters = [],
@@ -64,6 +65,7 @@ export default function PoolControlView({
         formatCurrency={formatCurrency}
         recordPoolCanon={recordPoolCanon}
         recordPoolSeasonSale={recordPoolSeasonSale}
+        recordPoolGuestSale={recordPoolGuestSale}
         onUpsertMemberAccountEntry={onUpsertMemberAccountEntry}
         cashSessions={cashSessions}
         cashRegisters={cashRegisters}

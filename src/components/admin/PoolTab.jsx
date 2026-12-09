@@ -38,6 +38,7 @@ import {
   withChargedPoolEntry,
 } from '../../domain/pool/poolCheckout';
 import { verifyPoolCanonCircle } from '../../domain/pool/poolCircle';
+import { poolHistoricalReceipt, poolSaleReceiptPayment } from '../../domain/pool/poolReceipt';
 import { deliverPaymentReceipt } from '../../domain/payments/deliverPaymentReceipt';
 import { downloadPaymentReceiptPdf } from '../../domain/members/exportPaymentReceiptPdf';
 import { sayPoolFee } from '../../domain/pool/poolAccess';
@@ -45,7 +46,7 @@ import { isOperationalMember } from '../../domain/members/operationalVisibility'
 import { familyPrincipalOf, memberNumberOf } from '../../domain/members/households';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { poolSeasonWindow } from '../../domain/pool/poolSeason';
-import { listHouseholdByPrincipal, listPoolAccesses, listHouseholdPoolPasses } from '../../data/repos';
+import { listHouseholdByPrincipal, listPoolAccesses, listHouseholdPoolPasses, getPoolGuestTariff, getPoolSaleReceipt } from '../../data/repos';
 import {
   quoteHouseholdPoolSeason,
   quotePersonPoolSeason,
@@ -112,6 +113,9 @@ function poolBoletoPayment(charged, member, today) {
     concept: sayPoolFee(charged?.payment?.concept || `Derecho a pileta temporada · ${member?.name || 'socio'}`),
     kind: 'pileta',
     cardFinancing: charged?.payment?.cardFinancing || null,
+    paymentSplits: charged?.payment?.splits || null,
+    poolHistoryDetail: true,
+    poolReceiptJournalId: charged?.payment?.method !== 'mercadopago' ? charged?.journalEntryId || null : null,
   };
 }
 
@@ -139,6 +143,7 @@ export default function PoolTab({
   formatCurrency,
   recordPoolCanon,
   recordPoolSeasonSale,
+  recordPoolGuestSale,
   onUpsertMemberAccountEntry = null,
   cashSessions = [],
   cashRegisters = [],
@@ -184,6 +189,9 @@ export default function PoolTab({
   const [payMethod, setPayMethod] = useState('efectivo');
   const saleBusy = useRef(false);
   const saleRequest = useRef(null);
+  const guestBusy = useRef(false);
+  const guestRequest = useRef(null);
+  const [guestTariff, setGuestTariff] = useState(null);
   const canonDraftRef = useRef({ method: 'efectivo', rpcMethod: 'efectivo', bankId: '', ready: true, splits: null, blockReason: '' });
   const guestDraftRef = useRef({ method: 'efectivo', rpcMethod: 'efectivo', bankId: '', ready: true, splits: null, blockReason: '' });
   const [canonReady, setCanonReady] = useState(true);
@@ -297,7 +305,12 @@ export default function PoolTab({
   const hostGuests = selected
     ? guestDayAccessesForHost(poolAccesses, selected.memberId, today)
     : [];
-  const guestQuote = poolGuestQuote(settings, { withPool: guestWithPool });
+  const guestTariffKey = `${selected?.memberId || ''}/${guestWithPool}`;
+  const currentGuestTariff = guestTariff?.key === guestTariffKey && guestTariff.settings === poolSettings ? guestTariff : null;
+  const guestTariffReady = !isSupabaseConfigured || currentGuestTariff?.quote?.enabled === true;
+  const guestTariffReason = currentGuestTariff?.error || currentGuestTariff?.quote?.reason || 'Verificando la tarifa aprobada del invitado…';
+  const guestQuote = { ...poolGuestQuote(settings, { withPool: guestWithPool }),
+    ...(isSupabaseConfigured ? { amount: guestTariffReady ? Number(currentGuestTariff.quote.amount) : 0 } : {}) };
   const openBook = selected
     ? openGuestBooklets(poolAccesses, selected.memberId, guestWithPool)[0]
     : null;
@@ -324,6 +337,17 @@ export default function PoolTab({
   const dayCashOpen = typeof dayCashOpenProp === 'boolean'
     ? dayCashOpenProp
     : isPoolDayCashOpen(cashSessions, cashRegisters);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !selected?.memberId || !eval_.alreadyIn) return undefined;
+    let active = true;
+    getPoolGuestTariff(guestWithPool).then(quote => {
+      if (active) setGuestTariff({ key: guestTariffKey, settings: poolSettings, quote });
+    }).catch(err => {
+      if (active) setGuestTariff({ key: guestTariffKey, settings: poolSettings, error: err?.message || 'No se pudo verificar la tarifa del invitado.' });
+    });
+    return () => { active = false; };
+  }, [selected?.memberId, eval_.alreadyIn, guestWithPool, guestTariffKey, poolSettings]);
 
   useEffect(() => {
     if (typeof onRefreshDayCash === 'function') void onRefreshDayCash();
@@ -493,7 +517,14 @@ export default function PoolTab({
     setPdfBusyId(key);
     setError('');
     try {
-      await downloadPaymentReceiptPdf({ member, payment });
+      let receipt = { member, payment };
+      if (isSupabaseConfigured && payment.poolReceiptJournalId) {
+        const saved = await getPoolSaleReceipt({ journalId: payment.poolReceiptJournalId });
+        receipt = saved.legacy ? { member, payment: poolHistoricalReceipt(payment) } : poolSaleReceiptPayment(saved, member);
+      } else if (isSupabaseConfigured && payment.poolHistoryDetail) {
+        receipt.payment = poolHistoricalReceipt(payment);
+      }
+      await downloadPaymentReceiptPdf(receipt);
     } catch (err) {
       setError(err?.message || 'No se pudo descargar el boleto.');
     } finally {
@@ -606,6 +637,7 @@ export default function PoolTab({
       }
       const mix = (draft.method || payMethod) === 'mixto';
       let receiptTenders = draft.splits;
+      let savedSale = null;
       if (isSupabaseConfigured) {
         if (!poolPayer?.id || queue.length !== people.length || !queue.length) {
           throw new Error('Actualizá la selección de beneficiarios antes de cobrar.');
@@ -624,6 +656,7 @@ export default function PoolTab({
           saleRequest.current = { signature, id: crypto.randomUUID() };
         }
         const saved = await recordPoolSeasonSale({ ...sale, requestId: saleRequest.current.id });
+        savedSale = saved;
         mergePasses(saved.passes);
         receiptTenders = saved.tenders;
         for (const pass of saved.passes) {
@@ -654,7 +687,7 @@ export default function PoolTab({
       const total = chargedRows.reduce((sum, row) => sum + (Number(row.payment.amount) || 0), 0);
       const first = chargedRows[0].payment;
       const titular = roster.find((row) => String(row.memberId) === String(householdPrincipal)) || selected;
-      const combined = {
+      const combined = savedSale ? poolSaleReceiptPayment(savedSale, titular).payment : {
         id: isSupabaseConfigured ? first.id : `canon-${householdPrincipal || titular?.memberId || 'grupo'}-${today}`,
         receiptNumber: first.receiptNumber,
         amount: total,
@@ -727,7 +760,11 @@ export default function PoolTab({
   };
 
   const handleEnableGuest = async (useBook = false) => {
-    if (!selected) return;
+    if (!selected || guestBusy.current) return;
+    if (!useBook && !guestTariffReady) {
+      setError(guestTariffReason);
+      return;
+    }
     const guestDraft = guestDraftRef.current || {};
     if (!useBook && (guestDraft.method || guestMethod) === 'mercadopago') {
       setError('Usá el QR de Mercado Pago para este medio.');
@@ -737,11 +774,32 @@ export default function PoolTab({
       setError(guestDraft.blockReason || 'Completá el medio de pago.');
       return;
     }
+    guestBusy.current = true;
     setBusy(true);
     setError('');
     try {
       const guestDraft = guestDraftRef.current || {};
       const guestPayMethod = guestDraft.method || guestMethod;
+      if (isSupabaseConfigured && !useBook) {
+        if (!selected.id || typeof recordPoolGuestSale !== 'function') throw new Error('Actualizá la pantalla para cobrar al invitado.');
+        const sale = { host: selected.id, guestName: guestName.trim().replace(/\s+/g, ' '), withPool: guestWithPool,
+          total: guestQuote.amount, tenders: poolSeasonSaleTenders(guestDraft, guestQuote.amount) };
+        const signature = JSON.stringify({ ...sale, day: today });
+        if (guestRequest.current?.signature !== signature) guestRequest.current = { signature, id: crypto.randomUUID() };
+        const saved = await recordPoolGuestSale({ ...sale, requestId: guestRequest.current.id });
+        mergePasses(saved.passes);
+        for (const pass of saved.passes) {
+          for (const row of buildPoolAccountEntries({ entry: pass, member: selected })) onUpsertMemberAccountEntry?.(row);
+          const log = poolIngressToAccessLog(pass);
+          if (log && typeof setEntryLogs === 'function') setEntryLogs(prev => [log, ...(prev || []).filter(row => row.id !== log.id)]);
+        }
+        const receipt = poolSaleReceiptPayment(saved, selected);
+        setGuestName('');
+        setBoletos([receipt]);
+        void deliverPaymentReceipt({ ...receipt, onSendMessage, kind: 'pileta' });
+        showFlash(`Invitado habilitado · ${saved.passes[0].guestName}`);
+        return;
+      }
       const { entry, accesses } = enableGuestPoolAccess({
         host: selected,
         guestName,
@@ -805,6 +863,7 @@ export default function PoolTab({
     } catch (err) {
       setError(err?.message || 'No se pudo habilitar al invitado.');
     } finally {
+      guestBusy.current = false;
       setBusy(false);
     }
   };
@@ -1216,8 +1275,10 @@ export default function PoolTab({
                 <div className="pool-guests">
                   <h4><UserPlus size={15} /> Invitados en temporada</h4>
                   <p className="ops-muted">
-                    Hasta {settings.maxGuestsPerMember} por día. Con pileta {formatCurrency(settings.guestWithPoolFee)}. Sin pileta {formatCurrency(settings.guestWithoutPoolFee)}.
+                    Hasta {settings.maxGuestsPerMember} por día.
+                    {guestTariffReady && <> {guestQuote.label}: {formatCurrency(guestQuote.amount)}.</>}
                   </p>
+                  {!guestTariffReady && <p role="status">{guestTariffReason}</p>}
                   <div className="pool-guest-modes" style={{ display: 'flex', gap: '0.4rem', margin: '0.55rem 0' }}>
                     <button
                       type="button"
@@ -1258,9 +1319,10 @@ export default function PoolTab({
                     />
                   </div>
                   <CollectMethodForm
+                    seasonSale
                     amount={guestQuote.amount}
                     formatCurrency={formatCurrency}
-                    disabled={busy}
+                    disabled={busy || !guestTariffReady}
                     paymentPlans={paymentPlans}
                     ariaLabel="Método de pago del invitado"
                     onDraft={(draft) => {
@@ -1274,7 +1336,7 @@ export default function PoolTab({
                       );
                       if (draft.bankId) setGuestBankId(draft.bankId);
                     }}
-                    mercadoPago={guestMethod === 'mercadopago' ? (
+                    mercadoPago={guestMethod === 'mercadopago' ? (guestWithPool ? (
                     <MercadoPagoCheckout
                       kind="pool"
                       mode="qr"
@@ -1282,7 +1344,7 @@ export default function PoolTab({
                       memberNumber={selected.memberId}
                       guestName={guestName}
                       concept={`${guestQuote.label} · ${guestName || 'invitado'}`}
-                      disabled={busy || !guestName.trim() || hostGuests.length >= settings.maxGuestsPerMember}
+                      disabled={busy || !guestTariffReady || !guestName.trim() || hostGuests.length >= settings.maxGuestsPerMember}
                       onApproved={async () => {
                         const rows = await listPoolAccesses();
                         setPoolAccesses(rows);
@@ -1290,19 +1352,21 @@ export default function PoolTab({
                         showFlash('Invitado pago por Mercado Pago');
                       }}
                     />
-                  ) : null}
+                  ) : <p role="status">Mercado Pago no está disponible para invitados sin pileta. Elegí otro medio de pago.</p>) : null}
                   />
                   {guestMethod === 'mercadopago' ? null : (
                     <>
                       <button
                         type="button"
                         className="btn btn-primary"
-                        disabled={busy || !guestReady || (guestNeedsCash && !dayCashOpen) || !guestName.trim() || hostGuests.length >= settings.maxGuestsPerMember}
+                        disabled={busy || !guestTariffReady || !guestReady || (guestNeedsCash && !dayCashOpen) || !guestName.trim() || hostGuests.length >= settings.maxGuestsPerMember}
                         onClick={() => handleEnableGuest(false)}
                         style={{ width: '100%', marginTop: '0.65rem' }}
                       >
-                        <UserPlus size={16} /> Sumar invitado · {formatCurrency(guestQuote.amount)}
+                        <UserPlus size={16} /> Sumar invitado{guestTariffReady ? ` · ${formatCurrency(guestQuote.amount)}` : ''}
                       </button>
+                    </>
+                  )}
                       {openBook ? (
                         <button
                           type="button"
@@ -1314,8 +1378,6 @@ export default function PoolTab({
                           Usar chequera · quedan {openBook.payment?.passesOpen}
                         </button>
                       ) : null}
-                    </>
-                  )}
                 </div>
               ) : null}
 

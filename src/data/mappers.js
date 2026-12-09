@@ -251,6 +251,8 @@ export function paymentFromRow(row) {
     chargeScope: meta.chargeScope || null,
     socialAmount: meta.socialAmount != null ? Number(meta.socialAmount) : undefined,
     tennisAmount: meta.tennisAmount != null ? Number(meta.tennisAmount) : undefined,
+    ...(meta.quota != null ? { quota: Number(meta.quota) } : {}),
+    ...(meta.creditApplied != null ? { creditApplied: Number(meta.creditApplied) } : {}),
     surcharge: meta.surcharge != null ? Number(meta.surcharge) : undefined,
     discount: meta.discount != null ? Number(meta.discount) : 0,
     discountDetail: meta.discountDetail || null,
@@ -842,6 +844,7 @@ export function poolAccessFromRow(row) {
       ref: null,
       concept: row.payment_concept || '',
       ...(Array.isArray(meta.paymentSplits) ? { splits: meta.paymentSplits } : {}),
+      cardFinancing: meta.cardFinancing || (meta.paymentSplits?.length === 1 ? meta.paymentSplits[0]?.cardFinancing : null) || null,
       previouslyConfirmed: meta.paymentPreviouslyConfirmed === true || meta.paymentPreviouslyConfirmed === 'true',
       scope: meta.paymentScope || (/temporada/i.test(String(row.payment_concept || '')) ? 'season' : null),
       withPool: meta.withPool === true || meta.withPool === 'true' ? true : (meta.withPool === false || meta.withPool === 'false' ? false : undefined),
@@ -866,6 +869,7 @@ export function poolAccessFromRow(row) {
     source: row.source || null,
     revokedAt: row.revoked_at || null,
     journalEntryId: row.journal_entry_id || null,
+    receiptRequestId: meta.requestId || null,
     cashMovementId: row.cash_movement_id || null,
   };
 }
