@@ -1,0 +1,444 @@
+import { useEffect, useId, useRef, useState } from 'react';
+import { CheckCircle2, FileDown, RefreshCw } from 'lucide-react';
+import { repos } from '../../data/bootstrap';
+import { formatISODateLongAR, todayISODateAR } from '../../lib/arDate';
+import { downloadPaymentReceiptPdf } from '../../domain/members/exportPaymentReceiptPdf';
+import './FamilyReinstatementWizard.css';
+
+const ARS = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const moneyLabel = value => ARS.format(Number(value) || 0);
+const round = value => Math.round((Number(value) || 0) * 100) / 100;
+const METHODS = { efectivo: 'Efectivo', transferencia: 'Transferencia', pos: 'Tarjeta / POS', mercadopago: 'Mercado Pago' };
+const PLAN_STATUS = { active: 'vigente', paid: 'saldado', revoked: 'revocado' };
+const STEPS = [
+  ['update', 'Actualización de deuda'], ['family', 'Grupo familiar'], ['discount', 'Descuento'],
+  ['settlement', 'Pago o plan'], ['review', 'Revisión final'],
+];
+
+function freshForm() {
+  return { updateDebt: false, householdIds: [], discount: '', discountReason: '', resolution: 'pay',
+    downPayment: '', method: '', verified: false, reference: '',
+    count: '3', firstDueOn: todayISODateAR(), dates: {}, planReference: '',
+    conditions: 'Sin intereses adicionales. Según los vencimientos acordados.', reason: '' };
+}
+
+function amountInput(raw) {
+  if (raw === '') return 0;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 && Math.abs(value * 100 - Math.round(value * 100)) < 0.000001
+    ? round(value) : NaN;
+}
+
+function validDate(raw) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return false;
+  const [year, month, day] = raw.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+function monthAfter(day, offset) {
+  if (!validDate(day)) return '';
+  const [year, month, date] = day.split('-').map(Number);
+  const target = new Date(Date.UTC(year, month - 1 + offset, 1));
+  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
+  return `${target.getUTCFullYear()}-${String(target.getUTCMonth() + 1).padStart(2, '0')}-${String(Math.min(date, lastDay)).padStart(2, '0')}`;
+}
+
+function scheduleFor(total, count, firstDueOn, dates) {
+  const length = Number(count);
+  if (!Number.isInteger(length) || length < 1 || length > 24 || !Number.isFinite(total) || total <= 0 || !validDate(firstDueOn)) return [];
+  const cents = Math.round(total * 100);
+  const base = Math.floor(cents / length);
+  const remainder = cents % length;
+  return Array.from({ length }, (_, index) => ({
+    dueOn: dates[index] ?? monthAfter(firstDueOn, index),
+    amount: (base + (index < remainder ? 1 : 0)) / 100,
+  }));
+}
+
+function staleAccount(error) {
+  return error?.code === '40001' || error?.cause?.code === '40001'
+    || /snapshot|saldo.*cambi|cuenta.*cambi|ficha.*cambi|grupo.*cambi|volv[eé] a consultar/i.test([error?.message, error?.cause?.message].filter(Boolean).join(' '));
+}
+
+function isOperational(person) {
+  return typeof person?.operational === 'boolean' ? person.operational : person?.status === 'active';
+}
+
+function canReturn(person) {
+  return person?.eligible === true && (person.reactivatable === true || !isOperational(person));
+}
+
+function accountPreview(data, requestedId) {
+  if (!data?.member?.id || typeof data.snapshot !== 'string' || !data.snapshot.trim() || !Array.isArray(data.household)
+      || data.balance == null || data.balance === '' || !Number.isFinite(Number(data.balance))
+      || (data.update?.available && (data.update.balanceAfter == null || !Number.isFinite(Number(data.update.balanceAfter))))
+      || (data.requestedMemberId ? data.requestedMemberId !== requestedId : data.member.id !== requestedId)) {
+    throw new Error('No se pudo verificar la cuenta y el grupo. Volvé a consultar la actualización de deuda.');
+  }
+  return data;
+}
+
+/** El grupo vuelve al padrón únicamente cuando el servidor confirma la operación completa. */
+function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChange }) {
+  const uid = useId();
+  const [step, setStep] = useState('start');
+  const [preview, setPreview] = useState(null);
+  const [form, setForm] = useState(freshForm);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [review, setReview] = useState(null);
+  const [result, setResult] = useState(null);
+  const [receiptBusy, setReceiptBusy] = useState(false);
+  const [receiptError, setReceiptError] = useState('');
+  const attempt = useRef(null);
+  const epoch = useRef(0);
+  const inFlight = useRef(false);
+  const busyCallback = useRef(onBusyChange);
+
+  useEffect(() => { busyCallback.current = onBusyChange; }, [onBusyChange]);
+  useEffect(() => { onBusyChange?.(Boolean(busy)); }, [busy, onBusyChange]);
+  useEffect(() => () => { epoch.current += 1; busyCallback.current?.(false); }, []);
+
+  function edit(patch, invalidatePayment = false) {
+    attempt.current = null;
+    setReview(null);
+    setError('');
+    setForm(previous => ({ ...previous, ...patch, ...(invalidatePayment ? { verified: false } : {}) }));
+  }
+
+  async function refresh({ afterChange = false } = {}) {
+    if (!member?.id || inFlight.current) return;
+    inFlight.current = true;
+    const requestEpoch = ++epoch.current;
+    setBusy('prepare'); setError(''); setReview(null); setPreview(null); setResult(null);
+    attempt.current = null;
+    try {
+      const data = accountPreview(await repos.prepareFamilyReinstatement(member.id), member.id);
+      if (requestEpoch !== epoch.current) return;
+      const principal = data.household.find(person => person.id === data.member.id);
+      if (!principal) throw new Error('La consulta no identifica al titular de la cuenta familiar.');
+      const requested = data.household.find(person => person.id === member.id);
+      const selected = [principal.id];
+      if (requested && requested.id !== principal.id && canReturn(requested)) selected.push(requested.id);
+      setPreview(data);
+      setForm({ ...freshForm(), householdIds: selected,
+        resolution: data.activationOnly ? 'keep' : 'pay' });
+      setStep('update');
+      setNotice(afterChange ? 'La cuenta o el grupo cambió. Consultamos la información actual: revisá nuevamente los pasos antes de confirmar.' : '');
+    } catch (err) {
+      if (requestEpoch === epoch.current) {
+        setStep('start');
+        setError(err?.message || 'No se pudo consultar la cuenta familiar.');
+      }
+    } finally {
+      if (requestEpoch === epoch.current) { inFlight.current = false; setBusy(''); }
+    }
+  }
+
+  const activationOnly = preview?.activationOnly === true;
+  const canUpdate = preview?.update?.available === true && !activationOnly;
+  const baseBalance = round(form.updateDebt && canUpdate ? preview?.update?.balanceAfter : preview?.balance);
+  const discount = amountInput(form.discount);
+  const discountValid = Number.isFinite(discount) && discount <= Math.max(baseBalance, 0)
+    && (discount === 0 || (preview?.canDiscount && !activationOnly && form.discountReason.trim().length >= 8));
+  const finalBalance = round(baseBalance - (Number.isFinite(discount) ? discount : 0));
+  const debt = Math.max(finalBalance, 0);
+  const downPayment = amountInput(form.downPayment);
+  const isPlan = form.resolution === 'plan' && !activationOnly && debt > 0;
+  const keepingAccount = activationOnly && preview?.canActivateWithoutPayment === true;
+  const paymentAmount = keepingAccount ? 0 : isPlan ? downPayment : debt;
+  const remainder = isPlan ? round(debt - downPayment) : 0;
+  const schedule = scheduleFor(remainder, form.count, form.firstDueOn, form.dates);
+  const household = preview?.household || [];
+  const principalId = preview?.member?.id;
+  const selectedPeople = household.filter(person => form.householdIds.includes(person.id));
+  const selectionValid = Boolean(principalId && form.householdIds.includes(principalId)
+    && selectedPeople.length === form.householdIds.length
+    && selectedPeople.every(person => person.id === principalId
+      ? (activationOnly || canReturn(person))
+      : canReturn(person))
+    && (!activationOnly || selectedPeople.some(person => canReturn(person))));
+  const blockers = Array.isArray(preview?.blockers) ? preview.blockers.filter(Boolean) : [];
+  const hasExistingPlan = preview?.plan?.status === 'active';
+  const paymentValid = paymentAmount === 0 || (Number.isFinite(paymentAmount) && paymentAmount > 0
+    && Object.hasOwn(METHODS, form.method) && (form.method === 'mercadopago' || form.verified)
+    && (form.method === 'efectivo' || form.reference.trim().length >= 3));
+  const scheduleValid = schedule.length > 0 && schedule.every((installment, index) =>
+    installment.amount > 0 && validDate(installment.dueOn) && installment.dueOn >= todayISODateAR()
+      && (index === 0 || installment.dueOn > schedule[index - 1].dueOn))
+    && Math.round(schedule.reduce((sum, installment) => sum + installment.amount, 0) * 100) === Math.round(remainder * 100);
+  const planValid = !isPlan || (!hasExistingPlan && Number.isFinite(downPayment) && downPayment >= 0 && downPayment < debt
+    && scheduleValid && form.planReference.trim().length >= 8 && form.conditions.trim().length >= 8);
+  const resolutionValid = activationOnly ? keepingAccount : debt <= 0 || form.resolution === 'pay' || (form.resolution === 'plan' && debt > 0);
+  const canReview = Boolean(preview && !blockers.length && selectionValid && discountValid && resolutionValid
+    && paymentValid && planValid && form.reason.trim().length >= 8);
+
+  function go(next) { setError(''); setStep(next); }
+
+  function prepareReview() {
+    if (!canReview) { setError('Revisá el grupo, los importes y la documentación del pago o acuerdo.'); return; }
+    attempt.current ??= crypto.randomUUID();
+    const payload = {
+      memberId: principalId, requestId: attempt.current, snapshot: preview.snapshot,
+      expectedBalance: Number(preview.balance), householdIds: [...form.householdIds],
+      updateDebt: canUpdate && form.updateDebt,
+      discount: { amount: discount, reason: discount > 0 ? form.discountReason.trim() : '' },
+      resolution: isPlan ? 'plan' : 'pay',
+      payment: paymentAmount > 0 ? {
+        method: form.method, amount: round(paymentAmount), verified: form.method === 'mercadopago' ? false : form.verified,
+        reference: form.reference.trim(),
+      } : null,
+      plan: isPlan ? { installments: schedule.map(row => ({ ...row })),
+        documentReference: form.planReference.trim(), conditions: form.conditions.trim() } : null,
+      reason: form.reason.trim(),
+    };
+    setReview({ payload, people: selectedPeople.map(person => ({ ...person })), finalBalance });
+    go('review');
+  }
+
+  async function confirm() {
+    if (!review || inFlight.current || step !== 'review') return;
+    inFlight.current = true;
+    const requestEpoch = epoch.current;
+    setBusy('confirm'); setError('');
+    let refreshAfter = false;
+    try {
+      const saved = await repos.confirmFamilyReinstatement(review.payload);
+      if (requestEpoch !== epoch.current) return;
+      if (saved?.operational !== true || saved.memberId !== review.payload.memberId || !Array.isArray(saved.householdIds)) {
+        throw new Error('El servidor no confirmó el resultado completo. Reintentá la misma confirmación para verificarlo.');
+      }
+      setResult(saved); setStep('done'); setNotice('');
+      try { await onCompleted?.(saved); } catch {
+        if (requestEpoch === epoch.current) setNotice('Reincorporación confirmada; actualizá la vista para consultar el padrón. El pago o acuerdo ya quedó registrado.');
+      }
+    } catch (err) {
+      if (requestEpoch !== epoch.current) return;
+      if (staleAccount(err)) refreshAfter = true;
+      else setError(err?.message || 'No se pudo verificar la operación. Podés reintentar esta misma confirmación.');
+    } finally {
+      if (requestEpoch === epoch.current) { inFlight.current = false; setBusy(''); }
+    }
+    if (refreshAfter && requestEpoch === epoch.current) await refresh({ afterChange: true });
+  }
+
+  async function downloadReceipt() {
+    if (!result?.payment || receiptBusy) return;
+    setReceiptBusy(true); setReceiptError('');
+    try {
+      await downloadPaymentReceiptPdf({ member: { ...preview.member, memberId: preview.member.memberNumber }, payment: result.payment });
+    } catch (err) {
+      setReceiptError(`La reincorporación y el pago ya están confirmados. ${err?.message || 'No se pudo descargar el recibo; podés reintentar la descarga.'}`);
+    } finally { setReceiptBusy(false); }
+  }
+
+  const busyNow = Boolean(busy);
+  const stepIndex = STEPS.findIndex(([key]) => key === step);
+  const confirmLabel = review?.payload.plan ? 'Confirmar plan y reincorporar grupo'
+    : review?.payload.payment ? 'Cobrar y reincorporar grupo' : 'Reincorporar grupo familiar';
+  const paymentChecks = {
+    efectivo: 'Confirmo que recibí el efectivo', transferencia: 'Confirmo que la transferencia está acreditada',
+    pos: 'Confirmo que el cupón POS está aprobado',
+  };
+
+  if (!member?.id) return null;
+  return <section className="family-reinstatement" aria-labelledby={`${uid}-title`} aria-busy={busyNow}>
+    <h4 id={`${uid}-title`}>Reincorporación del grupo familiar</h4>
+    {step !== 'start' && step !== 'done' && <ol className="family-reinstatement-steps" aria-label="Pasos de reincorporación">
+      {STEPS.map(([key, label], index) => <li key={key} aria-current={key === step ? 'step' : undefined}
+        className={index < stepIndex ? 'is-complete' : ''}><span aria-hidden="true">{index + 1}</span>{label}</li>)}
+    </ol>}
+    {notice && <p className="family-reinstatement-note" role="status">{notice}</p>}
+    {error && <p className="family-reinstatement-error" role="alert">{error}</p>}
+    {busy === 'prepare' && <p role="status">Consultando saldo, actualización y grupo familiar…</p>}
+
+    {step === 'start' && <>
+      <p>Primero revisá la deuda y después elegí quiénes vuelven al padrón.</p>
+      <button type="button" className="btn btn-emerald" onClick={() => refresh()} disabled={busyNow}>
+        <RefreshCw size={15} aria-hidden="true" /> Actualización de deuda
+      </button>
+    </>}
+
+    {preview && step === 'update' && <>
+      <h5>Actualización de deuda</h5>
+      <p>Cuenta del titular: <strong>{preview.member.name} · Nº {preview.member.memberNumber}</strong></p>
+      <dl className="family-reinstatement-totals"><dt>Saldo actual</dt><dd>{moneyLabel(preview.balance)}</dd></dl>
+      {activationOnly ? <p className="family-reinstatement-note">El titular ya está activo. Se conserva su cuenta y se revisa el regreso de los integrantes seleccionados.</p>
+        : canUpdate ? <>
+          <label className="family-reinstatement-choice"><input type="checkbox" checked={form.updateDebt}
+            onChange={event => edit({ updateDebt: event.target.checked }, true)} disabled={busyNow} />
+            <span>Aplicar actualización de deuda documentada</span></label>
+          <dl className="family-reinstatement-totals"><dt>Actualización propuesta</dt><dd>{moneyLabel(preview.update.adjustment)}</dd>
+            <dt>Saldo con actualización</dt><dd>{moneyLabel(preview.update.balanceAfter)}</dd></dl>
+          {preview.update.periods?.length > 0 && <p>Períodos respaldados: {preview.update.periods.join(', ')}.</p>}
+          {preview.update.reason && <p className="family-reinstatement-note">{preview.update.reason}</p>}
+        </> : <p className="family-reinstatement-note">{preview.update?.reason || 'No hay una actualización documentada para aplicar. Se conserva el saldo actual.'}</p>}
+      <p className="family-reinstatement-note">Los saldos históricos sin respaldo mensual quedan identificados para conciliación.</p>
+      {blockers.length > 0 && <div className="family-reinstatement-error" role="alert"><strong>Antes de continuar</strong><ul>{blockers.map((blocker, index) => <li key={index}>{blocker}</li>)}</ul></div>}
+      <div className="family-reinstatement-actions"><button type="button" className="btn btn-secondary" onClick={() => refresh()} disabled={busyNow}>Volver a consultar</button>
+        <button type="button" className="btn btn-emerald" onClick={() => go('family')} disabled={busyNow || blockers.length > 0}>Reincorporar grupo familiar</button></div>
+    </>}
+
+    {preview && step === 'family' && <>
+      <h5>Elegí quiénes se reincorporan</h5>
+      <p>La cuota familiar corresponde a la cuenta del titular. Los integrantes sin deuda propia pueden incluirse.</p>
+      <fieldset className="family-reinstatement-household" disabled={busyNow}><legend>Integrantes del grupo</legend>
+        {household.map(person => {
+          const principal = person.id === principalId;
+          const active = isOperational(person);
+          const disabled = principal || !canReturn(person);
+          return <label key={person.id} className={`family-reinstatement-person${disabled ? ' is-fixed' : ''}`}>
+            <input type="checkbox" checked={form.householdIds.includes(person.id)} disabled={disabled}
+              onChange={event => edit({ householdIds: event.target.checked
+                ? [...form.householdIds, person.id] : form.householdIds.filter(id => id !== person.id) })} />
+            <span><strong>{person.name} · Nº {person.memberNumber}</strong>
+              <small>{principal ? 'Titular de la cuenta' : 'Integrante'} · {person.pendingBaja && person.reactivatable
+                ? 'Baja programada a cancelar' : active ? 'Ya está activo' : person.eligible ? 'Disponible para reincorporar' : 'Requiere revisión'}</small>
+              {!person.eligible && person.reason && <small>{person.reason}</small>}
+              <small>Saldo propio: {moneyLabel(person.balance)}</small></span>
+          </label>;
+        })}
+      </fieldset>
+      {!selectionValid && <p className="family-reinstatement-note">Revisá la selección: debe incluir el titular y al menos una ficha apta para reincorporar.</p>}
+      <div className="family-reinstatement-actions"><button type="button" className="btn btn-secondary" onClick={() => go('update')} disabled={busyNow}>Atrás</button>
+        <button type="button" className="btn btn-emerald" onClick={() => go('discount')} disabled={busyNow || !selectionValid}>Continuar al descuento</button></div>
+    </>}
+
+    {preview && step === 'discount' && <>
+      <h5>Descuento autorizado</h5>
+      <dl className="family-reinstatement-totals"><dt>Deuda revisada</dt><dd>{moneyLabel(baseBalance)}</dd></dl>
+      <label className="form-group"><span className="form-label">Descuento autorizado ($)</span>
+        <input className="form-input" type="number" min="0" max={Math.max(baseBalance, 0)} step="0.01" inputMode="decimal"
+          value={form.discount} onChange={event => edit({ discount: event.target.value }, true)}
+          disabled={busyNow || !preview.canDiscount || activationOnly} placeholder="0" /></label>
+      {(!preview.canDiscount || activationOnly) && <p className="family-reinstatement-note">Este trámite conserva la deuda sin aplicar descuentos.</p>}
+      {discount > 0 && <label className="form-group"><span className="form-label">Respaldo del descuento</span>
+        <input className="form-input" value={form.discountReason} minLength={8} maxLength={1000}
+          onChange={event => edit({ discountReason: event.target.value })} disabled={busyNow} placeholder="Acta, expediente o autorización administrativa" /></label>}
+      {!discountValid && <p className="family-reinstatement-error" role="alert">El descuento debe estar entre cero y la deuda, con hasta dos decimales y respaldo de al menos 8 caracteres.</p>}
+      <dl className="family-reinstatement-totals is-total"><dt>Saldo después del descuento</dt><dd>{moneyLabel(finalBalance)}</dd></dl>
+      <div className="family-reinstatement-actions"><button type="button" className="btn btn-secondary" onClick={() => go('family')} disabled={busyNow}>Atrás</button>
+        <button type="button" className="btn btn-emerald" onClick={() => go('settlement')} disabled={busyNow || !discountValid}>Continuar al pago o plan</button></div>
+    </>}
+
+    {preview && step === 'settlement' && <>
+      <h5>Pago o plan de la deuda</h5>
+      <dl className="family-reinstatement-totals is-total"><dt>Saldo revisado</dt><dd>{moneyLabel(finalBalance)}</dd></dl>
+      {activationOnly ? <p className="family-reinstatement-note">{keepingAccount
+        ? 'El titular conserva su cuenta y su acuerdo vigente. La reincorporación de estos integrantes no requiere un nuevo pago.'
+        : 'El titular necesita regularizar su cuenta antes de reincorporar integrantes.'}</p>
+        : debt <= 0 ? <p className="family-reinstatement-note">La cuenta no requiere un cobro. Podés revisar el grupo y confirmar la reincorporación.</p>
+          : <fieldset className="family-reinstatement-options" disabled={busyNow}><legend>Cómo se regulariza</legend>
+            <label className="family-reinstatement-choice"><input type="radio" name={`${uid}-resolution`} checked={form.resolution === 'pay'}
+              onChange={() => edit({ resolution: 'pay' }, true)} />Pagar toda la deuda</label>
+            <label className="family-reinstatement-choice"><input type="radio" name={`${uid}-resolution`} checked={form.resolution === 'plan'}
+              onChange={() => edit({ resolution: 'plan' }, true)} disabled={hasExistingPlan} />Acordar un plan de pagos</label>
+          </fieldset>}
+      {hasExistingPlan && <p className="family-reinstatement-note">Plan registrado: {PLAN_STATUS[preview.plan.status] || preview.plan.status} · pendiente {moneyLabel(preview.plan.outstandingAmount)}. Se conserva hasta que la cuenta sea regularizada.</p>}
+
+      {isPlan && <div className="family-reinstatement-plan">
+        <div className="family-reinstatement-fields">
+          <label className="form-group"><span className="form-label">Entrega inicial ($), opcional</span><input className="form-input" type="number" min="0" max={debt} step="0.01"
+            inputMode="decimal" value={form.downPayment} onChange={event => edit({ downPayment: event.target.value }, true)} disabled={busyNow} placeholder="0" /></label>
+          <label className="form-group"><span className="form-label">Cantidad de cuotas</span><input className="form-input" type="number" min="1" max="24" step="1"
+            value={form.count} onChange={event => edit({ count: event.target.value, dates: {} })} disabled={busyNow} /></label>
+          <label className="form-group"><span className="form-label">Primer vencimiento</span><input className="form-input" type="date" min={todayISODateAR()}
+            value={form.firstDueOn} onChange={event => edit({ firstDueOn: event.target.value, dates: {} })} disabled={busyNow} /></label>
+        </div>
+        <p>Saldo a financiar: <strong>{moneyLabel(remainder)}</strong>. Sin intereses adicionales.</p>
+        {schedule.length > 0 && <div className="family-reinstatement-scroll"><table className="family-reinstatement-table"><caption>Cronograma del acuerdo</caption>
+          <thead><tr><th scope="col">Cuota</th><th scope="col">Vencimiento</th><th scope="col">Importe</th></tr></thead>
+          <tbody>{schedule.map((installment, index) => <tr key={index}><th scope="row">{index + 1}</th>
+            <td><input className="form-input" aria-label={`Vencimiento de cuota ${index + 1}`} type="date" min={todayISODateAR()}
+              value={installment.dueOn} onChange={event => edit({ dates: { ...form.dates, [index]: event.target.value } })} disabled={busyNow} /></td>
+            <td className="is-num">{moneyLabel(installment.amount)}</td></tr>)}</tbody></table></div>}
+        {!planValid && <p className="family-reinstatement-note">El plan requiere cuotas positivas, fechas futuras o de hoy en orden, y una referencia del acuerdo. La entrega inicial debe ser menor que la deuda.</p>}
+        <label className="form-group"><span className="form-label">Referencia del acuerdo</span><input className="form-input" value={form.planReference} minLength={8} maxLength={1000}
+          onChange={event => edit({ planReference: event.target.value })} disabled={busyNow} placeholder="Acta, expediente o acuerdo firmado" /></label>
+        <label className="form-group"><span className="form-label">Condiciones del acuerdo</span><textarea className="form-input" rows={2} value={form.conditions} minLength={8} maxLength={2000}
+          onChange={event => edit({ conditions: event.target.value })} disabled={busyNow} /></label>
+      </div>}
+
+      {paymentAmount > 0 && <fieldset className="family-reinstatement-payment" disabled={busyNow}>
+        <legend>{isPlan ? 'Pago de la entrega inicial' : 'Pago de la deuda'}</legend>
+        <p>Importe a registrar: <strong>{moneyLabel(paymentAmount)}</strong></p>
+        <label className="form-group"><span className="form-label">Medio de pago</span><select className="form-input" value={form.method}
+          onChange={event => edit({ method: event.target.value, reference: '', verified: false })}>
+          <option value="">Elegí el medio</option>{Object.entries(METHODS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select></label>
+        {form.method && <label className="form-group"><span className="form-label">{form.method === 'pos' ? 'Número de cupón POS'
+          : form.method === 'mercadopago' ? 'Número de operación de Mercado Pago' : 'Referencia del comprobante'}{form.method === 'efectivo' ? ' (opcional)' : ''}</span>
+          <input className="form-input" value={form.reference} onChange={event => edit({ reference: event.target.value }, true)}
+            inputMode={form.method === 'mercadopago' ? 'numeric' : undefined} maxLength={1000} /></label>}
+        {form.method === 'mercadopago' && <p className="family-reinstatement-note">La operación debe figurar aprobada en Connect. La acreditación se verifica al confirmar.</p>}
+        {form.method && form.method !== 'mercadopago' && <label className="family-reinstatement-choice"><input type="checkbox" checked={form.verified}
+          onChange={event => edit({ verified: event.target.checked })} />{paymentChecks[form.method]}</label>}
+      </fieldset>}
+      <label className="form-group"><span className="form-label">Motivo de reincorporación</span><textarea className="form-input" value={form.reason} rows={2} minLength={8} maxLength={2000}
+        onChange={event => edit({ reason: event.target.value })} disabled={busyNow} placeholder="Solicitud del socio y respaldo de la regularización" /></label>
+      <div className="family-reinstatement-actions"><button type="button" className="btn btn-secondary" onClick={() => go('discount')} disabled={busyNow}>Atrás</button>
+        <button type="button" className="btn btn-emerald" onClick={prepareReview} disabled={busyNow || !canReview}>Revisar y confirmar</button></div>
+    </>}
+
+    {step === 'review' && review && <>
+      <h5>Revisá la operación completa</h5>
+      <ul className="family-reinstatement-review-people">{review.people.map(person => <li key={person.id}>
+        <strong>{person.name} · Nº {person.memberNumber}</strong>{person.pendingBaja && person.reactivatable
+          ? ' · cancela la baja programada' : isOperational(person) ? ' · conserva su estado activo' : ' · vuelve al padrón'}
+      </li>)}</ul>
+      <dl className="family-reinstatement-totals">
+        <dt>Saldo actual de la cuenta</dt><dd>{moneyLabel(review.payload.expectedBalance)}</dd>
+        <dt>Actualización de deuda</dt><dd>{review.payload.updateDebt ? moneyLabel(preview.update.adjustment) : 'Sin actualización'}</dd>
+        <dt>Descuento autorizado</dt><dd>{moneyLabel(review.payload.discount.amount)}</dd>
+        <dt>Saldo después de la regularización</dt><dd>{moneyLabel(review.finalBalance)}</dd>
+        <dt>Pago a registrar</dt><dd>{moneyLabel(review.payload.payment?.amount || 0)}{review.payload.payment ? ` · ${METHODS[review.payload.payment.method]}` : ''}</dd>
+        <dt>{review.payload.plan ? 'Deuda incluida en el plan' : keepingAccount ? 'Saldo que conserva la cuenta' : 'Saldo después del pago'}</dt>
+        <dd>{moneyLabel(review.payload.plan ? remainder : keepingAccount ? review.finalBalance : Math.min(review.finalBalance, 0))}</dd>
+      </dl>
+      {review.payload.discount.amount > 0 && <p>Respaldo del descuento: {review.payload.discount.reason}</p>}
+      {review.payload.payment?.reference && <p>Comprobante: {review.payload.payment.reference}</p>}
+      {review.payload.plan && <>
+        <p><strong>Acuerdo:</strong> {review.payload.plan.documentReference}</p>
+        <p>{review.payload.plan.conditions}</p>
+        <div className="family-reinstatement-scroll"><table className="family-reinstatement-table"><caption>Cuotas acordadas</caption>
+          <thead><tr><th scope="col">Cuota</th><th scope="col">Vencimiento</th><th scope="col">Importe</th></tr></thead>
+          <tbody>{review.payload.plan.installments.map((installment, index) => <tr key={index}><td>{index + 1}</td>
+            <td>{formatISODateLongAR(installment.dueOn)}</td><td className="is-num">{moneyLabel(installment.amount)}</td></tr>)}</tbody></table></div>
+      </>}
+      <p>Motivo: {review.payload.reason}</p>
+      <p className="family-reinstatement-note">La confirmación registra la regularización elegida y reincorpora a las personas seleccionadas en una sola operación.</p>
+      <div className="family-reinstatement-actions"><button type="button" className="btn btn-secondary" onClick={() => go('settlement')} disabled={busyNow}>Volver a editar</button>
+        <button type="button" className="btn btn-emerald" onClick={confirm} disabled={busyNow}>{busy === 'confirm' ? 'Confirmando operación…' : confirmLabel}</button></div>
+    </>}
+
+    {step === 'done' && result && <div className="family-reinstatement-result" role="status">
+      <h5><CheckCircle2 size={19} aria-hidden="true" /> Grupo reincorporado</h5>
+      <p>Las personas seleccionadas ya están en el circuito operativo. {result.alreadyApplied ? 'Se verificó la operación que ya estaba registrada.' : ''}</p>
+      <dl className="family-reinstatement-totals"><dt>Saldo anterior</dt><dd>{moneyLabel(result.balanceBefore)}</dd>
+        <dt>Saldo actual</dt><dd>{moneyLabel(result.balanceAfter)}</dd>
+        {result.payment && <><dt>Pago registrado</dt><dd>{moneyLabel(result.payment.amount)}</dd><dt>Recibo</dt><dd>{result.payment.receiptNumber || result.payment.id}</dd></>}
+      </dl>
+      {result.plan && <>
+        <p><strong>Plan {PLAN_STATUS[result.plan.status] || result.plan.status}</strong> · pendiente {moneyLabel(result.plan.outstandingAmount)}</p>
+        <div className="family-reinstatement-scroll"><table className="family-reinstatement-table"><caption>Plan registrado</caption>
+          <thead><tr><th scope="col">Cuota</th><th scope="col">Vencimiento</th><th scope="col">Importe</th><th scope="col">Pendiente</th></tr></thead>
+          <tbody>{(result.plan.installments || []).map((installment, index) => <tr key={installment.id || index}><td>{installment.number || index + 1}</td>
+            <td>{formatISODateLongAR(installment.dueOn)}</td><td className="is-num">{moneyLabel(installment.amount)}</td><td className="is-num">{moneyLabel(installment.pending)}</td></tr>)}</tbody></table></div>
+      </>}
+      {receiptError && <p className="family-reinstatement-error" role="alert">{receiptError}</p>}
+      {result.payment && <button type="button" className="btn btn-secondary" onClick={downloadReceipt} disabled={receiptBusy}>
+        <FileDown size={15} aria-hidden="true" />{receiptBusy ? 'Preparando recibo…' : 'Descargar recibo'}
+      </button>}
+      <p className="family-reinstatement-note">El desglose anterior corresponde a la consulta previa. Este resultado refleja la operación confirmada.</p>
+      <button type="button" className="btn btn-emerald" onClick={onCancel} disabled={busyNow}>Cerrar</button>
+    </div>}
+    {step !== 'done' && onCancel && <div className="family-reinstatement-cancel"><button type="button" className="btn btn-secondary" onClick={onCancel} disabled={busyNow}>Cancelar trámite</button></div>}
+  </section>;
+}
+
+/** Una selección nueva crea un trámite nuevo; las respuestas de la anterior se descartan. */
+export default function FamilyReinstatementWizard(props) {
+  return props.member?.id ? <FamilyReinstatementSession key={props.member.id} {...props} /> : null;
+}

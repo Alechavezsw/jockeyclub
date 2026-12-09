@@ -6,7 +6,7 @@ const currency = new Intl.NumberFormat('es-AR', {
 const amount = value => currency.format(Number(value) || 0);
 
 /** Consulta de cuenta: los antecedentes explican el saldo, nunca crean cargos. */
-export default function ReinstatementDebtBreakdown({ breakdown, historyLoading, historyError, onRetry }) {
+export default function ReinstatementDebtBreakdown({ breakdown, historyLoading, historyError, onRetry, retryDisabled = false }) {
   if (!breakdown) return null;
   const { balance, current, history, isDependent, principalNumber } = breakdown;
   const hasCurrentRows = current.rows.length > 0;
@@ -38,7 +38,7 @@ export default function ReinstatementDebtBreakdown({ breakdown, historyLoading, 
 
     {historyLoading && <p role="status">Buscando el detalle histórico por período…</p>}
     {historyError && <p className="reinstatement-debt-review" role="alert">
-      {historyError}{' '}<button type="button" className="btn btn-secondary btn-sm" onClick={onRetry}>Reintentar desglose</button>
+      {historyError}{' '}<button type="button" className="btn btn-secondary btn-sm" onClick={onRetry} disabled={retryDisabled}>Reintentar desglose</button>
     </p>}
 
     {history && <section aria-label="Antecedente de la deuda">

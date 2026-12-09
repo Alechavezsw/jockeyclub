@@ -66,6 +66,7 @@ import {
 } from './posFinancing';
 import { findPaymentPlan, paymentPlanSnapshot } from '../system/paymentPlans';
 import { adjustmentsForPayment, periodAdjustmentNote } from './duesPeriodAdjustments';
+import { activeFamilyReinstatementPlan, ordinaryDuesMember, retainFinancedOpenPeriods, REINSTATEMENT_PERIOD_HOLD_REASON } from './familyReinstatementPlan';
 
 function attachLedgerDesync(preview, member, {
   ledgerLines = null,
@@ -1046,6 +1047,8 @@ export function payMemberDues(member, {
   if (!member) throw new Error('Socio no encontrado.');
   if (isFamilyDependent(member)) throw new Error('El cobro va a la cuenta del titular.');
   if (isDuesExemptMember(member)) throw new Error('Esta categoría no abona cuota social.');
+  const formalPlan = activeFamilyReinstatementPlan(member);
+  const quoteMember = ordinaryDuesMember(member);
   const skipInterest = skipSurcharge || duesMethodSkipsSurcharge(method);
   const requested = amount != null ? Number(amount) : 0;
   const stored = Number(member.outstandingBalance) || 0;
@@ -1069,7 +1072,7 @@ export function payMemberDues(member, {
     skipSurcharge: skipInterest,
     chargeScope,
   });
-  const split = duesChargeBreakdown(member, {
+  const split = duesChargeBreakdown(quoteMember, {
     paidOn: today,
     periodDueOns: selected,
     ...(stored > 0 || operationalOwed > 0 || !(requested > 0) ? {} : { amount: requested }),
@@ -1080,7 +1083,9 @@ export function payMemberDues(member, {
       (sum, row) => sum + (Number(skipInterest ? row.capital : row.payable) || 0),
       0,
     )
-    : (skipInterest ? money(split.quota) : split.total);
+    // La cuenta conserva el capital financiado y remanentes en conciliación.
+    // Un cobro implícito también debe limitarse a los períodos habilitados.
+    : (formalPlan ? money(preview.gross) : (skipInterest ? money(split.quota) : split.total));
   if (!(stored > 0) && !(operationalOwed > 0) && requested > 0 && !selected) classicDue = requested;
   // Con saldo a favor usamos el preview (efectivo = bruto − crédito).
   // Sin crédito, el desglose clásico respeta el saldo de ficha.
@@ -1140,7 +1145,7 @@ export function payMemberDues(member, {
       : (skipInterest
         ? { ...split, surcharge: 0, total: money(split.quota), waivedSurcharge: 0 }
         : split))
-    : duesChargeBreakdown(member, {
+    : duesChargeBreakdown(quoteMember, {
       paidOn: today,
       amount: imputePool,
       periodDueOns: selected,
@@ -1225,13 +1230,25 @@ export function payMemberDues(member, {
   const openSnapshot = imputed
     ? duesOpenSnapshot(schedule, imputed, remainingChoices)
     : null;
-  const stampCredit = (row) => withCreditBalanceAfterApply(row, {
-    creditApplied: creditInPool,
-    creditLeftover,
-  });
+  if (formalPlan && openSnapshot) {
+    openSnapshot.duesOpenPeriods = retainFinancedOpenPeriods(member, openSnapshot.duesOpenPeriods);
+    openSnapshot.unpaidCapital = money(Math.max(
+      Number(formalPlan.remainingFinanced) || 0,
+      Number(member.unpaidCapital ?? stored) - debtApplied,
+    ));
+  }
+  const stampCredit = (row) => {
+    const next = withCreditBalanceAfterApply(row, { creditApplied: creditInPool, creditLeftover });
+    return formalPlan ? {
+      ...next,
+      familyReinstatementPlan: { ...formalPlan, accountBalance: next.outstandingBalance },
+    } : next;
+  };
 
   if (imputed && stored > 0) {
-    const capitalLeft = money(stored - debtApplied);
+    const capitalLeft = formalPlan
+      ? money(Math.max(Number(formalPlan.remainingFinanced) || 0, stored - debtApplied))
+      : money(stored - debtApplied);
     const openDue = nextOpenDue(schedule, imputed.allocations);
     const lilaRaw = member?.unpaidCapital;
     const embedded = lilaRaw != null && lilaRaw !== ''
@@ -1241,11 +1258,11 @@ export function payMemberDues(member, {
       schedule.reduce((sum, row) => sum + (Number(row.capital) || 0), 0),
     );
     // Débito / Galicia: al saldar el capital no genera ni deja el 10 % de mora.
-    const debitClearsResidual = skipInterest
+    const debitClearsResidual = !formalPlan && skipInterest
       && imputed.capital + 0.01 >= scheduleCapital
       && capitalLeft > 0.01
       && remainingCash <= 0.01;
-    const duesSettled = !openDue
+    const duesSettled = !formalPlan && !openDue
       && remainingCash <= 0.01
       && remainingChoices.length === 0
       && embedded > 0.01
@@ -1358,11 +1375,15 @@ export function collectionPreview(member, today = new Date(), {
   payments = null,
   imputations = null,
 } = {}) {
+  member = ordinaryDuesMember(member);
   const choices = choicesForCollection(member, today, { chargeScope });
   const explicitPeriods = Array.isArray(periodDueOns) && periodDueOns.length;
   const selected = explicitPeriods
     ? periodDueOns.map((value) => String(value || '').slice(0, 10)).filter(Boolean)
     : choices.filter((row) => row.kind !== 'advance').map((row) => row.dueOn);
+  const held = activeFamilyReinstatementPlan(member)
+    ? collectionPeriodChoices(member, today, { chargeScope }).filter(row => row.reinstatementCollectionHold) : [];
+  if (explicitPeriods && held.some(row => selected.includes(row.dueOn))) throw new Error(REINSTATEMENT_PERIOD_HOLD_REASON);
   if (explicitPeriods) assertAdvanceMonthsInOrder(choices, selected);
   const selectedChoices = choices.filter((row) => selected.includes(String(row.dueOn).slice(0, 10)));
   const stored = Number(member?.outstandingBalance) || 0;
@@ -1405,7 +1426,7 @@ export function collectionPreview(member, today = new Date(), {
     let gross = money(quota + surcharge);
     // Saldo de ficha sin mes entero a tarifa: cobrar el residual, no inventar mes ni crédito.
     const ledgerIdentifiesPeriods = Array.isArray(member?.feeLedgerLines) && member.feeLedgerLines.length > 0;
-    if (!(gross > 0.01) && stored > 0.01 && !ledgerIdentifiesPeriods) {
+    if (!(gross > 0.01) && stored > 0.01 && !ledgerIdentifiesPeriods && !held.length) {
       gross = money(Math.max(0, stored));
     }
     const credit = explicitCredit;
@@ -1575,14 +1596,20 @@ export function recordDuesCollection(member, {
   /** Ajustes administrativos por período (auditados) de la cuenta que paga. */
   duesPeriodAdjustments = null,
   duesPaymentPlan = null,
+  familyReinstatementPlan = null,
 } = {}) {
   if (!member) throw new Error('Socio no encontrado.');
   const billing = billingAccountMember(member, members);
+  const formalPlan = familyReinstatementPlan || billing?.familyReinstatementPlan;
+  const hasCurrentPlanBalance = formalPlan?.memberId === billing?.id && formalPlan?.status === 'active'
+    && formalPlan.accountBalance != null && Number.isFinite(Number(formalPlan.accountBalance));
   const account = billing
     ? {
       ...billing,
       ...(Array.isArray(duesPeriodAdjustments) ? { duesPeriodAdjustments } : {}),
       ...(duesPaymentPlan ? { duesPaymentPlan } : {}),
+      ...(familyReinstatementPlan ? { familyReinstatementPlan } : {}),
+      ...(hasCurrentPlanBalance ? { outstandingBalance: Number(formalPlan.accountBalance) } : {}),
     }
     : billing;
   if (!account) throw new Error('El cobro va a la cuenta del titular. No está en el padrón.');
@@ -2625,6 +2652,7 @@ export function duesCollectionGate(member, {
 } = {}) {
   const scope = String(chargeScope || 'social').toLowerCase();
   const tennis = scope === 'addon' || scope === 'abono_tenis' || scope === 'tenis';
+  if (!tennis) member = ordinaryDuesMember(member);
   const asked = money(Math.max(0, Number(amount) || 0));
   const recorded = money(Math.max(0, Number(member?.outstandingBalance) || 0));
   const when = paidOn instanceof Date ? paidOn : new Date(paidOn);
@@ -2663,7 +2691,9 @@ export function duesCollectionGate(member, {
         : '',
     };
   }
-  const choices = collectionPeriodChoices(member, when, { chargeScope: 'social' });
+  const quotedChoices = collectionPeriodChoices(member, when, { chargeScope: 'social' });
+  const held = quotedChoices.filter(row => row.reinstatementCollectionHold);
+  const choices = quotedChoices.filter(row => !row.reinstatementCollectionHold);
   const needsReview = choices.some((row) => row.needsReview);
   const theoretical = money(choices.reduce((sum, row) => sum + (
     skipSurcharge ? (Number(row.capital) || 0) : (Number(row.payable) || 0)
@@ -2674,7 +2704,7 @@ export function duesCollectionGate(member, {
   // La diferencia entre la tarifa vigente y el saldo de ficha no es un cargo aparte ni frena el cobro.
   const difference = 0;
   const ceiling = money(Math.max(theoretical, recorded));
-  const noDebt = asked > 0.009 && theoretical <= 0.009 && recorded <= 0.009 && !adelanto;
+  const noDebt = asked > 0.009 && theoretical <= 0.009 && (recorded <= 0.009 || held.length > 0) && !adelanto;
   const includesUnassignedTennis = cashDesk && !adelanto
     && asked > theoretical + 0.01 && tennisBalanceForReview(member, when) > 0;
   const blocked = needsReview || overFrozen || includesUnassignedTennis || noDebt;
@@ -2694,6 +2724,8 @@ export function duesCollectionGate(member, {
     message = 'El importe supera el capital autorizado del acuerdo histórico.';
   } else if (includesUnassignedTennis) {
     message = 'El saldo de tenis requiere revisión de Administración. Solo se puede acreditar la cuota social exigible.';
+  } else if (noDebt && held.length) {
+    message = REINSTATEMENT_PERIOD_HOLD_REASON;
   } else if (blocked) {
     message = 'No hay deuda de cuota para acreditar.';
   }

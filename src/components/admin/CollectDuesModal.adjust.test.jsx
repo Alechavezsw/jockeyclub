@@ -13,6 +13,7 @@ vi.mock('../../data/storage', () => ({
 vi.mock('../../data/parseDuesReceipt', () => ({ parseDuesReceipt: vi.fn() }));
 vi.mock('../../lib/supabase', () => ({ isSupabaseConfigured: true, supabase: null }));
 vi.mock('../../data/repos', () => ({
+  getFamilyReinstatementPlan: vi.fn(async () => null),
   getMember: vi.fn(async () => null),
   getMemberByNumber: vi.fn(async () => null),
   listFeeLedgerLinesByMemberNumber: vi.fn(async () => []),

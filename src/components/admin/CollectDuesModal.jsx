@@ -58,6 +58,8 @@ import { money } from '../../domain/money';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import * as repos from '../../data/repos';
 import { FROZEN_DUES_NOTICE } from '../../domain/members/frozenDuesAgreement';
+import { useFamilyReinstatementPlan } from '../../hooks/useFamilyReinstatementPlan';
+import { ordinaryDuesMember } from '../../domain/members/familyReinstatementPlan';
 
 const METHODS = [
   { id: 'efectivo', label: 'Efectivo', icon: Banknote, hint: 'Caja general' },
@@ -449,6 +451,7 @@ export default function CollectDuesModal({
   }, [member?.id, member?.memberId, previewAlta]);
 
   const accountRaw = billingAccountMember(liveMember, members) || liveMember;
+  const familyPlanState = useFamilyReinstatementPlan(accountRaw, { enabled: !previewAlta });
   // Ajustes administrativos por período de la cuenta que paga (auditados en la base).
   const [periodAdjustments, setPeriodAdjustments] = useState(null);
   const accountDbId = accountRaw?.id || null;
@@ -466,9 +469,12 @@ export default function CollectDuesModal({
   const accountBase = useMemo(() => {
     if (!accountRaw) return accountRaw;
     const list = periodAdjustments ?? accountRaw.duesPeriodAdjustments;
-    if (!Array.isArray(list) || list === accountRaw.duesPeriodAdjustments) return accountRaw;
-    return { ...accountRaw, duesPeriodAdjustments: list };
-  }, [accountRaw, periodAdjustments]);
+    return {
+      ...accountRaw,
+      ...(Array.isArray(list) ? { duesPeriodAdjustments: list } : {}),
+      familyReinstatementPlan: familyPlanState.plan,
+    };
+  }, [accountRaw, periodAdjustments, familyPlanState.plan]);
   const historyMemberKey = `${accountBase?.memberNumber || ''}|${accountBase?.memberId || ''}`;
   const providedHistory = accountBase?.accessinHistory;
   const accessinHistory = useMemo(
@@ -480,8 +486,9 @@ export default function CollectDuesModal({
     [historyMemberKey, providedHistory],
   );
   const account = useMemo(() => {
-    if (!accessinHistory.length || accountBase?.accessinHistory === accessinHistory) return accountBase;
-    return { ...accountBase, accessinHistory };
+    const withHistory = !accessinHistory.length || accountBase?.accessinHistory === accessinHistory
+      ? accountBase : { ...accountBase, accessinHistory };
+    return ordinaryDuesMember(withHistory);
   }, [accountBase, accessinHistory]);
   const hasTennis = memberHasSeparableAddOn(account)
     || feeLedgerPendingCapital(account, { chargeScope: 'abono_tenis' }) > 0.009;
@@ -538,7 +545,7 @@ export default function CollectDuesModal({
   ]);
 
   const periodChoices = useMemo(() => {
-    if (hydrating) return [];
+    if (hydrating || (!tennisOnly && !familyPlanState.ready)) return [];
     const tag = (rows, scope, suffix) => (rows || []).map((row) => ({
       ...row,
       selectKey: `${scope}:${String(row.dueOn).slice(0, 10)}`,
@@ -584,6 +591,8 @@ export default function CollectDuesModal({
     tennisMonthlyAmount,
     duesExempt,
     hydrating,
+    familyPlanState.ready,
+    familyPlanState.plan,
     account?.memberId,
     account?.outstandingBalance,
     account?.unpaidCapital,
@@ -610,10 +619,11 @@ export default function CollectDuesModal({
     account?.frozenDuesAgreement?.remainingAmount,
     account?.frozenDuesAgreement?.periods?.length,
   ]);
-  const choiceKey = periodChoices.map((row) => row.selectKey || row.dueOn).join('|');
+  const collectionHeldRows = periodChoices.filter(row => row.reinstatementCollectionHold);
+  const choiceKey = periodChoices.filter(row => !row.reinstatementCollectionHold).map((row) => row.selectKey || row.dueOn).join('|');
   // Por defecto incluir los conceptos elegibles en un solo recibo.
   const owedSocialChoiceKey = periodChoices
-    .filter((row) => row.kind !== 'advance' && row.rowScope !== 'tenis')
+    .filter((row) => !row.reinstatementCollectionHold && row.kind !== 'advance' && row.rowScope !== 'tenis')
     .map((row) => row.selectKey || row.dueOn).join('|');
   const owedTennisChoiceKey = periodChoices
     .filter((row) => row.kind !== 'advance' && row.rowScope === 'tenis')
@@ -662,7 +672,7 @@ export default function CollectDuesModal({
     () => appNoticeCollectMatch({
       amount: seedRequestAmount,
       periodDueOns: seedPeriodKey ? seedPeriodKey.split('|') : [],
-      choices: periodChoices,
+      choices: periodChoices.filter(row => !row.reinstatementCollectionHold),
     }),
     [seedRequestAmount, seedPeriodKey, periodChoices],
   );
@@ -670,14 +680,15 @@ export default function CollectDuesModal({
   const isOnAccount = isOnAccountDuesMethod(method);
   const skipSurcharge = tennisOnly || duesMethodSkipsSurcharge(method);
   const selectedRows = useMemo(() => {
+    const eligible = periodChoices.filter(row => !row.reinstatementCollectionHold);
     if (noticeBlocked) {
       const wanted = new Set(seedPeriodKey ? seedPeriodKey.split('|') : []);
-      return periodChoices.filter((row) => (
+      return eligible.filter((row) => (
         row.kind !== 'advance' && wanted.has(String(row.dueOn || '').slice(0, 10))
       ));
     }
-    if (!selectedDueOns.length) return periodChoices.filter((row) => row.kind !== 'advance');
-    return periodChoices.filter((row) => selectedDueOns.includes(row.selectKey || String(row.dueOn).slice(0, 10)));
+    if (!selectedDueOns.length) return eligible.filter((row) => row.kind !== 'advance');
+    return eligible.filter((row) => selectedDueOns.includes(row.selectKey || String(row.dueOn).slice(0, 10)));
   }, [periodChoices, selectedDueOns, noticeBlocked, seedPeriodKey]);
   const selectedSocialDueOns = useMemo(
     () => selectedRows
@@ -775,7 +786,7 @@ export default function CollectDuesModal({
     }
     return [...totals.values()];
   }, [selectedRows, account, skipSurcharge, tennisOnly]);
-  const quotedAmount = (!tennisOnly && duesExempt) || hydrating ? 0 : split.cash;
+  const quotedAmount = (!tennisOnly && (duesExempt || !familyPlanState.ready)) || hydrating ? 0 : split.cash;
   const chargingAdvance = !tennisOnly && selectedRows.some((row) => row.kind === 'advance');
   const gate = useMemo(() => duesCollectionGate(account, {
     cashDesk: true,
@@ -793,7 +804,9 @@ export default function CollectDuesModal({
     method,
     chargingAdvance,
   ]);
-  const collectionBlocked = Boolean(gate.blocked) || Boolean(agreementError);
+  const collectionBlocked = Boolean(gate.blocked) || Boolean(agreementError)
+    || (!tennisOnly && !selectedTennisOnly && !familyPlanState.ready)
+    || (collectionHeldRows.length > 0 && !selectedRows.length);
   const onAccountAmount = money(onAccountInput === '' ? 0 : onAccountInput);
   const amount = isOnAccount ? onAccountAmount : quotedAmount;
   const [discountInput, setDiscountInput] = useState('');
@@ -815,7 +828,7 @@ export default function CollectDuesModal({
   const projectedCredit = isOnAccount && onAccountAmount > quotedAmount + 0.01
     ? money(onAccountAmount - quotedAmount)
     : money(Math.max(0, Number(split.leftover) || 0));
-  const isClear = !duesExempt && !hydrating && Boolean(split.clear);
+  const isClear = !duesExempt && !hydrating && familyPlanState.ready && Boolean(split.clear);
   const advanceRows = periodChoices.filter((row) => row.kind === 'advance');
   const selectedAdvance = advanceRows.filter((row) => {
     const key = row.selectKey || String(row.dueOn).slice(0, 10);
@@ -1205,7 +1218,7 @@ export default function CollectDuesModal({
     const socialDueOns = isOnAccount && onAccountTennisOnly ? [] : isOnAccount
       ? [...new Set([
         ...periodChoices
-          .filter((row) => row.rowScope !== 'tenis' && row.kind !== 'advance')
+          .filter((row) => !row.reinstatementCollectionHold && row.rowScope !== 'tenis' && row.kind !== 'advance')
           .map((row) => String(row.dueOn).slice(0, 10)),
         ...advanceDueOns,
       ])]
@@ -1398,10 +1411,11 @@ export default function CollectDuesModal({
           discount: concession.discount,
           discountDetail: concession.detail,
           periodDueOns: dueOnsPayload.length ? dueOnsPayload : chargeDueOns,
-          duesPeriodAdjustments: Array.isArray(account?.duesPeriodAdjustments)
-            ? account.duesPeriodAdjustments
+          duesPeriodAdjustments: Array.isArray(accountBase?.duesPeriodAdjustments)
+            ? accountBase.duesPeriodAdjustments
             : null,
-          duesPaymentPlan: account?.duesPaymentPlan || null,
+          duesPaymentPlan: accountBase?.duesPaymentPlan || null,
+          familyReinstatementPlan: account?.familyReinstatementPlan || null,
           paymentSplits,
           ...scopePayload,
           ...tennisPayload,
@@ -1463,10 +1477,11 @@ export default function CollectDuesModal({
           discount: concession.discount,
           discountDetail: concession.detail,
           periodDueOns: dueOnsPayload.length ? dueOnsPayload : chargeDueOns,
-          duesPeriodAdjustments: Array.isArray(account?.duesPeriodAdjustments)
-            ? account.duesPeriodAdjustments
+          duesPeriodAdjustments: Array.isArray(accountBase?.duesPeriodAdjustments)
+            ? accountBase.duesPeriodAdjustments
             : null,
-          duesPaymentPlan: account?.duesPaymentPlan || null,
+          duesPaymentPlan: accountBase?.duesPaymentPlan || null,
+          familyReinstatementPlan: account?.familyReinstatementPlan || null,
           ...tennisPayload,
           paymentPlanId: isCardPosDuesMethod(recordMethod) ? (selectedPlan?.id || null) : null,
           paymentPlanLabel: isCardPosDuesMethod(recordMethod) ? (selectedPlan?.label || null) : null,
@@ -1623,6 +1638,17 @@ export default function CollectDuesModal({
             {agreementError} El cobro queda frenado hasta leer el acuerdo.
           </p>
         ) : null}
+
+        {!tennisOnly && familyPlanState.loading && <p role="status">Verificando si la cuenta tiene deuda financiada…</p>}
+        {!tennisOnly && familyPlanState.error && <div role="alert">
+          <p>{familyPlanState.error} Es necesario consultar el plan antes de cobrar cuota social.</p>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={familyPlanState.reload}>Volver a consultar el plan</button>
+        </div>}
+        {!tennisOnly && familyPlanState.plan?.status === 'active' && <p>El plan de reincorporación se cobra desde su calendario. Aquí figuran las cuotas sociales fuera del plan y los servicios seleccionados.</p>}
+        {collectionHeldRows.length > 0 && <div role="alert">
+          <p>{collectionHeldRows[0].reviewReason}</p>
+          <ul>{collectionHeldRows.map(row => <li key={row.selectKey || row.dueOn}>{row.label}: {formatCurrency(row.capital)} pendientes de conciliación.</li>)}</ul>
+        </div>}
 
         {showFrozenAgreement ? (
           <div
@@ -1784,6 +1810,7 @@ export default function CollectDuesModal({
                       <input
                         type="checkbox"
                         checked={checked}
+                        disabled={Boolean(row.reinstatementCollectionHold)}
                         onChange={() => togglePeriod(key)}
                       />
                       <span style={{ flex: 1 }}>
@@ -1791,7 +1818,7 @@ export default function CollectDuesModal({
                           {row.displayLabel || row.label}
                         </strong>
                         <small style={{ color: 'var(--text-muted)' }}>
-                          {ledgerRowDetail(row, formatCurrency, skipSurcharge || row.rowScope === 'tenis')
+                          {row.reviewReason || ledgerRowDetail(row, formatCurrency, skipSurcharge || row.rowScope === 'tenis')
                             || periodChargePhrase(account, row, formatCurrency, { skipSurcharge, tennisOnly })}
                           {row.adjustment
                             ? ` · Ajuste adm. (${row.adjustment.by || 'administrador'})`
@@ -2619,11 +2646,12 @@ export default function CollectDuesModal({
                   discountDetail,
                   periodDueOns: (tennisOnly || selectedTennisOnly ? selectedTennisDueOns : selectedSocialDueOns).length
                     ? (tennisOnly || selectedTennisOnly ? selectedTennisDueOns : selectedSocialDueOns)
-                    : periodChoices.filter((row) => row.kind !== 'advance' && (tennisOnly || selectedTennisOnly ? row.rowScope === 'tenis' : row.rowScope !== 'tenis')).map((row) => String(row.dueOn).slice(0, 10)),
+                    : periodChoices.filter((row) => !row.reinstatementCollectionHold && row.kind !== 'advance' && (tennisOnly || selectedTennisOnly ? row.rowScope === 'tenis' : row.rowScope !== 'tenis')).map((row) => String(row.dueOn).slice(0, 10)),
                   chargeScope: selectedTennisOnly ? 'abono_tenis' : mpScope === 'social_tenis' ? 'all' : 'social',
                   ...(selectedTennisDueOns.length
                     ? { tennisPeriodDueOns: selectedTennisDueOns } : {}),
-                  duesPaymentPlan: account?.duesPaymentPlan || null,
+                  duesPaymentPlan: accountBase?.duesPaymentPlan || null,
+                  familyReinstatementPlan: account?.familyReinstatementPlan || null,
                 });
               }}
             />

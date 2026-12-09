@@ -97,7 +97,7 @@ function periodYmFromText(value) {
   return `${match[2]}-${MONTH_NUMBER[match[1]]}`;
 }
 
-function linePeriodYm(line) {
+export function linePeriodYm(line) {
   return asYm(
     line?.line_date
     || line?.lineDate
@@ -254,10 +254,12 @@ export function duesOpenPeriodsFromFeeLedger(member, { chargeScope = 'social' } 
       capitalOpen: 0,
       collected: 0,
       amount: 0,
+      reinstatementFinanced: 0,
       source: 'fee_ledger',
     };
     prev.capitalOpen = money(prev.capitalOpen + pending);
     prev.collected = money(prev.collected + (Number(line?.collected) || 0));
+    prev.reinstatementFinanced = money(prev.reinstatementFinanced + (Number(line?.reinstatementFinanced) || 0));
     prev.amount = money(prev.amount + (amount > EPS ? amount : pending));
     prev.capital = money(Math.max(prev.capital, prev.amount, prev.capitalOpen));
     byYm.set(ym, prev);
@@ -567,6 +569,7 @@ export function planHistoryBackedMonths(member, paidOn = new Date()) {
   const history = accessinSocialMonths(historyRowsOf(member));
   const gap = unexplainedSocialGap(member);
   const { covered, open } = ledgerSocialCoverage(member);
+  for (const month of member?.reinstatementCoveredMonths || []) covered.add(month);
   const currentYm = collectionYm(paidOn);
   let budget = gap;
   let consumed = 0;
@@ -671,7 +674,8 @@ export function collectionChoicesFromFeeLedger(member, paidOn = new Date(), {
     const pending = money(row.capitalOpen);
     const applied = money(row.collected || 0);
     let originalCapital = money(row.amount || row.capital || pending);
-    let partial = applied > EPS && pending + EPS < originalCapital;
+    let partial = member?.reinstatementCoveredMonths?.includes(dueOn.slice(0, 7))
+      || ((applied > EPS || row.reinstatementFinanced > EPS) && pending + EPS < originalCapital);
     let capital = pending;
     let tariffUpdate = 0;
     let needsReview = false;

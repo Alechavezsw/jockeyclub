@@ -21,6 +21,8 @@ export const SEASON_DUES_BLOCK_REASON = 'En mora · no abonó la cuota del mes. 
 export const SEASON_DUES_BLOCK_REASON_GROUP = 'El titular está en mora · no abonó la cuota del mes. No ingresa hasta regularizar.';
 export const DUES_DEBT_BLOCK_REASON = 'Con deuda de meses anteriores. No ingresa hasta regularizar.';
 export const DUES_DEBT_BLOCK_REASON_GROUP = 'El titular tiene deuda de meses anteriores. No ingresa hasta regularizar.';
+export const REINSTATEMENT_PLAN_BLOCK_REASON = 'El plan de reincorporación tiene cuotas vencidas. No ingresa hasta regularizar.';
+export const REINSTATEMENT_HOLD_REASON = 'Deuda de reincorporación pendiente de conciliación';
 
 /**
  * El adherente no tiene cuenta propia: la mora es la del titular del grupo.
@@ -63,13 +65,21 @@ function socialPeriods(member) {
 
 export function accessDuesDebt(member, members = [], { today = new Date() } = {}) {
   const holder = accountHolderOf(member, members);
-  const month = todayAR(today).slice(0, 7);
+  const day = todayAR(today);
+  const month = day.slice(0, 7);
   const exempt = !holder || isDuesExemptMember(holder) || householdHasCommissionMember(member, members)
     || householdHasCommissionMember(holder, members);
-  const periods = exempt ? [] : socialPeriods(holder).filter(row => row.dueOn.slice(0, 7) <= month && row.capital > 0);
+  const all = exempt ? [] : socialPeriods(holder).filter(row => row.capital > 0);
+  const held = all.filter(row => row.kind === 'reinstatement_hold');
+  const planOverdue = all.filter(row => row.kind === 'reinstatement_plan' && String(row.dueOn).slice(0, 10) < day);
+  const periods = all.filter(row => !['reinstatement_plan', 'reinstatement_hold'].includes(row.kind)
+    && row.dueOn?.slice(0, 7) <= month);
   const hasDebt = periods.some(row => row.dueOn.slice(0, 7) < month);
-  const owed = Math.round(periods.reduce((sum, row) => sum + Number(row.capital), 0) * 100) / 100;
-  return { holder, owed, hasDebt, currentMonthOnly: owed > 0 && !hasDebt };
+  const socialOwed = periods.reduce((sum, row) => sum + Number(row.capital), 0);
+  const holdAmount = held.reduce((sum, row) => sum + Number(row.capital), 0);
+  const owed = Math.round((socialOwed + holdAmount + planOverdue.reduce((sum, row) => sum + Number(row.capital), 0)) * 100) / 100;
+  return { holder, owed, hasDebt, hasOverduePlan: planOverdue.length > 0,
+    hasReinstatementHold: holdAmount > 0, currentMonthOnly: socialOwed > 0 && !hasDebt };
 }
 
 export function hasPriorMonthDuesDebt(member, today = new Date()) {
@@ -102,6 +112,20 @@ export function clubEntryGate(member, {
   const day = todayAR(today);
   const debt = accessDuesDebt(member, members, { today: day });
   const season = seasonDuesGate(member, { today: day, settings, members });
+  if (debt.hasReinstatementHold) {
+    return {
+      blocked: true, reason: REINSTATEMENT_HOLD_REASON,
+      title: 'ACCESO DENEGADO · REVISIÓN', hasDebt: true,
+      owed: debt.owed, holder: debt.holder, currentMonthOnly: false, season,
+    };
+  }
+  if (debt.hasOverduePlan) {
+    return {
+      blocked: true, reason: REINSTATEMENT_PLAN_BLOCK_REASON,
+      title: 'ACCESO DENEGADO · PLAN VENCIDO', hasDebt: true,
+      owed: debt.owed, holder: debt.holder, currentMonthOnly: false, season,
+    };
+  }
   if (debt.hasDebt) {
     const group = dependsOnHolder(member, debt.holder);
     return {
@@ -147,8 +171,9 @@ function dependsOnHolder(member, holder) {
 
 export function isCurrentMonthDuesUnpaid(member, today = new Date()) {
   const day = todayAR(today);
-  return Number(day.slice(-2)) > duesDueDayForMember(member)
-    && accessDuesDebt(member, [], { today: day }).owed > 0;
+  const debt = accessDuesDebt(member, [], { today: day });
+  return debt.hasReinstatementHold || debt.hasOverduePlan || (Number(day.slice(-2)) > duesDueDayForMember(member)
+    && debt.owed > 0);
 }
 
 export function seasonDuesGate(member, {
@@ -178,7 +203,9 @@ export function seasonDuesGate(member, {
     blocked: true,
     inSeason: true,
     mora: true,
-    reason: dependsOnHolder(member, holder) ? SEASON_DUES_BLOCK_REASON_GROUP : SEASON_DUES_BLOCK_REASON,
+    reason: accessDuesDebt(holder, [], { today }).hasReinstatementHold ? REINSTATEMENT_HOLD_REASON
+      : accessDuesDebt(holder, [], { today }).hasOverduePlan ? REINSTATEMENT_PLAN_BLOCK_REASON
+      : dependsOnHolder(member, holder) ? SEASON_DUES_BLOCK_REASON_GROUP : SEASON_DUES_BLOCK_REASON,
   };
 }
 
@@ -192,7 +219,8 @@ export function isPiletaMora(member, { today = new Date(), settings = {}, member
   if (!member) return false;
   if (settings?.seasonBlocksUnpaidDues === false) return false;
   const debt = accessDuesDebt(member, members, { today });
-  return debt.hasDebt || (debt.currentMonthOnly && Number(todayAR(today).slice(-2)) > duesDueDayForMember(debt.holder));
+  return debt.hasDebt || debt.hasReinstatementHold || debt.hasOverduePlan
+    || (debt.currentMonthOnly && Number(todayAR(today).slice(-2)) > duesDueDayForMember(debt.holder));
 }
 
 /**
@@ -211,11 +239,14 @@ export function piletaPayAccess(member, { today = new Date(), settings = {}, mem
   }
   if (isPiletaMora(member, { today, settings, members })) {
     const group = dependsOnHolder(member, accountHolderOf(member, members));
+    const debt = accessDuesDebt(member, members, { today });
+    const planReason = debt.hasReinstatementHold ? REINSTATEMENT_HOLD_REASON
+      : debt.hasOverduePlan ? REINSTATEMENT_PLAN_BLOCK_REASON : '';
     return {
       canPay: false,
       label: 'No puede pagar pileta',
-      detail: group ? 'El titular está en mora · regularizá la cuota' : 'En mora · regularizá la cuota',
-      gate: { ...gate, mora: true },
+      detail: planReason || (group ? 'El titular está en mora · regularizá la cuota' : 'En mora · regularizá la cuota'),
+      gate: { ...gate, mora: true, ...(planReason ? { reason: planReason } : {}) },
       mora: true,
     };
   }

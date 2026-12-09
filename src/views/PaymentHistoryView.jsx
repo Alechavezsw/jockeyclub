@@ -38,6 +38,8 @@ import {
 } from '../domain/payments/subscriptions';
 import { getOpenDuesSubscription } from '../data/repos';
 import { isSupabaseConfigured } from '../lib/supabase';
+import { ordinaryDuesMember } from '../domain/members/familyReinstatementPlan';
+import FamilyReinstatementPlanSection from '../components/admin/FamilyReinstatementPlanSection';
 
 function formatCurrency(amount) {
   return new Intl.NumberFormat('es-AR', {
@@ -74,8 +76,9 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
     lateLabel,
     behind,
     member: duesMember,
+    familyPlanState,
   } = useMemberDuesStanding(member);
-  const profile = duesMember || member;
+  const profile = ordinaryDuesMember(duesMember || member);
   const monthsLate = summary.monthsBehind || 0;
   const quota = quotaHeadline(profile);
   const duesExempt = isDuesExemptMember(profile) || !quota.billing;
@@ -104,14 +107,16 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
       Math.max(0, socialLedgerPending + (Number(socialPreview.surcharge) || 0)),
     ))
     : money(Number(socialPreview.cash) || 0);
-  const socialRows = collectionPeriodChoices(standingForCharge, new Date(), { chargeScope: 'social' });
+  const allSocialRows = collectionPeriodChoices(standingForCharge, new Date(), { chargeScope: 'social' });
+  const collectionHeldRows = allSocialRows.filter(row => row.reinstatementCollectionHold);
+  const socialRows = allSocialRows.filter(row => !row.reinstatementCollectionHold);
   // Una sola operación real, dos haberes en el libro. No se infieren
   // importes a partir de la ficha si falta el desglose por concepto.
   const combinedCheckout = !duesExempt && !standingPending
     ? memberCombinedMpCheckout(standingForCharge, new Date())
     : null;
   const tennisCheckout = standingPending ? null : memberTennisMpCheckout(profile);
-  const alDia = !standingPending && !socialQuoteUnverified && (
+  const alDia = !standingPending && !socialQuoteUnverified && !collectionHeldRows.length && (
     separateTennis
       ? (socialCashVerified <= 0.01 || !socialRows.some((row) => row.kind === 'overdue'))
       : !behind
@@ -123,7 +128,7 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
       : (Number(summary.quota) || Number(summary.outstanding) || 0);
   const payable = duesExempt || socialQuoteUnverified
     ? 0
-    : separateTennis
+    : separateTennis || collectionHeldRows.length > 0
       ? socialCashVerified
       : (Number(summary.nextAmount) > 0
         ? Number(summary.nextAmount)
@@ -278,7 +283,7 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
         ? await uploadDuesReceipt(receiptFile, user?.id)
         : null;
       const periodDueOns = [
-        ...(separateTennis ? socialRows : (summary.debtMonths || [])).map((row) => String(row?.dueOn || '').slice(0, 10)),
+        ...(separateTennis || collectionHeldRows.length ? socialRows : (summary.debtMonths || [])).map((row) => String(row?.dueOn || '').slice(0, 10)),
         ...selectedAdvance.map((row) => String(row.dueOn).slice(0, 10)),
       ].filter(Boolean);
       const choiceDueOns = [
@@ -395,6 +400,14 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
       </header>
 
       {profile?.memberId && <MpReconciliationList key={profile.memberId} memberNumber={profile.memberId} formatCurrency={formatCurrency} />}
+
+      <FamilyReinstatementPlanSection key={member?.id} member={duesMember || member}
+        planState={familyPlanState} selfService formatCurrency={formatCurrency} />
+
+      {collectionHeldRows.length > 0 && <div role="alert" className="pay-hist-alert is-late">
+        <p>{collectionHeldRows[0].reviewReason}</p>
+        <ul>{collectionHeldRows.map(row => <li key={row.dueOn}>{row.label}: {formatCurrency(row.capital)} pendientes de conciliación.</li>)}</ul>
+      </div>}
 
       {socialQuoteUnverified ? (
         <p role="alert" className="pay-hist-alert is-late">

@@ -24,6 +24,7 @@ import { money } from '../money';
 import { activeDuesPeriodAdjustments, applyDuesPeriodAdjustments } from './duesPeriodAdjustments';
 import { applyFrozenDuesPeriods } from './frozenDuesAgreement';
 import { applyMemberPaymentPlan } from './paymentPlan';
+import { ordinaryDuesMember, REINSTATEMENT_PERIOD_HOLD_REASON } from './familyReinstatementPlan';
 import {
   duesMonthLabel,
   firstSocialQuotaLabel,
@@ -2567,6 +2568,9 @@ export function reactivateChargeQuote(member, { ledgerLines = null, corte = null
 
 /** Deuda del corte 3 nov, guardada en Connect. Si la ficha ya tiene saldo, manda Connect. */
 export function lilaCorteDebtChoices(member) {
+  const formalPlan = member?.familyReinstatementPlan;
+  if (member?.meta?.reincorporationRequestId || member?.reincorporationRequestId
+    || (formalPlan?.id && formalPlan.memberId === member?.id && formalPlan.status === 'paid')) return null;
   const row = member?.lilaDeudaCorte;
   const total = money(row?.total);
   const ficha = money(Math.max(0, Number(member?.outstandingBalance) || 0));
@@ -2588,7 +2592,12 @@ export function lilaCorteDebtChoices(member) {
 }
 
 export function collectionPeriodChoices(member, today = new Date(), { chargeScope = 'all' } = {}) {
-  const withPlan = (rows) => applyMemberPaymentPlan(member, rows);
+  member = ordinaryDuesMember(member);
+  const withPlan = (rows) => applyMemberPaymentPlan(member, rows).map(row => (
+    row.chargeScope !== 'abono_tenis' && member?.reinstatementCoveredMonths?.includes(String(row.dueOn).slice(0, 7))
+      ? { ...row, reinstatementCollectionHold: true, needsReview: true, reviewReason: REINSTATEMENT_PERIOD_HOLD_REASON }
+      : row
+  ));
   const kept = lilaReactivatePeriodChoices(member);
   if (kept && (chargeScope === 'all' || chargeScope === 'social')) return withPlan(kept);
   const corte = lilaCorteDebtChoices(member);
@@ -2801,7 +2810,7 @@ export function advanceSocialPeriodChoices(member, today = new Date(), {
 
 /** Meses exigibles más los adelantos. El adelanto no entra si nadie lo eligió. */
 export function choicesForCollection(member, today = new Date(), options = {}) {
-  const owed = collectionPeriodChoices(member, today, options);
+  const owed = collectionPeriodChoices(member, today, options).filter(row => !row.reinstatementCollectionHold);
   if (normalizeDuesChargeScope(options.chargeScope) === 'addon') return owed;
   const seen = new Set(owed.map((row) => String(row.dueOn).slice(0, 10)));
   return [
