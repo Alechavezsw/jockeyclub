@@ -792,6 +792,21 @@ function asPaymentDate(date) {
   return { iso, when: Number.isNaN(when.getTime()) ? new Date() : when };
 }
 
+/** Fecha efectiva del cobro: los días sin hora se interpretan en Argentina. */
+export function duesCollectionDate(paidAt, today = new Date()) {
+  if (paidAt == null) return today;
+  const raw = String(paidAt).trim();
+  const dayOnly = /^\d{4}-\d{2}-\d{2}$/.test(raw);
+  const when = new Date(dayOnly ? `${raw}T12:00:00-03:00` : raw);
+  if (!raw || Number.isNaN(when.getTime()) || (dayOnly && todayISODateAR(when) !== raw)) {
+    throw new Error('Ingresá una fecha de pago válida.');
+  }
+  if (todayISODateAR(when) > todayISODateAR(today)) {
+    throw new Error('La fecha de pago no puede ser futura.');
+  }
+  return dayOnly && raw === todayISODateAR(today) ? today : when;
+}
+
 /**
  * Pago importado (Excel): baja saldo, deja crédito si sobra,
  * y si cancela pasa el vencimiento al próximo día 10 (igual que caja).
@@ -1038,6 +1053,8 @@ export function accountPaymentPlan(member, amount, today = new Date(), periodDue
     payable,
     schedule,
     cash,
+    appliedCapital: imputed.capital,
+    appliedSurcharge: imputed.surcharge,
     partial: payable > 0.01 && cash > 0.009 && cash + 0.01 < payable,
     over: cash > payable + 0.01,
     touched,
@@ -1590,6 +1607,8 @@ export function recordDuesCollection(member, {
   receiptAttachment = null,
   amount = null,
   today = new Date(),
+  paidAt = null,
+  paidAtReason = '',
   members = [],
   periodDueOns = null,
   /** Cobranza ya en banco (Sin identificar / Galicia): entra directo a cuota sin re-subir archivo. */
@@ -1614,6 +1633,8 @@ export function recordDuesCollection(member, {
   familyReinstatementPlan = null,
 } = {}) {
   if (!member) throw new Error('Socio no encontrado.');
+  const recordedAt = today;
+  today = duesCollectionDate(paidAt, today);
   const billing = billingAccountMember(member, members);
   const formalPlan = familyReinstatementPlan || billing?.familyReinstatementPlan;
   const hasCurrentPlanBalance = formalPlan?.memberId === billing?.id && formalPlan?.status === 'active'
@@ -1643,7 +1664,9 @@ export function recordDuesCollection(member, {
       receiptName,
       receiptAttachment,
       amount,
-      today,
+      today: recordedAt,
+      paidAt,
+      paidAtReason,
       members,
       periodDueOns,
       monthlyAmount,
@@ -1694,17 +1717,23 @@ export function recordDuesCollection(member, {
       chargeScope,
     });
     const hasPosSplit = (paymentSplits || []).some((row) => isCardPosDuesMethod(row?.method));
+    const expectedMixedTotal = previewCash > 0 ? previewCash : amount;
+    const mixedPool = money(expectedMixedTotal + concession.discount + (mixedPreview.creditApplied || 0));
+    const partialMixed = !combinesConcepts && mixedPool > 0
+      && mixedPool + 0.009 < money(mixedPreview.quota + mixedPreview.surcharge)
+      ? accountPaymentPlan(account, mixedPool, today, periodDueOns, { chargeScope })
+      : null;
     const mixedPosAmounts = hasPosSplit ? posAmountsAfterDiscount({
       capitalAmount: combinesConcepts
         ? money(socialPartPreview.quota + tennisPartPreview.quota)
-        : mixedPreview.quota,
-      surchargeAmount: combinesConcepts ? socialPartPreview.surcharge : mixedPreview.surcharge,
+        : (partialMixed?.appliedCapital ?? mixedPreview.quota),
+      surchargeAmount: combinesConcepts ? socialPartPreview.surcharge
+        : (partialMixed?.appliedSurcharge ?? mixedPreview.surcharge),
       discount: concession.discount,
       creditApplied: combinesConcepts ? socialPartPreview.creditApplied : mixedPreview.creditApplied,
     }) : null;
-    const expectedMixedTotal = previewCash > 0 ? previewCash : amount;
-    const mixedSurcharge = mixedPosAmounts?.surchargeAmount ?? mixedPreview.surcharge;
-    const baseMixedCapital = mixedPosAmounts?.financingBase ?? mixedPreview.quota;
+    const mixedSurcharge = mixedPosAmounts?.surchargeAmount ?? partialMixed?.appliedSurcharge ?? mixedPreview.surcharge;
+    const baseMixedCapital = mixedPosAmounts?.financingBase ?? partialMixed?.appliedCapital ?? mixedPreview.quota;
     const mixedCapital = expectedMixedTotal > money(baseMixedCapital + mixedSurcharge) + 0.009
       ? money(Math.max(0, expectedMixedTotal - mixedSurcharge))
       : baseMixedCapital;
@@ -1803,6 +1832,12 @@ export function recordDuesCollection(member, {
   const primarySplit = mixed?.splits[0] || null;
   const payment = {
     ...paid.payment,
+    ...(paidAt != null && /^\d{4}-\d{2}-\d{2}$/.test(String(paidAt)) ? {
+      paidAt: todayISODateAR(today),
+      time: todayISODateAR(today) < todayISODateAR(recordedAt) ? '' : paid.payment.time,
+    } : {}),
+    createdAt: recordedAt.toISOString(),
+    paidAtReason: String(paidAtReason || '').trim() || undefined,
     chargeScope: combinedAllocation?.tennisAmount > 0 ? 'all' : 'social',
     method: resolvedMethod,
     bankId: mixed ? null : (duesMethodUsesBank(resolvedMethod) ? bankId : null),
@@ -2067,6 +2102,8 @@ export function recordTennisAbonoCollection(member, {
   receiptAttachment = null,
   amount = null,
   today = new Date(),
+  paidAt = null,
+  paidAtReason = '',
   members = [],
   periodDueOns = null,
   monthlyAmount = null,
@@ -2083,6 +2120,8 @@ export function recordTennisAbonoCollection(member, {
   discountDetail = '',
 } = {}) {
   if (!member) throw new Error('Socio no encontrado.');
+  const recordedAt = today;
+  today = duesCollectionDate(paidAt, today);
   const account = billingAccountMember(member, members);
   if (!account) throw new Error('El cobro va a la cuenta del titular. No está en el padrón.');
   const tennisMonthly = monthlyAmount != null && monthlyAmount !== ''
@@ -2165,6 +2204,12 @@ export function recordTennisAbonoCollection(member, {
   const primarySplit = mixed?.splits[0] || null;
   const payment = {
     ...paid.payment,
+    ...(paidAt != null && /^\d{4}-\d{2}-\d{2}$/.test(String(paidAt)) ? {
+      paidAt: todayISODateAR(today),
+      time: todayISODateAR(today) < todayISODateAR(recordedAt) ? '' : paid.payment.time,
+    } : {}),
+    createdAt: recordedAt.toISOString(),
+    paidAtReason: String(paidAtReason || '').trim() || undefined,
     method: resolvedMethod,
     bankId: mixed ? null : (duesMethodUsesBank(resolvedMethod) ? bankId : null),
     bankName: mixed ? null : (duesMethodUsesBank(resolvedMethod) ? bankName : null),
@@ -2705,7 +2750,9 @@ export function duesCollectionGate(member, {
   if (!tennis) member = ordinaryDuesMember(member);
   const asked = money(Math.max(0, Number(amount) || 0));
   const recorded = money(Math.max(0, Number(member?.outstandingBalance) || 0));
-  const when = paidOn instanceof Date ? paidOn : new Date(paidOn);
+  const when = paidOn instanceof Date ? paidOn : new Date(
+    /^\d{4}-\d{2}-\d{2}$/.test(String(paidOn)) ? `${paidOn}T12:00:00-03:00` : paidOn,
+  );
   if (tennis) {
     const choices = collectionTennisPeriodChoices(member, when);
     const payable = money(choices.reduce((sum, row) => sum + (Number(row.capital) || 0), 0));

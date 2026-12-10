@@ -198,6 +198,7 @@ export default function AmetMembersPanel({
       payment: saved?.payment || result.payment,
       onSendMessage,
       kind: 'cuota',
+      deliverReceipt: payload.deliverReceipt,
     });
     if (saved?.also?.payment) {
       void deliverPaymentReceipt({
@@ -205,6 +206,7 @@ export default function AmetMembersPanel({
         payment: saved.also.payment,
         onSendMessage,
         kind: 'cuota',
+        deliverReceipt: payload.deliverReceipt,
       });
     }
     const savedMember = saved?.member || result.member;

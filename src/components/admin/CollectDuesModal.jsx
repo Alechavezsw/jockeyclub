@@ -1,6 +1,7 @@
 import { memberTennisMpCheckout } from '../../domain/payments/portalCombinedCheckout';
 import { useEffect, useMemo, useState } from 'react';
 import { useOptionalAuth } from '../../context/AuthContext';
+import { canBackdateDuesPayment } from '../../domain/auth/roles';
 import { X, Banknote, Landmark, QrCode, CreditCard, Upload, Copy, Check, Split, WalletCards, Wallet, ChevronDown } from 'lucide-react';
 import ModalDialog from '../ModalDialog';
 import MercadoPagoCheckout from '../MercadoPagoCheckout';
@@ -30,9 +31,11 @@ import { appNoticeCollectMatch } from '../../domain/members/duesPaymentRequestPe
 import { parseAppPaymentAmountLabel } from '../../domain/members/appPaymentRequests';
 import {
   assertMixedPosMoraAllocation,
+  accountPaymentPlan,
   assertDuesCollectionAuthorized,
   collectionDiscount,
   collectionPreview,
+  duesCollectionDate,
   duesCollectionGate,
   duesMethodNeedsReceipt,
   duesMethodSkipsSurcharge,
@@ -394,6 +397,17 @@ export default function CollectDuesModal({
 }) {
   const auth = useOptionalAuth();
   const canDropMonth = ['admin', 'superadmin'].includes(String(auth?.role || '').toLowerCase());
+  const canBackdate = canBackdateDuesPayment(auth);
+  const [paidOn, setPaidOn] = useState(() => todayISODateAR());
+  const [paidAtReason, setPaidAtReason] = useState('');
+  const [deliverReceipt, setDeliverReceipt] = useState(true);
+  const collectionDate = useMemo(() => {
+    try {
+      return duesCollectionDate(paidOn);
+    } catch {
+      return new Date();
+    }
+  }, [paidOn]);
   const forcedTennis = String(chargeScope || '').trim().toLowerCase() === 'abono_tenis';
   const forcedSocial = ['social', 'cuota', 'quota'].includes(String(chargeScope || '').trim().toLowerCase());
   const [liveMember, setLiveMember] = useState(member);
@@ -585,17 +599,17 @@ export default function CollectDuesModal({
       rowScope: scope,
     }));
     if (tennisOnly) {
-      return tag(collectionTennisPeriodChoices(account, new Date(), {
+      return tag(collectionTennisPeriodChoices(account, collectionDate, {
         monthlyAmount: tennisMonthlyAmount,
       }), 'tenis', separable ? 'Abono tenis' : '');
     }
     if (duesExempt) return [];
-    const advance = tag(advanceSocialPeriodChoices(account), 'social', 'Adelanto');
+    const advance = tag(advanceSocialPeriodChoices(account, collectionDate), 'social', 'Adelanto');
     if (separable) {
       return [
-        ...tag(collectionPeriodChoices(account, new Date(), { chargeScope: 'social' }), 'social', 'Cuota social'),
+        ...tag(collectionPeriodChoices(account, collectionDate, { chargeScope: 'social' }), 'social', 'Cuota social'),
         ...advance,
-        ...tag(collectionTennisPeriodChoices(account, new Date(), {
+        ...tag(collectionTennisPeriodChoices(account, collectionDate, {
           monthlyAmount: tennisMonthlyAmount,
         }), 'tenis', 'Abono tenis'),
       ];
@@ -603,7 +617,7 @@ export default function CollectDuesModal({
     if (socialOnly) {
       return [
         ...tag(
-          collectionPeriodChoices(account, new Date(), { chargeScope: 'social' }),
+          collectionPeriodChoices(account, collectionDate, { chargeScope: 'social' }),
           'social',
           separable ? 'Cuota social' : '',
         ),
@@ -611,10 +625,11 @@ export default function CollectDuesModal({
       ];
     }
     return [
-      ...tag(collectionPeriodChoices(account), 'all', ''),
+      ...tag(collectionPeriodChoices(account, collectionDate, { chargeScope: 'social' }), 'social', ''),
       ...advance,
     ];
   }, [
+    collectionDate,
     tennisOnly,
     socialOnly,
     separable,
@@ -670,6 +685,13 @@ export default function CollectDuesModal({
     return 'efectivo';
   });
   const [onAccountInput, setOnAccountInput] = useState('');
+  const [mixedAmountInput, setMixedAmountInput] = useState(null);
+  useEffect(() => {
+    if (method === 'mercadopago') {
+      setPaidOn(todayISODateAR());
+      setPaidAtReason('');
+    }
+  }, [method]);
   const seedPeriodKey = (Array.isArray(seedPeriodDueOns) ? seedPeriodDueOns : [])
     .map((value) => String(value || '').slice(0, 10))
     .filter(Boolean)
@@ -742,14 +764,14 @@ export default function CollectDuesModal({
   const split = useMemo(() => {
     if (separable && (selectedSocialDueOns.length || selectedTennisDueOns.length)) {
       const socialPrev = selectedSocialDueOns.length
-        ? collectionPreview(account, new Date(), {
+        ? collectionPreview(account, collectionDate, {
           periodDueOns: selectedSocialDueOns,
           skipSurcharge,
           chargeScope: 'social',
         })
         : { quota: 0, surcharge: 0, gross: 0, creditApplied: 0, cash: 0, leftover: 0, periods: [], clear: true };
       const tennisPrev = selectedTennisDueOns.length
-        ? collectionTennisPreview(account, new Date(), {
+        ? collectionTennisPreview(account, collectionDate, {
           periodDueOns: selectedTennisDueOns,
           monthlyAmount: tennisMonthlyAmount,
         })
@@ -772,7 +794,7 @@ export default function CollectDuesModal({
       };
     }
     if (tennisOnly) {
-      return collectionTennisPreview(account, new Date(), {
+      return collectionTennisPreview(account, collectionDate, {
         periodDueOns: selectedTennisDueOns.length ? selectedTennisDueOns : selectedSocialDueOns,
         monthlyAmount: tennisMonthlyAmount,
       });
@@ -780,12 +802,13 @@ export default function CollectDuesModal({
     if (duesExempt) {
       return { quota: 0, surcharge: 0, gross: 0, creditApplied: 0, cash: 0, leftover: 0, periods: [], choices: [] };
     }
-    return collectionPreview(account, new Date(), {
+    return collectionPreview(account, collectionDate, {
       periodDueOns: selectedSocialDueOns,
       skipSurcharge,
-      chargeScope: socialOnly ? 'social' : 'all',
+      chargeScope: 'social',
     });
   }, [
+    collectionDate,
     separable,
     includeSocial,
     includeTennis,
@@ -819,18 +842,22 @@ export default function CollectDuesModal({
     return [...totals.values()];
   }, [selectedRows, account, skipSurcharge, tennisOnly]);
   const quotedAmount = (!tennisOnly && (duesExempt || !familyPlanState.ready)) || hydrating ? 0 : split.cash;
+  const acceptsMixedAmount = method === 'mixto' && selectedTennisDueOns.length === 0;
+  const mixedEnteredAmount = mixedAmountInput == null ? quotedAmount : money(mixedAmountInput);
+  const onAccountAmount = money(onAccountInput === '' ? 0 : onAccountInput);
+  const amount = isOnAccount ? onAccountAmount : (acceptsMixedAmount ? mixedEnteredAmount : quotedAmount);
   const chargingAdvance = !tennisOnly && selectedRows.some((row) => row.kind === 'advance');
   const gate = useMemo(() => duesCollectionGate(account, {
     cashDesk: true,
-    amount: isOnAccount ? (Number(onAccountInput) || 0) : quotedAmount,
+    paidOn: collectionDate,
+    amount,
     chargeScope: tennisOnly || selectedTennisOnly ? 'abono_tenis' : 'social',
     skipSurcharge: tennisOnly || selectedTennisOnly || duesMethodSkipsSurcharge(method),
     adelanto: chargingAdvance,
   }), [
     account,
-    isOnAccount,
-    onAccountInput,
-    quotedAmount,
+    collectionDate,
+    amount,
     tennisOnly,
     selectedTennisOnly,
     method,
@@ -839,8 +866,6 @@ export default function CollectDuesModal({
   const collectionBlocked = Boolean(gate.blocked) || Boolean(agreementError)
     || (!tennisOnly && !selectedTennisOnly && !familyPlanState.ready)
     || (collectionHeldRows.length > 0 && !selectedRows.length);
-  const onAccountAmount = money(onAccountInput === '' ? 0 : onAccountInput);
-  const amount = isOnAccount ? onAccountAmount : quotedAmount;
   const [discountInput, setDiscountInput] = useState('');
   const [discountDetail, setDiscountDetail] = useState('');
   useEffect(() => {
@@ -851,11 +876,19 @@ export default function CollectDuesModal({
     if (note) setDiscountDetail(note);
   }, [account?.memberId]);
   const discountValue = money(discountInput === '' ? 0 : discountInput);
-  const discountBase = isOnAccount ? onAccountAmount : quotedAmount;
+  const discountBase = amount;
   const discountOver = discountValue < 0 || discountValue > discountBase + 0.01;
   const cash = discountOver
     ? amount
     : money(Math.max(0, amount - Math.max(0, discountValue)));
+  const partialMixPlan = useMemo(() => (
+    acceptsMixedAmount && amount > 0.009 && amount + 0.009 < quotedAmount
+      ? accountPaymentPlan(account, money(amount + (split.creditApplied || 0)), collectionDate,
+        selectedSocialDueOns, { chargeScope: 'social' })
+      : null
+  ), [acceptsMixedAmount, amount, quotedAmount, account, split.creditApplied, collectionDate, selectedSocialDueOns]);
+  const mixQuota = partialMixPlan?.appliedCapital ?? split.quota;
+  const mixSurcharge = partialMixPlan?.appliedSurcharge ?? split.surcharge;
   // A cuenta de más: el sobrante queda a favor para la próxima cuota.
   const projectedCredit = isOnAccount && onAccountAmount > quotedAmount + 0.01
     ? money(onAccountAmount - quotedAmount)
@@ -1061,27 +1094,28 @@ export default function CollectDuesModal({
   );
 
   useEffect(() => {
-    if (!isMixed || !(money(split.surcharge || 0) > 0.009)) return;
+    if (!isMixed) return;
     setMixLines((prev) => {
       const filled = prev.filter((row) => Number(row.amount) > 0);
       if (filled.length < 2) return prev;
       if (!filled.some((row) => isCardPosDuesMethod(row.method))) return prev;
-      const needsFill = filled.some((row) => {
-        const cap = mixLineCapital(row);
-        const sur = mixLineSurcharge(row);
-        if (cap == null || sur == null) return true;
-        return Math.abs(money(cap + sur) - money(row.amount)) > 0.009;
-      });
-      if (!needsFill) return prev;
       const posAmounts = posAmountsAfterDiscount({
-        capitalAmount: split.quota || 0,
-        surchargeAmount: split.surcharge || 0,
+        capitalAmount: mixQuota || 0,
+        surchargeAmount: mixSurcharge || 0,
         discount: discountOver ? 0 : discountValue,
         creditApplied: split.creditApplied || 0,
       });
       const mixCapitalTarget = cash > money(posAmounts.financingBase + posAmounts.surchargeAmount) + 0.009
         ? money(Math.max(0, cash - posAmounts.surchargeAmount))
         : posAmounts.financingBase;
+      const needsFill = filled.some((row) => {
+        const cap = mixLineCapital(row);
+        const sur = mixLineSurcharge(row);
+        if (cap == null || sur == null) return true;
+        return Math.abs(money(cap + sur) - money(row.amount)) > 0.009;
+      }) || Math.abs(money(filled.reduce((sum, row) => sum + (mixLineCapital(row) || 0), 0)) - mixCapitalTarget) > 0.009
+        || Math.abs(money(filled.reduce((sum, row) => sum + (mixLineSurcharge(row) || 0), 0)) - posAmounts.surchargeAmount) > 0.009;
+      if (!needsFill) return prev;
       const suggested = suggestMixCapitalSurchargeAllocation(filled, {
         capital: mixCapitalTarget,
         surcharge: posAmounts.surchargeAmount,
@@ -1098,7 +1132,7 @@ export default function CollectDuesModal({
         };
       });
     });
-  }, [isMixed, mixAllocKey, split.quota, split.surcharge, split.creditApplied, discountValue, discountOver]);
+  }, [isMixed, mixAllocKey, mixQuota, mixSurcharge, cash, split.creditApplied, discountValue, discountOver]);
 
   const clearReceipt = () => {
     setReceiptMode('file');
@@ -1257,6 +1291,25 @@ export default function CollectDuesModal({
       return;
     }
     setError('');
+    let collectionOptions;
+    try {
+      const effectiveDate = duesCollectionDate(paidOn);
+      const backdated = todayISODateAR(effectiveDate) < todayISODateAR();
+      if (backdated && !canBackdate) {
+        throw new Error('Solo Superadministración o Contaduría pueden registrar una fecha anterior.');
+      }
+      if (backdated && paidAtReason.trim().length < 8) {
+        throw new Error('Falta el motivo del cobro antedatado (mínimo 8 caracteres).');
+      }
+      collectionOptions = {
+        paidAt: paidOn,
+        paidAtReason: backdated ? paidAtReason.trim() : undefined,
+        deliverReceipt,
+      };
+    } catch (err) {
+      setError(err.message);
+      return;
+    }
     if (posPreviewError) {
       setError(posPreviewError);
       return;
@@ -1270,6 +1323,14 @@ export default function CollectDuesModal({
         setError('Ingresá el importe entregado a cuenta.');
         return;
       }
+    }
+    if (acceptsMixedAmount && !(amount > 0.009)) {
+      setError('Ingresá el importe del cobro mixto.');
+      return;
+    }
+    if (acceptsMixedAmount && amount > quotedAmount + 0.009) {
+      setError('El importe del cobro mixto supera la deuda seleccionada.');
+      return;
     }
     let concession;
     try {
@@ -1309,6 +1370,7 @@ export default function CollectDuesModal({
     try {
       assertDuesCollectionAuthorized(account, {
         cashDesk: true,
+        paidOn: collectionDate,
         amount: concession.cash,
         chargeScope: bothScopes ? 'all' : (onAccountTennisOnly ? 'abono_tenis' : 'social'),
         skipSurcharge: onAccountTennisOnly || duesMethodSkipsSurcharge(method),
@@ -1370,11 +1432,11 @@ export default function CollectDuesModal({
           }
         }
       }
-      if (money(split.surcharge || 0) > 0.009 && filled.some((row) => isCardPosDuesMethod(row.method))) {
+      if (money(mixSurcharge || 0) > 0.009 && filled.some((row) => isCardPosDuesMethod(row.method))) {
         try {
           const posAmounts = posAmountsAfterDiscount({
-            capitalAmount: split.quota || 0,
-            surchargeAmount: split.surcharge || 0,
+            capitalAmount: mixQuota || 0,
+            surchargeAmount: mixSurcharge || 0,
             discount: concession.discount,
             creditApplied: split.creditApplied || 0,
           });
@@ -1491,6 +1553,7 @@ export default function CollectDuesModal({
             : socialDueOns;
         await onConfirm({
           method: 'mixto',
+          ...collectionOptions,
           amount: concession.cash,
           discount: concession.discount,
           discountDetail: concession.detail,
@@ -1555,6 +1618,7 @@ export default function CollectDuesModal({
           : null;
         await onConfirm({
           method: recordMethod,
+          ...collectionOptions,
           bankId: duesMethodUsesBank(recordMethod) ? bankId : null,
           bankName: duesMethodUsesBank(recordMethod) ? selectedBank?.name : null,
           journalAccount,
@@ -2090,6 +2154,7 @@ export default function CollectDuesModal({
                     setOnAccountInput('');
                   }
                   if (m.id === 'mixto') {
+                    setMixedAmountInput(null);
                     const half = quotedAmount > 0 ? money(quotedAmount / 2) : '';
                     const rest = quotedAmount > 0 ? money(quotedAmount - Number(half || 0)) : '';
                     setMixLines([
@@ -2318,6 +2383,32 @@ export default function CollectDuesModal({
 
         {isMixed ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', marginBottom: '1rem' }}>
+            {acceptsMixedAmount && (
+              <>
+                <label className="form-group" style={{ marginBottom: 0 }}>
+                  <span className="form-label">Importe del cobro mixto *</span>
+                  <input
+                    className="form-input"
+                    type="number"
+                    min="0"
+                    max={quotedAmount}
+                    step="0.01"
+                    inputMode="decimal"
+                    value={mixedAmountInput ?? String(quotedAmount)}
+                    onChange={(event) => {
+                      setMixedAmountInput(event.target.value);
+                      setError('');
+                    }}
+                  />
+                </label>
+                <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                  Importe a acreditar: <strong>{formatCurrency(cash)}</strong>.
+                  {amount > 0 && amount + 0.009 < quotedAmount
+                    ? ` Quedarán ${formatCurrency(money(quotedAmount - amount))} pendientes.`
+                    : ' Cubre la deuda seleccionada.'}
+                </p>
+              </>
+            )}
             <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
               Combiná medios. La suma debe ser {formatCurrency(cash)}.
               QR Mercado Pago one-shot no entra en el mixto. En Pago POS el cupón DATA puede ser mayor al imputado.
@@ -2755,6 +2846,42 @@ export default function CollectDuesModal({
           </div>
         )}
 
+        {method !== 'mercadopago' && (
+          <div style={{ display: 'grid', gap: '0.65rem', marginBottom: '1rem' }}>
+            <label style={{ display: 'grid', gap: '0.3rem' }}>
+              Fecha efectiva del pago
+              <input
+                type="date"
+                value={paidOn}
+                max={todayISODateAR()}
+                disabled={!canBackdate || submitting}
+                onChange={(event) => setPaidOn(event.target.value)}
+              />
+            </label>
+            {paidOn && paidOn < todayISODateAR() && (
+              <label style={{ display: 'grid', gap: '0.3rem' }}>
+                Motivo de la fecha anterior
+                <input
+                  type="text"
+                  value={paidAtReason}
+                  minLength={8}
+                  required
+                  disabled={submitting}
+                  onChange={(event) => setPaidAtReason(event.target.value)}
+                />
+              </label>
+            )}
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <input
+                type="checkbox"
+                checked={deliverReceipt}
+                disabled={submitting}
+                onChange={(event) => setDeliverReceipt(event.target.checked)}
+              />
+              Enviar comprobante al socio
+            </label>
+          </div>
+        )}
         {error && (
           <p role="alert" style={{ color: '#ef4444', margin: '0 0 0.75rem', fontSize: '0.88rem' }}>{error}</p>
         )}
@@ -2782,6 +2909,7 @@ export default function CollectDuesModal({
                 || (!periodChoices.length)
                 || (isOnAccount ? !(onAccountAmount > 0.009) : (!selectedDueOns.length && !periodChoices.length))
                 || (isOnAccount && discountOver)
+                || (acceptsMixedAmount && (!(amount > 0.009) || amount > quotedAmount + 0.009 || discountOver))
                 || (isCardPosDuesMethod(method) && posFinancingPreview?.financingAmount > 0.009 && !confirmPosTotal)
               }
               style={{ minWidth: 160 }}

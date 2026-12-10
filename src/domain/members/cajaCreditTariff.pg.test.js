@@ -177,6 +177,101 @@ describe('Caja: crédito persistido, tarifa vigente y operación única con func
     expect(lines.filter(l => l.name === 'Ingresos por financiación tarjetas')).toHaveLength(mode === 'club' ? 1 : 0);
   });
 
+  it('registra el mixto parcial de 332000 con financiación aparte y conserva diciembre pendiente por 36000', async () => {
+    // Todo ocurre en el PostgreSQL descartable. El rollback también restaura los
+    // catálogos y la fecha del fixture para los demás casos de esta suite.
+    await query('begin');
+    try {
+      await query(`create or replace function public.club_today() returns date language sql stable
+        as $$select date '2026-12-10'$$;
+        update app_settings set value=value||'[{"id":"socio_individual","monthlyDues":40000,"isActive":true}]'::jsonb
+          where key='member_tiers';
+        create or replace function public.payment_plans_catalog() returns jsonb language sql stable
+          as $$select value from public.app_settings where key='paymentPlans'$$;`);
+      await query('insert into app_settings(key,value) values($1,$2)', ['paymentPlans', JSON.stringify([
+        { ...plan('mastercard-6'), cardBrand: 'Mastercard', installments: 6 },
+      ])]);
+      const id = await member({ capital: 324000, balance: 389600, due: '2026-03-10', noPeriods: true, noLedger: true });
+      await query("update members set tier='socio_individual' where id=$1", [id]);
+      const number = (await query('select member_number from members where id=$1', [id])).rows[0].member_number;
+      const periods = [
+        ['2026-03-10', 30000, 0], ['2026-04-10', 30000, 0],
+        ['2026-05-10', 36000, 0], ['2026-06-10', 36000, 0],
+        ['2026-07-10', 36000, 0], ['2026-08-10', 36000, 0],
+        ['2026-10-10', 40000, 40000], ['2026-11-10', 40000, 40000], ['2026-12-10', 40000, 40000],
+      ];
+      for (const [due, capital, late] of periods) {
+        await query('insert into member_dues_periods values($1,$2,$3,$3,$4)', [id, due, capital, late]);
+        await query(`insert into fee_ledger_lines(id,member_number,line_date,type_label,amount,pending,collected,source)
+          values($1,$2,$3,'Cuota (SOCIO INDIVIDUAL)',$4,$4,0,$5)`,
+        [`social:${id}:${due}`, number, due, capital, capital < 40000 ? 'lila-reconciled-fixture' : 'liquidation']);
+      }
+      await query(`insert into fee_ledger_lines(id,member_number,type_label,amount,pending,collected,source)
+        values($1,$2,'Ajuste administrativo sin mes',65600,65600,0,'connect_admin_reconciliation_20261123')`,
+      [`history:${id}`, number]);
+      const quoted = (await query(`select app_private.caja_social_period_quote(member_id,due_on) q
+        from member_dues_periods where member_id=$1 order by due_on`, [id])).rows.map(row => row.q);
+      expect(quoted.map(row => row.capital)).toEqual(Array(9).fill(40000));
+      expect(quoted.map(row => row.repriced)).toEqual([true, true, true, true, true, true, false, false, false]);
+
+      const f = {
+        method: 'mixto', paidAt: '2026-12-09', paidAtReason: 'Pago recibido el día anterior; registro administrativo',
+        chargeScope: 'social', dueOns: periods.map(([due]) => due),
+        // Payload real de cobroPeriods: conserva el libro histórico; el servidor
+        // reconstruye la tarifa vigente y no cobra mora del mes aún no vencido.
+        schedule: periods.map(([dueOn, capital, lateBase]) => ({
+          dueOn, capital, lateBase: dueOn === '2026-12-10' ? 0 : lateBase,
+        })),
+        quota: 324000, surcharge: 8000, creditApplied: 0, discount: 0,
+        financingBase: 324000, surchargeAmount: 8000, receiptNumber: `TEST-PARCIAL-${seq}`,
+        paymentSplits: [
+          { method: 'efectivo', amount: 32000, capitalAmount: 32000, surchargeAmount: 0 },
+          { method: 'tarjeta', amount: 300000, capitalAmount: 292000, surchargeAmount: 8000,
+            paymentPlanId: 'mastercard-6', financingFixed: 54750, voucherAmount: 354750,
+            receiptParse: { source: 'manual', reference: 'FIXTURE-POS-PARCIAL', amount: 354750 } },
+        ],
+      };
+      const key = `cobro:${id}:parcial-mixto`;
+      const result = await collect(id, f, { key });
+      expect(result).toMatchObject({ authorized: true, idempotent: false,
+        payment: { amount: 332000, paid_at: '2026-12-09', meta: {
+          quota: 324000, surcharge: 8000, creditApplied: 0, paidAtReason: f.paidAtReason,
+        } },
+      });
+      expect(Number(result.payment.meta.discount || 0)).toBe(0);
+      expect(result.imputations.map(row => [row.dueOn, row.capital, row.surcharge])).toEqual(
+        periods.map(([due], index) => [due, index === 8 ? 4000 : 40000, index === 6 || index === 7 ? 4000 : 0]),
+      );
+      expect(result.payment.meta.paymentSplits[1]).toMatchObject({
+        amount: 300000, capitalAmount: 292000, surchargeAmount: 8000,
+        cardFinancing: { mode: 'issuer_keeps', installments: 6, financingBase: 292000,
+          surchargeAmount: 8000, financingAmount: 54750, receiptVoucher: 354750 },
+      });
+      expect(Number(result.payment.meta.paymentSplits[1].voucherAmount)).toBe(354750);
+      expect(result.financialState).toMatchObject({ unpaidCapital: 36000,
+        duesOpenPeriods: [{ dueOn: '2026-12-10', capital: 40000, capitalOpen: 36000, lateBase: 36000 }],
+      });
+      expect(result.financialState.duesTariffRemainders).toEqual([expect.objectContaining({
+        dueOn: '2026-12-10', capitalOpen: 36000, historicalCapitalOpen: 36000,
+      })]);
+      expect(await state(id)).toMatchObject({ balance: 101600, credit: 0, open: 36000,
+        capital: 324000, surcharge: 8000, payments: 1, journals: 1 });
+      expect(Number((await query('select pending from fee_ledger_lines where id=$1', [`history:${id}`])).rows[0].pending)).toBe(65600);
+      expect(result.journal.entry.entry_date).toBe('2026-12-09');
+      expect(await journal(result.payment.id)).toEqual([
+        { name: 'Caja General', debit: 32000, credit: 0 },
+        { name: 'Tarjetas a cobrar', debit: 300000, credit: 0 },
+        { name: 'Cuotas Sociales', debit: 0, credit: 332000 },
+      ]);
+      const replay = await collect(id, f, { key });
+      expect(replay).toMatchObject({ idempotent: true, payment: { id: result.payment.id },
+        journal: { entry: { id: result.journal.entry.id } } });
+      expect(await state(id)).toMatchObject({ open: 36000, payments: 1, journals: 1 });
+    } finally {
+      await query('rollback');
+    }
+  });
+
   it('paga social a tarifa vigente y tenis en un recibo, cancelando sólo el capital histórico del libro', async () => {
     const id = await member({ capital: 60000, tennis: 12000 });
     const result = await collect(id, form({ credit: 0, discount: 0, tennis: 12000 }));
