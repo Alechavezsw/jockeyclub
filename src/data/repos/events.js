@@ -43,7 +43,7 @@ export async function saveFiestaZones(eventId, zones) {
   return (rows || []).map(M.clubEventZoneFromRow);
 }
 
-export async function sellFiestaSeats({ requestId, eventId, zoneId, titularId, attendees, paymentMethod, total }) {
+export async function sellFiestaSeats({ requestId, eventId, zoneId, titularId, attendees, tenders, total }) {
   const row = await unwrap(
     sb().rpc('vender_lugares_fiesta', {
       p_request_id: requestId,
@@ -53,7 +53,7 @@ export async function sellFiestaSeats({ requestId, eventId, zoneId, titularId, a
       p_attendees: attendees.map((p) => (p.kind === 'socio'
         ? { kind: 'socio', memberId: p.memberId }
         : { kind: 'invitado', name: p.name || null })),
-      p_payment_method: paymentMethod,
+      p_tenders: tenders,
       p_total: total,
     }),
     'No se pudo registrar la venta',

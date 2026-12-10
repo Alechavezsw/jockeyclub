@@ -248,6 +248,39 @@
 .fiesta-guest-add { display: flex; gap: 0.4rem; }
 .fiesta-guest-add .form-input { flex: 1; min-width: 0; }
 
+/* Grupo familiar del que compra */
+.fiesta-family {
+  display: grid;
+  gap: 0.45rem;
+  padding: 0.6rem 0.7rem;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--emerald-accent) 35%, var(--border-glass));
+  background: color-mix(in srgb, var(--emerald-accent) 6%, transparent);
+}
+.fiesta-family-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; }
+.fiesta-family-head span { display: inline-flex; align-items: center; gap: 0.35rem; font-weight: 700; font-size: 0.86rem; }
+.fiesta-family ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.fiesta-family li button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.3rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-glass);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+.fiesta-family li button small { color: var(--text-secondary); font-size: 0.72rem; }
+.fiesta-family li button:not(:disabled):hover { border-color: var(--emerald-accent); }
+.fiesta-family li button:disabled { opacity: 0.55; cursor: not-allowed; }
+.fiesta-family li button.is-added { opacity: 1; border-color: var(--emerald-accent); }
+.fiesta-family li button.is-added svg { color: var(--emerald-accent); }
+.fiesta-mp-note { margin: 0.4rem 0 0; font-size: 0.82rem; color: var(--warning-accent); }
+[data-theme='light'] .fiesta-family li button { background: #fff; }
+
 /* Entradas sin nombre: cantidad con − / + */
 .fiesta-bulk {
   display: flex;

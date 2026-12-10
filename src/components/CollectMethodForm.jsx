@@ -79,6 +79,7 @@ export default function CollectMethodForm({
   mercadoPago = null,
   seasonSale = false,
   ariaLabel = 'Método de pago',
+  conceptLabel = 'El derecho a pileta',
 }) {
   const moneyLabel = typeof formatCurrency === 'function' ? formatCurrency : (value) => String(value ?? 0);
   const due = money(amount);
@@ -156,7 +157,7 @@ export default function CollectMethodForm({
       if (Math.abs(onAccountAmount - due) > 0.01) {
         ready = false;
         blockReason = onAccountAmount > 0
-          ? 'El derecho a pileta se cobra entero. El importe tiene que ser el total.'
+          ? `${conceptLabel} se cobra entero. El importe tiene que ser el total.`
           : '';
       }
     }
@@ -210,7 +211,7 @@ export default function CollectMethodForm({
     });
   }, [
     method, bankId, planId, due, onAccountAmount, mixTotal, mixLines,
-    posPreview, confirmPosTotal, plans, seasonSale, mixedCards,
+    posPreview, confirmPosTotal, plans, seasonSale, mixedCards, conceptLabel,
   ]);
 
   const pickMethod = (id) => {
@@ -276,7 +277,7 @@ export default function CollectMethodForm({
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', padding: '0.9rem', borderRadius: 10, border: '1px solid var(--border-glass)', marginBottom: '1rem' }}>
           <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
             El socio entrega un importe a cuenta. Entra en <strong style={{ color: 'var(--text-gold)' }}>Caja General</strong>.
-            El derecho a pileta se cobra entero: el importe tiene que ser el total.
+            {conceptLabel} se cobra entero: el importe tiene que ser el total.
           </p>
           <label className="form-group" style={{ marginBottom: 0 }}>
             <span className="form-label">Importe entregado *</span>

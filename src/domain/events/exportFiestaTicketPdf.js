@@ -14,7 +14,7 @@ import {
   fiestaTicketPayload,
   formatTicketCode,
   guestLabel,
-  paymentMethodLabel,
+  salePaymentLabel,
 } from './fiestaZones.js';
 
 const NAVY = [17, 38, 74];
@@ -148,7 +148,7 @@ export async function exportFiestaTicketPdf({ sale, event, zone, titularName, do
     y += 5;
   };
   row('Compra', `${titularName || sale.memberName || 'Socio'}${sale.memberNumber ? ` · Nº ${sale.memberNumber}` : ''}`);
-  row('Pagó', `${money(sale.amountPaid)} · ${paymentMethodLabel(sale.paymentMethod)}`);
+  row('Pagó', `${money(sale.amountPaid)} · ${salePaymentLabel(sale, money)}`);
   row('Fecha', stamp(sale.registeredAt));
   row('Venta', String(sale.id).slice(0, 8).toUpperCase());
 

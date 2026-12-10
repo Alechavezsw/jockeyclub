@@ -1008,6 +1008,7 @@ export function eventRegistrationFromRow(r) {
     amountPaid: Number(r.amount_paid) || 0,
     paymentStatus: r.payment_status,
     paymentMethod: r.payment_method || null,
+    paymentSplits: Array.isArray(r.payment_splits) ? r.payment_splits : [],
     status: r.status || 'active',
     registeredAt: r.registered_at,
     revokedAt: r.revoked_at || null,

@@ -19,12 +19,17 @@ export const FIESTA_ZONE_PRESET = Object.freeze([
   { code: 5, name: 'Zona 5', color: '#b8892b', colorName: 'Oro' },
 ]);
 
+/** Mismos nombres que el cobro de cuota y la pileta. */
 export const FIESTA_PAYMENT_METHODS = Object.freeze([
   { id: 'efectivo', label: 'Efectivo' },
-  { id: 'mercadopago', label: 'Mercado Pago' },
   { id: 'transferencia', label: 'Transferencia' },
-  { id: 'tarjeta', label: 'Tarjeta' },
+  { id: 'tarjeta', label: 'Pago POS' },
+  { id: 'debito', label: 'Débito' },
+  { id: 'mixto', label: 'Mixto' },
+  { id: 'mercadopago', label: 'Mercado Pago' },
 ]);
+
+const BANK_LABELS = { macro: 'Banco Macro', mercadopago: 'Mercado Pago' };
 
 export const MAX_PEOPLE_PER_SALE = 40;
 
@@ -170,8 +175,14 @@ export function buildZoneBoard(event, registrations = []) {
 
   const byMethod = {};
   for (const sale of sales) {
-    const key = sale.paymentMethod || 'sin_cargo';
-    byMethod[key] = (byMethod[key] || 0) + (Number(sale.amountPaid) || 0);
+    // Un mixto suma cada parte en su medio.
+    const parts = Array.isArray(sale.paymentSplits) && sale.paymentSplits.length
+      ? sale.paymentSplits
+      : [{ method: sale.paymentMethod || 'sin_cargo', amount: sale.amountPaid }];
+    for (const part of parts) {
+      const key = part.method || 'sin_cargo';
+      byMethod[key] = (byMethod[key] || 0) + (Number(part.amount) || 0);
+    }
   }
 
   return { zones, totals, byMethod };
@@ -235,7 +246,9 @@ export function evaluateZoneSale({ event, zone, titular, attendees = [], registr
 }
 
 /** Venta en modo demo (sin base): misma forma que devuelve el servidor. */
-export function createLocalZoneSale({ event, zone, titular, attendees, paymentMethod, actorName = '' }) {
+export function createLocalZoneSale({ event, zone, titular, attendees, tenders = [], actorName = '' }) {
+  const splits = (tenders || []).filter((t) => Number(t?.amount) > 0);
+  const paymentMethod = splits.length > 1 ? 'mixto' : (splits[0]?.method || 'sin_cargo');
   const seats = attendees.length;
   const total = seats * (Number(zone.price) || 0);
   return {
@@ -252,6 +265,7 @@ export function createLocalZoneSale({ event, zone, titular, attendees, paymentMe
     guestsCount: seats,
     amountPaid: total,
     paymentMethod: total > 0 ? paymentMethod : 'sin_cargo',
+    paymentSplits: total > 0 ? splits : [],
     paymentStatus: total > 0 ? 'paid' : 'waived',
     status: 'active',
     ticketCode: randomTicketCode(),
@@ -264,4 +278,17 @@ export function createLocalZoneSale({ event, zone, titular, attendees, paymentMe
 export function paymentMethodLabel(id) {
   if (id === 'sin_cargo') return 'Sin cargo';
   return FIESTA_PAYMENT_METHODS.find((m) => m.id === id)?.label || id || '—';
+}
+
+/** Cómo se cobró una venta: cada medio con su banco o plan; en un mixto, con su importe. */
+export function salePaymentLabel(sale, formatMoney = (n) => String(n)) {
+  const splits = Array.isArray(sale?.paymentSplits) ? sale.paymentSplits : [];
+  if (!splits.length) return paymentMethodLabel(sale?.paymentMethod);
+  const one = (t) => {
+    const base = paymentMethodLabel(t.method);
+    const extra = t.method === 'tarjeta' ? t.paymentPlanLabel : BANK_LABELS[t.bankId];
+    return extra ? `${base} (${extra})` : base;
+  };
+  if (splits.length === 1) return one(splits[0]);
+  return splits.map((t) => `${one(t)} ${formatMoney(t.amount)}`).join(' + ');
 }

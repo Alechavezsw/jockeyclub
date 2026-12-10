@@ -1,12 +1,11 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Search, X, UserPlus, UserRound, Users, Banknote, QrCode, Landmark, CreditCard,
+  Search, X, UserPlus, UserRound, Users, Home,
   AlertTriangle, CheckCircle2, Ban, Pencil, MapPin, Ticket, Minus, Plus, FileDown,
 } from 'lucide-react';
 import { formatCurrency } from '../../domain/accounting/journal';
 import { isOperationalMember } from '../../domain/members/operationalVisibility';
 import {
-  FIESTA_PAYMENT_METHODS,
   buildZoneBoard,
   evaluateZoneSale,
   findSeatedMember,
@@ -14,16 +13,20 @@ import {
   isUnnamedGuest,
   MAX_PEOPLE_PER_SALE,
   normalizeGuestName,
-  paymentMethodLabel,
+  salePaymentLabel,
   sortedZones,
   validateZonesDraft,
   zoneInk,
 } from '../../domain/events/fiestaZones';
 import FiestaZoneMap from './FiestaZoneMap';
+import CollectMethodForm from '../CollectMethodForm';
+import { poolSeasonSaleTenders } from '../../domain/pool/poolCheckout';
+import { familyPrincipalOf, memberNumberOf } from '../../domain/members/households';
+import { listHouseholdByPrincipal } from '../../data/repos';
+import { isSupabaseConfigured } from '../../lib/supabase';
 import { exportFiestaTicketPdf } from '../../domain/events/exportFiestaTicketPdf';
 import './fiestaZones.css';
 
-const METHOD_ICONS = { efectivo: Banknote, mercadopago: QrCode, transferencia: Landmark, tarjeta: CreditCard };
 
 /** En la nube es el id de la ficha; en modo demo, el número de socio. */
 function memberKey(m) {
@@ -248,7 +251,7 @@ function SaleCard({ sale, event, zone, titularName, onVoid }) {
         <div>
           <strong>{titularName}</strong>
           <span>
-            {people.length} {people.length === 1 ? 'lugar' : 'lugares'} · {formatCurrency(sale.amountPaid)} · {paymentMethodLabel(sale.paymentMethod)}
+            {people.length} {people.length === 1 ? 'lugar' : 'lugares'} · {formatCurrency(sale.amountPaid)} · {salePaymentLabel(sale, formatCurrency)}
             {time ? ` · ${time}` : ''}
           </span>
         </div>
@@ -308,13 +311,18 @@ export default function FiestaZonesBoard({
   sellZoneSeats,
   voidZoneSale,
   saveEventZones,
+  paymentPlans = [],
 }) {
   const board = useMemo(() => buildZoneBoard(event, registrations), [event, registrations]);
   const [zoneId, setZoneId] = useState(null);
   const [titular, setTitular] = useState(null);
   const [attendees, setAttendees] = useState([]);
   const [guestName, setGuestName] = useState('');
-  const [method, setMethod] = useState('efectivo');
+  const payDraftRef = useRef({ method: 'efectivo', ready: true });
+  const [payMethod, setPayMethod] = useState('efectivo');
+  const [payReady, setPayReady] = useState(true);
+  const [payKey, setPayKey] = useState(0);
+  const [family, setFamily] = useState([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [lastSale, setLastSale] = useState(null);
@@ -335,6 +343,48 @@ export default function FiestaZonesBoard({
   });
   const takenIds = new Set(attendees.filter((p) => p.kind === 'socio').map((p) => p.memberId));
   const isOpen = event.status === 'published';
+
+  // Grupo familiar del que compra: titular e integrantes, como en la pileta.
+  const principal = titular ? (familyPrincipalOf(titular) || memberNumberOf(titular) || '') : '';
+  useEffect(() => {
+    if (!principal) {
+      setFamily([]);
+      return undefined;
+    }
+    const sameGroup = (row) => (familyPrincipalOf(row) || memberNumberOf(row)) === principal;
+    setFamily((members || []).filter(sameGroup));
+    if (!isSupabaseConfigured) return undefined;
+    let cancel = false;
+    listHouseholdByPrincipal(principal).then((rows) => {
+      if (cancel || !Array.isArray(rows) || !rows.length) return;
+      const local = new Map((members || []).map((row) => [String(row.memberId), row]));
+      setFamily(rows.map((row) => ({ ...row, ...(local.get(String(row.memberId)) || {}) })).filter((row) => row.id));
+    }).catch(() => { /* Queda el grupo que ya está en el padrón cargado. */ });
+    return () => { cancel = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- se recarga al cambiar de grupo, no por cada socio cargado
+  }, [principal]);
+
+  const familyOptions = useMemo(() => family
+    .filter((m) => memberKey(m) !== memberKey(titular))
+    .map((m) => {
+      const key = memberKey(m);
+      const seated = findSeatedMember(event, registrations, key);
+      const added = attendees.some((p) => p.kind === 'socio' && p.memberId === key);
+      const operational = isOperationalMember(m);
+      return { member: m, key, seated, added, operational, available: !seated && !added && operational };
+    }), [family, titular, event, registrations, attendees]);
+  const familyFree = familyOptions.filter((row) => row.available);
+
+  const addFamily = (rows) => {
+    if (!rows.length) return;
+    setAttendees((current) => {
+      const named = current.filter((p) => !isUnnamedGuest(p));
+      const unnamed = current.filter(isUnnamedGuest);
+      const extra = rows.map(({ member: m }) => ({ kind: 'socio', memberId: memberKey(m), memberNumber: m.memberId, name: m.name }));
+      return [...named, ...extra, ...unnamed];
+    });
+    requestRef.current = newRequestId();
+  };
 
   const unnamedCount = attendees.filter(isUnnamedGuest).length;
   const freeHere = board.zones.find((z) => z.id === zoneId)?.free ?? MAX_PEOPLE_PER_SALE;
@@ -387,11 +437,12 @@ export default function FiestaZonesBoard({
         zoneId: zone.id,
         titular,
         attendees,
-        paymentMethod: check.total > 0 ? method : 'sin_cargo',
+        tenders: check.total > 0 ? poolSeasonSaleTenders(payDraftRef.current, check.total) : [],
         total: check.total,
       });
       setLastSale({ sale, zone, titularName: titular.name });
       resetSale();
+      setPayKey((k) => k + 1);
     } catch (err) {
       setError(err?.message || 'No se pudo registrar la venta.');
     } finally {
@@ -536,6 +587,40 @@ export default function FiestaZonesBoard({
                 ) : null}
                 {titular ? (
                   <div className="fiesta-add">
+                    {familyOptions.length ? (
+                      <div className="fiesta-family" aria-label="Grupo familiar">
+                        <div className="fiesta-family-head">
+                          <span><Home size={13} aria-hidden="true" /> Grupo familiar</span>
+                          {familyFree.length > 1 ? (
+                            <button type="button" className="btn btn-secondary btn-sm" onClick={() => addFamily(familyFree)}>
+                              <Users size={13} /> Sumar a todos ({familyFree.length})
+                            </button>
+                          ) : null}
+                        </div>
+                        <ul>
+                          {familyOptions.map((row) => (
+                            <li key={row.key}>
+                              <button
+                                type="button"
+                                className={row.added ? 'is-added' : ''}
+                                disabled={!row.available}
+                                onClick={() => addFamily([row])}
+                                title={row.seated ? `Ya tiene lugar en ${row.seated.zone?.name || 'otra zona'}` : undefined}
+                              >
+                                {row.added ? <CheckCircle2 size={13} aria-hidden="true" /> : <UserPlus size={13} aria-hidden="true" />}
+                                {row.member.name}
+                                <small>
+                                  {row.added ? 'anotado'
+                                    : row.seated ? `ya en ${row.seated.zone?.name || 'otra zona'}`
+                                      : !row.operational ? 'no activo'
+                                        : `Nº ${row.member.memberId}`}
+                                </small>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
                     <MemberPicker
                       members={members}
                       event={event}
@@ -597,21 +682,28 @@ export default function FiestaZonesBoard({
                   {check.seats} × {formatCurrency(check.price)} = <b>{formatCurrency(check.total)}</b>
                 </p>
                 {check.total > 0 ? (
-                  <div className="pool-pay-methods fiesta-methods">
-                    {FIESTA_PAYMENT_METHODS.map((m) => {
-                      const Icon = METHOD_ICONS[m.id] || Banknote;
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          className={`pool-method ${method === m.id ? 'is-active' : ''}`}
-                          onClick={() => { setMethod(m.id); requestRef.current = newRequestId(); }}
-                        >
-                          <Icon size={15} /> {m.label}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <CollectMethodForm
+                    key={payKey}
+                    seasonSale={isSupabaseConfigured}
+                    amount={check.total}
+                    formatCurrency={formatCurrency}
+                    disabled={busy}
+                    paymentPlans={paymentPlans}
+                    conceptLabel="La entrada"
+                    ariaLabel="Medio de cobro de las entradas"
+                    onDraft={(draft) => {
+                      payDraftRef.current = draft;
+                      setPayMethod(draft.method);
+                      setPayReady(draft.ready !== false);
+                      requestRef.current = newRequestId();
+                    }}
+                    mercadoPago={payMethod === 'mercadopago' ? (
+                      <p className="fiesta-mp-note" role="status">
+                        Mercado Pago por QR todavía no está conectado a la venta de fiestas. Cobrá con otro medio, o elegí
+                        Transferencia → Mercado Pago si el socio ya pagó a la cuenta del club.
+                      </p>
+                    ) : null}
+                  />
                 ) : null}
               </div>
             </li>
@@ -627,7 +719,7 @@ export default function FiestaZonesBoard({
           <button
             type="button"
             className="btn btn-primary fiesta-confirm"
-            disabled={busy || !check.canSell}
+            disabled={busy || !check.canSell || (check.total > 0 && (!payReady || payMethod === 'mercadopago'))}
             onClick={confirm}
             style={zone ? { '--zone': zone.color } : undefined}
           >
@@ -637,7 +729,7 @@ export default function FiestaZonesBoard({
               : `Vender ${check.seats || ''} ${check.seats === 1 ? 'lugar' : 'lugares'}${check.total > 0 ? ` · ${formatCurrency(check.total)}` : ''}`}
           </button>
           <p className="ops-muted fiesta-note">
-            Se guarda en el sistema con el asiento contable{method === 'efectivo' && check.total > 0 ? ' y el ingreso en la caja abierta' : ''}. El cupo se controla al confirmar, aunque vendan desde otra computadora.
+            Se guarda en el sistema con el asiento contable{check.total > 0 && ['efectivo', 'a_cuenta', 'mixto'].includes(payMethod) ? ' y el efectivo en la caja abierta' : ''}. El cupo se controla al confirmar, aunque vendan desde otra computadora.
           </p>
         </section>
 

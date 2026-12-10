@@ -28,19 +28,21 @@ describe('zonas de fiesta', () => {
 
   it('cuenta lugares, socios, invitados y plata por zona', () => {
     const sale = createLocalZoneSale({
-      event, zone: zones[0], titular: ana, paymentMethod: 'efectivo',
+      event, zone: zones[0], titular: ana,
+      tenders: [{ method: 'efectivo', amount: 1500 }, { method: 'transferencia', amount: 500, bankId: 'macro' }],
       attendees: [socio(ana), { kind: 'invitado', name: '  Juan   Pérez ' }],
     });
+    expect(sale.paymentMethod).toBe('mixto');
     const board = buildZoneBoard(event, [sale, { ...sale, id: 'x', status: 'revoked' }]);
     expect(board.zones[0]).toMatchObject({ sold: 2, free: 2, pct: 50, socios: 1, invitados: 1, collected: 2000 });
     expect(board.totals).toMatchObject({ capacity: 20, sold: 2, free: 18, collected: 2000, sales: 1 });
-    expect(board.byMethod).toEqual({ efectivo: 2000 });
+    expect(board.byMethod).toEqual({ efectivo: 1500, transferencia: 500 });
     expect(sale.attendees[1].name).toBe('Juan Pérez');
   });
 
   it('avisa cupo lleno, socio repetido y titular no habilitado antes de cobrar', () => {
     const first = createLocalZoneSale({
-      event, zone: zones[0], titular: ana, paymentMethod: 'efectivo',
+      event, zone: zones[0], titular: ana, tenders: [{ method: 'efectivo', amount: 3000 }],
       attendees: [socio(ana), { kind: 'invitado', name: 'Uno Uno' }, { kind: 'invitado', name: 'Dos Dos' }],
     });
     const regs = [first];
