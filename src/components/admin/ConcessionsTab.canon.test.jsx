@@ -31,8 +31,8 @@ function openCanon(recordCanonPayment) {
       />
     </MemoryRouter>,
   );
-  fireEvent.click(screen.getByText('Paddle', { selector: '.conc-row strong, .conc-row *' }).closest('button') || screen.getAllByText('Paddle')[0]);
-  fireEvent.click(screen.getByRole('button', { name: 'Canon' }));
+  fireEvent.click(within(screen.getByRole('navigation', { name: 'Concesiones' })).getByText('Paddle'));
+  fireEvent.click(screen.getByRole('tab', { name: /^Canon(\d+)?$/ }));
   return document.querySelector('.conc-canon-card');
 }
 
@@ -73,7 +73,7 @@ it('un error técnico de la base se explica en el formulario, sin el mensaje cru
 it('al cambiar de concesión no arrastra el importe de la anterior', () => {
   const form = openCanon(vi.fn());
   fireEvent.change(within(form).getByPlaceholderText('0'), { target: { value: '1225000' } });
-  fireEvent.click(screen.getAllByText('La Kelita')[0]);
+  fireEvent.click(within(screen.getByRole('navigation', { name: 'Concesiones' })).getByText('La Kelita'));
   const next = document.querySelector('.conc-canon-card');
   expect(next.querySelector('.conc-money-input input').value).toBe('545.000');
 });
@@ -85,4 +85,61 @@ it('avisa si el período elegido ya tiene un cobro y muestra los últimos cobros
   const recent = document.querySelector('.conc-canon-recent');
   expect(recent.textContent).toMatch(/Noviembre 2026/);
   expect(recent.textContent).toMatch(/1\.085\.940/);
+});
+
+function renderTab(props = {}) {
+  render(
+    <MemoryRouter>
+      <ConcessionsTab concessions={[paddle, kelita]} canonPayments={payments} {...props} />
+    </MemoryRouter>,
+  );
+}
+
+it('los indicadores filtran la lista y el de deuda lleva al tablero, ordenado por deuda', () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-10T12:00:00-03:00'));
+  try {
+    renderTab();
+    const stats = screen.getByRole('region', { name: 'Resumen de concesiones' });
+    expect(within(stats).getByText('Deuda de canon').nextSibling.textContent).toMatch(/1\.635\.000/);
+    fireEvent.click(within(stats).getByText('Vencidas').closest('button'));
+    expect(screen.getByText('No hay concesiones en este estado.')).toBeTruthy();
+    fireEvent.click(within(stats).getByText('Deuda de canon').closest('button'));
+    const rows = [...document.querySelectorAll('.conc-board-list li')].map((li) => li.textContent);
+    expect(rows[0]).toMatch(/La Kelita.*3 meses impagos.*desde octubre 2026/);
+    expect(rows[1]).toMatch(/Paddle.*Sin canon mensual cargado/);
+    fireEvent.click(document.querySelector('.conc-board-list button'));
+    expect(screen.getByRole('tab', { name: /^Canon(\d+)?$/ }).getAttribute('aria-selected')).toBe('true');
+    expect(document.querySelector('.conc-detail-top h3').textContent).toBe('La Kelita');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('renovar y suspender piden confirmación antes de tocar el contrato', () => {
+  const renew = vi.fn();
+  const setStatus = vi.fn();
+  renderTab({ renewConcessionContract: renew, setConcessionStatus: setStatus });
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  fireEvent.click(screen.getByRole('button', { name: /Renovar 12 meses/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Suspender/ }));
+  expect(renew).not.toHaveBeenCalled();
+  expect(setStatus).not.toHaveBeenCalled();
+  confirm.mockReturnValue(true);
+  fireEvent.click(screen.getByRole('button', { name: /Renovar 12 meses/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Suspender/ }));
+  expect(renew).toHaveBeenCalledWith('conc-paddle', expect.objectContaining({ months: 12 }));
+  expect(setStatus).toHaveBeenCalledWith('conc-paddle', 'suspended');
+  confirm.mockRestore();
+});
+
+it('el checklist separa el alta de la baja y marca tareas', () => {
+  const toggle = vi.fn();
+  renderTab({ toggleConcessionChecklist: toggle });
+  fireEvent.click(screen.getByRole('tab', { name: /^Checklist/ }));
+  const groups = [...document.querySelectorAll('.conc-check-group')];
+  expect(groups.map((g) => g.querySelector('h4').textContent)).toEqual(['Alta del concesionario', 'Al terminar el contrato']);
+  expect(groups[1].textContent).not.toMatch(/\(baja\)/);
+  fireEvent.click(within(groups[0]).getByLabelText('Contrato firmado'));
+  expect(toggle).toHaveBeenCalledWith('conc-paddle', 'contrato', true);
 });

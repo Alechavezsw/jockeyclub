@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle, CheckCircle2, Clock, Plus, RefreshCw, Ban, Search,
-  FileText, Download, Receipt, ClipboardList, KeyRound, Link2, Upload,
+  FileText, Download, Receipt, KeyRound, Link2, Upload, ChevronRight,
 } from 'lucide-react';
 import {
   CONCESSION_TYPES,
@@ -18,6 +18,7 @@ import {
   checklistProgress,
   missingRequiredDocuments,
   sanitizeConcessionsList,
+  renewConcession,
 } from '../../domain/concessions/concessions';
 import { downloadCanonReceiptPdf } from '../../domain/concessions/exportCanonReceiptPdf';
 import { isSupabaseConfigured } from '../../lib/supabase';
@@ -41,13 +42,6 @@ function formatDate(iso) {
     month: 'short',
     year: 'numeric',
   });
-}
-
-function formatDateTime(value) {
-  if (!value) return '—';
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return String(value);
-  return d.toLocaleString('es-AR');
 }
 
 const PAY_METHOD = {
@@ -149,6 +143,26 @@ export default function ConcessionsTab({
   }, [rows, filter, query]);
 
   const selected = rows.find((r) => r.id === selectedId) || visible[0] || null;
+
+  const debtById = useMemo(
+    () => new Map(rows.map((r) => [r.id, getCanonDebt(r, canonPayments)])),
+    [rows, canonPayments],
+  );
+  const debtRows = useMemo(
+    () => rows
+      .map((row) => ({ row, debt: debtById.get(row.id) }))
+      .toSorted((a, b) => (b.debt.totalDebt - a.debt.totalDebt) || a.row.name.localeCompare(b.row.name, 'es')),
+    [rows, debtById],
+  );
+  const debtTotals = useMemo(() => {
+    let total = 0;
+    let withDebt = 0;
+    for (const d of debtById.values()) {
+      total += d.totalDebt || 0;
+      if (d.totalDebt > 0) withDebt += 1;
+    }
+    return { total, withDebt };
+  }, [debtById]);
 
   const debt = useMemo(
     () => (selected ? getCanonDebt(selected, canonPayments) : null),
@@ -279,23 +293,26 @@ export default function ConcessionsTab({
 
   return (
     <div className="fade-in conc-tab">
-      <div className="conc-section-tabs" style={{ alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem' }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+      <header className="conc-topbar">
+        <div className="conc-switch" role="tablist" aria-label="Vista de concesiones">
           {[
             ['contratos', 'Contratos'],
-            ['canon', 'Canon / Deuda'],
+            ['canon', 'Canon y deuda'],
           ].map(([id, label]) => (
             <button
               key={id}
               type="button"
-              className={`filter-btn${section === id ? ' active' : ''}`}
+              role="tab"
+              aria-selected={section === id}
+              className={section === id ? 'is-active' : ''}
               onClick={() => setSection(id)}
             >
               {label}
+              {id === 'canon' && debtTotals.withDebt > 0 ? <span className="conc-switch-count">{debtTotals.withDebt}</span> : null}
             </button>
           ))}
         </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
+        <div className="conc-topbar-actions">
           <button type="button" className="btn btn-secondary btn-sm" onClick={exportCsv}>
             <Download size={14} /> Exportar CSV
           </button>
@@ -311,36 +328,64 @@ export default function ConcessionsTab({
             <Plus size={14} /> Nueva concesión
           </button>
         </div>
-      </div>
+      </header>
 
       {error && !showForm && (
-        <p className="conc-error" role="alert">{error}</p>
+        <p className="conc-banner is-bad" role="alert">
+          <AlertTriangle size={15} />
+          <span>{error}</span>
+          <button type="button" className="conc-banner-close" aria-label="Cerrar aviso" onClick={() => setError('')}>×</button>
+        </p>
       )}
 
-      <section className="conc-kpis">
-        <article className="conc-kpi">
-          <span>Vigentes</span>
-          <strong className="ok">{totals.active}</strong>
-        </article>
-        <article className="conc-kpi">
-          <span>Por vencer</span>
-          <strong className="warn">{totals.expiring}</strong>
-        </article>
-        <article className="conc-kpi">
-          <span>Vencidas</span>
-          <strong className="bad">{totals.expired}</strong>
-        </article>
-        <article className="conc-kpi">
+      <section className="conc-stats" aria-label="Resumen de concesiones">
+        {[
+          ['active', 'Vigentes', totals.active, 'is-ok'],
+          ['expiring', 'Por vencer', totals.expiring, totals.expiring ? 'is-warn' : ''],
+          ['expired', 'Vencidas', totals.expired, totals.expired ? 'is-bad' : ''],
+        ].map(([id, label, value, tone]) => (
+          <button
+            key={id}
+            type="button"
+            className={`conc-stat ${tone}${section === 'contratos' && filter === id ? ' is-current' : ''}`}
+            onClick={() => { setSection('contratos'); setFilter(filter === id ? 'all' : id); }}
+            title={filter === id ? 'Mostrar todas' : `Ver sólo ${label.toLowerCase()}`}
+          >
+            <span>{label}</span>
+            <strong>{value}</strong>
+          </button>
+        ))}
+        <div className="conc-stat">
           <span>Canon mensual</span>
           <strong>{formatCurrency(totals.monthlyCanon)}</strong>
-        </article>
+        </div>
+        <button
+          type="button"
+          className={`conc-stat${debtTotals.total > 0 ? ' is-bad' : ''}${section === 'canon' ? ' is-current' : ''}`}
+          onClick={() => setSection('canon')}
+        >
+          <span>Deuda de canon</span>
+          <strong>{formatCurrency(debtTotals.total)}</strong>
+        </button>
       </section>
 
-      {(totals.expiring > 0 || totals.expired > 0) && (
-        <div className="conc-alert-strip">
-          <AlertTriangle size={16} />
-          Hay {totals.expiring} por vencer y {totals.expired} vencida(s). Revisá renovaciones.
-        </div>
+      {(totals.expiring > 0 || totals.expired > 0) && section === 'contratos' && filter === 'all' && (
+        <p className="conc-banner is-warn">
+          <Clock size={15} />
+          <span>
+            {[
+              totals.expired ? `${totals.expired} ${totals.expired === 1 ? 'contrato vencido' : 'contratos vencidos'}` : null,
+              totals.expiring ? `${totals.expiring} por vencer` : null,
+            ].filter(Boolean).join(' y ')}. Revisá las renovaciones.
+          </span>
+          <button
+            type="button"
+            className="conc-link-btn"
+            onClick={() => setFilter(totals.expired ? 'expired' : 'expiring')}
+          >
+            Ver cuáles
+          </button>
+        </p>
       )}
 
       {showForm && (
@@ -361,135 +406,206 @@ export default function ConcessionsTab({
       )}
 
       {section === 'canon' && (
-        <section className="glass-card conc-debt-board">
-          <h3><Receipt size={16} /> Deuda de canon por concesión</h3>
-          <div className="conc-debt-grid">
-            {rows.map((c) => {
-              const d = getCanonDebt(c, canonPayments);
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  className="conc-debt-card"
-                  onClick={() => { setSelectedId(c.id); setSection('contratos'); setDetailTab('canon'); }}
-                >
-                  <strong>{c.name}</strong>
-                  <span>{d.unpaidMonths.length} mes(es) impagos</span>
-                  <em className={d.totalDebt > 0 ? 'bad' : 'ok'}>{formatCurrency(d.totalDebt)}</em>
-                </button>
-              );
-            })}
-          </div>
+        <section className="glass-card conc-board">
+          <header className="conc-board-head">
+            <div>
+              <h3>Canon por concesión</h3>
+              <p>Ordenadas por deuda. Tocá una para cobrar.</p>
+            </div>
+          </header>
+          {debtRows.length === 0 ? (
+            <p className="conc-empty-state">Todavía no hay concesiones cargadas.</p>
+          ) : (
+            <ul className="conc-board-list">
+              {debtRows.map(({ row: c, debt: d }) => (
+                <li key={c.id}>
+                  <button
+                    type="button"
+                    onClick={() => { setSelectedId(c.id); setSection('contratos'); setFilter('all'); setDetailTab('canon'); }}
+                  >
+                    <div className="conc-board-name">
+                      <strong>{c.name}</strong>
+                      <span>
+                        {d.noFeeConfigured
+                          ? 'Sin canon mensual cargado'
+                          : d.unpaidMonths.length
+                            ? `${d.unpaidMonths.length} ${d.unpaidMonths.length === 1 ? 'mes impago' : 'meses impagos'} · desde ${periodLabel(d.unpaidMonths[0]).toLowerCase()}`
+                            : 'Al día'}
+                      </span>
+                    </div>
+                    <span className="conc-board-fee">{c.monthlyFee > 0 ? `${formatCurrency(c.monthlyFee)} / mes` : '—'}</span>
+                    <b className={d.totalDebt > 0 ? 'is-bad' : (d.noFeeConfigured ? 'is-muted' : 'is-ok')}>
+                      {d.totalDebt > 0 ? formatCurrency(d.totalDebt) : (d.noFeeConfigured ? '—' : 'Al día')}
+                    </b>
+                    <span className="conc-board-cta">Cobrar <ChevronRight size={15} aria-hidden /></span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       )}
 
       {section === 'contratos' && (
         <>
           <div className="conc-toolbar">
-            <div className="conc-filters">
+            <div className="conc-chips" role="group" aria-label="Filtrar por estado">
               {[
-                ['all', 'Todas'],
-                ['active', 'Vigentes'],
-                ['expiring', 'Por vencer'],
-                ['expired', 'Vencidas'],
-                ['suspended', 'Suspendidas'],
-              ].map(([id, label]) => (
+                ['all', 'Todas', rows.length],
+                ['active', 'Vigentes', totals.active],
+                ['expiring', 'Por vencer', totals.expiring],
+                ['expired', 'Vencidas', totals.expired],
+                ['suspended', 'Suspendidas', totals.suspended],
+              ].map(([id, label, count]) => (
                 <button
                   key={id}
                   type="button"
-                  className={`filter-btn${filter === id ? ' active' : ''}`}
+                  aria-pressed={filter === id}
+                  className={filter === id ? 'is-active' : ''}
                   onClick={() => setFilter(id)}
                 >
                   {label}
+                  <span>{count || 0}</span>
                 </button>
               ))}
             </div>
             <label className="conc-search">
-              <Search size={14} />
-              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar concesión…" />
+              <Search size={15} aria-hidden />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Buscar por nombre, CUIT o código…"
+                aria-label="Buscar concesión"
+              />
             </label>
           </div>
 
           <div className="conc-layout">
-            <div className="conc-list glass-card">
-              {visible.length === 0 && <p className="conc-empty">Sin concesiones con ese filtro.</p>}
-              {visible.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  className={`conc-row${selected?.id === c.id ? ' is-selected' : ''} ${STATUS_CLASS[c.expiry.status] || ''}`}
-                  onClick={() => setSelectedId(c.id)}
-                >
-                  <div className="conc-row-top">
-                    <strong>{c.name}</strong>
-                    <span className={`conc-badge ${STATUS_CLASS[c.expiry.status]}`}>{c.expiry.label}</span>
-                  </div>
-                  <div className="conc-row-meta">
-                    {c.concessionaire}
-                    {c.concessionaireNumber ? ` · Nº ${c.concessionaireNumber}` : ''}
-                    {' · vence '}{formatDate(c.endDate)}
-                  </div>
-                  <div className="conc-row-fee">{formatCurrency(c.monthlyFee)} / mes</div>
-                </button>
-              ))}
-            </div>
+            <nav className="conc-list" aria-label="Concesiones">
+              {visible.length === 0 && (
+                <p className="conc-empty-state">
+                  {query ? `Ninguna concesión coincide con «${query}».` : 'No hay concesiones en este estado.'}
+                </p>
+              )}
+              {visible.map((c) => {
+                const d = debtById.get(c.id);
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    aria-current={selected?.id === c.id ? 'true' : undefined}
+                    className={`conc-item${selected?.id === c.id ? ' is-selected' : ''}`}
+                    onClick={() => setSelectedId(c.id)}
+                  >
+                    <span className="conc-item-top">
+                      <strong>{c.name}</strong>
+                      <span className={`conc-pill ${STATUS_CLASS[c.expiry.status] || ''}`}>{c.expiry.label}</span>
+                    </span>
+                    <span className="conc-item-meta">
+                      {c.concessionaire && c.concessionaire !== c.name ? `${c.concessionaire} · ` : ''}
+                      Vence {formatDate(c.endDate)}
+                    </span>
+                    <span className="conc-item-foot">
+                      <span>{c.monthlyFee > 0 ? `${formatCurrency(c.monthlyFee)} / mes` : 'Sin canon cargado'}</span>
+                      {d?.totalDebt > 0 ? <b>Debe {formatCurrency(d.totalDebt)}</b> : null}
+                    </span>
+                  </button>
+                );
+              })}
+            </nav>
 
             {selected && (
               <section className="conc-detail glass-card">
-                <div className="conc-detail-head">
+                <header className="conc-detail-top">
                   <div>
                     <h3>{selected.name}</h3>
                     <p>{CONCESSION_TYPES[selected.type] || selected.type} · {spaceLabel(selected.spaceId)}</p>
                   </div>
-                  <span className={`conc-badge ${STATUS_CLASS[selected.expiry.status]}`}>
+                  <span className={`conc-pill ${STATUS_CLASS[selected.expiry.status] || ''}`}>
                     {selected.expiry.status === 'expired' && <AlertTriangle size={12} />}
                     {selected.expiry.status === 'expiring' && <Clock size={12} />}
                     {selected.expiry.status === 'active' && <CheckCircle2 size={12} />}
                     {selected.expiry.label}
                   </span>
-                </div>
+                </header>
 
-                <div className="conc-detail-tabs">
+                <div className="conc-tabs" role="tablist" aria-label="Detalle de la concesión">
                   {[
-                    ['resumen', 'Resumen'],
-                    ['canon', 'Canon'],
-                    ['docs', missingDocs.length ? `Docs (${missingDocs.length})` : 'Documentos'],
-                    ['checklist', 'Checklist'],
-                    ['trazabilidad', 'Trazabilidad'],
-                  ].map(([id, label]) => (
+                    ['resumen', 'Resumen', null],
+                    ['canon', 'Canon', debt?.totalDebt > 0 ? { tone: 'bad', text: debt.unpaidMonths.length } : null],
+                    ['docs', 'Documentos', missingDocs.length ? { tone: 'warn', text: missingDocs.length } : null],
+                    ['checklist', 'Checklist', progress ? { tone: progress.done === progress.total ? 'ok' : '', text: `${progress.done}/${progress.total}` } : null],
+                    ['trazabilidad', 'Historial', null],
+                  ].map(([id, label, badge]) => (
                     <button
                       key={id}
                       type="button"
-                      className={`filter-btn${detailTab === id ? ' active' : ''}${id === 'docs' && missingDocs.length ? ' is-warn-tab' : ''}`}
+                      role="tab"
+                      aria-selected={detailTab === id}
+                      className={detailTab === id ? 'is-active' : ''}
                       onClick={() => setDetailTab(id)}
                     >
                       {label}
+                      {badge ? <span className={`conc-tab-badge is-${badge.tone || 'neutral'}`}>{badge.text}</span> : null}
                     </button>
                   ))}
                 </div>
 
                 {detailTab === 'resumen' && (
-                  <>
-                    <div className="conc-fields">
-                      <div><span>Concesionario</span><strong>{selected.concessionaire}</strong></div>
-                      <div><span>Nº concesionario</span><strong>{selected.concessionaireNumber || '—'}</strong></div>
-                      <div><span>Teléfono</span><strong>{selected.contactPhone || '—'}</strong></div>
-                      <div><span>CUIT</span><strong>{selected.cuit || '—'}</strong></div>
-                      <div><span>Contacto</span><strong>{selected.contactName || '—'}</strong></div>
-                      <div><span>Email</span><strong>{selected.contactEmail || '—'}</strong></div>
-                      <div><span>Espacio</span><strong>{spaceLabel(selected.spaceId)}</strong></div>
-                      <div><span>Vigencia</span><strong>{formatDate(selected.startDate)} → {formatDate(selected.endDate)}</strong></div>
-                      <div><span>Canon</span><strong>{formatCurrency(selected.monthlyFee)}</strong></div>
-                      <div><span>Depósito</span><strong>{formatCurrency(selected.deposit)}</strong></div>
-                      <div><span>Checklist</span><strong>{progress ? `${progress.done}/${progress.total}` : '—'}</strong></div>
-                      <div><span>Docs faltantes</span><strong className={missingDocs.length ? 'bad' : 'ok'}>{missingDocs.length || 'Ninguno'}</strong></div>
+                  <div className="conc-panel conc-summary">
+                    {(selected.expiry.status === 'expiring' || selected.expiry.status === 'expired') && (
+                      <p className={`conc-banner ${selected.expiry.status === 'expired' ? 'is-bad' : 'is-warn'}`}>
+                        <AlertTriangle size={15} />
+                        <span>
+                          {selected.expiry.status === 'expired'
+                            ? `El contrato venció el ${formatDate(selected.endDate)}.`
+                            : `El contrato vence el ${formatDate(selected.endDate)} (${selected.expiry.daysLeft === 1 ? 'mañana' : `en ${selected.expiry.daysLeft} días`}).`}
+                        </span>
+                      </p>
+                    )}
+
+                    <div className="conc-summary-grid">
+                      <section className="conc-dl">
+                        <h4>Contrato</h4>
+                        <dl>
+                          <div><dt>Vigencia</dt><dd>{formatDate(selected.startDate)} – {formatDate(selected.endDate)}</dd></div>
+                          <div><dt>Canon mensual</dt><dd>{selected.monthlyFee > 0 ? formatCurrency(selected.monthlyFee) : <span className="is-muted">Sin cargar</span>}</dd></div>
+                          <div><dt>Depósito</dt><dd>{selected.deposit > 0 ? formatCurrency(selected.deposit) : <span className="is-muted">—</span>}</dd></div>
+                          <div><dt>Espacio</dt><dd>{spaceLabel(selected.spaceId)}</dd></div>
+                          <div>
+                            <dt>Documentos</dt>
+                            <dd className={missingDocs.length ? 'is-warn' : 'is-ok'}>
+                              {missingDocs.length ? `Faltan ${missingDocs.length}` : 'Completos'}
+                            </dd>
+                          </div>
+                        </dl>
+                      </section>
+                      <section className="conc-dl">
+                        <h4>Concesionario</h4>
+                        <dl>
+                          <div><dt>Nombre</dt><dd>{selected.concessionaire || '—'}</dd></div>
+                          <div><dt>Nº concesionario</dt><dd>{selected.concessionaireNumber || <span className="is-muted">—</span>}</dd></div>
+                          <div><dt>CUIT</dt><dd>{selected.cuit || <span className="is-muted">—</span>}</dd></div>
+                          <div><dt>Contacto</dt><dd>{selected.contactName || <span className="is-muted">—</span>}</dd></div>
+                          <div>
+                            <dt>Teléfono</dt>
+                            <dd>{selected.contactPhone ? <a href={`tel:${selected.contactPhone}`}>{selected.contactPhone}</a> : <span className="is-muted">—</span>}</dd>
+                          </div>
+                          <div>
+                            <dt>Email</dt>
+                            <dd>{selected.contactEmail ? <a href={`mailto:${selected.contactEmail}`}>{selected.contactEmail}</a> : <span className="is-muted">—</span>}</dd>
+                          </div>
+                        </dl>
+                      </section>
                     </div>
-                    {selected.notes && <p className="conc-notes">{selected.notes}</p>}
-                    <div className="conc-portal-strip">
-                      <KeyRound size={15} aria-hidden />
+
+                    {selected.notes && <p className="conc-note-box">{selected.notes}</p>}
+
+                    <div className="conc-portal-row">
+                      <KeyRound size={16} aria-hidden />
                       <div>
                         <span>Portal del concesionario</span>
-                        <strong>{selected.portalCode || '—'}</strong>
+                        <strong>{selected.portalCode || 'Sin código'}</strong>
                       </div>
                       {selected.portalCode ? (
                         <a
@@ -498,48 +614,41 @@ export default function ConcessionsTab({
                           target="_blank"
                           rel="noreferrer"
                         >
-                          <Link2 size={14} /> Abrir
+                          <Link2 size={14} /> Abrir portal
                         </a>
                       ) : null}
                     </div>
-                    <div className="conc-actions">
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        onClick={() => {
-                          setDetailTab('canon');
-                        }}
-                      >
+
+                    <div className="conc-summary-actions">
+                      <button type="button" className="btn btn-primary btn-sm" onClick={() => setDetailTab('canon')}>
                         <Receipt size={14} /> Cobrar canon
                       </button>
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
-                        onClick={() => renewConcessionContract?.(selected.id, { months: 12, renewedBy })}
+                        onClick={() => {
+                          if (window.confirm(`¿Renovar el contrato de ${selected.name} por 12 meses más (hasta ${formatDate(renewConcession(selected).endDate)})?`)) {
+                            renewConcessionContract?.(selected.id, { months: 12, renewedBy });
+                          }
+                        }}
                       >
                         <RefreshCw size={14} /> Renovar 12 meses
                       </button>
                       <button
                         type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => setConcessionStatus?.(
-                          selected.id,
-                          selected.statusManual === 'suspended' ? 'active' : 'suspended'
-                        )}
+                        className={`btn btn-sm ${selected.statusManual === 'suspended' ? 'btn-secondary' : 'conc-btn-quiet'}`}
+                        onClick={() => {
+                          const suspend = selected.statusManual !== 'suspended';
+                          if (!suspend || window.confirm(`¿Suspender la concesión de ${selected.name}?`)) {
+                            setConcessionStatus?.(selected.id, suspend ? 'suspended' : 'active');
+                          }
+                        }}
                       >
                         <Ban size={14} />
                         {selected.statusManual === 'suspended' ? 'Reactivar' : 'Suspender'}
                       </button>
                     </div>
-                    {(selected.expiry.status === 'expiring' || selected.expiry.status === 'expired') && (
-                      <div className={`conc-deadline ${selected.expiry.status === 'expired' ? 'is-bad' : 'is-warn'}`}>
-                        <AlertTriangle size={15} />
-                        {selected.expiry.status === 'expired'
-                          ? `Contrato vencido el ${formatDate(selected.endDate)}.`
-                          : `Vence el ${formatDate(selected.endDate)} (en ${selected.expiry.daysLeft} día/s).`}
-                      </div>
-                    )}
-                  </>
+                  </div>
                 )}
 
                 {detailTab === 'canon' && (
@@ -755,13 +864,17 @@ export default function ConcessionsTab({
                 )}
 
                 {detailTab === 'docs' && (
-                  <div className="conc-panel">
-                    {error && <p className="conc-error" role="alert">{error}</p>}
-                    {missingDocs.length > 0 && (
-                      <div className="conc-alert-strip">
-                        <FileText size={14} />
-                        Completá por pasos. Faltan: {missingDocs.map((d) => DOC_TYPES[d] || d).join(', ')}
-                      </div>
+                  <div className="conc-panel conc-docs">
+                    {missingDocs.length > 0 ? (
+                      <p className="conc-banner is-warn">
+                        <FileText size={15} />
+                        <span>Faltan: {missingDocs.map((d) => DOC_TYPES[d] || d).join(', ')}. PDF o foto, hasta 10 MB.</span>
+                      </p>
+                    ) : (
+                      <p className="conc-banner is-ok">
+                        <CheckCircle2 size={15} />
+                        <span>Documentación obligatoria completa.</span>
+                      </p>
                     )}
                     <div className="conc-doc-steps">
                       {REQUIRED_DOC_TYPES.map((type, idx) => {
@@ -772,11 +885,10 @@ export default function ConcessionsTab({
                             <header>
                               <span className="conc-doc-card-step">Paso {idx + 1}</span>
                               <h4>{DOC_TYPES[type]}</h4>
-                              <span className={`conc-badge ${done ? 'is-ok' : 'is-warn'}`}>
+                              <span className={`conc-pill ${done ? 'is-ok' : 'is-warn'}`}>
                                 {done ? 'Cargado' : 'Pendiente'}
                               </span>
                             </header>
-                            <p>PDF o foto · máx. 10 MB</p>
                             <label className="conc-doc-upload">
                               <Upload size={14} />
                               {uploadingDocType === type ? 'Subiendo…' : done ? 'Agregar otro archivo' : 'Elegir archivo y subir'}
@@ -874,109 +986,114 @@ export default function ConcessionsTab({
                 )}
 
                 {detailTab === 'checklist' && (
-                  <div className="conc-panel">
-                    <p className="conc-notes">
-                      <ClipboardList size={14} /> Progreso: {progress?.done || 0}/{progress?.total || 0}
-                      {progress ? ` (${progress.pct}%)` : ''}
-                    </p>
-                    <ul className="conc-check-list">
-                      {CHECKLIST_ITEMS.map((item) => (
-                        <li key={item.id}>
-                          <label>
-                            <input
-                              type="checkbox"
-                              checked={Boolean(selected.checklist?.[item.id])}
-                              onChange={(e) => toggleConcessionChecklist?.(selected.id, item.id, e.target.checked)}
-                            />
-                            <span>
-                              {item.label}
-                              {item.phase === 'exit' && <em> · baja</em>}
-                            </span>
-                          </label>
-                        </li>
-                      ))}
-                    </ul>
+                  <div className="conc-panel conc-checklist">
+                    <div className="conc-progress" aria-label={`Checklist ${progress?.done || 0} de ${progress?.total || 0}`}>
+                      <div className="conc-progress-head">
+                        <strong>{progress?.done || 0} de {progress?.total || 0} tareas</strong>
+                        <span>{progress?.pct || 0}%</span>
+                      </div>
+                      <div className="conc-progress-bar"><i style={{ width: `${progress?.pct || 0}%` }} /></div>
+                    </div>
+                    {[
+                      ['Alta del concesionario', CHECKLIST_ITEMS.filter((i) => i.phase !== 'exit')],
+                      ['Al terminar el contrato', CHECKLIST_ITEMS.filter((i) => i.phase === 'exit')],
+                    ].map(([title, items]) => (
+                      <section key={title} className="conc-check-group">
+                        <h4>{title}</h4>
+                        <ul>
+                          {items.map((item) => {
+                            const checked = Boolean(selected.checklist?.[item.id]);
+                            return (
+                              <li key={item.id}>
+                                <label className={checked ? 'is-done' : ''}>
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={(e) => toggleConcessionChecklist?.(selected.id, item.id, e.target.checked)}
+                                  />
+                                  <span>{item.label.replace(/\s*\(baja\)$/, '')}</span>
+                                </label>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </section>
+                    ))}
                   </div>
                 )}
 
                 {detailTab === 'trazabilidad' && (
-                  <div className="conc-panel conc-trace-panel">
-                    <div className="conc-trace-block">
-                      <h4>
-                        <Receipt size={15} aria-hidden />
-                        Historial de pagos
-                      </h4>
+                  <div className="conc-panel conc-history">
+                    <section>
+                      <h4>Cobros de canon <span>{selectedPayments.length}</span></h4>
                       {selectedPayments.length === 0 ? (
-                        <p className="conc-empty">Todavía no hay cobros de canon.</p>
+                        <p className="conc-empty-state">Todavía no hay cobros de canon.</p>
                       ) : (
-                        <ul className="conc-trace-list">
+                        <ul className="conc-timeline">
                           {[...selectedPayments]
                             .toSorted((a, b) => String(b.recordedAt || b.date || '').localeCompare(String(a.recordedAt || a.date || '')))
                             .map((p) => (
-                              <li key={p.id} className="conc-trace-card">
-                                <div className="conc-trace-card-main">
-                                  <strong>
-                                    {p.period || 'Sin período'}
-                                    {' · '}
-                                    {formatCurrency(p.amount)}
-                                  </strong>
+                              <li key={p.id}>
+                                <div className="conc-timeline-main">
+                                  <strong>{periodLabel(p.period)}</strong>
                                   <span>
-                                    {PAY_METHOD[p.method] || p.method || 'Medio —'}
-                                    {' · '}
-                                    Cargó {p.recordedByName || '—'}
+                                    {formatDate(p.date)} · {PAY_METHOD[p.method] || p.method || 'Medio sin informar'}
+                                    {p.recordedByName ? ` · cargó ${p.recordedByName}` : ''}
                                   </span>
-                                  <span>{formatDateTime(p.recordedAt || p.date)}</span>
-                                  {(p.cashMovementId || p.journalEntryId || p.receipt) ? (
+                                  {(p.receipt || p.cashMovementId || p.journalEntryId) ? (
                                     <em>
                                       {[
                                         p.receipt ? `Boleto ${p.receipt}` : null,
-                                        p.cashMovementId ? `Caja ${String(p.cashMovementId).slice(0, 8)}…` : null,
-                                        p.journalEntryId ? `Asiento ${String(p.journalEntryId).slice(0, 8)}…` : null,
+                                        p.cashMovementId ? 'En caja' : null,
+                                        p.journalEntryId ? 'Con asiento' : null,
                                       ].filter(Boolean).join(' · ')}
                                     </em>
                                   ) : null}
                                 </div>
+                                <b>{formatCurrency(p.amount)}</b>
                                 <button
                                   type="button"
-                                  className="btn btn-primary btn-sm"
+                                  className="conc-icon-btn"
+                                  title="Descargar boleto"
+                                  aria-label={`Descargar boleto de ${periodLabel(p.period)}`}
                                   onClick={() => { void downloadCanonReceiptPdf({ concession: selected, payment: p }); }}
                                 >
-                                  <Download size={14} aria-hidden />
-                                  Descargar boleto
+                                  <Download size={15} />
                                 </button>
                               </li>
                             ))}
                         </ul>
                       )}
-                    </div>
+                    </section>
 
-                    <div className="conc-trace-block">
-                      <h4>
-                        <RefreshCw size={15} aria-hidden />
-                        Renovaciones
-                      </h4>
+                    <section>
+                      <h4>Renovaciones <span>{(selected.renewalHistory || []).length}</span></h4>
                       {(selected.renewalHistory || []).length === 0 ? (
-                        <p className="conc-empty">Sin renovaciones registradas.</p>
+                        <p className="conc-empty-state">Sin renovaciones registradas.</p>
                       ) : (
-                        <ul className="conc-pay-list">
+                        <ul className="conc-timeline">
                           {[...(selected.renewalHistory || [])].reverse().map((h) => (
                             <li key={h.id}>
-                              <span>{formatDate((h.at || '').slice(0, 10))}</span>
-                              <strong>
-                                {formatDate(h.previousEndDate)} → {formatDate(h.newEndDate)}
-                              </strong>
-                              <em>
-                                {formatCurrency(h.previousFee)} → {formatCurrency(h.newFee)}
-                                {h.renewedBy ? ` · ${h.renewedBy}` : ''}
-                              </em>
+                              <div className="conc-timeline-main">
+                                <strong>Hasta {formatDate(h.newEndDate)}</strong>
+                                <span>
+                                  {formatDate((h.at || '').slice(0, 10))}
+                                  {h.renewedBy ? ` · ${h.renewedBy}` : ''}
+                                  {' · antes vencía '}{formatDate(h.previousEndDate)}
+                                </span>
+                              </div>
+                              <b>
+                                {h.previousFee !== h.newFee
+                                  ? `${formatCurrency(h.previousFee)} → ${formatCurrency(h.newFee)}`
+                                  : formatCurrency(h.newFee)}
+                              </b>
                             </li>
                           ))}
                         </ul>
                       )}
-                    </div>
+                    </section>
                   </div>
                 )}
-
               </section>
             )}
           </div>
