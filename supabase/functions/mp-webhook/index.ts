@@ -565,10 +565,13 @@ Deno.serve(async (req) => {
     })();
     const admin = createClient(supabaseUrl, serviceKey);
 
-    // Reconcile interno (service role): acredita pagos QR/app que el webhook no impactó.
+    // Reconcile interno: service role o el token de dues_cron_config (lo usa el cron diario).
     if (body.repair === true) {
-      const auth = String(req.headers.get("Authorization") || "");
-      if (auth !== `Bearer ${serviceKey}`) {
+      const auth = String(req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+      const { data: cronRow } = await admin.from("dues_cron_config").select("token").eq("id", 1).maybeSingle();
+      const cronToken = String(cronRow?.token || "");
+      const allowed = Boolean(auth) && (sameHex(auth, serviceKey) || (Boolean(cronToken) && sameHex(auth, cronToken)));
+      if (!allowed) {
         return json(401, { error: "No autorizado." });
       }
       return json(200, await repairPendingIntents(admin, token, body));
