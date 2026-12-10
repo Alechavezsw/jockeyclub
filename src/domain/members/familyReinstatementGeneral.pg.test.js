@@ -189,6 +189,11 @@ beforeAll(async () => {
   await query(administrative);
   await query(administrative);
   await query(read('../../../supabase/migrations/20261210001819_reincorporacion_familia_en_un_tramite.sql'));
+  await query(read('../../../supabase/migrations/20261210120000_reincorporacion_meses_lila_criterio_10617.sql'));
+  const suggestions = read('../../../supabase/migrations/20261210130000_reincorporacion_integrantes_sugeridos_lila.sql');
+  await query(suggestions);
+  await query(suggestions);
+  await query('truncate app_private.family_link_suggestions');
 }, 180000);
 
 beforeEach(async () => {
@@ -535,5 +540,47 @@ describe('reincorporación general de grupos familiares', () => {
     await expect(rpc('preparar_reincorporacion_familiar', household.principal)).rejects.toMatchObject({ code: '42501' });
     await expect(rpc('confirmar_reincorporacion_familiar', request)).rejects.toMatchObject({ code: '42501' });
     expect(await snapshot()).toEqual(before);
+  });
+});
+
+describe('integrantes sugeridos por la baja familiar de LILA', () => {
+  const suggest = async (child, holder, method = 'misma_baja_y_apellido') => query(
+    'insert into app_private.family_link_suggestions(member_number,principal_number,method) values($1,$2,$3)', [child, holder, method]);
+
+  it('propone a los integrantes sin vínculo y, tras revisarlos, reincorpora el grupo con su categoría familiar', async () => {
+    const holder = await seed(900, { categories: ['SOCIO FAMILIAR'], balance: 60000 });
+    const children = [await seed(901, { principal: null, categories: ['GRUPO FAMILIAR (Familiar)'] }),
+      await seed(902, { principal: null, categories: ['GRUPO FAMILIAR (Familiar)', 'ABONO TENIS'] })];
+    const linkedElsewhere = await seed(903, { principal: number(800), categories: ['GRUPO FAMILIAR (Familiar)'] });
+    const activeOne = await seed(904, { principal: null, categories: ['GRUPO FAMILIAR (Familiar)'], status: 'active' });
+    for (const n of [901, 902, 903, 904]) await suggest(number(n), number(900));
+    await suggest(number(902), number(899), 'uno_de_varios_candidatos');
+    const before = await snapshot();
+    const rows = await rpc('sugerir_integrantes_reincorporacion', holder);
+    expect(rows.map(row => row.memberNumber)).toEqual([number(901), number(902)]);
+    expect(rows.find(row => row.memberNumber === number(902))).toMatchObject({ method: 'misma_baja_y_apellido', otherCandidates: 1, balance: 0 });
+    expect(rows.some(row => [linkedElsewhere, activeOne].includes(row.id))).toBe(false);
+    expect(await snapshot()).toEqual(before);
+    const preview = await rpc('preparar_reincorporacion_familiar', holder);
+    const links = [];
+    for (const child of children) {
+      const check = (await query('select public.revisar_integrante_reincorporacion($1,$2,false,null) p', [holder, child])).rows[0].p;
+      expect(check).toMatchObject({ toTier: 'grupo_familiar_familiar', eligible: true });
+      links.push({ id: child, version: check.version, reason: 'Misma fecha de baja familiar y mismo apellido que el titular' });
+    }
+    const saved = await rpc('confirmar_reincorporacion_con_vinculos', { ...confirmation(preview, [holder, ...children]), familyDraft: { promote: false, links } });
+    expect(saved.balanceAfter).toBe(0);
+    const after = await members([holder, ...children]);
+    expect(after.map(m => [m.member_number, m.status, m.tier, m.meta.familyPrincipalNumber])).toEqual([
+      [number(900), 'active', 'socio_familiar', number(900)],
+      [number(901), 'active', 'grupo_familiar_familiar', number(900)],
+      [number(902), 'active', 'grupo_familiar_familiar', number(900)]]);
+    expect(await rpc('sugerir_integrantes_reincorporacion', holder)).toEqual([]);
+  });
+
+  it('sólo Administración consulta las sugerencias', async () => {
+    const holder = await seed(910, { categories: ['SOCIO FAMILIAR'] });
+    await query("select set_config('test.role','socio',true)");
+    await expect(rpc('sugerir_integrantes_reincorporacion', holder)).rejects.toMatchObject({ code: '42501' });
   });
 });

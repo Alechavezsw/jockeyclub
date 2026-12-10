@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { repos } from '../../data/bootstrap';
 
 export function FamilyMemberSearch({ label, exclude, onPick, initialNumber = '' }) {
@@ -26,6 +26,37 @@ export function FamilyMemberSearch({ label, exclude, onPick, initialNumber = '' 
       <button type="button" className="btn btn-secondary btn-sm" onClick={() => onPick(person)}>{person.name} · Nº {person.memberId}</button>
     </div>)}
     {error && <p role="alert">{error}</p>}
+  </div>;
+}
+
+const SUGGESTION_REASON = {
+  misma_baja_y_apellido: 'Misma fecha de baja familiar y mismo apellido que el titular',
+  hermano_misma_baja_y_apellido: 'Misma fecha de baja y apellido que otro integrante sugerido',
+  uno_de_varios_candidatos: 'Misma fecha de baja y apellido, pero hay otro titular posible',
+  padron_lila_agosto: 'Figuraba en este grupo en el padrón de LILA de agosto',
+};
+
+function SuggestedMembers({ member, exclude, onReview }) {
+  const [rows, setRows] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let alive = true;
+    if (typeof repos.suggestReinstatementMembers !== 'function') return undefined;
+    repos.suggestReinstatementMembers(member.id)
+      .then(list => { if (alive) setRows(list); })
+      .catch(err => { if (alive) setError(err?.message || 'No se pudieron consultar los integrantes sugeridos.'); });
+    return () => { alive = false; };
+  }, [member.id]);
+  const visible = rows?.filter(row => !exclude.includes(row.id)) || [];
+  if (error) return <p className="family-reinstatement-error" role="alert">{error}</p>;
+  if (!visible.length) return null;
+  return <div className="family-recovery-suggestions" role="group" aria-label="Integrantes sugeridos">
+    <p><strong>Integrantes sugeridos</strong> · LILA disolvió el grupo con la baja. Revisá cada ficha antes de sumarla.</p>
+    {visible.map(row => <div key={row.id} className="family-recovery-person">
+      <strong>{row.name} · Nº {row.memberNumber}</strong>
+      <p>{SUGGESTION_REASON[row.method] || 'Sugerido por la baja familiar'}{row.bajaFecha ? ` · baja ${row.bajaFecha.split('-').reverse().join('/')}` : ''}</p>
+      <button type="button" className="btn btn-secondary btn-sm" onClick={() => onReview(row)}>Revisar sugerido</button>
+    </div>)}
   </div>;
 }
 
@@ -57,9 +88,9 @@ export default function ReinstatementFamilyRecovery({ member, household, promote
     finally { setBusy(false); }
   }
 
-  async function select(id, version = null) {
+  async function select(id, version = null, suggestedReason = '') {
     setBusy(true); setError(''); setSelected(null); setReason('');
-    try { setSelected(await repos.reviewReinstatementMember(member.id, id, promote, version)); }
+    try { setSelected(await repos.reviewReinstatementMember(member.id, id, promote, version)); setReason(suggestedReason); }
     catch (err) { setError(err?.message || 'No se pudo revisar esta ficha.'); }
     finally { setBusy(false); }
   }
@@ -71,6 +102,8 @@ export default function ReinstatementFamilyRecovery({ member, household, promote
       <label className="family-reinstatement-choice"><input type="checkbox" checked={promote}
         disabled={household.some(person => person.staged)} onChange={e => { onPromote(e.target.checked); setSelected(null); setError(''); }} />
         Pasar a Socio Familiar (Titular) al confirmar</label>}
+    <SuggestedMembers member={member} exclude={exclude}
+      onReview={row => { setMode(''); select(row.id, null, `${SUGGESTION_REASON[row.method] || 'Sugerido por la baja familiar'} (revisado al reincorporar)`); }} />
     <div className="family-recovery-actions">
       <button type="button" className="btn btn-secondary btn-sm" onClick={findHistory}>Buscar grupo anterior</button>
       <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setMode('search'); setSelected(null); setError(''); }}>Vincular una ficha existente</button>
