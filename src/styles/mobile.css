@@ -671,6 +671,7 @@
 
   .ops-dash .due-collect-money,
   .ops-dash .due-unpaid,
+  .ops-dash .ops-unpaid-slot,
   .ops-dash .ops-today,
   .ops-dash .ops-tile--money,
   .ops-dash .ops-tile--padron {
@@ -1304,7 +1305,7 @@
     padding: 0.3rem;
   }
 
-  .members-panel-rail > .members-panel-tab {
+  .members-panel-rail .members-panel-tab {
     flex: 1 1 calc(50% - 0.3rem);
     min-width: 0;
     width: auto;

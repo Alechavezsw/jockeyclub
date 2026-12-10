@@ -1,4 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { Banknote, ChevronDown } from 'lucide-react';
 import { buildWhatsAppDuesUrl, duesDueMoment } from '../../domain/members/dues';
@@ -11,7 +12,7 @@ import {
   resolveFeePeriods,
 } from '../../domain/accounting/feeBilling';
 import { liquidatedTotalForMonth } from '../../domain/accounting/feePeriodLiquidation';
-import { collectDeltaAfterCut, composeClubFinance, dueCollectBoard, duesCollectionFromMonthlySummary, financeFromMonthlySummary, freshMonthCollectBoard, lilaBookCutDate, lilaContabilidadFromSnapshots } from '../../domain/accounting/opsFinanceSnapshot';
+import { collectDeltaAfterCut, dueCollectBoard, duesCollectionFromMonthlySummary, financeFromMonthlySummary, freshMonthCollectBoard, lilaBookCutDate, lilaContabilidadFromSnapshots } from '../../domain/accounting/opsFinanceSnapshot';
 import { monthlyBalanceSeed } from '../../domain/accounting/monthlyBalance';
 import { monthlyBalanceSummarySeed } from '../../domain/accounting/monthlyBalanceSummary';
 import {
@@ -251,6 +252,7 @@ export default function DuesDueBanner({
   cashMovements = null,
   afterCollect = null,
   unpaidTo = '',
+  unpaidHost,
 }) {
   const moment = duesDueMoment(today);
   const deferredMembers = useDeferredValue(members);
@@ -269,17 +271,6 @@ export default function DuesDueBanner({
   const lilaCut = useSnapshotSeed(
     enabled ? (heavyMoney ? LILA_MONEY_SNAPSHOTS : LILA_MONEY_LIGHT) : [],
     readLilaMoney,
-  );
-  const money = useMemo(
-    () => composeClubFinance({
-      lila: lilaCut,
-      members: deferredMembers,
-      journalEntries,
-      chartOfAccounts,
-      feePeriods,
-      today,
-    }) || lilaCut,
-    [lilaCut, deferredMembers, journalEntries, chartOfAccounts, feePeriods, today],
   );
   const monthKey = String(today).slice(0, 7);
   const seededMoves = useMemo(() => {
@@ -461,7 +452,9 @@ export default function DuesDueBanner({
           ) : null,
         })
         : unpaidTo ? (
-          <DueUnpaidAmountLink rows={unpaidRows} to={unpaidTo} />
+          unpaidHost
+            ? createPortal(<DueUnpaidAmountLink rows={unpaidRows} to={unpaidTo} />, unpaidHost)
+            : (unpaidHost === undefined ? <DueUnpaidAmountLink rows={unpaidRows} to={unpaidTo} /> : null)
         ) : (
           <>
             {afterCollect}

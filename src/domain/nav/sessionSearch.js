@@ -8,6 +8,7 @@ const ADMIN_SECTIONS = [
   { key: 'members_amet', title: 'AMET', keywords: 'amet cuota familiar individual vencimiento 18 tarifa 2,5' },
   { key: 'members_tenis', title: 'Tenis', keywords: 'tenis abono cancha padron disciplina 12000' },
   { key: 'members_bajas', title: 'Bajas y licencias', keywords: 'bajas licencias listado pdf excel padron renuncia mora app' },
+  { key: 'members_vinculos', title: 'Revisión de vínculos', keywords: 'revision vinculos familias fichas titular integrante grupo' },
   { key: 'colonia', title: 'Colonia', keywords: 'colonia verano inscripcion natacion chicos temporada' },
   { key: 'members_stats', title: 'Estadísticas', keywords: 'estadisticas edades rango etario ingresos horarios pagos padrón graficos excel pdf jev' },
   { key: 'dues', title: 'Cuotas', keywords: 'cuotas socios liquidacion vencimiento saldos cuentas' },
@@ -115,7 +116,7 @@ export function searchSession({
       ? 'pool'
       : section.key === 'gate_porter_books'
         ? 'gate_income'
-        : (section.key === 'members_search' || section.key === 'members_app' || section.key === 'members_amet' || section.key === 'members_tenis' || section.key === 'members_stats' || section.key === 'members_bajas')
+        : (section.key === 'members_search' || section.key === 'members_app' || section.key === 'members_amet' || section.key === 'members_tenis' || section.key === 'members_stats' || section.key === 'members_bajas' || section.key === 'members_vinculos')
           ? 'members'
           : section.key;
     if (!allowed.has(permittedKey)) return;
@@ -133,7 +134,7 @@ export function searchSession({
         ? 'Pileta'
         : section.key === 'gate_porter_books'
           ? 'Ingresos portería'
-          : (section.key === 'members_search' || section.key === 'members_app' || section.key === 'members_amet' || section.key === 'members_tenis' || section.key === 'members_stats' || section.key === 'members_bajas')
+          : (section.key === 'members_search' || section.key === 'members_app' || section.key === 'members_amet' || section.key === 'members_tenis' || section.key === 'members_stats' || section.key === 'members_bajas' || section.key === 'members_vinculos')
             ? 'Socios'
             : 'Sección',
       path,

@@ -243,19 +243,19 @@ export default function AmetMembersPanel({
 
       {flash ? <p className="dues-flash" role="status">{flash}</p> : null}
 
-      <div className="amet-desk__filters" role="group" aria-label="Filtros AMET">
-        <button type="button" className={`amet-desk__filter${kindFilter === 'all' ? ' is-on' : ''}`} onClick={() => setFilter('all')}>
-          Todos <b>{ametMembers.length}</b>
+      <div className="members-panel-rail amet-desk__filters" role="group" aria-label="Filtros AMET">
+        <button type="button" className={`members-panel-tab${kindFilter === 'all' ? ' is-on' : ''}`} style={{ '--panel-accent': 'var(--emerald-accent)' }} onClick={() => setFilter('all')}>
+          <span>Todos</span><b>{ametMembers.length}</b>
         </button>
-        <button type="button" className={`amet-desk__filter${kindFilter === 'familiar' ? ' is-on' : ''}`} onClick={() => setFilter('familiar')}>
-          Familiar <b>{familiar.length}</b>
+        <button type="button" className={`members-panel-tab${kindFilter === 'familiar' ? ' is-on' : ''}`} style={{ '--panel-accent': 'var(--emerald-accent)' }} onClick={() => setFilter('familiar')}>
+          <span>Familiar</span><b>{familiar.length}</b>
         </button>
-        <button type="button" className={`amet-desk__filter${kindFilter === 'individual' ? ' is-on' : ''}`} onClick={() => setFilter('individual')}>
-          Individual <b>{individual.length}</b>
+        <button type="button" className={`members-panel-tab${kindFilter === 'individual' ? ' is-on' : ''}`} style={{ '--panel-accent': 'var(--primary-gold)' }} onClick={() => setFilter('individual')}>
+          <span>Individual</span><b>{individual.length}</b>
         </button>
-        <button type="button" className={`amet-desk__filter is-debt${kindFilter === 'debt' ? ' is-on' : ''}`} onClick={() => setFilter('debt')}>
-          Con saldo <b>{withDebt.length}</b>
-          <span>{formatCurrency(debtTotal)}</span>
+        <button type="button" className={`members-panel-tab${kindFilter === 'debt' ? ' is-on' : ''}`} style={{ '--panel-accent': '#b4534a' }} onClick={() => setFilter('debt')}>
+          <span>Con saldo</span><b>{withDebt.length}</b>
+          <span className="amet-desk__debt-note">{formatCurrency(debtTotal)}</span>
         </button>
       </div>
 
@@ -357,20 +357,20 @@ export default function AmetMembersPanel({
                           href={`https://wa.me/${wa}`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="amet-desk__wa"
+                          className="btn btn-secondary btn-sm amet-desk__wa"
                           title={`WhatsApp ${m.phone}`}
                           aria-label={`WhatsApp ${m.name}`}
                         >
-                          <WhatsAppIcon size={15} />
+                          <WhatsAppIcon size={13} />
                         </a>
                       ) : null}
                       {canCollect && m.balance > 0 ? (
                         <button
                           type="button"
-                          className="btn btn-sm btn-primary"
+                          className="btn btn-primary btn-sm"
                           onClick={() => setCollectMember(m)}
                         >
-                          <Banknote size={14} /> Cobrar
+                          <Banknote size={13} /> Cobrar
                         </button>
                       ) : (
                         <span className="amet-desk__idle">—</span>

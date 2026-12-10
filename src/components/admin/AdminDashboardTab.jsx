@@ -181,6 +181,7 @@ export default function AdminDashboardTab({
   jevReview = null,
 }) {
   const navigate = useNavigate();
+  const [unpaidHost, setUnpaidHost] = useState(null);
   const [alertIndex, setAlertIndex] = useState(0);
   const alertHold = useRef(false);
   const [agendaDay, setAgendaDay] = useState(null);
@@ -778,6 +779,7 @@ export default function AdminDashboardTab({
               tierCatalog={tierCatalog}
               cashMovements={cashMoves}
               unpaidTo="/panel/dues?resumen=unpaid"
+              unpaidHost={showRosterColumn ? unpaidHost : undefined}
             />
           ) : null}
           <div className="ops-dash-actions" aria-label="Accesos rápidos">
@@ -1379,6 +1381,8 @@ export default function AdminDashboardTab({
               </div>
             </article>
           ) : null}
+
+          <div ref={setUnpaidHost} className="ops-unpaid-slot" />
 
           {permittedTabs.includes('surveys') && surveys.length > 0 ? (
             <button type="button" className="ops-chip ops-tile ops-tile--revista" onClick={() => goToTab('surveys')}>

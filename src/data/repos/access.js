@@ -103,6 +103,23 @@ export async function insertAccessLog(log, memberDbId = null) {
   return M.accessLogFromRow(saved);
 }
 
+export async function listMemberPoolAccesses(memberId, memberNumber, { limit = 120 } = {}) {
+  const filters = [];
+  if (memberNumber) filters.push(`member_number.eq.${memberNumber}`);
+  if (memberId) filters.push(`member_id.eq.${memberId}`);
+  if (!filters.length) return [];
+  const rows = await unwrap(
+    sb()
+      .from('pool_accesses')
+      .select('id, access_date, kind, status, payment_amount, payment_concept, payment_method, source, created_at')
+      .or(filters.join(','))
+      .order('access_date', { ascending: false })
+      .limit(Math.max(1, Number(limit) || 120)),
+    'No se pudo leer la pileta del socio',
+  );
+  return rows || [];
+}
+
 export async function listPoolAccesses({ limit = 2000 } = {}) {
   const rows = await unwrap(
     sb()

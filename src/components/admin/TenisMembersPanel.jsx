@@ -193,7 +193,6 @@ export default function TenisMembersPanel({
         // Cuenta = titular del hogar (lista completa del padrón). Si falta, no tumbar la UI.
         const account = billingAccountMember(m, list) || m;
         const tennisAmount = Number(duesTennisAbonoAmount(m, today)) || 0;
-        const balance = Math.max(0, Number(account.outstandingBalance) || 0);
         const dependent = isFamilyDependent(m) || !isTitularMember(m);
         const ledgerLines = ledgerByNumber[String(memberNumberOf(account) || '')] || account.feeLedgerLines;
         const priced = Array.isArray(ledgerLines)
@@ -210,16 +209,14 @@ export default function TenisMembersPanel({
           accountId: account.memberId || account.id,
           accountName: account.name || '',
           accountNumber: memberNumberOf(account) || '',
-          balance,
           lastTennisPayment,
           role: dependent ? 'familiar' : 'titular',
-          standing: balance > 0 ? 'deuda' : 'al_dia',
           tennisPending: tennisOpen.length > 0,
           tennisOpenAmount: tennisOpen.reduce((sum, row) => sum + (Number(row.capital) || 0), 0),
         };
       })
       .toSorted((a, b) => (Number(b.tennisPending) - Number(a.tennisPending))
-        || (b.balance - a.balance)
+        || ((Number(b.tennisOpenAmount) || 0) - (Number(a.tennisOpenAmount) || 0))
         || String(a.name || '').localeCompare(String(b.name || ''), 'es'));
   }, [members, ledgerByNumber, ledgerReady]);
 
@@ -232,17 +229,24 @@ export default function TenisMembersPanel({
     [tennisRows],
   );
   const withDebt = useMemo(
-    () => tennisRows.filter((m) => m.tennisPending || m.balance > 0),
+    () => tennisRows.filter((m) => (Number(m.tennisOpenAmount) || 0) > 0),
     [tennisRows],
   );
   const monthTotal = useMemo(
     () => tennisRows.reduce((sum, m) => sum + (Number(m.tennisAmount) || 0), 0),
     [tennisRows],
   );
-  const debtTotal = useMemo(
-    () => withDebt.reduce((sum, m) => sum + (Number(m.balance) || 0), 0),
-    [withDebt],
-  );
+  const debtTotal = useMemo(() => {
+    const seen = new Set();
+    let sum = 0;
+    for (const row of withDebt) {
+      const key = String(row.accountId || '');
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      sum += Number(row.tennisOpenAmount) || 0;
+    }
+    return sum;
+  }, [withDebt]);
   const accountsWithDebt = useMemo(() => {
     const seen = new Set();
     let n = 0;
@@ -348,7 +352,7 @@ export default function TenisMembersPanel({
             <strong className="tabular-nums">{formatCurrency(monthTotal)}</strong>
           </div>
           <div className="tenis-desk__kpi is-debt">
-            <span>Cuentas con saldo</span>
+            <span>Abono pendiente</span>
             <strong className="tabular-nums">{accountsWithDebt.toLocaleString('es-AR')}</strong>
           </div>
         </div>
@@ -366,19 +370,19 @@ export default function TenisMembersPanel({
         />
       ) : null}
 
-      <div className="tenis-desk__filters" role="group" aria-label="Filtros tenis">
-        <button type="button" className={`tenis-desk__filter${kindFilter === 'all' ? ' is-on' : ''}`} onClick={() => setFilter('all')}>
-          Todos <b>{tennisRows.length}</b>
+      <div className="members-panel-rail tenis-desk__filters" role="group" aria-label="Filtros tenis">
+        <button type="button" className={`members-panel-tab${kindFilter === 'all' ? ' is-on' : ''}`} style={{ '--panel-accent': 'var(--emerald-accent)' }} onClick={() => setFilter('all')}>
+          <span>Todos</span><b>{tennisRows.length}</b>
         </button>
-        <button type="button" className={`tenis-desk__filter${kindFilter === 'titular' ? ' is-on' : ''}`} onClick={() => setFilter('titular')}>
-          Titulares <b>{titulares.length}</b>
+        <button type="button" className={`members-panel-tab${kindFilter === 'titular' ? ' is-on' : ''}`} style={{ '--panel-accent': 'var(--emerald-accent)' }} onClick={() => setFilter('titular')}>
+          <span>Titulares</span><b>{titulares.length}</b>
         </button>
-        <button type="button" className={`tenis-desk__filter${kindFilter === 'familiar' ? ' is-on' : ''}`} onClick={() => setFilter('familiar')}>
-          Grupo familiar <b>{familiares.length}</b>
+        <button type="button" className={`members-panel-tab${kindFilter === 'familiar' ? ' is-on' : ''}`} style={{ '--panel-accent': 'var(--emerald-accent)' }} onClick={() => setFilter('familiar')}>
+          <span>Grupo familiar</span><b>{familiares.length}</b>
         </button>
-        <button type="button" className={`tenis-desk__filter is-debt${kindFilter === 'debt' ? ' is-on' : ''}`} onClick={() => setFilter('debt')}>
-          Abono pendiente <b>{withDebt.length}</b>
-          <span>{formatCurrency(debtTotal)}</span>
+        <button type="button" className={`members-panel-tab${kindFilter === 'debt' ? ' is-on' : ''}`} style={{ '--panel-accent': '#b4534a' }} onClick={() => setFilter('debt')}>
+          <span>Abono pendiente</span><b>{accountsWithDebt}</b>
+          <span className="tenis-desk__debt-note">{ledgerReady ? formatCurrency(debtTotal) : '…'}</span>
         </button>
       </div>
 
@@ -407,7 +411,7 @@ export default function TenisMembersPanel({
               <th>Cuenta</th>
               <th>Categoría</th>
               <th className="tenis-desk__num">Abono</th>
-              <th className="tenis-desk__num">Saldo cuenta</th>
+              <th className="tenis-desk__num">Saldo tenis</th>
               <th>Acciones</th>
             </tr>
           </thead>
@@ -468,11 +472,11 @@ export default function TenisMembersPanel({
                   </td>
                   <td className="tenis-desk__num">
                     <div className="tenis-desk__saldo">
-                      <strong className={m.balance > 0 ? 'is-debt' : 'is-ok'}>
-                        {formatCurrency(m.balance)}
+                      <strong className={!ledgerReady ? '' : (m.tennisOpenAmount > 0 ? 'is-debt' : 'is-ok')}>
+                        {ledgerReady ? formatCurrency(m.tennisOpenAmount) : '…'}
                       </strong>
-                      <span className={`tenis-desk__status is-${m.standing}`}>
-                        {standingLabel(m.standing)}
+                      <span className={`tenis-desk__status is-${!ledgerReady ? 'wait' : (m.tennisOpenAmount > 0 ? 'deuda' : 'al_dia')}`}>
+                        {ledgerReady ? standingLabel(m.tennisOpenAmount > 0 ? 'deuda' : 'al_dia') : 'Leyendo'}
                       </span>
                     </div>
                   </td>
@@ -483,7 +487,7 @@ export default function TenisMembersPanel({
                           href={`https://wa.me/${wa}`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="tenis-desk__wa"
+                          className="btn btn-secondary btn-sm tenis-desk__wa"
                           title={`WhatsApp ${m.phone || m.account?.phone}`}
                           aria-label={`WhatsApp ${m.name}`}
                         >
@@ -493,7 +497,7 @@ export default function TenisMembersPanel({
                       {receipt ? (
                         <button
                           type="button"
-                          className="btn btn-sm btn-secondary tenis-desk__pdf"
+                          className="btn btn-secondary btn-sm tenis-desk__pdf"
                           disabled={pdfBusyId === receiptKey}
                           title="Descargar recibo de abono tenis"
                           aria-label={`Descargar recibo de ${m.name}`}
@@ -506,7 +510,7 @@ export default function TenisMembersPanel({
                       {canCollect && m.tennisPending ? (
                         <button
                           type="button"
-                          className="btn btn-primary tenis-desk__collect"
+                          className="btn btn-primary btn-sm tenis-desk__collect"
                           onClick={() => setCollectTarget({
                             account: m.account,
                             tennisAmount: m.tennisAmount,

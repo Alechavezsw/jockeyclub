@@ -174,6 +174,34 @@ export async function listColoniaSeasonPayments(seasonId) {
   return data || [];
 }
 
+export async function listColoniaPaymentsForEnrollments(enrollmentIds = []) {
+  requireCloud();
+  const ids = [...new Set((enrollmentIds || []).filter(Boolean))];
+  if (!ids.length) return [];
+  const { data, error } = await sb()
+    .from('colonia_payments')
+    .select('id, enrollment_id, amount, method, status, created_at')
+    .in('enrollment_id', ids)
+    .order('created_at', { ascending: false })
+    .limit(80);
+  if (error) mapRpcMissing(error, 'No se pudieron cargar los pagos de Colonia');
+  return data || [];
+}
+
+export async function listColoniaAttendanceForEnrollments(enrollmentIds = []) {
+  requireCloud();
+  const ids = [...new Set((enrollmentIds || []).filter(Boolean))];
+  if (!ids.length) return [];
+  const { data, error } = await sb()
+    .from('colonia_attendance')
+    .select('id, enrollment_id, day, status, note')
+    .in('enrollment_id', ids)
+    .order('day', { ascending: false })
+    .limit(120);
+  if (error) mapRpcMissing(error, 'No se pudo cargar la asistencia de Colonia');
+  return data || [];
+}
+
 export async function listColoniaPayments(enrollmentId) {
   requireCloud();
   const { data, error } = await sb()

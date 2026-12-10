@@ -1061,38 +1061,36 @@ export function MemberCredentialsModal({
       {notice ? <p style={{ margin: '0.5rem 0 0', fontSize: '0.78rem', color: 'var(--emerald-accent)' }}>{notice}</p> : null}
       {error ? <p className="conc-error" role="alert" style={{ marginTop: '0.65rem' }}>{error}</p> : null}
 
-      <div style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8, marginTop: '1rem' }}>
-        <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>
+      <div className="member-creds-actions">
+        <button type="button" className="btn btn-secondary btn-sm" onClick={onClose} disabled={busy}>
           {result ? 'Cerrar' : 'Cancelar'}
         </button>
         <button
           type="button"
-          className="btn btn-emerald"
+          className="btn btn-secondary btn-sm member-creds-actions__wa"
           disabled={busy || !canSend || !member.phone}
           title={member.phone ? 'Abrir WhatsApp con las credenciales' : 'La ficha no tiene celular'}
           onClick={() => onSendWhatsApp?.(shown)}
-          style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
         >
-          <WhatsAppIcon size={16} />
+          <WhatsAppIcon size={13} />
           {sending === 'whatsapp' ? 'Abriendo…' : 'WhatsApp'}
         </button>
         <button
           type="button"
-          className="btn btn-primary"
+          className="btn btn-secondary btn-sm"
           disabled={busy || !canSend}
           onClick={() => onSendEmail?.(shown)}
-          style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
         >
-          <Mail size={16} /> {sending === 'email' ? 'Enviando…' : 'Enviar por email'}
+          <Mail size={13} /> {sending === 'email' ? 'Enviando…' : 'Enviar por email'}
         </button>
         {!result ? (
           <button
             type="button"
-            className="btn btn-secondary"
+            className="btn btn-primary btn-sm"
             disabled={busy || !canSend}
             onClick={() => onGenerate?.(shown)}
           >
-            <KeyRound size={14} /> {busy && !sending ? 'Creando…' : 'Crear acceso'}
+            <KeyRound size={13} /> {busy && !sending ? 'Creando…' : 'Crear acceso'}
           </button>
         ) : null}
       </div>

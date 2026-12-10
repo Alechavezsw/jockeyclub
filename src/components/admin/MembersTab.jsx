@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Search, Filter, Plus, Check, CheckCircle2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Trash2, Users, UserMinus, UserPlus, X, CreditCard, Camera, FileDown, FileSpreadsheet, Pencil, KeyRound, MoreVertical } from 'lucide-react';
 import { duesOnJoin, isAmetDuesMember, isDuesExemptMember, pinDuesDueDate, toWhatsAppPhone } from '../../domain/members/dues';
@@ -48,17 +49,13 @@ import CollectDuesModal from './CollectDuesModal';
 import ModalDialog from '../ModalDialog';
 import FoldableSection from './FoldableSection';
 import FamilyGroupsPadron from './FamilyGroupsPadron';
-import FamilyReinstatementAudit from './FamilyReinstatementAudit';
-import HouseholdIntegrityPanel from './HouseholdIntegrityPanel';
-import FamilyMigrationRecoveryPanel from './FamilyMigrationRecoveryPanel';
 import MemberTiersPanel from './MemberTiersPanel';
 import MembershipMovesSection from './MembershipMovesSection';
 import InactiveMembersSection from './InactiveMembersSection';
 import MemberRequestsSection from './MemberRequestsSection';
 import { MemberBajaModal, MemberLifecycleModal, MemberCredentialsModal, MemberReactivateModal } from './MemberAdminModals';
-import { formatInstantAR, nowTimeAR, todayISODateAR, todayAR } from '../../lib/arDate';
+import { nowTimeAR, todayISODateAR, todayAR } from '../../lib/arDate';
 import { effectiveJoinDate } from '../../domain/members/membership';
-import { scanPadronHouseholdIssues } from '../../domain/members/householdIntegrity';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { repos } from '../../data/bootstrap';
 import { useAuth } from '../../context/AuthContext';
@@ -238,7 +235,7 @@ const EMPTY_PADRON_HOUSEHOLD = {
   byTier: [],
 };
 const MEMBERS_PANEL_STORAGE = 'membersPanel:v1';
-const MEMBERS_PANEL_IDS = ['requests', 'moves', 'inactive', 'tiers', 'titulares', 'padron', 'families', 'revision'];
+const MEMBERS_PANEL_IDS = ['requests', 'moves', 'inactive', 'tiers', 'titulares', 'padron', 'families'];
 const PADRON_LIST_PANELS = new Set(['titulares', 'padron']);
 
 function readMembersPanel(fallback = 'titulares') {
@@ -270,6 +267,13 @@ function memberStatusTone(status) {
   if (status === 'inactive') return { text: 'Baja', tone: 'baja' };
   if (status === 'suspended') return { text: 'Suspendida', tone: 'suspendida' };
   return { text: 'Habilitada', tone: 'ok' };
+}
+
+function joinDateNumbers(value) {
+  const day = String(value || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return '—';
+  const [year, month, date] = day.split('-');
+  return `${date}/${month}/${year}`;
 }
 
 function memberInitials(name = '') {
@@ -326,18 +330,59 @@ function TierChip({ tier, catalog, compact = false, nameOverride = '' }) {
   );
 }
 
+function MemberRowMenu({ anchorRef, children }) {
+  const menuRef = useRef(null);
+  const [box, setBox] = useState(null);
+  useEffect(() => {
+    const place = () => {
+      const anchor = anchorRef.current;
+      const menu = menuRef.current;
+      if (!anchor) return;
+      const rect = anchor.getBoundingClientRect();
+      const width = Math.max(176, menu?.offsetWidth || 176);
+      const height = menu?.offsetHeight || 210;
+      let left = rect.right - width;
+      left = Math.max(8, Math.min(left, window.innerWidth - width - 8));
+      let top = rect.bottom + 6;
+      if (top + height > window.innerHeight - 8) top = Math.max(8, rect.top - height - 6);
+      setBox((prev) => (
+        prev && prev.top === top && prev.left === left ? prev : { top, left }
+      ));
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [anchorRef]);
+  return createPortal(
+    <div
+      ref={menuRef}
+      className="member-row-menu-panel is-floating"
+      role="menu"
+      style={box ? { top: box.top, left: box.left } : { visibility: 'hidden' }}
+    >
+      {children}
+    </div>,
+    document.body,
+  );
+}
+
 function PadronStatCard({ label, value, color, active, onClick }) {
+  const shown = typeof value === 'number' ? value.toLocaleString('es-AR') : value;
   return (
     <button
       type="button"
-      className={`members-stat-card${active ? ' is-on' : ''}`}
+      className={`members-panel-tab${active ? ' is-on' : ''}`}
       onClick={onClick}
-      style={color ? { '--stat-accent': color } : undefined}
+      style={color ? { '--panel-accent': color } : undefined}
       aria-pressed={active}
       title={label}
     >
-      <b>{Number(value || 0).toLocaleString('es-AR')}</b>
       <span>{label}</span>
+      <b className="tabular-nums">{shown}</b>
     </button>
   );
 }
@@ -1004,6 +1049,152 @@ function MemberAltaForm({ formError, onCancel, onSubmit, tiers, tierCatalog, dis
   );
 }
 
+function CategoryFilter({ value, tiers, onChange }) {
+  const options = useMemo(() => [
+    { id: 'todos', name: 'Todas las categorías' },
+    ...tiers.map((tier) => ({ id: tier.id, name: tier.name })),
+  ], [tiers]);
+  const selected = Math.max(0, options.findIndex((option) => option.id === value));
+  const current = options[selected] || options[0];
+  const [open, setOpen] = useState(false);
+  const [cursor, setCursor] = useState(selected);
+  const rootRef = useRef(null);
+  const menuRef = useRef(null);
+  const [box, setBox] = useState(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const place = () => {
+      const node = rootRef.current;
+      if (!node) return;
+      const rect = node.getBoundingClientRect();
+      const width = Math.min(Math.max(rect.width, 360), window.innerWidth - 24);
+      let left = rect.left;
+      if (left + width > window.innerWidth - 12) left = Math.max(12, window.innerWidth - 12 - width);
+      const estimated = Math.min(options.length * 48 + 20, Math.round(window.innerHeight * 0.7));
+      let top = rect.bottom + 8;
+      if (top + estimated > window.innerHeight - 12) top = Math.max(12, rect.top - 8 - estimated);
+      setBox((prev) => (
+        prev && prev.top === top && prev.left === left && prev.width === width
+          ? prev
+          : { top, left, width }
+      ));
+    };
+    place();
+    const onPointer = (event) => {
+      const target = event.target;
+      if (rootRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    document.addEventListener('mousedown', onPointer);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+      document.removeEventListener('mousedown', onPointer);
+    };
+  }, [open, options.length]);
+
+  useEffect(() => {
+    if (!open || !box) return;
+    menuRef.current?.focus();
+  }, [open, box]);
+
+  useEffect(() => {
+    if (!open) return;
+    menuRef.current?.querySelector('[data-cursor="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [open, cursor]);
+
+  function choose(id) {
+    onChange(id);
+    setOpen(false);
+    rootRef.current?.querySelector('button')?.focus();
+  }
+
+  function onMenuKey(event) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      setOpen(false);
+      rootRef.current?.querySelector('button')?.focus();
+      return;
+    }
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      setCursor((index) => Math.min(options.length - 1, index + 1));
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      setCursor((index) => Math.max(0, index - 1));
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      setCursor(0);
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      setCursor(options.length - 1);
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      const option = options[cursor];
+      if (option) choose(option.id);
+    }
+  }
+
+  return (
+    <div className="members-toolbar-filter" ref={rootRef}>
+      <span className="members-toolbar-filter-ico" aria-hidden="true">
+        <Filter size={14} />
+      </span>
+      <button
+        type="button"
+        className="members-toolbar-select"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label="Filtrar por categoría"
+        onClick={() => {
+          setCursor(selected);
+          setOpen((isOpen) => !isOpen);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            setCursor(selected);
+            setOpen(true);
+          }
+        }}
+      >
+        {current?.name || 'Todas las categorías'}
+      </button>
+      {open && box ? createPortal(
+        <ul
+          ref={menuRef}
+          className="members-tier-menu"
+          role="listbox"
+          aria-label="Filtrar por categoría"
+          tabIndex={-1}
+          style={{ top: box.top, left: box.left, width: box.width }}
+          onKeyDown={onMenuKey}
+        >
+          {options.map((option, index) => (
+            <li key={option.id} role="none">
+              <button
+                type="button"
+                role="option"
+                aria-selected={option.id === value}
+                data-cursor={index === cursor ? 'true' : undefined}
+                className={index === cursor ? 'is-cursor' : undefined}
+                onMouseEnter={() => setCursor(index)}
+                onClick={() => choose(option.id)}
+              >
+                {option.name}
+              </button>
+            </li>
+          ))}
+        </ul>,
+        document.body,
+      ) : null}
+    </div>
+  );
+}
+
 /** Gestión de socios titulares y adherentes familiares. */
 export default function MembersTab({
   members,
@@ -1054,8 +1245,6 @@ export default function MembersTab({
   const [inactiveCount, setInactiveCount] = useState(null);
   const [inactiveReady, setInactiveReady] = useState(false);
   const [inactiveLoading, setInactiveLoading] = useState(false);
-  const [padronReview, setPadronReview] = useState(null);
-  const [padronReviewError, setPadronReviewError] = useState('');
   const [membersPanel, setMembersPanel] = useState(() => readMembersPanel('titulares'));
   const [searchQuery, setSearchQuery] = useState('');
   const [requestFocus, setRequestFocus] = useState(null);
@@ -1069,6 +1258,7 @@ export default function MembersTab({
   const [formError, setFormError] = useState('');
   const [expandedMemberId, setExpandedMemberId] = useState(null);
   const [actionsMenuId, setActionsMenuId] = useState(null);
+  const actionsBtnRef = useRef(null);
   const [cardMember, setCardMember] = useState(null);
   const [collectMember, setCollectMember] = useState(null);
   const [altaPayDraft, setAltaPayDraft] = useState(null);
@@ -1290,7 +1480,7 @@ export default function MembersTab({
   useEffect(() => {
     if (!actionsMenuId) return undefined;
     const closeOnOutsideClick = (e) => {
-      if (!e.target.closest?.('.member-row-actions')) setActionsMenuId(null);
+      if (!e.target.closest?.('.member-row-actions, .member-row-menu-panel')) setActionsMenuId(null);
     };
     document.addEventListener('mousedown', closeOnOutsideClick);
     return () => document.removeEventListener('mousedown', closeOnOutsideClick);
@@ -1347,14 +1537,14 @@ export default function MembersTab({
     return accessOpen + joinOpen;
   }, [portalAccessRequests, membershipApplications]);
 
-  const selectMembersPanel = useCallback((panelId) => {
+  const selectMembersPanel = useCallback((panelId, keepFilters = false) => {
     if (!MEMBERS_PANEL_IDS.includes(panelId)) return;
     setMembersPanel(panelId);
     if (panelId === 'inactive') setSearchQuery('');
-    if (panelId === 'titulares') {
+    if (!keepFilters && panelId === 'titulares') {
       setQuickFilter('activos');
       setTierFilter('todos');
-    } else if (panelId === 'padron') {
+    } else if (!keepFilters && panelId === 'padron') {
       setQuickFilter(null);
       setTierFilter('todos');
     }
@@ -1428,31 +1618,6 @@ export default function MembersTab({
     () => (padronStatsReady ? listFamilyGroups(searchDirectory) : []),
     [padronStatsReady, searchDirectory],
   );
-  const reviewDirectory = Array.isArray(padronReview)
-    ? padronReview
-    : (membersPanel === 'revision' ? members : null);
-  const householdIntegrityIssues = useMemo(
-    () => (Array.isArray(padronReview) ? scanPadronHouseholdIssues(padronReview) : []),
-    [padronReview],
-  );
-  const householdIntegrityCount = padronReviewError
-    ? null
-    : (Array.isArray(padronReview) ? householdIntegrityIssues.length : null);
-
-  useEffect(() => {
-    if (membersPanel !== 'revision' || !isSupabaseConfigured || padronReview) return undefined;
-    let cancelled = false;
-    repos.listMembers({ scope: 'all' })
-      .then((rows) => {
-        if (!cancelled) setPadronReview(Array.isArray(rows) ? rows : []);
-      })
-      .catch((err) => {
-        if (!cancelled) setPadronReviewError(err?.message || 'No se pudo leer el padrón completo.');
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [membersPanel, padronReview]);
 
   const filteredFamilies = useMemo(() => {
     const q = searchQuery.trim();
@@ -2084,7 +2249,6 @@ export default function MembersTab({
     };
     if (fresh.length) {
       setMembers?.(merge);
-      setPadronReview(rows => rows && merge(rows));
     }
     refreshSearch();
     setReactivationEpoch(n => n + 1);
@@ -2473,7 +2637,7 @@ export default function MembersTab({
 
   useEffect(() => {
     if (!isSearching) return;
-    if (membersPanel === 'families' || membersPanel === 'revision' || membersPanel === 'inactive') return;
+    if (membersPanel === 'families' || membersPanel === 'inactive') return;
     if (!PADRON_LIST_PANELS.has(membersPanel)) selectMembersPanel('padron');
   }, [isSearching, membersPanel, selectMembersPanel]);
 
@@ -2635,25 +2799,14 @@ export default function MembersTab({
 
       {showPadronChrome ? (
       <div className="admin-filters members-toolbar" role="toolbar" aria-label="Herramientas del padrón">
-        <label className="members-toolbar-filter">
-          <span className="members-toolbar-filter-ico" aria-hidden="true">
-            <Filter size={14} />
-          </span>
-          <select
-            className="members-toolbar-select"
-            value={tierFilter}
-            onChange={(e) => {
-              setQuickFilter(null);
-              setTierFilter(e.target.value);
-            }}
-            aria-label="Filtrar por categoría"
-          >
-            <option value="todos">Todas las categorías</option>
-            {tiers.map((tier) => (
-              <option key={tier.id} value={tier.id}>{tier.name}</option>
-            ))}
-          </select>
-        </label>
+        <CategoryFilter
+          value={tierFilter}
+          tiers={tiers}
+          onChange={(next) => {
+            setQuickFilter(null);
+            setTierFilter(next);
+          }}
+        />
 
         <div className="members-toolbar-divider" aria-hidden="true" />
 
@@ -2732,79 +2885,8 @@ export default function MembersTab({
         </div>
       ) : null}
 
-      {showPadronChrome ? (
-      <div className="members-stat-cards" aria-label="Resumen del padrón">
-        <PadronStatCard
-          label="Titulares"
-          value={titularesCount || household.titularesActivos}
-          color={PADRON_FIXED_CARD_COLORS.activos}
-          active={activePanel === 'titulares' || quickFilter === 'activos'}
-          onClick={() => {
-            selectMembersPanel('titulares');
-          }}
-        />
-        <PadronStatCard
-          label="Grupo familiar"
-          value={padronStatsReady ? household.integrantesActivos : '…'}
-          color={PADRON_FIXED_CARD_COLORS.familia}
-          active={quickFilter === 'familia'}
-          onClick={() => {
-            setQuickFilter((cur) => (cur === 'familia' ? null : 'familia'));
-            setTierFilter('todos');
-            selectMembersPanel('padron');
-          }}
-        />
-        <PadronStatCard
-          label="Altas"
-          value={SOCIETAS_MEMBERSHIP_ALTAS.length}
-          color={PADRON_FIXED_CARD_COLORS.altas}
-          active={quickFilter === 'altas'}
-          onClick={() => {
-            setQuickFilter((cur) => (cur === 'altas' ? null : 'altas'));
-            setTierFilter('todos');
-            selectMembersPanel('padron');
-          }}
-        />
-        <PadronStatCard
-          label="Bajas"
-          value={uniqueBajas(SOCIETAS_MEMBERSHIP_BAJAS).length}
-          color={PADRON_FIXED_CARD_COLORS.bajas}
-          active={quickFilter === 'bajas'}
-          onClick={() => {
-            setQuickFilter((cur) => (cur === 'bajas' ? null : 'bajas'));
-            setTierFilter('todos');
-            selectMembersPanel('padron');
-          }}
-        />
-        {[
-          household.byTier.find((tier) => tier.name?.toUpperCase() === 'SOCIO INDIVIDUAL'),
-          household.byTier.find((tier) => String(tier.id).toLowerCase() === 'socio_individual_amet'
-            || tier.name?.toUpperCase() === 'SOCIO INDIVIDUAL (AMET)'),
-          household.byTier.find((tier) => String(tier.id).toLowerCase() === 'grupo_familiar_familiar'
-            || tier.name?.toUpperCase() === 'GRUPO FAMILIAR (FAMILIAR)'),
-          household.byTier.find((tier) => String(tier.id).toLowerCase() === 'socio_familiar_amet'
-            || tier.name?.toUpperCase() === 'SOCIO FAMILIAR (AMET)'),
-          household.byTier.find((tier) => String(tier.id).toLowerCase() === 'grupo_familiar_amet'
-            || tier.name?.toUpperCase() === 'GRUPO FAMILIAR (AMET)'),
-        ].filter(Boolean).map((tier) => (
-          <PadronStatCard
-            key={tier.id}
-            label={tier.name}
-            value={tier.count}
-            color={tier.color}
-            active={!quickFilter && String(tierFilter).toLowerCase() === String(tier.id).toLowerCase()}
-            onClick={() => {
-              const id = String(tier.id);
-              setQuickFilter(null);
-              setTierFilter((cur) => (String(cur).toLowerCase() === id.toLowerCase() ? 'todos' : id));
-              selectMembersPanel('padron');
-            }}
-          />
-        ))}
-      </div>
-      ) : null}
-
-      <div className="members-panel-rail" role="tablist" aria-label="Secciones del padrón">
+      <div className="members-panel-rail" aria-label="Secciones del padrón">
+        <div className="members-panel-tabs" role="tablist" aria-label="Secciones del padrón">
         {[
           { id: 'requests', label: 'Solicitudes', count: openRequestsCount, accent: 'var(--emerald-accent)' },
           { id: 'moves', label: 'Altas y bajas', count: null, accent: '#c23b3b' },
@@ -2828,12 +2910,6 @@ export default function MembersTab({
             accent: 'var(--emerald-accent)',
           },
           { id: 'families', label: 'Familias', count: filteredFamilies.length, accent: '#b08d57' },
-          {
-            id: 'revision',
-            label: 'Revisión vínculos',
-            count: householdIntegrityCount,
-            accent: '#c45c26',
-          },
         ].map((tab) => (
           <button
             key={tab.id}
@@ -2848,6 +2924,69 @@ export default function MembersTab({
             {tab.count != null ? <b className="tabular-nums">{Number(tab.count).toLocaleString('es-AR')}</b> : null}
           </button>
         ))}
+        </div>
+        {showPadronChrome ? (
+        <div className="members-panel-filters" aria-label="Resumen del padrón">
+          <PadronStatCard
+            label="Grupo familiar"
+            value={padronStatsReady ? household.integrantesActivos : '…'}
+            color={PADRON_FIXED_CARD_COLORS.familia}
+            active={quickFilter === 'familia'}
+            onClick={() => {
+              selectMembersPanel('padron', true);
+              setQuickFilter((cur) => (cur === 'familia' ? null : 'familia'));
+              setTierFilter('todos');
+            }}
+          />
+          <PadronStatCard
+            label="Altas"
+            value={SOCIETAS_MEMBERSHIP_ALTAS.length}
+            color={PADRON_FIXED_CARD_COLORS.altas}
+            active={quickFilter === 'altas'}
+            onClick={() => {
+              selectMembersPanel('padron', true);
+              setQuickFilter((cur) => (cur === 'altas' ? null : 'altas'));
+              setTierFilter('todos');
+            }}
+          />
+          <PadronStatCard
+            label="Bajas"
+            value={uniqueBajas(SOCIETAS_MEMBERSHIP_BAJAS).length}
+            color={PADRON_FIXED_CARD_COLORS.bajas}
+            active={quickFilter === 'bajas'}
+            onClick={() => {
+              selectMembersPanel('padron', true);
+              setQuickFilter((cur) => (cur === 'bajas' ? null : 'bajas'));
+              setTierFilter('todos');
+            }}
+          />
+          {[
+            household.byTier.find((tier) => tier.name?.toUpperCase() === 'SOCIO INDIVIDUAL'),
+            household.byTier.find((tier) => String(tier.id).toLowerCase() === 'socio_individual_amet'
+              || tier.name?.toUpperCase() === 'SOCIO INDIVIDUAL (AMET)'),
+            household.byTier.find((tier) => String(tier.id).toLowerCase() === 'grupo_familiar_familiar'
+              || tier.name?.toUpperCase() === 'GRUPO FAMILIAR (FAMILIAR)'),
+            household.byTier.find((tier) => String(tier.id).toLowerCase() === 'socio_familiar_amet'
+              || tier.name?.toUpperCase() === 'SOCIO FAMILIAR (AMET)'),
+            household.byTier.find((tier) => String(tier.id).toLowerCase() === 'grupo_familiar_amet'
+              || tier.name?.toUpperCase() === 'GRUPO FAMILIAR (AMET)'),
+          ].filter(Boolean).map((tier) => (
+            <PadronStatCard
+              key={tier.id}
+              label={tier.name}
+              value={tier.count}
+              color={tier.color}
+              active={!quickFilter && String(tierFilter).toLowerCase() === String(tier.id).toLowerCase()}
+              onClick={() => {
+                const id = String(tier.id);
+                selectMembersPanel('padron', true);
+                setQuickFilter(null);
+                setTierFilter((cur) => (String(cur).toLowerCase() === id.toLowerCase() ? 'todos' : id));
+              }}
+            />
+          ))}
+        </div>
+        ) : null}
       </div>
 
       {activePanel === 'requests' ? (
@@ -2954,7 +3093,7 @@ export default function MembersTab({
           <thead>
             <tr>
               <th>Socio Titular</th>
-              <th>Credencial ID</th>
+              <th className="members-padron-id-h">Nº</th>
               <th>Categoría</th>
               <th>Ingreso</th>
               <th>Contacto</th>
@@ -3053,7 +3192,7 @@ export default function MembersTab({
                     />
                   </td>
                   <td data-label="Ingreso" className="members-padron-join">
-                    {formatInstantAR(effectiveJoinDate(m))}
+                    {joinDateNumbers(effectiveJoinDate(m))}
                   </td>
                   <td data-label="Contacto" className="members-padron-phone">
                     <MemberWhatsAppLink phone={m.phone} name={m.name} />
@@ -3062,12 +3201,7 @@ export default function MembersTab({
                     {(() => {
                       const standing = memberDuesStandingSummary(m);
                       return (
-                    <span style={{
-                      fontWeight: '600',
-                      color: standing.clear
-                        ? (standing.kind === 'clear' ? 'var(--emerald-accent)' : 'var(--text-secondary)')
-                        : 'var(--warning-accent)'
-                     }}>
+                    <span className={`members-padron-due${standing.clear ? (standing.kind === 'clear' ? ' is-clear' : ' is-quiet') : ' is-due'}`}>
                       {duesStandingDisplayAmount(standing, formatCurrency)}
                     </span>
                       );
@@ -3085,7 +3219,10 @@ export default function MembersTab({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setActionsMenuId((cur) => (cur === m.memberId ? null : m.memberId))}
+                        onClick={(event) => {
+                          actionsBtnRef.current = event.currentTarget;
+                          setActionsMenuId((cur) => (cur === m.memberId ? null : m.memberId));
+                        }}
                         className="btn btn-secondary btn-xs"
                         title="Más acciones"
                         aria-expanded={actionsMenuId === m.memberId}
@@ -3093,7 +3230,7 @@ export default function MembersTab({
                         <MoreVertical size={12} />
                       </button>
                       {actionsMenuId === m.memberId && (
-                        <div className="member-row-menu-panel" role="menu">
+                        <MemberRowMenu anchorRef={actionsBtnRef}>
                           <button
                             type="button"
                             role="menuitem"
@@ -3157,7 +3294,7 @@ export default function MembersTab({
                               <Trash2 size={13} /> Eliminar
                             </button>
                           )}
-                        </div>
+                        </MemberRowMenu>
                       )}
                     </div>
                   </td>
@@ -3181,8 +3318,7 @@ export default function MembersTab({
                                 setShowAddAdherentId(showAddAdherentId === m.memberId ? null : m.memberId);
                               }
                             }}
-                            className="btn btn-secondary btn-sm"
-                            style={{ padding: '0.2rem 0.5rem', fontSize: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.2rem' }}
+                            className="btn btn-secondary btn-sm members-add-adherent"
                           >
                             <UserPlus size={12} /> Agregar Adherente
                           </button>
@@ -3349,14 +3485,13 @@ export default function MembersTab({
                                     </span>
                                   </td>
                                   <td style={{ fontSize: '0.8rem', padding: '0.4rem', textAlign: 'right' }}>
-                                    <div style={{ display: 'inline-flex', gap: '0.25rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                                    <div className="members-family-actions">
                                       {adh.fromPadron && adh.memberId ? (
                                         <>
                                           <button
                                             type="button"
                                             onClick={() => onOpenProfile?.(adh.memberId)}
                                             className="btn btn-secondary btn-sm"
-                                            style={{ padding: '0.15rem 0.4rem', fontSize: '0.7rem' }}
                                           >
                                             Ver ficha
                                           </button>
@@ -3368,7 +3503,6 @@ export default function MembersTab({
                                                 <button
                                                   type="button"
                                                   className="btn btn-secondary btn-sm"
-                                                  style={{ padding: '0.15rem 0.4rem', fontSize: '0.7rem', display: 'inline-flex', alignItems: 'center', gap: 4 }}
                                                   title="Sacar del grupo: queda titular con categoría propia"
                                                   onClick={async () => {
                                                     if (!updateMember) return;
@@ -3395,7 +3529,6 @@ export default function MembersTab({
                                                   <button
                                                     type="button"
                                                     className="btn btn-danger btn-sm"
-                                                    style={{ padding: '0.15rem 0.4rem', fontSize: '0.7rem', display: 'inline-flex', alignItems: 'center', gap: 4 }}
                                                     title="Dar de baja con motivo"
                                                     onClick={() => openLifecycle(source, 'delete')}
                                                   >
@@ -3411,14 +3544,12 @@ export default function MembersTab({
                                           <button
                                             onClick={() => handleToggleAdherentStatus(m.memberId, adh.id)}
                                             className="btn btn-secondary btn-sm"
-                                            style={{ padding: '0.15rem 0.4rem', fontSize: '0.7rem' }}
                                           >
                                             {adh.status === 'active' ? 'Suspender' : 'Habilitar'}
                                           </button>
                                           <button
                                             onClick={() => handleDeleteAdherent(m.memberId, adh.id)}
                                             className="btn btn-danger btn-sm"
-                                            style={{ padding: '0.15rem 0.4rem', fontSize: '0.7rem', display: 'flex', alignItems: 'center' }}
                                           >
                                             <Trash2 size={10} />
                                           </button>
@@ -3490,50 +3621,6 @@ export default function MembersTab({
           onOpenProfile={onOpenProfile}
           forceOpen={isSearching}
         />
-      ) : null}
-
-      {activePanel === 'revision' && isSupabaseConfigured && allowPadronWrite
-        && (user?.role === 'superadmin' || user?.roles?.some?.(r => (typeof r === 'string' ? r : r?.roleKey || r?.key) === 'superadmin')) ? (
-        <FamilyMigrationRecoveryPanel formatCurrency={formatCurrency} onChanged={() => {
-          setPadronReview(null);
-          setReactivationEpoch(n=>n+1);
-          refreshSearch();
-          repos.listMembers({scope:'active'}).then(rows=>setMembers?.(rows)).catch(()=>setActionFlash('Operación registrada. Actualizá el padrón.'));
-        }}/>
-      ) : null}
-
-      {activePanel === 'revision' ? (
-        <details className="household-integrity-panel" open={!(isSupabaseConfigured && allowPadronWrite && (user?.role === 'superadmin' || user?.roles?.some?.(r => (typeof r === 'string' ? r : r?.roleKey || r?.key) === 'superadmin'))) || undefined}>
-          <summary><strong>Otras revisiones del padrón y bajas documentadas</strong></summary>
-      {activePanel === 'revision' && isSupabaseConfigured && allowPadronWrite && canChangeHouseholdTitularidad(user) ? (
-        <FamilyReinstatementAudit
-          reactivationEpoch={reactivationEpoch}
-          onReactivate={openReactivate}
-          onOpenProfile={onOpenProfile}
-          onCorrected={({ id, principal, groupName }) => {
-            const patch = { familyPrincipalNumber: principal, familyGroupName: groupName };
-            const refresh = rows => rows?.map(row => row.id === id
-              ? { ...row, ...patch, meta: { ...row.meta, ...patch } } : row) ?? rows;
-            setMembers?.(refresh);
-            setPadronReview(refresh);
-            refreshSearch();
-          }}
-        />
-      ) : null}
-
-      {activePanel === 'revision' ? (
-        <HouseholdIntegrityPanel
-          embedded
-          members={Array.isArray(reviewDirectory) ? reviewDirectory : []}
-          loading={isSupabaseConfigured && !padronReview && !members.length && !padronReviewError}
-          refreshing={isSupabaseConfigured && !padronReview && members.length > 0}
-          error={padronReviewError}
-          complete={isSupabaseConfigured && Array.isArray(padronReview)}
-          onOpenProfile={onOpenProfile}
-        />
-      ) : null}
-
-        </details>
       ) : null}
 
         </>
