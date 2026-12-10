@@ -20212,57 +20212,46 @@ a.ops-outline-btn {
 }
 
 .dues-kpi.is-overdue,
-.dues-kpi.is-mora {
-  border-color: rgba(239, 68, 68, 0.28);
-  background:
-    linear-gradient(145deg, rgba(239, 68, 68, 0.14) 0%, rgba(239, 68, 68, 0.04) 55%, rgba(0, 0, 0, 0.08) 100%);
+.dues-kpi.is-mora,
+.dues-kpi.is-due,
+.dues-kpi.is-upcoming {
+  border-color: var(--border-glass);
+  background: var(--bg-secondary);
 }
 
 .dues-kpi.is-overdue::before,
 .dues-kpi.is-mora::before {
-  background: #ef4444;
+  background: #b91c1c;
 }
 
 .dues-kpi.is-overdue .dues-kpi-icon,
 .dues-kpi.is-mora .dues-kpi-icon {
-  color: #fecaca;
-  background: rgba(239, 68, 68, 0.22);
-}
-
-.dues-kpi.is-due {
-  border-color: rgba(59, 130, 246, 0.3);
-  background:
-    linear-gradient(145deg, rgba(59, 130, 246, 0.14) 0%, rgba(59, 130, 246, 0.04) 55%, rgba(0, 0, 0, 0.08) 100%);
+  color: #dc2626;
+  background: rgba(185, 28, 28, 0.1);
 }
 
 .dues-kpi.is-due::before {
-  background: #3b82f6;
+  background: #475569;
 }
 
 .dues-kpi.is-due .dues-kpi-icon {
-  color: #bfdbfe;
-  background: rgba(59, 130, 246, 0.22);
-}
-
-.dues-kpi.is-upcoming {
-  border-color: rgba(245, 158, 11, 0.32);
-  background:
-    linear-gradient(145deg, rgba(245, 158, 11, 0.16) 0%, rgba(245, 158, 11, 0.05) 55%, rgba(0, 0, 0, 0.08) 100%);
+  color: #64748b;
+  background: rgba(100, 116, 139, 0.12);
 }
 
 .dues-kpi.is-upcoming::before {
-  background: #f59e0b;
+  background: var(--primary-gold, #b48a3e);
 }
 
 .dues-kpi.is-upcoming .dues-kpi-icon {
-  color: #fde68a;
-  background: rgba(245, 158, 11, 0.22);
+  color: var(--text-gold, #b48a3e);
+  background: color-mix(in srgb, var(--primary-gold, #b48a3e) 12%, transparent);
 }
 
 .dues-kpi.is-active {
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--primary-gold) 55%, transparent),
-    0 10px 28px rgba(0, 0, 0, 0.22);
+  border-color: color-mix(in srgb, var(--primary-gold, #b48a3e) 55%, var(--border-glass));
+  background: color-mix(in srgb, var(--bg-secondary) 88%, var(--primary-gold, #b48a3e) 12%);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
 }
 
 .dues-kpi-label {
@@ -20271,31 +20260,22 @@ a.ops-outline-btn {
   letter-spacing: 0.06em;
   text-transform: uppercase;
   margin-bottom: 0.25rem;
-  opacity: 0.92;
+  color: var(--text-secondary);
 }
-
-.dues-kpi.is-overdue .dues-kpi-label,
-.dues-kpi.is-mora .dues-kpi-label { color: #fca5a5; }
-.dues-kpi.is-due .dues-kpi-label { color: #93c5fd; }
-.dues-kpi.is-upcoming .dues-kpi-label { color: #fcd34d; }
 
 .dues-kpi-value {
-  font-size: 2rem;
+  font-size: 1.85rem;
   font-weight: 800;
-  line-height: 1;
+  line-height: 1.05;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
+  color: var(--text-primary);
 }
 
-.dues-kpi.is-overdue .dues-kpi-value,
-.dues-kpi.is-mora .dues-kpi-value { color: #fecaca; }
-.dues-kpi.is-due .dues-kpi-value { color: #bfdbfe; }
-.dues-kpi.is-upcoming .dues-kpi-value { color: #fde68a; }
-
 .dues-kpi-amount {
-  margin-top: 0.45rem;
-  font-size: 0.95rem;
-  font-weight: 700;
+  margin-top: 0.35rem;
+  font-size: 0.92rem;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--text-primary);
 }
@@ -20303,13 +20283,8 @@ a.ops-outline-btn {
 .dues-kpi-sub {
   font-size: 0.74rem;
   margin-top: 0.2rem;
-  opacity: 0.85;
+  color: var(--text-muted);
 }
-
-.dues-kpi.is-overdue .dues-kpi-sub,
-.dues-kpi.is-mora .dues-kpi-sub { color: #fca5a5; }
-.dues-kpi.is-due .dues-kpi-sub { color: #93c5fd; }
-.dues-kpi.is-upcoming .dues-kpi-sub { color: #fcd34d; }
 
 .dues-kpi-hint {
   margin-top: 0.4rem;
@@ -20363,41 +20338,32 @@ a.ops-outline-btn {
   overflow: hidden;
 }
 
-.dues-section.is-overdue {
-  border: 1px solid rgba(239, 68, 68, 0.25);
-}
-
-.dues-section.is-due {
-  border: 1px solid rgba(37, 99, 235, 0.25);
-}
-
+.dues-section.is-overdue,
+.dues-section.is-due,
 .dues-section.is-upcoming {
-  border: 1px solid rgba(245, 158, 11, 0.25);
+  border: 1px solid var(--border-glass);
 }
 
 .dues-section-head {
-  padding: 0.9rem 1.1rem;
+  padding: 0.85rem 1.1rem;
   display: flex;
   align-items: center;
   gap: 0.5rem;
+  border-bottom: 1px solid var(--border-glass);
+  background: color-mix(in srgb, var(--bg-secondary) 80%, transparent);
+  color: var(--text-primary);
 }
 
-.dues-section.is-overdue .dues-section-head {
-  border-bottom: 1px solid rgba(239, 68, 68, 0.25);
-  background: rgba(239, 68, 68, 0.08);
-  color: #ef4444;
+.dues-section.is-overdue .dues-section-head svg {
+  color: #dc2626;
 }
 
-.dues-section.is-due .dues-section-head {
-  border-bottom: 1px solid rgba(37, 99, 235, 0.25);
-  background: rgba(37, 99, 235, 0.08);
-  color: #60a5fa;
+.dues-section.is-due .dues-section-head svg {
+  color: #64748b;
 }
 
-.dues-section.is-upcoming .dues-section-head {
-  border-bottom: 1px solid rgba(245, 158, 11, 0.25);
-  background: rgba(245, 158, 11, 0.08);
-  color: #f59e0b;
+.dues-section.is-upcoming .dues-section-head svg {
+  color: var(--text-gold, #b48a3e);
 }
 
 .dues-section-head h3 {

@@ -21,9 +21,7 @@ import { deliverPaymentReceipt } from '../../domain/payments/deliverPaymentRecei
 import * as repos from '../../data/repos';
 import { downloadCsv, stampDate } from '../../domain/reports/downloadCsv';
 import { getActiveTiers, getTierDisplayName } from '../../domain/members/tiers';
-import { summarizeCurrentAccountCut } from '../../domain/accounting/currentAccountBalances';
-import { formatISODateLongAR } from '../../lib/arDate';
-import CurrentAccountCutNote from '../erp/CurrentAccountCutNote';
+import { formatISODateLongAR, todayISODateAR } from '../../lib/arDate';
 import CollectDuesModal from './CollectDuesModal';
 
 function matchesSearch(member, query) {
@@ -225,7 +223,7 @@ export default function DuesControlTab({
 }) {
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('mora');
   const [tierFilter, setTierFilter] = useState('all');
   const [sortBy, setSortBy] = useState('amount');
   const [collectMember, setCollectMember] = useState(null);
@@ -238,7 +236,6 @@ export default function DuesControlTab({
   const tiers = useMemo(() => getActiveTiers(tierCatalog), [tierCatalog]);
   const canCollectHere = typeof setMembers === 'function';
 
-  const accountCut = useMemo(() => summarizeCurrentAccountCut(members), [members]);
   const overdueAll = useMemo(() => getOverdueMembers(members), [members]);
   const dueTodayAll = useMemo(() => getDueTodayMembers(members), [members]);
   const upcomingAll = useMemo(() => getUpcomingDuesMembers(members), [members]);
@@ -435,15 +432,12 @@ export default function DuesControlTab({
     <div className="fade-in dues-control">
       <div className="dues-control-head">
         <div>
-          <h2 className="serif-font">
-            Control de Cuotas
-            <CurrentAccountCutNote members={members} />
-          </h2>
+          <h2 className="serif-font">Control de Cuotas</h2>
           <p>
-            {accountCut.asOf ? `Cuentas corrientes al ${formatISODateLongAR(accountCut.asOf)}. ` : ''}
-            Cuota social viva sobre el padrón: el 10 vence sin recargo, desde el 11 está en mora
+            Cuentas corrientes en vivo en Connect al {formatISODateLongAR(todayISODateAR())}.
+            {' '}Cuota social viva sobre el padrón: el 10 vence sin recargo, desde el 11 está en mora
             (familiar e individual, recargo 10 %). AMET vence el 18, sin mora; el 2,5 % es tarifa.
-            El saldo de cuota del padrón entra acá. Un alquiler queda afuera si el mes ya está pago. Cobrar usa el recaudo de caja.
+            El saldo de cuota del padrón entra acá (Lila queda solo como deuda histórica de apertura). Un alquiler queda afuera si el mes ya está pago. Cobrar usa el recaudo de caja.
           </p>
         </div>
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
@@ -585,6 +579,63 @@ export default function DuesControlTab({
         </div>
       ) : null}
 
+      <div className="dues-kpi-grid" role="tablist" aria-label="Resumen de cuotas">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={statusFilter === 'mora'}
+          className={`dues-kpi is-mora${statusFilter === 'mora' ? ' is-active' : ''}`}
+          onClick={() => setStatusFilter('mora')}
+        >
+          <span className="dues-kpi-icon" aria-hidden="true"><AlertTriangle size={17} /></span>
+          <div className="dues-kpi-body">
+            <div className="dues-kpi-label">En mora</div>
+            <div className="dues-kpi-value">{overdueAll.length.toLocaleString('es-AR')}</div>
+            <div className="dues-kpi-amount">{formatCurrency(overdueTotalAll)}</div>
+            <div className="dues-kpi-sub">Después del 10 · con recargo</div>
+            {filteredHint && overdue.length !== overdueAll.length ? (
+              <div className="dues-kpi-hint">{overdue.length} con filtro actual</div>
+            ) : null}
+          </div>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={statusFilter === 'due'}
+          className={`dues-kpi is-due${statusFilter === 'due' ? ' is-active' : ''}`}
+          onClick={() => setStatusFilter('due')}
+        >
+          <span className="dues-kpi-icon" aria-hidden="true"><CalendarClock size={17} /></span>
+          <div className="dues-kpi-body">
+            <div className="dues-kpi-label">Vence hoy</div>
+            <div className="dues-kpi-value">{dueTodayAll.length.toLocaleString('es-AR')}</div>
+            <div className="dues-kpi-amount">{formatCurrency(dueTodayTotalAll)}</div>
+            <div className="dues-kpi-sub">Sin recargo si abonan hoy</div>
+            {filteredHint && dueToday.length !== dueTodayAll.length ? (
+              <div className="dues-kpi-hint">{dueToday.length} con filtro actual</div>
+            ) : null}
+          </div>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={statusFilter === 'upcoming'}
+          className={`dues-kpi is-upcoming${statusFilter === 'upcoming' ? ' is-active' : ''}`}
+          onClick={() => setStatusFilter('upcoming')}
+        >
+          <span className="dues-kpi-icon" aria-hidden="true"><Clock3 size={17} /></span>
+          <div className="dues-kpi-body">
+            <div className="dues-kpi-label">A vencer</div>
+            <div className="dues-kpi-value">{upcomingAll.length.toLocaleString('es-AR')}</div>
+            <div className="dues-kpi-amount">{formatCurrency(upcomingTotalAll)}</div>
+            <div className="dues-kpi-sub">Al día · hasta el 10</div>
+            {filteredHint && upcoming.length !== upcomingAll.length ? (
+              <div className="dues-kpi-hint">{upcoming.length} con filtro actual</div>
+            ) : null}
+          </div>
+        </button>
+      </div>
+
       <div className="glass-card dues-filters">
         <div>
           <label className="form-label" htmlFor="dues-search">Buscar socio</label>
@@ -601,117 +652,35 @@ export default function DuesControlTab({
           </div>
         </div>
 
-        <div className="dues-filter-controls">
+        <div className="dues-filter-selects">
           <div>
-            <span className="form-label">Estado</span>
-            <div className="dues-filter-pills">
-              <button type="button" style={filterBtn(statusFilter === 'all')} onClick={() => setStatusFilter('all')}>
-                Todos
-              </button>
-              <button
-                type="button"
-                style={filterBtn(statusFilter === 'mora', { background: '#ef4444', color: '#fff' })}
-                onClick={() => setStatusFilter('mora')}
-              >
-                En mora ({overdueAll.length})
-              </button>
-              <button
-                type="button"
-                style={filterBtn(statusFilter === 'due', { background: '#2563eb', color: '#fff' })}
-                onClick={() => setStatusFilter('due')}
-              >
-                Vence hoy ({dueTodayAll.length})
-              </button>
-              <button
-                type="button"
-                style={filterBtn(statusFilter === 'upcoming', { background: '#f59e0b', color: '#111' })}
-                onClick={() => setStatusFilter('upcoming')}
-              >
-                A vencer ({upcomingAll.length})
-              </button>
-            </div>
+            <label className="form-label" htmlFor="dues-tier">Categoría</label>
+            <select
+              id="dues-tier"
+              className="form-input"
+              value={tierFilter}
+              onChange={(e) => setTierFilter(e.target.value)}
+            >
+              <option value="all">Todas</option>
+              {tiers.map((t) => (
+                <option key={t.id} value={t.id}>{t.name}</option>
+              ))}
+            </select>
           </div>
-          <div className="dues-filter-selects">
-            <div>
-              <label className="form-label" htmlFor="dues-tier">Categoría</label>
-              <select
-                id="dues-tier"
-                className="form-input"
-                value={tierFilter}
-                onChange={(e) => setTierFilter(e.target.value)}
-              >
-                <option value="all">Todas</option>
-                {tiers.map((t) => (
-                  <option key={t.id} value={t.id}>{t.name}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="form-label" htmlFor="dues-sort">Ordenar por</label>
-              <select
-                id="dues-sort"
-                className="form-input"
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value)}
-              >
-                <option value="amount">Importe</option>
-                <option value="name">Nombre</option>
-                <option value="days">Días</option>
-              </select>
-            </div>
+          <div>
+            <label className="form-label" htmlFor="dues-sort">Ordenar por</label>
+            <select
+              id="dues-sort"
+              className="form-input"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value)}
+            >
+              <option value="amount">Importe</option>
+              <option value="name">Nombre</option>
+              <option value="days">Días</option>
+            </select>
           </div>
         </div>
-      </div>
-
-      <div className="dues-kpi-grid" role="group" aria-label="Resumen de cuotas">
-        <button
-          type="button"
-          className={`dues-kpi is-mora${statusFilter === 'mora' ? ' is-active' : ''}`}
-          onClick={() => setStatusFilter(statusFilter === 'mora' ? 'all' : 'mora')}
-        >
-          <span className="dues-kpi-icon" aria-hidden="true"><AlertTriangle size={18} /></span>
-          <div className="dues-kpi-body">
-            <div className="dues-kpi-label">En mora</div>
-            <div className="dues-kpi-value">{overdueAll.length.toLocaleString('es-AR')}</div>
-            <div className="dues-kpi-amount">{formatCurrency(overdueTotalAll)}</div>
-            <div className="dues-kpi-sub">Después del 10 · con recargo</div>
-            {filteredHint && overdue.length !== overdueAll.length ? (
-              <div className="dues-kpi-hint">{overdue.length} con filtro actual</div>
-            ) : null}
-          </div>
-        </button>
-        <button
-          type="button"
-          className={`dues-kpi is-due${statusFilter === 'due' ? ' is-active' : ''}`}
-          onClick={() => setStatusFilter(statusFilter === 'due' ? 'all' : 'due')}
-        >
-          <span className="dues-kpi-icon" aria-hidden="true"><CalendarClock size={18} /></span>
-          <div className="dues-kpi-body">
-            <div className="dues-kpi-label">Vence hoy</div>
-            <div className="dues-kpi-value">{dueTodayAll.length.toLocaleString('es-AR')}</div>
-            <div className="dues-kpi-amount">{formatCurrency(dueTodayTotalAll)}</div>
-            <div className="dues-kpi-sub">Sin recargo si abonan hoy</div>
-            {filteredHint && dueToday.length !== dueTodayAll.length ? (
-              <div className="dues-kpi-hint">{dueToday.length} con filtro actual</div>
-            ) : null}
-          </div>
-        </button>
-        <button
-          type="button"
-          className={`dues-kpi is-upcoming${statusFilter === 'upcoming' ? ' is-active' : ''}`}
-          onClick={() => setStatusFilter(statusFilter === 'upcoming' ? 'all' : 'upcoming')}
-        >
-          <span className="dues-kpi-icon" aria-hidden="true"><Clock3 size={18} /></span>
-          <div className="dues-kpi-body">
-            <div className="dues-kpi-label">A vencer</div>
-            <div className="dues-kpi-value">{upcomingAll.length.toLocaleString('es-AR')}</div>
-            <div className="dues-kpi-amount">{formatCurrency(upcomingTotalAll)}</div>
-            <div className="dues-kpi-sub">Al día · hasta el 10</div>
-            {filteredHint && upcoming.length !== upcomingAll.length ? (
-              <div className="dues-kpi-hint">{upcoming.length} con filtro actual</div>
-            ) : null}
-          </div>
-        </button>
       </div>
 
       {showOverdue && (
