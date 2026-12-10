@@ -248,6 +248,65 @@
 .fiesta-guest-add { display: flex; gap: 0.4rem; }
 .fiesta-guest-add .form-input { flex: 1; min-width: 0; }
 
+/* Entradas sin nombre: cantidad con − / + */
+.fiesta-bulk {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 12px;
+  border: 1px dashed var(--border-glass);
+}
+.fiesta-bulk span { display: grid; gap: 0.1rem; min-width: 0; }
+.fiesta-bulk strong { font-size: 0.86rem; }
+.fiesta-bulk small { color: var(--text-secondary); font-size: 0.74rem; }
+.fiesta-stepper { display: inline-flex; align-items: center; gap: 0.2rem; flex-shrink: 0; }
+.fiesta-stepper button {
+  display: inline-grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  border: 1px solid var(--border-glass);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.fiesta-stepper button:not(:disabled):hover { border-color: var(--emerald-accent); }
+.fiesta-stepper button:disabled { opacity: 0.4; cursor: not-allowed; }
+.fiesta-stepper output { min-width: 2rem; text-align: center; font-weight: 700; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+.fiesta-people li.is-bulk { border-style: dashed; }
+
+/* Botones de cada venta y aviso de la última venta con su comprobante */
+.fiesta-sale-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.35rem; }
+.fiesta-ticket-error { color: var(--danger-accent); font-size: 0.74rem; flex-basis: 100%; text-align: right; }
+.fiesta-last-sale {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  padding: 0.7rem 0.9rem;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--zone, var(--emerald-accent)) 60%, transparent);
+  background: color-mix(in srgb, var(--zone, var(--emerald-accent)) 12%, transparent);
+}
+.fiesta-last-sale > svg { color: var(--zone, var(--emerald-accent)); flex-shrink: 0; }
+.fiesta-last-sale p { margin: 0; flex: 1; min-width: 12rem; display: grid; font-size: 0.86rem; }
+.fiesta-last-sale p strong { font-size: 0.92rem; }
+.fiesta-last-sale-close {
+  display: inline-grid;
+  place-items: center;
+  width: 1.8rem;
+  height: 1.8rem;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.fiesta-last-sale-close:hover { background: var(--bg-tertiary); }
+
 .fiesta-sum { font-size: 0.95rem; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .fiesta-sum b { color: var(--text-primary); font-size: 1.15rem; }
 .fiesta-methods { margin-top: 0.5rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }

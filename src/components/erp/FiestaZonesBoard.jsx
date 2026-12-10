@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   Search, X, UserPlus, UserRound, Users, Banknote, QrCode, Landmark, CreditCard,
-  AlertTriangle, CheckCircle2, Ban, Pencil, MapPin, Ticket,
+  AlertTriangle, CheckCircle2, Ban, Pencil, MapPin, Ticket, Minus, Plus, FileDown,
 } from 'lucide-react';
 import { formatCurrency } from '../../domain/accounting/journal';
 import { isOperationalMember } from '../../domain/members/operationalVisibility';
@@ -10,6 +10,9 @@ import {
   buildZoneBoard,
   evaluateZoneSale,
   findSeatedMember,
+  guestLabel,
+  isUnnamedGuest,
+  MAX_PEOPLE_PER_SALE,
   normalizeGuestName,
   paymentMethodLabel,
   sortedZones,
@@ -17,6 +20,7 @@ import {
   zoneInk,
 } from '../../domain/events/fiestaZones';
 import FiestaZoneMap from './FiestaZoneMap';
+import { exportFiestaTicketPdf } from '../../domain/events/exportFiestaTicketPdf';
 import './fiestaZones.css';
 
 const METHOD_ICONS = { efectivo: Banknote, mercadopago: QrCode, transferencia: Landmark, tarjeta: CreditCard };
@@ -170,7 +174,66 @@ function ZoneEditor({ event, board, onSave, onClose }) {
   );
 }
 
-function SaleCard({ sale, zone, titularName, onVoid }) {
+/** Socios e invitados con nombre, uno por uno; los invitados sin nombre, en un solo chip. */
+function PeopleChips({ people, onRemove }) {
+  const unnamed = people.filter(isUnnamedGuest).length;
+  return (
+    <ul className={`fiesta-people${onRemove ? ' fiesta-people--edit' : ''}`}>
+      {people.map((p, i) => (isUnnamedGuest(p) ? null : (
+        <li key={`${p.memberId || p.name}-${i}`} className={p.kind === 'socio' ? 'is-socio' : 'is-guest'}>
+          {p.kind === 'socio' ? <UserRound size={12} aria-hidden="true" /> : <UserPlus size={12} aria-hidden="true" />}
+          {guestLabel(p)}
+          <small>{p.kind === 'socio' && p.memberNumber ? `Nº ${p.memberNumber}` : 'invitado'}</small>
+          {onRemove ? (
+            <button type="button" aria-label={`Quitar a ${p.name}`} onClick={() => onRemove(i)}>
+              <X size={12} />
+            </button>
+          ) : null}
+        </li>
+      )))}
+      {unnamed > 0 ? (
+        <li className="is-guest is-bulk">
+          <Ticket size={12} aria-hidden="true" />
+          {unnamed} {unnamed === 1 ? 'entrada' : 'entradas'}
+          <small>{unnamed === 1 ? 'invitado sin nombre' : 'invitados sin nombre'}</small>
+        </li>
+      ) : null}
+    </ul>
+  );
+}
+
+function TicketButton({ sale, event, zone, titularName, primary = false }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  if (!sale?.ticketCode) return null;
+  const download = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await exportFiestaTicketPdf({ sale, event, zone, titularName });
+    } catch (err) {
+      setError(err?.message || 'No se pudo armar el comprobante.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <button
+        type="button"
+        className={`btn ${primary ? 'btn-primary' : 'btn-secondary'} btn-sm`}
+        onClick={download}
+        disabled={busy}
+        title="Descargar el comprobante con QR"
+      >
+        <FileDown size={13} /> {busy ? 'Armando…' : 'Comprobante'}
+      </button>
+      {error ? <small className="fiesta-ticket-error" role="alert">{error}</small> : null}
+    </>
+  );
+}
+
+function SaleCard({ sale, event, zone, titularName, onVoid }) {
   const [asking, setAsking] = useState(false);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
@@ -189,21 +252,16 @@ function SaleCard({ sale, zone, titularName, onVoid }) {
             {time ? ` · ${time}` : ''}
           </span>
         </div>
-        {onVoid && !asking ? (
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setAsking(true)} title="Anular venta">
-            <Ban size={13} /> Anular
-          </button>
-        ) : null}
+        <div className="fiesta-sale-actions">
+          {!asking ? <TicketButton sale={sale} event={event} zone={zone} titularName={titularName} /> : null}
+          {onVoid && !asking ? (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setAsking(true)} title="Anular venta">
+              <Ban size={13} /> Anular
+            </button>
+          ) : null}
+        </div>
       </header>
-      <ul className="fiesta-people">
-        {people.map((p, i) => (
-          <li key={`${p.memberId || p.name}-${i}`} className={p.kind === 'socio' ? 'is-socio' : 'is-guest'}>
-            {p.kind === 'socio' ? <UserRound size={12} aria-hidden="true" /> : <UserPlus size={12} aria-hidden="true" />}
-            {p.name}
-            {p.kind === 'socio' && p.memberNumber ? <small>Nº {p.memberNumber}</small> : <small>invitado</small>}
-          </li>
-        ))}
-      </ul>
+      <PeopleChips people={people} />
       {asking ? (
         <div className="fiesta-void">
           <input
@@ -259,7 +317,7 @@ export default function FiestaZonesBoard({
   const [method, setMethod] = useState('efectivo');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [flash, setFlash] = useState('');
+  const [lastSale, setLastSale] = useState(null);
   const [editing, setEditing] = useState(false);
   const [listZone, setListZone] = useState('all');
   const requestRef = useRef(newRequestId());
@@ -277,6 +335,17 @@ export default function FiestaZonesBoard({
   });
   const takenIds = new Set(attendees.filter((p) => p.kind === 'socio').map((p) => p.memberId));
   const isOpen = event.status === 'published';
+
+  const unnamedCount = attendees.filter(isUnnamedGuest).length;
+  const freeHere = board.zones.find((z) => z.id === zoneId)?.free ?? MAX_PEOPLE_PER_SALE;
+  const setUnnamed = (n) => {
+    const next = Math.max(0, n);
+    setAttendees((rows) => {
+      const named = rows.filter((p) => !isUnnamedGuest(p));
+      return [...named, ...Array.from({ length: next }, () => ({ kind: 'invitado', name: null }))];
+    });
+    requestRef.current = newRequestId();
+  };
 
   const resetSale = () => {
     setTitular(null);
@@ -321,8 +390,7 @@ export default function FiestaZonesBoard({
         paymentMethod: check.total > 0 ? method : 'sin_cargo',
         total: check.total,
       });
-      setFlash(`${zone.name} · ${sale.attendees.length} ${sale.attendees.length === 1 ? 'lugar' : 'lugares'} para ${titular.name}`);
-      setTimeout(() => setFlash(''), 4000);
+      setLastSale({ sale, zone, titularName: titular.name });
       resetSale();
     } catch (err) {
       setError(err?.message || 'No se pudo registrar la venta.');
@@ -388,7 +456,19 @@ export default function FiestaZonesBoard({
         </div>
       </section>
 
-      {flash ? <p className="member-action-flash" role="status"><CheckCircle2 size={14} /> {flash}</p> : null}
+      {lastSale ? (
+        <div className="fiesta-last-sale" role="status" style={{ '--zone': lastSale.zone.color }}>
+          <CheckCircle2 size={16} aria-hidden="true" />
+          <p>
+            <strong>Venta registrada</strong>
+            {lastSale.zone.name} · {lastSale.sale.guestsCount} {lastSale.sale.guestsCount === 1 ? 'lugar' : 'lugares'} para {lastSale.titularName}
+          </p>
+          <TicketButton sale={lastSale.sale} event={event} zone={lastSale.zone} titularName={lastSale.titularName} primary />
+          <button type="button" className="fiesta-last-sale-close" aria-label="Cerrar aviso" onClick={() => setLastSale(null)}>
+            <X size={14} />
+          </button>
+        </div>
+      ) : null}
 
       <div className="fiesta-columns">
         <section className="glass-card fiesta-sell" ref={formRef} aria-label="Vender lugares">
@@ -446,25 +526,13 @@ export default function FiestaZonesBoard({
               <div>
                 <strong>Quiénes van <small>({attendees.length} {attendees.length === 1 ? 'lugar' : 'lugares'})</small></strong>
                 {attendees.length ? (
-                  <ul className="fiesta-people fiesta-people--edit">
-                    {attendees.map((p, i) => (
-                      <li key={`${p.memberId || p.name}-${i}`} className={p.kind === 'socio' ? 'is-socio' : 'is-guest'}>
-                        {p.kind === 'socio' ? <UserRound size={12} aria-hidden="true" /> : <UserPlus size={12} aria-hidden="true" />}
-                        {p.name}
-                        <small>{p.kind === 'socio' ? `Nº ${p.memberNumber}` : 'invitado'}</small>
-                        <button
-                          type="button"
-                          aria-label={`Quitar a ${p.name}`}
-                          onClick={() => {
-                            setAttendees((rows) => rows.filter((_, idx) => idx !== i));
-                            requestRef.current = newRequestId();
-                          }}
-                        >
-                          <X size={12} />
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
+                  <PeopleChips
+                    people={attendees}
+                    onRemove={(i) => {
+                      setAttendees((rows) => rows.filter((_, idx) => idx !== i));
+                      requestRef.current = newRequestId();
+                    }}
+                  />
                 ) : null}
                 {titular ? (
                   <div className="fiesta-add">
@@ -490,6 +558,31 @@ export default function FiestaZonesBoard({
                       <button type="button" className="btn btn-secondary btn-sm" onClick={addGuest} disabled={normalizeGuestName(guestName).length < 3}>
                         <UserPlus size={14} /> Invitado
                       </button>
+                    </div>
+                    <div className="fiesta-bulk">
+                      <span>
+                        <strong>Entradas sin nombre</strong>
+                        <small>Para invitados que todavía no se sabe quiénes son.</small>
+                      </span>
+                      <div className="fiesta-stepper" role="group" aria-label="Entradas sin nombre">
+                        <button
+                          type="button"
+                          aria-label="Una entrada menos"
+                          onClick={() => setUnnamed(unnamedCount - 1)}
+                          disabled={unnamedCount === 0}
+                        >
+                          <Minus size={14} />
+                        </button>
+                        <output aria-live="polite">{unnamedCount}</output>
+                        <button
+                          type="button"
+                          aria-label="Una entrada más"
+                          onClick={() => setUnnamed(unnamedCount + 1)}
+                          disabled={attendees.length >= Math.min(MAX_PEOPLE_PER_SALE, freeHere)}
+                        >
+                          <Plus size={14} />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ) : null}
@@ -593,6 +686,7 @@ export default function FiestaZonesBoard({
                     <SaleCard
                       key={sale.id}
                       sale={sale}
+                      event={event}
                       zone={z}
                       titularName={membersById.get(sale.memberId)?.name || sale.memberName || 'Socio'}
                       onVoid={typeof voidZoneSale === 'function' ? voidZoneSale : null}

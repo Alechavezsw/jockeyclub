@@ -41,6 +41,39 @@ export function normalizeGuestName(name = '') {
   return String(name).replace(/\s+/g, ' ').trim();
 }
 
+/** Invitado anotado sin nombre: compró la entrada pero no dijo quién va. */
+export function isUnnamedGuest(p) {
+  return p?.kind === 'invitado' && !normalizeGuestName(p?.name || '');
+}
+
+export function guestLabel(p) {
+  return isUnnamedGuest(p) ? 'Invitado sin nombre' : p?.name;
+}
+
+/** QR del comprobante: versión, venta y código secreto que guarda el servidor. */
+export const FIESTA_TICKET_PREFIX = 'JCF1';
+
+export function fiestaTicketPayload(sale) {
+  if (!sale?.id || !sale?.ticketCode) return '';
+  return `${FIESTA_TICKET_PREFIX}.${sale.id}.${sale.ticketCode}`;
+}
+
+export function parseFiestaTicketPayload(text) {
+  const m = /^JCF1\.([0-9a-z-]{8,64})\.([0-9a-f]{64})$/.exec(String(text || '').trim());
+  return m ? { id: m[1], code: m[2] } : null;
+}
+
+/** El código en grupos de 4, para leerlo en voz alta o copiarlo. */
+export function formatTicketCode(code = '') {
+  return String(code).toUpperCase().match(/.{1,4}/g)?.join(' ') || '';
+}
+
+export function randomTicketCode() {
+  const bytes = new Uint8Array(32);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 export function isActiveSale(r) {
   return Boolean(r) && r.status !== 'revoked';
 }
@@ -180,8 +213,8 @@ export function evaluateZoneSale({ event, zone, titular, attendees = [], registr
       seen.add(person.memberId);
       const seated = findSeatedMember(event, registrations, person.memberId);
       if (seated) blockers.push(`${person.name} ya tiene lugar en ${seated.zone?.name || 'otra zona'}.`);
-    } else if (normalizeGuestName(person.name).length < 3) {
-      blockers.push('Escribí nombre y apellido de cada invitado.');
+    } else if (!isUnnamedGuest(person) && normalizeGuestName(person.name).length < 3) {
+      blockers.push('Escribí nombre y apellido del invitado, o dejalo sin nombre.');
     }
   }
 
@@ -215,12 +248,14 @@ export function createLocalZoneSale({ event, zone, titular, attendees, paymentMe
     kind: 'member',
     attendees: attendees.map((p) => (p.kind === 'socio'
       ? { kind: 'socio', memberId: p.memberId, memberNumber: p.memberNumber, name: p.name }
-      : { kind: 'invitado', name: normalizeGuestName(p.name) })),
+      : { kind: 'invitado', name: normalizeGuestName(p.name || '') || null })),
     guestsCount: seats,
     amountPaid: total,
     paymentMethod: total > 0 ? paymentMethod : 'sin_cargo',
     paymentStatus: total > 0 ? 'paid' : 'waived',
     status: 'active',
+    ticketCode: randomTicketCode(),
+    checkedInAt: null,
     registeredAt: new Date().toISOString(),
     registeredBy: actorName || null,
   };
