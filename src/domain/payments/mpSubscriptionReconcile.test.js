@@ -16,9 +16,17 @@ function memoryAdmin(seed = []) {
         filters.push((row) => row[column] !== null && row[column] !== undefined);
         return api;
       },
+      contains(column, value) {
+        filters.push((row) => Object.entries(value).every(([key, v]) => row[column]?.[key] === v));
+        return api;
+      },
       order() { return api; },
-      limit() {
-        const data = intents.filter((row) => filters.every((fn) => fn(row)));
+      range(from, to) {
+        const data = intents.filter((row) => filters.every((fn) => fn(row))).slice(from, to + 1);
+        return Promise.resolve({ data, error: null });
+      },
+      maybeSingle() {
+        const data = intents.find((row) => filters.every((fn) => fn(row))) || null;
         return Promise.resolve({ data, error: null });
       },
     };
@@ -154,5 +162,53 @@ describe('reconcileSubscriptions', () => {
     expect(admin.rpcCalls).toEqual([]);
     expect(settled).toEqual([]);
     expect(results[0].charges).toEqual([{ remoteId: '9', skipped: true, reason: 'debito-de-otra-adhesion' }]);
+  });
+  it('recorre todas las adhesiones abiertas, no solo la primera página', async () => {
+    const seed = Array.from({ length: 120 }, (_, i) => ({ ...SUB, id: 'sub-' + i, preapproval_id: 'pre-' + i }));
+    const routes = Object.fromEntries(seed.map((row) => [
+      '/preapproval/' + row.preapproval_id,
+      { id: row.preapproval_id, status: 'pending', external_reference: row.id },
+    ]));
+    const results = await reconcileSubscriptions({ admin: memoryAdmin(seed), mpGet: mpStub(routes).mpGet, settleCharge: async () => ({}) });
+    expect(results).toHaveLength(120);
+    expect(new Set(results.map((row) => row.intentId)).size).toBe(120);
+  });
+
+  it('no vuelve a avisar un débito fallido que MP sigue dando por fallido', async () => {
+    const admin = memoryAdmin([
+      { ...SUB, status: 'authorized' },
+      { id: 'cobro-1', kind: 'dues', status: 'rejected', applied_at: null, meta: { authorized_payment_id: '50' } },
+      { id: 'cobro-2', kind: 'dues', status: 'approved', applied_at: '2026-11-10', meta: { authorized_payment_id: '51' } },
+    ]);
+    const settled = [];
+    const { mpGet, calls } = mpStub({
+      '/preapproval/pre-1': { id: 'pre-1', status: 'authorized', external_reference: 'sub-1' },
+      '/authorized_payments/search?preapproval_id=pre-1': { results: [{ id: 50 }, { id: 51 }] },
+      '/authorized_payments/50': { id: 50, preapproval_id: 'pre-1', payment: { status: 'rejected' } },
+    });
+    const results = await reconcileSubscriptions({
+      admin, mpGet, settleCharge: async (id) => { settled.push(id); return {}; },
+    });
+    expect(settled).toEqual([]);
+    expect(calls).not.toContain('/authorized_payments/51');
+    expect(results[0].charges).toEqual([
+      { remoteId: '50', skipped: true, reason: 'debito-fallido-ya-avisado' },
+      { remoteId: '51', skipped: true, reason: 'debito-ya-acreditado' },
+    ]);
+  });
+
+  it('liquida de nuevo un débito fallido que MP reintentó y aprobó', async () => {
+    const admin = memoryAdmin([
+      { ...SUB, status: 'authorized' },
+      { id: 'cobro-1', kind: 'dues', status: 'rejected', applied_at: null, meta: { authorized_payment_id: '50' } },
+    ]);
+    const settled = [];
+    const { mpGet } = mpStub({
+      '/preapproval/pre-1': { id: 'pre-1', status: 'authorized', external_reference: 'sub-1' },
+      '/authorized_payments/search?preapproval_id=pre-1': { results: [{ id: 50 }] },
+      '/authorized_payments/50': { id: 50, preapproval_id: 'pre-1', payment: { status: 'approved' } },
+    });
+    await reconcileSubscriptions({ admin, mpGet, settleCharge: async (id) => { settled.push(id); return {}; } });
+    expect(settled).toEqual(['50']);
   });
 });

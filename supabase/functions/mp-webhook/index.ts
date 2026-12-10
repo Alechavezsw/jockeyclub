@@ -379,7 +379,10 @@ async function repairPendingIntents(admin: Admin, token: string, body: Record<st
   // Sin ids, el repair también barre las adhesiones al débito; con ids, solo si se piden.
   const sweep = !paymentIds.length && !merchantOrderIds.length && !qrOrderIds.length;
   if (sweep || preapprovalIds.length || body.subscriptions === true) {
-    const subscriptions = await reconcileSubscriptions({
+    // Una falla del barrido de suscripciones no frena la reparación de pagos.
+    let subscriptions: Array<Record<string, unknown>>;
+    try {
+      subscriptions = await reconcileSubscriptions({
       admin,
       mpGet: (path: string) => mpGet(path, token),
       preapprovalIds,
@@ -395,6 +398,9 @@ async function repairPendingIntents(admin: Admin, token: string, body: Record<st
         ),
       }),
     });
+    } catch (err) {
+      subscriptions = [{ error: err instanceof Error ? err.message : "Falló la reconciliación de suscripciones." }];
+    }
     for (const row of subscriptions) results.push({ subscription: true, ...row });
   }
 
@@ -568,9 +574,12 @@ Deno.serve(async (req) => {
     // Reconcile interno: service role o el token de dues_cron_config (lo usa el cron diario).
     if (body.repair === true) {
       const auth = String(req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
-      const { data: cronRow } = await admin.from("dues_cron_config").select("token").eq("id", 1).maybeSingle();
-      const cronToken = String(cronRow?.token || "");
-      const allowed = Boolean(auth) && (sameHex(auth, serviceKey) || (Boolean(cronToken) && sameHex(auth, cronToken)));
+      let allowed = Boolean(auth) && sameHex(auth, serviceKey);
+      if (!allowed && auth) {
+        const { data: cronRow } = await admin.from("dues_cron_config").select("token").eq("id", 1).maybeSingle();
+        const cronToken = String(cronRow?.token || "");
+        allowed = Boolean(cronToken) && sameHex(auth, cronToken);
+      }
       if (!allowed) {
         return json(401, { error: "No autorizado." });
       }
