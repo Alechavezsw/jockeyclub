@@ -536,6 +536,15 @@ export default function CollectDuesModal({
       ? accountBase : { ...accountBase, accessinHistory };
     return ordinaryDuesMember(withHistory);
   }, [accountBase, accessinHistory]);
+  // Los meses del recibo salen de estos libros; el registro debe validar con los mismos
+  // (quien abre el modal cobra con la ficha del padrón, que no los trae).
+  const collectionBooks = {
+    ...(Array.isArray(accountBase?.feeLedgerLines) && accountBase.feeLedgerLines.length
+      ? { feeLedgerLines: accountBase.feeLedgerLines } : {}),
+    ...(Array.isArray(accountBase?.settledSocialDueOns)
+      ? { settledSocialDueOns: accountBase.settledSocialDueOns } : {}),
+    ...(accountBase?.frozenDuesAgreement ? { frozenDuesAgreement: accountBase.frozenDuesAgreement } : {}),
+  };
   const hasTennis = memberHasSeparableAddOn(account)
     || feeLedgerPendingCapital(account, { chargeScope: 'abono_tenis' }) > 0.009;
   const separable = !forcedTennis && !forcedSocial && !hydrating && hasTennis;
@@ -1562,6 +1571,7 @@ export default function CollectDuesModal({
             ? accountBase.duesPeriodAdjustments
             : null,
           duesPaymentPlan: accountBase?.duesPaymentPlan || null,
+          ...collectionBooks,
           familyReinstatementPlan: account?.familyReinstatementPlan || null,
           paymentSplits,
           ...scopePayload,
@@ -1635,6 +1645,7 @@ export default function CollectDuesModal({
             ? accountBase.duesPeriodAdjustments
             : null,
           duesPaymentPlan: accountBase?.duesPaymentPlan || null,
+          ...collectionBooks,
           familyReinstatementPlan: account?.familyReinstatementPlan || null,
           ...tennisPayload,
           paymentPlanId: isCardPosDuesMethod(recordMethod) ? (selectedPlan?.id || null) : null,
@@ -2839,6 +2850,7 @@ export default function CollectDuesModal({
                   ...(selectedTennisDueOns.length
                     ? { tennisPeriodDueOns: selectedTennisDueOns } : {}),
                   duesPaymentPlan: accountBase?.duesPaymentPlan || null,
+                  ...collectionBooks,
                   familyReinstatementPlan: account?.familyReinstatementPlan || null,
                 });
               }}
