@@ -1,3 +1,4 @@
+import ModalDialog from '../ModalDialog';
 import { useMemo, useState } from 'react';
 import {
   Banknote,
@@ -671,7 +672,7 @@ export default function BookingsTab({
                 key={res.id}
                 className={detailReservationId === res.id ? 'is-selected-booking' : undefined}
               >
-                <td className="bookings-col-num">
+                <td data-label="Nº de reserva" className="bookings-col-num">
                   <button
                     type="button"
                     className={`bookings-res-num${isAppReservation(res) ? ' is-app' : ''}`}
@@ -681,14 +682,14 @@ export default function BookingsTab({
                     #{reservationAppNumber(res)}
                   </button>
                 </td>
-                <td className="bookings-col-socio">
+                <td data-label="Socio" className="bookings-col-socio">
                   <strong className="bookings-member-name">{res.memberName}</strong>
                   <div className="bookings-member-id">
                     Nº {res.memberId}
                     {isAppReservation(res) ? ' · App' : ''}
                   </div>
                 </td>
-                <td>
+                <td data-label="Instalación">
                   <span style={{ color: 'var(--text-gold)', fontWeight: 600 }}>{res.facilityName}</span>
                   {String(res.notes || '').trim() ? (
                     <div className="bookings-notes-line" title={String(res.notes).trim()}>
@@ -696,22 +697,22 @@ export default function BookingsTab({
                     </div>
                   ) : null}
                 </td>
-                <td className="bookings-when">{formatBookingDate(res.date)}</td>
-                <td className="bookings-when">
+                <td data-label="Fecha" className="bookings-when">{formatBookingDate(res.date)}</td>
+                <td data-label="Horario" className="bookings-when">
                   {res.time || '—'}
                   {res.endTime ? <small>a {res.endTime}</small> : null}
                 </td>
                 {showCreatedColumn ? (
-                  <td className="bookings-when">
+                  <td data-label="Alta" className="bookings-when">
                     {formatRelativeCreated(reservationCreatedAt(res)) || '—'}
                   </td>
                 ) : null}
-                <td className="bookings-money">
+                <td data-label="Importe" className="bookings-money">
                   {formatMoney(res.chargedPrice || res.estimatedPrice) || (
                     <span style={{ color: 'var(--text-muted)' }}>—</span>
                   )}
                 </td>
-                <td className="bookings-col-estado">
+                <td data-label="Estado" className="bookings-col-estado">
                   <div className="bookings-settle">
                     <span className={`bookings-status ${res.status}`}>
                       {statusLabel(res.status, res)}
@@ -960,7 +961,7 @@ export default function BookingsTab({
         .bookings-detail-overlay {
           position: fixed;
           inset: 0;
-          z-index: 80;
+          z-index: 5000;
           display: flex;
           justify-content: flex-end;
           align-items: stretch;
@@ -1842,6 +1843,7 @@ export default function BookingsTab({
           justify-content: flex-end;
         }
         .bookings-list-body {
+          container: reservation-list / inline-size;
           border-top: 1px solid var(--border-glass);
           max-height: min(70vh, 640px);
           overflow-x: hidden;
@@ -2069,13 +2071,76 @@ export default function BookingsTab({
         }
         .bookings-actions-feedback.is-ok { color: var(--emerald-accent); }
         .bookings-actions-feedback.is-err { color: var(--danger-accent, #ef4444); }
-        @media (max-width: 720px) {
+        @media (max-width: 767px) {
+          .bookings-cal { padding: 0.75rem; }
+          .bookings-cal-head { flex-wrap: wrap; }
+          .bookings-cal-week, .bookings-cal-grid { gap: 0.2rem; }
           .bookings-cal-cell {
-            min-height: 4.6rem;
+            min-height: 3rem;
+            align-items: center;
+            padding: 0.3rem 0;
           }
-          .bookings-cal-daynum {
-            font-size: 0.92rem;
+          .bookings-cal-dots {
+            justify-content: center;
+            gap: 2px;
           }
+          .bookings-cal-daynum { font-size: 0.92rem; }
+          .bookings-list-body { max-height: none; }
+        }
+        @container reservation-list (max-width: 48rem) {
+          .bookings-list-body .admin-table, .bookings-list-body tbody {
+            display: block;
+            min-width: 0;
+          }
+          .bookings-list-body thead {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            overflow: hidden;
+            clip-path: inset(50%);
+          }
+          .bookings-list-body tbody tr {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 0.65rem 0.8rem;
+            padding: 0.85rem;
+            border-bottom: 1px solid var(--border-glass);
+          }
+          .bookings-tab .bookings-list-body .admin-table tbody td {
+            display: block;
+            grid-column: 1 / -1;
+            width: auto;
+            min-width: 0;
+            padding: 0;
+            border: 0;
+            text-align: start;
+            white-space: normal;
+            overflow-wrap: anywhere;
+          }
+          .bookings-tab .bookings-list-body .admin-table td:is(.bookings-when, .bookings-money) {
+            grid-column: auto;
+          }
+          .bookings-list-body td[data-label]::before {
+            content: attr(data-label);
+            content: attr(data-label) / "";
+            display: block;
+            font-size: 0.75rem;
+            font-weight: 600;
+            color: var(--text-muted);
+          }
+          .bookings-actions-wrap { align-items: flex-start; }
+          .bookings-actions-panel {
+            position: static;
+            width: 100%;
+            max-width: none;
+            white-space: normal;
+          }
+          .bookings-actions-toggle, .bookings-res-num {
+            min-height: 2.75rem;
+            padding-inline: 0.75rem;
+            font-size: 0.82rem;
+          }
+
         }
         @media (prefers-reduced-motion: reduce) {
           .bookings-cal-cell:hover:not(:disabled) {
@@ -2387,7 +2452,7 @@ export default function BookingsTab({
         </section>
       ) : null}
 
-      <div className="bookings-layout" hidden={searchActive || listScope === 'app'}>
+      {!searchActive && listScope !== 'app' && <div className="bookings-layout">
         <aside className="bookings-cal">
           <div className="bookings-cal-head">
             <h4>{monthLabel(cursor.year, cursor.month)}</h4>
@@ -2613,21 +2678,15 @@ export default function BookingsTab({
             })
             : null}
         </div>
-      </div>
+      </div>}
 
       {detailReservation ? (
-        <div
-          className="bookings-detail-overlay"
-          role="presentation"
-          onClick={() => setDetailReservationId(null)}
+        <ModalDialog
+          overlayClassName="bookings-detail-overlay"
+          contentClassName="bookings-detail-panel"
+          labelledBy="bookings-detail-title"
+          onClose={() => setDetailReservationId(null)}
         >
-          <aside
-            className="bookings-detail-panel"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="bookings-detail-title"
-            onClick={(e) => e.stopPropagation()}
-          >
             <div className="bookings-detail-head">
               <div>
                 <h4 id="bookings-detail-title">
@@ -2800,8 +2859,7 @@ export default function BookingsTab({
                 </button>
               ) : null}
             </div>
-          </aside>
-        </div>
+        </ModalDialog>
       ) : null}
     </div>
   );

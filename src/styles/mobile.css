@@ -1339,3 +1339,23 @@
     font-size: 0.62rem;
   }
 }
+
+/* Reservas del socio */
+@media (max-width: 900px) {
+  .mfb-layout { grid-template-columns: minmax(0, 1fr); }
+  .mfb-calendar { position: static; }
+}
+
+@media (max-width: 520px) {
+  .mfb-modal .modal-body { padding-inline: 0; }
+
+  .mfb-day-pick-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "name action" "meta action";
+    gap: 0.2rem 0.65rem;
+  }
+
+  .mfb-day-pick-name { grid-area: name; }
+  .mfb-day-pick-meta { grid-area: meta; }
+  .mfb-day-pick-cta { grid-area: action; }
+}
