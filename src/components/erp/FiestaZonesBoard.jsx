@@ -1,0 +1,609 @@
+import { useMemo, useRef, useState } from 'react';
+import {
+  Search, X, UserPlus, UserRound, Users, Banknote, QrCode, Landmark, CreditCard,
+  AlertTriangle, CheckCircle2, Ban, Pencil, MapPin, Ticket,
+} from 'lucide-react';
+import { formatCurrency } from '../../domain/accounting/journal';
+import { isOperationalMember } from '../../domain/members/operationalVisibility';
+import {
+  FIESTA_PAYMENT_METHODS,
+  buildZoneBoard,
+  evaluateZoneSale,
+  findSeatedMember,
+  normalizeGuestName,
+  paymentMethodLabel,
+  sortedZones,
+  validateZonesDraft,
+  zoneInk,
+} from '../../domain/events/fiestaZones';
+import FiestaZoneMap from './FiestaZoneMap';
+import './fiestaZones.css';
+
+const METHOD_ICONS = { efectivo: Banknote, mercadopago: QrCode, transferencia: Landmark, tarjeta: CreditCard };
+
+/** En la nube es el id de la ficha; en modo demo, el número de socio. */
+function memberKey(m) {
+  return m?.id || m?.memberId;
+}
+
+function newRequestId() {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
+  return `00000000-0000-4000-8000-${Date.now().toString(16).padStart(12, '0').slice(-12)}`;
+}
+
+function eventDateLabel(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const day = d.toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'America/Argentina/Buenos_Aires' });
+  const time = d.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Argentina/Buenos_Aires' });
+  return `${day.charAt(0).toUpperCase()}${day.slice(1)} · ${time} h`;
+}
+
+function useMemberSearch(members, query, limit = 6) {
+  return useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (q.length < 2) return [];
+    return (members || [])
+      .filter((m) => `${m.name || ''} ${m.memberId || ''} ${m.documentNumber || ''}`.toLowerCase().includes(q))
+      .slice(0, limit);
+  }, [members, query, limit]);
+}
+
+function MemberPicker({ members, placeholder, onPick, disabledIds = new Set(), event, registrations, allowSeated = false }) {
+  const [query, setQuery] = useState('');
+  const hits = useMemberSearch(members, query);
+  return (
+    <div className="fiesta-picker">
+      <div className="members-search-field">
+        <Search size={17} className="members-search-icon" aria-hidden="true" />
+        <input
+          className="members-search-input"
+          placeholder={placeholder}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          autoComplete="off"
+        />
+        {query ? (
+          <button type="button" className="members-search-clear" onClick={() => setQuery('')} aria-label="Limpiar">
+            <X size={14} />
+          </button>
+        ) : null}
+      </div>
+      {hits.length > 0 ? (
+        <ul className="fiesta-picker-hits">
+          {hits.map((m) => {
+            const seated = findSeatedMember(event, registrations, memberKey(m));
+            const operational = isOperationalMember(m);
+            const taken = disabledIds.has(memberKey(m)) || (Boolean(seated) && !allowSeated);
+            return (
+              <li key={memberKey(m)}>
+                <button
+                  type="button"
+                  disabled={taken}
+                  onClick={() => {
+                    onPick(m);
+                    setQuery('');
+                  }}
+                >
+                  <strong>{m.name}</strong>
+                  <span>
+                    Nº {m.memberId}
+                    {seated ? ` · ya está en ${seated.zone?.name || 'otra zona'}` : ''}
+                    {!seated && disabledIds.has(memberKey(m)) ? ' · ya anotado' : ''}
+                    {!seated && !operational ? ' · no activo' : ''}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+function ZoneEditor({ event, board, onSave, onClose }) {
+  const [draft, setDraft] = useState(() => sortedZones(event).map((z) => ({ ...z })));
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const soldByCode = new Map(board.zones.map((z) => [Number(z.code), z.sold]));
+  const set = (i, patch) => setDraft((rows) => rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
+  return (
+    <form
+      className="fiesta-zone-editor"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const errors = validateZonesDraft(draft);
+        if (errors.length) { setError(errors[0]); return; }
+        setBusy(true);
+        setError('');
+        try {
+          await onSave(draft);
+          onClose();
+        } catch (err) {
+          setError(err?.message || 'No se pudieron guardar las zonas.');
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <table>
+        <thead>
+          <tr><th>Zona</th><th>Lugares</th><th>Precio por lugar</th><th>Vendidos</th></tr>
+        </thead>
+        <tbody>
+          {draft.map((z, i) => {
+            const sold = soldByCode.get(Number(z.code)) || 0;
+            return (
+              <tr key={z.code}>
+                <td>
+                  <span className="fiesta-dot" style={{ background: z.color }} aria-hidden="true" />
+                  <input className="form-input" value={z.name} maxLength={40} onChange={(e) => set(i, { name: e.target.value })} aria-label={`Nombre de la zona ${z.code}`} />
+                </td>
+                <td><input className="form-input" type="number" min={Math.max(1, sold)} value={z.capacity} onChange={(e) => set(i, { capacity: e.target.value })} aria-label={`Lugares de ${z.name}`} /></td>
+                <td>
+                  <input
+                    className="form-input"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={z.price}
+                    disabled={sold > 0}
+                    title={sold > 0 ? 'Con ventas hechas el precio queda fijo.' : undefined}
+                    onChange={(e) => set(i, { price: e.target.value })}
+                    aria-label={`Precio por lugar de ${z.name}`}
+                  />
+                </td>
+                <td className="fiesta-num">{sold}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {error ? <p className="conc-error" role="alert">{error}</p> : null}
+      <div className="fiesta-row-actions">
+        <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>Cancelar</button>
+        <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>{busy ? 'Guardando…' : 'Guardar zonas'}</button>
+      </div>
+    </form>
+  );
+}
+
+function SaleCard({ sale, zone, titularName, onVoid }) {
+  const [asking, setAsking] = useState(false);
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const people = sale.attendees || [];
+  const time = sale.registeredAt
+    ? new Date(sale.registeredAt).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+    : '';
+  return (
+    <li className="fiesta-sale" style={{ '--zone': zone?.color }}>
+      <header>
+        <div>
+          <strong>{titularName}</strong>
+          <span>
+            {people.length} {people.length === 1 ? 'lugar' : 'lugares'} · {formatCurrency(sale.amountPaid)} · {paymentMethodLabel(sale.paymentMethod)}
+            {time ? ` · ${time}` : ''}
+          </span>
+        </div>
+        {onVoid && !asking ? (
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setAsking(true)} title="Anular venta">
+            <Ban size={13} /> Anular
+          </button>
+        ) : null}
+      </header>
+      <ul className="fiesta-people">
+        {people.map((p, i) => (
+          <li key={`${p.memberId || p.name}-${i}`} className={p.kind === 'socio' ? 'is-socio' : 'is-guest'}>
+            {p.kind === 'socio' ? <UserRound size={12} aria-hidden="true" /> : <UserPlus size={12} aria-hidden="true" />}
+            {p.name}
+            {p.kind === 'socio' && p.memberNumber ? <small>Nº {p.memberNumber}</small> : <small>invitado</small>}
+          </li>
+        ))}
+      </ul>
+      {asking ? (
+        <div className="fiesta-void">
+          <input
+            className="form-input"
+            placeholder="Motivo de la anulación"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            maxLength={500}
+          />
+          <p className="ops-muted">
+            Libera los lugares y registra el contraasiento{sale.paymentMethod === 'efectivo' ? ' y la devolución en la caja abierta' : ''}.
+          </p>
+          {error ? <p className="conc-error" role="alert">{error}</p> : null}
+          <div className="fiesta-row-actions">
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setAsking(false); setError(''); }}>Volver</button>
+            <button
+              type="button"
+              className="btn btn-danger btn-sm"
+              disabled={busy || reason.trim().length < 5}
+              onClick={async () => {
+                setBusy(true);
+                setError('');
+                try {
+                  await onVoid(sale.id, reason);
+                } catch (err) {
+                  setError(err?.message || 'No se pudo anular.');
+                  setBusy(false);
+                }
+              }}
+            >
+              Confirmar anulación
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+export default function FiestaZonesBoard({
+  event,
+  registrations = [],
+  members = [],
+  sellZoneSeats,
+  voidZoneSale,
+  saveEventZones,
+}) {
+  const board = useMemo(() => buildZoneBoard(event, registrations), [event, registrations]);
+  const [zoneId, setZoneId] = useState(null);
+  const [titular, setTitular] = useState(null);
+  const [attendees, setAttendees] = useState([]);
+  const [guestName, setGuestName] = useState('');
+  const [method, setMethod] = useState('efectivo');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [flash, setFlash] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [listZone, setListZone] = useState('all');
+  const requestRef = useRef(newRequestId());
+  const formRef = useRef(null);
+
+  const zone = board.zones.find((z) => z.id === zoneId) || null;
+  const membersById = useMemo(() => new Map((members || []).map((m) => [memberKey(m), m])), [members]);
+  const check = evaluateZoneSale({
+    event,
+    zone,
+    titular,
+    attendees,
+    registrations,
+    isOperational: (m) => isOperationalMember(m),
+  });
+  const takenIds = new Set(attendees.filter((p) => p.kind === 'socio').map((p) => p.memberId));
+  const isOpen = event.status === 'published';
+
+  const resetSale = () => {
+    setTitular(null);
+    setAttendees([]);
+    setGuestName('');
+    setError('');
+    requestRef.current = newRequestId();
+  };
+
+  const pickZone = (z) => {
+    setZoneId(z.id);
+    setListZone(z.id);
+    setError('');
+    requestRef.current = newRequestId();
+    formRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+  };
+
+  const addSocio = (m) => {
+    setAttendees((rows) => [...rows, { kind: 'socio', memberId: memberKey(m), memberNumber: m.memberId, name: m.name }]);
+    requestRef.current = newRequestId();
+  };
+
+  const addGuest = () => {
+    const name = normalizeGuestName(guestName);
+    if (name.length < 3) return;
+    setAttendees((rows) => [...rows, { kind: 'invitado', name }]);
+    setGuestName('');
+    requestRef.current = newRequestId();
+  };
+
+  const confirm = async () => {
+    if (!check.canSell) return;
+    setBusy(true);
+    setError('');
+    try {
+      const sale = await sellZoneSeats({
+        requestId: requestRef.current,
+        eventId: event.id,
+        zoneId: zone.id,
+        titular,
+        attendees,
+        paymentMethod: check.total > 0 ? method : 'sin_cargo',
+        total: check.total,
+      });
+      setFlash(`${zone.name} · ${sale.attendees.length} ${sale.attendees.length === 1 ? 'lugar' : 'lugares'} para ${titular.name}`);
+      setTimeout(() => setFlash(''), 4000);
+      resetSale();
+    } catch (err) {
+      setError(err?.message || 'No se pudo registrar la venta.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const listed = board.zones.filter((z) => listZone === 'all' || z.id === listZone);
+  const { totals } = board;
+
+  return (
+    <div className="fiesta-board">
+      <section className="fiesta-flyer" aria-label={`Venta por zonas de ${event.title}`}>
+        <header className="fiesta-flyer-head">
+          <span className="fiesta-medal"><img src="/logo-jockey-club.png" alt="Jockey Club San Juan" /></span>
+          <div>
+            <p className="fiesta-kicker">Venta por zonas · Sector pileta</p>
+            <h2>{event.title}</h2>
+            <p className="fiesta-date">{eventDateLabel(event.startsAt)}</p>
+          </div>
+          {!isOpen ? <span className="fiesta-state">Sin publicar: no se vende</span> : null}
+        </header>
+
+        <dl className="fiesta-kpis">
+          <div><dt>Vendidos</dt><dd>{totals.sold}<small> / {totals.capacity}</small></dd></div>
+          <div><dt>Libres</dt><dd>{totals.free}</dd></div>
+          <div><dt>Socios</dt><dd>{totals.socios}</dd></div>
+          <div><dt>Invitados</dt><dd>{totals.invitados}</dd></div>
+          <div><dt>Recaudado</dt><dd>{formatCurrency(totals.collected)}</dd></div>
+        </dl>
+        <div className="fiesta-total-track" role="meter" aria-label="Lugares vendidos del evento" aria-valuemin={0} aria-valuemax={totals.capacity} aria-valuenow={totals.sold}>
+          {board.zones.map((z) => (
+            <span key={z.id} style={{ width: totals.capacity ? `${(z.sold / totals.capacity) * 100}%` : 0, background: z.color }} />
+          ))}
+        </div>
+
+        <div className="fiesta-flyer-body">
+          <div className="fiesta-map-wrap">
+            <FiestaZoneMap zones={board.zones} selectedId={zoneId} onSelect={pickZone} />
+            <p className="fiesta-map-hint"><MapPin size={13} aria-hidden="true" /> Tocá una zona para vender. El color se llena a medida que se ocupa.</p>
+          </div>
+          <ul className="fiesta-zone-cards">
+            {board.zones.map((z) => (
+              <li key={z.id}>
+                <button
+                  type="button"
+                  className={`fiesta-zone-card${zoneId === z.id ? ' is-active' : ''}${z.full ? ' is-full' : ''}`}
+                  style={{ '--zone': z.color, '--zone-ink': z.ink }}
+                  onClick={() => pickZone(z)}
+                >
+                  <span className="fiesta-zone-badge">{z.code}</span>
+                  <span className="fiesta-zone-copy">
+                    <strong>{z.name}</strong>
+                    <span>{formatCurrency(z.price)} por lugar · {z.full ? 'Completa' : `${z.free} libres`}</span>
+                    <span className="fiesta-zone-bar"><i style={{ width: `${z.pct}%` }} /></span>
+                  </span>
+                  <span className="fiesta-zone-count">{z.sold}<small>/{z.capacity}</small></span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
+
+      {flash ? <p className="member-action-flash" role="status"><CheckCircle2 size={14} /> {flash}</p> : null}
+
+      <div className="fiesta-columns">
+        <section className="glass-card fiesta-sell" ref={formRef} aria-label="Vender lugares">
+          <h3><Ticket size={16} aria-hidden="true" /> Vender lugares</h3>
+
+          <ol className="fiesta-steps">
+            <li className={zone ? 'is-done' : ''}>
+              <span className="fiesta-step-n">1</span>
+              <div>
+                <strong>Zona</strong>
+                {zone ? (
+                  <p className="fiesta-chosen" style={{ '--zone': zone.color, '--zone-ink': zoneInk(zone.color) }}>
+                    <span>{zone.name}</span> {formatCurrency(zone.price)} por lugar · {zone.free} libres
+                  </p>
+                ) : (
+                  <p className="ops-muted">Tocá una zona en el mapa.</p>
+                )}
+              </div>
+            </li>
+
+            <li className={titular ? 'is-done' : ''}>
+              <span className="fiesta-step-n">2</span>
+              <div>
+                <strong>Socio que compra</strong>
+                {titular ? (
+                  <p className="fiesta-titular">
+                    {titular.name} <small>Nº {titular.memberId}</small>
+                    {!isOperationalMember(titular) ? <em> · no está activo</em> : null}
+                    <button type="button" className="members-search-clear" onClick={resetSale} aria-label="Cambiar socio"><X size={13} /></button>
+                  </p>
+                ) : (
+                  <MemberPicker
+                    members={members}
+                    event={event}
+                    registrations={registrations}
+                    allowSeated
+                    placeholder="Nombre, Nº de socio o DNI…"
+                    onPick={(m) => {
+                      setTitular(m);
+                      setError('');
+                      requestRef.current = newRequestId();
+                      if (!findSeatedMember(event, registrations, memberKey(m))) {
+                        setAttendees([{ kind: 'socio', memberId: memberKey(m), memberNumber: m.memberId, name: m.name }]);
+                      } else {
+                        setAttendees([]);
+                      }
+                    }}
+                  />
+                )}
+              </div>
+            </li>
+
+            <li className={attendees.length ? 'is-done' : ''}>
+              <span className="fiesta-step-n">3</span>
+              <div>
+                <strong>Quiénes van <small>({attendees.length} {attendees.length === 1 ? 'lugar' : 'lugares'})</small></strong>
+                {attendees.length ? (
+                  <ul className="fiesta-people fiesta-people--edit">
+                    {attendees.map((p, i) => (
+                      <li key={`${p.memberId || p.name}-${i}`} className={p.kind === 'socio' ? 'is-socio' : 'is-guest'}>
+                        {p.kind === 'socio' ? <UserRound size={12} aria-hidden="true" /> : <UserPlus size={12} aria-hidden="true" />}
+                        {p.name}
+                        <small>{p.kind === 'socio' ? `Nº ${p.memberNumber}` : 'invitado'}</small>
+                        <button
+                          type="button"
+                          aria-label={`Quitar a ${p.name}`}
+                          onClick={() => {
+                            setAttendees((rows) => rows.filter((_, idx) => idx !== i));
+                            requestRef.current = newRequestId();
+                          }}
+                        >
+                          <X size={12} />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {titular ? (
+                  <div className="fiesta-add">
+                    <MemberPicker
+                      members={members}
+                      event={event}
+                      registrations={registrations}
+                      disabledIds={takenIds}
+                      placeholder="Sumar otro socio…"
+                      onPick={addSocio}
+                    />
+                    <div className="fiesta-guest-add">
+                      <input
+                        className="form-input"
+                        placeholder="Invitado: nombre y apellido"
+                        value={guestName}
+                        maxLength={80}
+                        onChange={(e) => setGuestName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') { e.preventDefault(); addGuest(); }
+                        }}
+                      />
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={addGuest} disabled={normalizeGuestName(guestName).length < 3}>
+                        <UserPlus size={14} /> Invitado
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            </li>
+
+            <li className={check.canSell ? 'is-done' : ''}>
+              <span className="fiesta-step-n">4</span>
+              <div>
+                <strong>Cobro</strong>
+                <p className="fiesta-sum">
+                  {check.seats} × {formatCurrency(check.price)} = <b>{formatCurrency(check.total)}</b>
+                </p>
+                {check.total > 0 ? (
+                  <div className="pool-pay-methods fiesta-methods">
+                    {FIESTA_PAYMENT_METHODS.map((m) => {
+                      const Icon = METHOD_ICONS[m.id] || Banknote;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          className={`pool-method ${method === m.id ? 'is-active' : ''}`}
+                          onClick={() => { setMethod(m.id); requestRef.current = newRequestId(); }}
+                        >
+                          <Icon size={15} /> {m.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </div>
+            </li>
+          </ol>
+
+          {(zone || titular) && check.blockers.length ? (
+            <ul className="pool-blockers">
+              {check.blockers.map((b) => <li key={b}><AlertTriangle size={13} /> {b}</li>)}
+            </ul>
+          ) : null}
+          {error ? <p className="conc-error" role="alert">{error}</p> : null}
+
+          <button
+            type="button"
+            className="btn btn-primary fiesta-confirm"
+            disabled={busy || !check.canSell}
+            onClick={confirm}
+            style={zone ? { '--zone': zone.color } : undefined}
+          >
+            <Ticket size={16} />
+            {busy
+              ? 'Registrando…'
+              : `Vender ${check.seats || ''} ${check.seats === 1 ? 'lugar' : 'lugares'}${check.total > 0 ? ` · ${formatCurrency(check.total)}` : ''}`}
+          </button>
+          <p className="ops-muted fiesta-note">
+            Se guarda en el sistema con el asiento contable{method === 'efectivo' && check.total > 0 ? ' y el ingreso en la caja abierta' : ''}. El cupo se controla al confirmar, aunque vendan desde otra computadora.
+          </p>
+        </section>
+
+        <section className="glass-card fiesta-list" aria-label="Ventas por zona">
+          <div className="fiesta-list-head">
+            <h3><Users size={16} aria-hidden="true" /> Ventas por zona</h3>
+            {typeof saveEventZones === 'function' ? (
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditing((v) => !v)}>
+                <Pencil size={13} /> {editing ? 'Cerrar' : 'Cupos y precios'}
+              </button>
+            ) : null}
+          </div>
+          {editing ? (
+            <ZoneEditor event={event} board={board} onSave={(zones) => saveEventZones(event.id, zones)} onClose={() => setEditing(false)} />
+          ) : null}
+          <div className="fiesta-filter" role="tablist" aria-label="Filtrar por zona">
+            <button type="button" role="tab" aria-selected={listZone === 'all'} className={listZone === 'all' ? 'is-active' : ''} onClick={() => setListZone('all')}>
+              Todas · {totals.sales}
+            </button>
+            {board.zones.map((z) => (
+              <button
+                key={z.id}
+                type="button"
+                role="tab"
+                aria-selected={listZone === z.id}
+                className={listZone === z.id ? 'is-active' : ''}
+                style={{ '--zone': z.color, '--zone-ink': z.ink }}
+                onClick={() => setListZone(z.id)}
+              >
+                {z.code} · {z.sales.length}
+              </button>
+            ))}
+          </div>
+          {listed.every((z) => z.sales.length === 0) ? (
+            <p className="ops-muted fiesta-empty">Todavía no hay ventas{listZone !== 'all' ? ' en esta zona' : ''}.</p>
+          ) : (
+            listed.filter((z) => z.sales.length).map((z) => (
+              <div key={z.id} className="fiesta-list-zone" style={{ '--zone': z.color }}>
+                <h4>
+                  <span className="fiesta-dot" style={{ background: z.color }} aria-hidden="true" />
+                  {z.name}
+                  <small>{z.sold} de {z.capacity} · {z.socios} socios · {z.invitados} invitados · {formatCurrency(z.collected)}</small>
+                </h4>
+                <ul>
+                  {z.sales.map((sale) => (
+                    <SaleCard
+                      key={sale.id}
+                      sale={sale}
+                      zone={z}
+                      titularName={membersById.get(sale.memberId)?.name || sale.memberName || 'Socio'}
+                      onVoid={typeof voidZoneSale === 'function' ? voidZoneSale : null}
+                    />
+                  ))}
+                </ul>
+              </div>
+            ))
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}

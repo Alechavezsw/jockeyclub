@@ -109,6 +109,12 @@ import {
   countRegistrations,
 } from '../domain/events/clubEvents';
 import {
+  createLocalZoneSale,
+  evaluateZoneSale,
+  validateZonesDraft,
+  zonesForSave,
+} from '../domain/events/fiestaZones';
+import {
   DEFAULT_CONCESSIONS,
   DEFAULT_CANON_PAYMENTS,
   defaultChecklist,
@@ -1312,14 +1318,41 @@ export default function useErpStore({
   );
 
   const addClubEvent = useCallback(async (payload) => {
-    const event = createClubEvent(payload);
+    const zonesDraft = Array.isArray(payload.zones) && payload.zones.length ? zonesForSave(payload.zones) : null;
+    if (zonesDraft) {
+      const errors = validateZonesDraft(zonesDraft);
+      if (errors.length) throw new Error(errors[0]);
+    }
+    const event = createClubEvent({
+      ...payload,
+      capacity: zonesDraft ? zonesDraft.reduce((s, z) => s + z.capacity, 0) : payload.capacity,
+    });
     if (cloud()) {
       const saved = await repos.upsertClubEvent(event);
-      setClubEvents((prev) => [saved, ...prev]);
-      return saved;
+      const zones = zonesDraft ? await repos.saveFiestaZones(saved.id, zonesDraft) : [];
+      const withZones = { ...saved, zones };
+      setClubEvents((prev) => [withZones, ...prev]);
+      return withZones;
     }
-    setClubEvents((prev) => [event, ...prev]);
-    return event;
+    const local = {
+      ...event,
+      zones: (zonesDraft || []).map((z) => ({ ...z, id: `${event.id}-z${z.code}`, eventId: event.id })),
+    };
+    setClubEvents((prev) => [local, ...prev]);
+    return local;
+  }, []);
+
+  const saveEventZones = useCallback(async (eventId, zones) => {
+    const clean = zonesForSave(zones);
+    const errors = validateZonesDraft(clean);
+    if (errors.length) throw new Error(errors[0]);
+    const saved = cloud()
+      ? await repos.saveFiestaZones(eventId, clean)
+      : clean.map((z) => ({ ...z, id: `${eventId}-z${z.code}`, eventId }));
+    setClubEvents((prev) => prev.map((e) => (e.id === eventId
+      ? { ...e, zones: saved, capacity: saved.reduce((s, z) => s + (Number(z.capacity) || 0), 0) }
+      : e)));
+    return saved;
   }, []);
 
   const upsertSupplier = useCallback(async (supplier) => {
@@ -2337,6 +2370,39 @@ export default function useErpStore({
     setEventRegistrations((prev) => revokeEventRegistrationDomain(prev, registrationId));
   }, []);
 
+  /** Venta de lugares en una zona: en la nube decide el servidor (cupo, importe, asiento y caja). */
+  const sellZoneSeats = useCallback(async ({ requestId, eventId, zoneId, titular, attendees, paymentMethod, total }) => {
+    const event = clubEvents.find((e) => e.id === eventId);
+    const zone = event?.zones?.find((z) => z.id === zoneId);
+    let sale;
+    if (cloud()) {
+      sale = await repos.sellFiestaSeats({
+        requestId, eventId, zoneId, titularId: titular.id, attendees, paymentMethod, total,
+      });
+    } else {
+      const check = evaluateZoneSale({ event, zone, titular, attendees, registrations: eventRegistrations });
+      if (!check.canSell) throw new Error(check.blockers[0]);
+      sale = createLocalZoneSale({ event, zone, titular, attendees, paymentMethod });
+    }
+    const withNames = { ...sale, memberName: sale.memberName || titular.name, memberNumber: sale.memberNumber || titular.memberId };
+    setEventRegistrations((prev) => [withNames, ...prev.filter((r) => r.id !== withNames.id)]);
+    return withNames;
+  }, [clubEvents, eventRegistrations]);
+
+  const voidZoneSale = useCallback(async (registrationId, reason) => {
+    const why = String(reason || '').trim();
+    if (why.length < 5) throw new Error('Indicá el motivo de la anulación.');
+    if (cloud()) {
+      const saved = await repos.voidFiestaSale(registrationId, why);
+      setEventRegistrations((prev) => prev.map((r) => (r.id === saved.id ? { ...r, ...saved, memberName: r.memberName } : r)));
+      return saved;
+    }
+    setEventRegistrations((prev) => prev.map((r) => (r.id === registrationId
+      ? { ...r, status: 'revoked', revokedAt: new Date().toISOString(), revokeReason: why, paymentStatus: r.amountPaid > 0 ? 'refunded' : r.paymentStatus }
+      : r)));
+    return null;
+  }, []);
+
   const comprobantes = useMemo(
     () => fiscalDocuments.filter((row) => row.docKind === 'comprobante'),
     [fiscalDocuments],
@@ -2466,6 +2532,9 @@ export default function useErpStore({
     deactivateAlert,
     ackAlert,
     addClubEvent,
+    saveEventZones,
+    sellZoneSeats,
+    voidZoneSale,
     registerMemberToEvent,
     revokeEventRegistration,
     upsertConcession,

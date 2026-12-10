@@ -1,0 +1,347 @@
+/* Fiestas · venta por zonas. La lámina de arriba repite el flyer de la cena:
+   fondo azul de pileta, medalla blanca con el escudo, serif para el título y
+   el mapa con los colores de cada zona. El resto usa las superficies de la app. */
+
+.fiesta-board { display: grid; gap: 1rem; min-width: 0; }
+
+.fiesta-event-bar { margin-bottom: 0; }
+
+/* --- lámina estilo flyer --------------------------------------------------- */
+.fiesta-flyer {
+  --fz-ink: #ffffff;
+  position: relative;
+  border-radius: var(--radius-lg, 24px);
+  padding: clamp(1rem, 2.4vw, 1.75rem);
+  color: var(--fz-ink);
+  background: radial-gradient(ellipse at 50% 0%, #2a4a70 0%, #1b3150 70%);
+  box-shadow: 0 18px 40px rgba(5, 15, 30, 0.35);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.fiesta-flyer-head { display: flex; align-items: center; gap: clamp(0.8rem, 2vw, 1.4rem); flex-wrap: wrap; }
+.fiesta-medal {
+  flex: none;
+  width: clamp(64px, 9vw, 88px);
+  aspect-ratio: 1;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: #fff;
+  border: 4px solid #096755;
+  padding: 6px;
+  box-shadow: 0 0 0 2px #ca390c, 0 10px 22px rgba(5, 15, 30, 0.35);
+  display: grid;
+  place-items: center;
+}
+.fiesta-medal img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.fiesta-kicker {
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: #a9c6e4;
+}
+.fiesta-flyer h2 {
+  margin: 0.15rem 0 0;
+  font-family: 'Playfair Display', Georgia, serif;
+  font-weight: 600;
+  font-size: clamp(1.5rem, 3.4vw, 2.3rem);
+  line-height: 1.05;
+  color: #fff;
+}
+.fiesta-date {
+  margin: 0.2rem 0 0;
+  font-family: 'Playfair Display', Georgia, serif;
+  font-style: italic;
+  font-size: clamp(1rem, 2vw, 1.25rem);
+  color: #f2dfb4;
+}
+.fiesta-state {
+  margin-left: auto;
+  padding: 0.35rem 0.75rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.fiesta-kpis {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin: 1.1rem 0 0.6rem;
+}
+.fiesta-kpis div {
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  padding: 0.55rem 0.75rem;
+  min-width: 0;
+}
+.fiesta-kpis dt { font-size: 0.68rem; letter-spacing: 0.14em; text-transform: uppercase; color: #a9c6e4; font-weight: 600; }
+.fiesta-kpis dd { margin: 0.15rem 0 0; font-size: clamp(1.05rem, 2.2vw, 1.45rem); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fiesta-kpis dd small { font-size: 0.7em; color: #a9c6e4; font-weight: 500; }
+
+.fiesta-total-track {
+  display: flex;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.12);
+}
+.fiesta-total-track span { display: block; height: 100%; transition: width 0.5s ease; }
+
+.fiesta-flyer-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: 1rem;
+  margin-top: 1rem;
+  align-items: start;
+}
+.fiesta-map-wrap { min-width: 0; }
+.fiesta-map {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 18px;
+  box-shadow: 0 16px 34px rgba(5, 15, 30, 0.4);
+  background: #cfdcbf;
+}
+.fiesta-map-zone { cursor: pointer; outline: none; transition: opacity 0.2s ease; }
+.fiesta-map-zone:focus-visible rect:last-of-type { stroke-dasharray: 6 4; }
+.fiesta-map-level { transition: y 0.5s ease, height 0.5s ease; }
+.fiesta-map-hint {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0.55rem 0 0;
+  font-size: 0.78rem;
+  color: #c6d7ea;
+}
+
+.fiesta-zone-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
+.fiesta-zone-card {
+  width: 100%;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.6rem 0.75rem 0.6rem 0.6rem;
+  border-radius: 16px;
+  border: 2px solid transparent;
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+.fiesta-zone-card:hover { background: rgba(255, 255, 255, 0.13); }
+.fiesta-zone-card.is-active { border-color: var(--zone); background: rgba(255, 255, 255, 0.16); transform: translateX(2px); }
+.fiesta-zone-card.is-full { opacity: 0.75; }
+.fiesta-zone-badge {
+  width: 2.2rem;
+  height: 2.2rem;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--zone);
+  color: var(--zone-ink, #fff);
+  font-weight: 700;
+  font-size: 1.05rem;
+}
+.fiesta-zone-copy { display: grid; gap: 0.15rem; min-width: 0; }
+.fiesta-zone-copy strong { font-size: 0.98rem; }
+.fiesta-zone-copy > span:not(.fiesta-zone-bar) { font-size: 0.76rem; color: #c6d7ea; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fiesta-zone-bar { display: block; height: 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.14); overflow: hidden; margin-top: 0.15rem; }
+.fiesta-zone-bar i { display: block; height: 100%; background: var(--zone); border-radius: inherit; transition: width 0.5s ease; }
+.fiesta-zone-count { font-size: 1.25rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.fiesta-zone-count small { font-size: 0.72rem; color: #a9c6e4; font-weight: 500; }
+
+/* --- venta y listado ------------------------------------------------------- */
+.fiesta-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+.fiesta-sell, .fiesta-list { padding: 1.15rem 1.25rem; min-width: 0; }
+.fiesta-sell h3, .fiesta-list h3 { display: flex; align-items: center; gap: 0.45rem; margin: 0; font-size: 1.1rem; }
+
+.fiesta-steps { list-style: none; margin: 0.9rem 0 0; padding: 0; display: grid; gap: 0.85rem; }
+.fiesta-steps > li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.7rem; align-items: start; }
+.fiesta-steps > li > div { min-width: 0; }
+.fiesta-steps strong { display: block; font-size: 0.9rem; margin-bottom: 0.3rem; }
+.fiesta-steps strong small { color: var(--text-secondary); font-weight: 500; }
+.fiesta-steps p { margin: 0; }
+.fiesta-step-n {
+  width: 1.7rem;
+  height: 1.7rem;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 0.8rem;
+  font-weight: 700;
+  border: 1px solid var(--border-glass);
+  color: var(--text-secondary);
+}
+.fiesta-steps > li.is-done .fiesta-step-n { background: var(--emerald-accent); border-color: var(--emerald-accent); color: #fff; }
+
+.fiesta-chosen { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; font-size: 0.85rem; color: var(--text-secondary); }
+.fiesta-chosen span {
+  padding: 0.2rem 0.7rem;
+  border-radius: 999px;
+  background: var(--zone);
+  color: var(--zone-ink, #fff);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-size: 0.78rem;
+}
+.fiesta-titular { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; font-weight: 600; }
+.fiesta-titular small { color: var(--text-secondary); font-weight: 500; }
+.fiesta-titular em { color: var(--warning-accent); font-style: normal; font-size: 0.82rem; }
+.fiesta-titular .members-search-clear { position: static; }
+
+.fiesta-picker { position: relative; }
+.fiesta-picker-hits { list-style: none; margin: 0.35rem 0 0; padding: 0; display: grid; gap: 0.3rem; }
+.fiesta-picker-hits button {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.5rem 0.7rem;
+  border-radius: 10px;
+  border: 1px solid var(--border-glass);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.fiesta-picker-hits button span { color: var(--text-secondary); font-size: 0.78rem; white-space: nowrap; }
+.fiesta-picker-hits button:disabled { opacity: 0.5; cursor: not-allowed; }
+.fiesta-picker-hits button:not(:disabled):hover { border-color: var(--emerald-accent); }
+
+.fiesta-people { list-style: none; margin: 0.35rem 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.fiesta-people li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.25rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  background: var(--surface-inset-soft, rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--border-glass);
+}
+.fiesta-people li.is-socio { border-color: color-mix(in srgb, var(--emerald-accent) 55%, transparent); }
+.fiesta-people li small { color: var(--text-secondary); font-size: 0.72rem; }
+.fiesta-people--edit li button {
+  display: inline-grid;
+  place-items: center;
+  width: 1.2rem;
+  height: 1.2rem;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.fiesta-people--edit li button:hover { background: rgba(239, 68, 68, 0.15); color: var(--danger-accent); }
+
+.fiesta-add { display: grid; gap: 0.5rem; margin-top: 0.6rem; }
+.fiesta-guest-add { display: flex; gap: 0.4rem; }
+.fiesta-guest-add .form-input { flex: 1; min-width: 0; }
+
+.fiesta-sum { font-size: 0.95rem; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.fiesta-sum b { color: var(--text-primary); font-size: 1.15rem; }
+.fiesta-methods { margin-top: 0.5rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+.fiesta-confirm { width: 100%; margin-top: 0.9rem; justify-content: center; }
+.fiesta-confirm:not(:disabled) { box-shadow: 0 0 0 2px color-mix(in srgb, var(--zone, var(--primary-gold)) 70%, transparent); }
+.fiesta-note { margin: 0.55rem 0 0; font-size: 0.76rem; }
+
+.fiesta-list-head { display: flex; justify-content: space-between; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+.fiesta-filter { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0.8rem 0 0.4rem; }
+.fiesta-filter button {
+  padding: 0.3rem 0.75rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-glass);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.fiesta-filter button[style] { border-color: var(--zone); }
+.fiesta-filter button.is-active { background: var(--zone, var(--emerald-accent)); border-color: var(--zone, var(--emerald-accent)); color: var(--zone-ink, #fff); }
+.fiesta-empty { margin-top: 0.8rem; }
+
+.fiesta-list-zone { margin-top: 0.85rem; }
+.fiesta-list-zone h4 { display: flex; align-items: baseline; gap: 0.45rem; flex-wrap: wrap; margin: 0 0 0.45rem; font-size: 0.98rem; }
+.fiesta-list-zone h4 small { font-family: 'Outfit', sans-serif; font-weight: 500; font-size: 0.76rem; color: var(--text-secondary); }
+.fiesta-list-zone > ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.45rem; }
+.fiesta-dot { display: inline-block; width: 0.75rem; height: 0.75rem; border-radius: 50%; flex: none; }
+
+.fiesta-sale {
+  padding: 0.6rem 0.75rem;
+  border-radius: 12px;
+  border: 1px solid var(--border-glass);
+  border-left: 4px solid var(--zone);
+  background: var(--surface-inset-soft, rgba(255, 255, 255, 0.03));
+}
+.fiesta-sale header { display: flex; justify-content: space-between; gap: 0.6rem; align-items: flex-start; }
+.fiesta-sale header strong { display: block; font-size: 0.92rem; }
+.fiesta-sale header span { font-size: 0.76rem; color: var(--text-secondary); }
+.fiesta-void { display: grid; gap: 0.4rem; margin-top: 0.55rem; }
+.fiesta-void p { margin: 0; font-size: 0.76rem; }
+.fiesta-row-actions { display: flex; justify-content: flex-end; gap: 0.4rem; flex-wrap: wrap; }
+
+.fiesta-zone-editor { margin-top: 0.8rem; display: grid; gap: 0.6rem; }
+.fiesta-zone-editor table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+.fiesta-zone-editor th { text-align: left; color: var(--text-secondary); font-weight: 600; padding: 0 0.3rem 0.3rem; }
+.fiesta-zone-editor td { padding: 0.2rem 0.3rem; }
+.fiesta-zone-editor td:first-child { display: flex; align-items: center; gap: 0.4rem; }
+.fiesta-zone-editor .form-input { padding: 0.4rem 0.5rem; min-width: 0; width: 100%; }
+.fiesta-num { text-align: center; font-variant-numeric: tabular-nums; }
+
+/* --- alta de evento con zonas --------------------------------------------- */
+.fiesta-toggle {
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-start;
+  padding: 0.65rem 0.8rem;
+  border-radius: 12px;
+  border: 1px solid var(--border-glass);
+  cursor: pointer;
+}
+.fiesta-toggle input { margin-top: 0.2rem; accent-color: var(--emerald-accent); }
+.fiesta-toggle span { font-size: 0.8rem; color: var(--text-secondary); }
+.fiesta-toggle strong { display: block; color: var(--text-primary); font-size: 0.88rem; }
+.fiesta-create-zones { display: grid; gap: 0.5rem; }
+.fiesta-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; font-size: 0.8rem; color: var(--text-secondary); }
+.fiesta-bulk .form-input { width: 9rem; padding: 0.4rem 0.55rem; }
+.fiesta-create-zones ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
+.fiesta-create-zones li {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) 7rem 8rem;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+}
+.fiesta-create-zones li small { color: var(--text-secondary); }
+.fiesta-create-zones .form-input { padding: 0.4rem 0.55rem; min-width: 0; }
+
+/* --- tema claro: la lámina queda igual (es el flyer), el resto acompaña ---- */
+[data-theme='light'] .fiesta-picker-hits button { background: #fff; }
+[data-theme='light'] .fiesta-people li,
+[data-theme='light'] .fiesta-sale { background: #fff; }
+
+/* --- pantallas angostas ---------------------------------------------------- */
+@media (max-width: 1100px) {
+  .fiesta-flyer-body, .fiesta-columns { grid-template-columns: minmax(0, 1fr); }
+  .fiesta-zone-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); }
+}
+@media (max-width: 640px) {
+  .fiesta-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fiesta-kpis div:last-child { grid-column: 1 / -1; }
+  .fiesta-create-zones li { grid-template-columns: auto minmax(0, 1fr) 5.5rem 6.5rem; }
+  .fiesta-create-zones li small { display: none; }
+  .fiesta-guest-add { flex-direction: column; }
+}
