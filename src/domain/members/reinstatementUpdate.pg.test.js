@@ -168,6 +168,7 @@ beforeAll(async () => {
   await query(lilaMigration);
   await query(lilaMigration);
   await query('create table public.dues_period_adjustments(member_id uuid,due_on date,action text,voided_at timestamptz)');
+  await query(read('../../../supabase/migrations/20261209230552_reincorporacion_administrativa_con_deuda.sql'));
   const manualMigration=read('../../../supabase/migrations/20261210160000_reincorporacion_agregar_cuotas_manuales.sql');
   await query(manualMigration);
   await query(manualMigration);
@@ -649,4 +650,75 @@ it.each([[70000,784000],[40000,658000]])('admite agosto-noviembre a %i por acuer
   const after=await books(member);
   expect((await rpc('confirmar_reincorporacion_familiar',payload)).alreadyApplied).toBe(true);
   expect(await books(member)).toEqual(after);
+});
+
+
+describe('política uniforme de reincorporación: $70.000 sin recargo', () => {
+  beforeEach(async () => {
+    const policy = read('../../../supabase/migrations/20261210203115_reincorporacion_cuota_uniforme_sin_recargo.sql');
+    await query(policy);
+    await query(policy);
+    await query("select set_config('test.today','2026-12-15',true)");
+  });
+
+  it.each(['2026-09','2026-10','2026-11','2026-12'])('%s vale 70.000 aunque esté vencido y tenga mora anterior', async period => {
+    const member = await seed(8800,66000);
+    await month(member,period,{surcharge:6000});
+    const preview=await rpc('preparar_reincorporacion_familiar',member);
+    expect(preview.update).toMatchObject({available:true,balanceAfter:70000,surchargeTotal:0,adjustment:4000});
+    assertQuote(preview);
+    const request=confirmation(preview,{payment:true});
+    expect(await rpc('confirmar_reincorporacion_familiar',request)).toMatchObject({operational:true,balanceAfter:0,payment:{amount:70000}});
+    expect((await rpc('confirmar_reincorporacion_familiar',request)).alreadyApplied).toBe(true);
+  });
+
+  it('reconstruye LILA y cotiza meses adicionales con el mismo valor sin escribir', async () => {
+    const member=await seed(8801,50000,{meta:{bajaFecha:'2026-09-22'}});
+    await history(member,[historicalMonth('2026-09',50000)]);
+    const before=await books(member);
+    const additions=['10','11','12'].map(month=>({period:'2026-'+month,capital:70000,included:0,reason:'Mes autorizado de reincorporación',...(month==='12'?{}:{afterBaja:true})}));
+    const preview=(await isolated('select public.cotizar_cuotas_reincorporacion($1,$2) result',[member,JSON.stringify(additions)])).rows[0].result;
+    expect(preview.update).toMatchObject({balanceAfter:280000,surchargeTotal:0});
+    expect(preview.update.rows.filter(r=>r.status==='full').every(r=>r.total===70000)).toBe(true);
+    expect(await books(member)).toEqual(before);
+  });
+
+  it('la reincorporación administrativa actualiza una sola deuda y conserva el monto por período',async()=>{
+    await query("select set_config('test.role','superadmin',true)");
+    const member=await seed(8802,66000);
+    await month(member,'2026-11',{surcharge:6000});
+    const preview=await rpc('preparar_reincorporacion_familiar',member);
+    const request={...confirmation(preview),resolution:'administrative',payment:null,plan:null};
+    expect(await rpc('confirmar_reincorporacion_familiar',request)).toMatchObject({balanceAfter:70000,operational:true});
+    expect(await books(member)).toMatchObject({balance:70000,payments:0,update_runs:1});
+    expect((await query('select capital_authorized::float capital from member_dues_frozen_periods where member_id=$1',[member])).rows).toEqual([{capital:70000}]);
+    expect((await rpc('confirmar_reincorporacion_familiar',request)).alreadyApplied).toBe(true);
+  });
+
+  it('activa administrativamente con meses seleccionados durante la baja a 70.000 cada uno',async()=>{
+    await query("select set_config('test.role','superadmin',true)");
+    const member=await seed(8805,50000,{meta:{bajaFecha:'2026-09-22'}});
+    await history(member,[historicalMonth('2026-09',50000)]);
+    const additions=['10','11','12'].map(month=>({period:'2026-'+month,capital:70000,included:0,reason:'Mes autorizado de reincorporación',...(month==='12'?{}:{afterBaja:true})}));
+    const preview=(await isolated('select public.cotizar_cuotas_reincorporacion($1,$2) result',[member,JSON.stringify(additions)])).rows[0].result;
+    const request={...confirmation(preview),resolution:'administrative',payment:null,plan:null,
+      manualAdditions:preview.update.manualAdditions,manualQuoteHash:preview.update.manualQuoteHash};
+    expect(await rpc('confirmar_reincorporacion_familiar',request)).toMatchObject({balanceAfter:280000,operational:true});
+    expect(await books(member)).toMatchObject({balance:280000,payments:0,update_months:4});
+    expect((await query('select sum(capital_authorized)::float total from member_dues_frozen_periods where member_id=$1',[member])).rows[0].total).toBe(280000);
+  });
+
+  it('no permite omitir la actualización ni inflar un capital parcialmente pagado',async()=>{
+    const member=await seed(8803,30000);
+    await month(member,'2026-10',{pending:30000});
+    const preview=await rpc('preparar_reincorporacion_familiar',member);
+    expect(preview.update.rows[0]).toMatchObject({status:'partial',capital:30000,surcharge:0,total:30000});
+    // La cotización sin meses completos no impone una cuota nueva.
+    expect(preview.update.balanceAfter).toBe(30000);
+    const full=await seed(8804,60000);
+    await month(full,'2026-10');
+    const next=await rpc('preparar_reincorporacion_familiar',full);
+    await expect(rpc('confirmar_reincorporacion_familiar',{...confirmation(next),updateDebt:false})).rejects.toThrow(/70.000/);
+    expect(await books(full)).toMatchObject({balance:60000,payments:0,update_runs:0});
+  });
 });
