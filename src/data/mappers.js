@@ -1013,6 +1013,8 @@ export function eventRegistrationFromRow(r) {
     revokedAt: r.revoked_at || null,
     revokeReason: r.revoke_reason || null,
     journalEntryId: r.journal_entry_id || null,
+    ticketCode: r.ticket_code || null,
+    checkedInAt: r.checked_in_at || null,
     notes: r.notes || '',
     alreadyApplied: Boolean(r.alreadyApplied),
   };

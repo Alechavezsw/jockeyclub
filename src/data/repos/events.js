@@ -52,7 +52,7 @@ export async function sellFiestaSeats({ requestId, eventId, zoneId, titularId, a
       p_titular: titularId,
       p_attendees: attendees.map((p) => (p.kind === 'socio'
         ? { kind: 'socio', memberId: p.memberId }
-        : { kind: 'invitado', name: p.name })),
+        : { kind: 'invitado', name: p.name || null })),
       p_payment_method: paymentMethod,
       p_total: total,
     }),
@@ -67,6 +67,14 @@ export async function voidFiestaSale(registrationId, reason) {
     'No se pudo anular la venta',
   );
   return M.eventRegistrationFromRow(row);
+}
+
+/** Portería: controla el QR de un comprobante de fiesta y registra el ingreso. */
+export async function validateFiestaTicket(payload) {
+  return unwrap(
+    sb().rpc('validar_entrada_fiesta', { p_payload: payload }),
+    'No se pudo validar la entrada',
+  );
 }
 
 export async function listAlerts({ limit } = {}) {

@@ -37,6 +37,7 @@ import {
   getMemberByNumber,
   coloniaMarkPresentFromGate,
   verifyMemberCredential,
+  validateFiestaTicket,
 } from '../data/repos';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { useMemberDirectorySearch } from '../hooks/useMemberDirectorySearch';
@@ -44,6 +45,35 @@ import { useWakeLock } from '../hooks/useWakeLock';
 import { useOptionalAuth } from '../context/AuthContext';
 import QrLiveScanner from '../components/QrLiveScanner';
 import { loadWasmReader } from '../lib/qrWasm';
+import { parseFiestaTicketPayload } from '../domain/events/fiestaZones';
+
+/** Lo que ve el portero al leer el comprobante de una fiesta. */
+function fiestaTicketMessage(r) {
+  const seats = Number(r?.seats) || 0;
+  const group = seats ? `${seats} ${seats === 1 ? 'persona' : 'personas'}` : '';
+  const who = r?.titularName ? `${r.titularName}${r.titularNumber ? ` · Nº ${r.titularNumber}` : ''}` : '';
+  const hour = r?.checkedInAt
+    ? new Date(r.checkedInAt).toLocaleTimeString('es-AR', {
+      hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Argentina/Buenos_Aires',
+    })
+    : '';
+  if (r?.valid) {
+    return {
+      title: `ENTRADA VÁLIDA · ${String(r.zoneName || 'ZONA').toUpperCase()}`,
+      detail: [group, who, r.eventTitle].filter(Boolean).join(' · '),
+    };
+  }
+  switch (r?.reason) {
+    case 'usada':
+      return { title: 'ENTRADA YA USADA', detail: [`Ingresó a las ${hour} h`, group, who].filter(Boolean).join(' · ') };
+    case 'anulada':
+      return { title: 'ENTRADA ANULADA', detail: ['La venta se anuló en caja', who].filter(Boolean).join(' · ') };
+    case 'otro_dia':
+      return { title: 'ENTRADA DE OTRO DÍA', detail: [r.eventTitle, who].filter(Boolean).join(' · ') };
+    default:
+      return { title: 'ENTRADA NO RECONOCIDA', detail: 'El QR no coincide con ninguna venta. Pedí el comprobante original.' };
+  }
+}
 
 function reservationStatusLabel(status) {
   const s = String(status || 'confirmed').toLowerCase();
@@ -312,6 +342,42 @@ export default function AccessControlView({
     const nowMs = Date.now();
     if (lastPayloadRef.current.raw === text && nowMs - lastPayloadRef.current.at < COOLDOWN_MS) return;
     lastPayloadRef.current = { raw: text, at: nowMs };
+
+    // Comprobante de una fiesta: el servidor confirma el código y marca el ingreso.
+    if (parseFiestaTicketPayload(text)) {
+      if (!isSupabaseConfigured) {
+        showUnverified('Entrada de fiesta', 'Las entradas de fiesta se validan con conexión a la base.', 'Entrada de fiesta sin base');
+        return;
+      }
+      let check;
+      try {
+        check = await validateFiestaTicket(text.trim());
+      } catch {
+        showUnverified('Entrada de fiesta', 'No se pudo consultar la entrada. Reintentá la lectura.', 'Entrada de fiesta sin verificar');
+        return;
+      }
+      const valid = Boolean(check?.valid);
+      const msg = fiestaTicketMessage(check);
+      setResult({
+        status: valid ? 'granted' : 'denied',
+        title: msg.title,
+        detail: msg.detail,
+        memberName: check?.titularName || null,
+      });
+      playBeep(valid);
+      recordLog({
+        memberName: check?.titularName ? `${check.titularName} (fiesta)` : 'Entrada de fiesta',
+        memberId: check?.titularNumber || null,
+        role: 'Entrada de fiesta',
+        group: 'Fiesta',
+        activity: valid ? `${check.eventTitle || 'Fiesta'} · ${check.zoneName || ''}`.trim() : 'Acceso denegado',
+        status: valid ? 'granted' : 'denied',
+        notes: [msg.title, msg.detail].filter(Boolean).join(' · '),
+        operator: operatorName,
+      });
+      beginCooldown(valid ? COOLDOWN_MS + 1500 : COOLDOWN_MS);
+      return;
+    }
 
     const guestParsed = parseGuestPassPayload(text);
     if (guestParsed) {

@@ -14,6 +14,10 @@ const migrationSql = readFileSync(
   join(root, 'supabase/migrations/20261210163038_fiestas_venta_por_zonas.sql'),
   'utf8',
 );
+const unnamedGuestsSql = readFileSync(
+  join(root, 'supabase/migrations/20261210170118_fiestas_entradas_y_comprobante.sql'),
+  'utf8',
+);
 
 const STAFF = '00000000-0000-4000-8000-0000000000aa';
 const CASHIER = '00000000-0000-4000-8000-0000000000bb';
@@ -81,7 +85,8 @@ create table public.audit_logs (id bigserial primary key, actor_id uuid, action 
 
 create table public.club_events (
   id uuid primary key default gen_random_uuid(), title text not null, capacity integer, ticket_price numeric default 0,
-  income_account_id uuid, status public.event_status not null default 'draft', updated_at timestamptz default now()
+  income_account_id uuid, status public.event_status not null default 'draft', updated_at timestamptz default now(),
+  starts_at timestamptz not null default '2026-12-20 21:00-03', ends_at timestamptz
 );
 create table public.event_registrations (
   id uuid primary key default gen_random_uuid(),
@@ -148,6 +153,7 @@ describe('fiestas: venta de lugares por zona', () => {
     });
     await q(schemaSql);
     await q(migrationSql);
+    await q(unnamedGuestsSql);
     await q(`insert into public.cash_registers (account_id) select id from public.chart_of_accounts where code='1.1.01'`);
     await q(`insert into public.cash_sessions (cash_register_id, status) select id, 'open' from public.cash_registers`);
   }, 180_000);
@@ -280,6 +286,57 @@ describe('fiestas: venta de lugares por zona', () => {
     const free = results.find((r) => r.status === 'fulfilled').value;
     expect(free.payment_method).toBe('sin_cargo');
     expect(free.journal_entry_id).toBeNull();
+  });
+
+  it('un socio compra varias entradas sin nombre de los invitados', async () => {
+    const { rows: current } = await q('select code, name, color, capacity, price::float8 as price from public.club_event_zones where event_id=$1 order by code', [EVENT]);
+    await as(STAFF, 'select * from public.guardar_zonas_fiesta($1,$2::jsonb)', [EVENT, JSON.stringify([
+      ...current, { code: 4, name: 'Zona 4', color: '#d81b7d', capacity: 10, price: 500 },
+    ])]);
+    const z3 = await zoneId(4);
+    const reg = await sell({
+      zone: z3, method: 'mercadopago', total: 3000,
+      attendees: [
+        { kind: 'invitado' }, { kind: 'invitado', name: '' }, { kind: 'invitado', name: '   ' },
+        { kind: 'invitado', name: 'Eva Amiga' }, { kind: 'invitado' }, { kind: 'invitado' },
+      ],
+    });
+    expect(reg.guests_count).toBe(6);
+    expect(Number(reg.amount_paid)).toBe(3000);
+    expect(reg.attendees.filter((a) => a.name === null)).toHaveLength(5);
+    expect(reg.attendees[3]).toEqual({ kind: 'invitado', name: 'Eva Amiga' });
+    await expect(sell({ zone: z3, total: 500, attendees: [{ kind: 'invitado', name: 'Al' }] }))
+      .rejects.toThrow(/o dejalo sin nombre/);
+    await expect(sell({ zone: z3, total: 2500, attendees: Array.from({ length: 5 }, () => ({ kind: 'invitado' })) }))
+      .rejects.toThrow(/quedan 4 lugares/);
+  });
+
+  it('cada venta trae un código único y la portería lo valida una sola vez', async () => {
+    const z4 = await zoneId(4);
+    const a = await sell({ zone: z4, method: 'transferencia', total: 500, attendees: [{ kind: 'invitado' }] });
+    const b = await sell({ zone: z4, method: 'transferencia', total: 500, attendees: [{ kind: 'invitado' }] });
+    expect(a.ticket_code).toMatch(/^[0-9a-f]{64}$/);
+    expect(b.ticket_code).not.toBe(a.ticket_code);
+    const check = (payload, actor = STAFF) => as(actor, 'select public.validar_entrada_fiesta($1) r', [payload]).then((r) => r.rows[0].r);
+
+    const ok = await check(`JCF1.${a.id}.${a.ticket_code}`);
+    expect(ok).toMatchObject({ valid: true, seats: 1, zoneName: 'Zona 4', titularName: 'Ana Titular', eventTitle: 'Cena de Navidad' });
+    expect((await check(`JCF1.${a.id}.${a.ticket_code}`)).reason).toBe('usada');
+
+    const forged = `JCF1.${b.id}.${'0'.repeat(64)}`;
+    expect(await check(forged)).toEqual({ valid: false, reason: 'no_reconocida' });
+    expect(await check(`JCF1.${randomUUID()}.${b.ticket_code}`)).toEqual({ valid: false, reason: 'no_reconocida' });
+    expect(await check('cualquier cosa')).toEqual({ valid: false, reason: 'formato' });
+
+    await as(STAFF, 'select public.anular_lugares_fiesta($1,$2)', [b.id, 'Prueba de anulación']);
+    expect((await check(`JCF1.${b.id}.${b.ticket_code}`)).reason).toBe('anulada');
+
+    const c = await sell({ zone: z4, method: 'transferencia', total: 500, attendees: [{ kind: 'invitado' }] });
+    await q(`update public.club_events set starts_at = '2026-12-31 21:00-03', ends_at = '2027-01-01 05:00-03' where id = $1`, [EVENT]);
+    expect((await check(`JCF1.${c.id}.${c.ticket_code}`)).reason).toBe('otro_dia');
+    await q(`update public.club_events set starts_at = '2026-12-20 21:00-03', ends_at = null where id = $1`, [EVENT]);
+
+    await expect(check(`JCF1.${c.id}.${c.ticket_code}`, randomUUID())).rejects.toThrow(/Sin permiso/);
   });
 
   it('un socio no puede insertar directo una venta con zona', async () => {
