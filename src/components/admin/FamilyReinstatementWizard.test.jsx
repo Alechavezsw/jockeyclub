@@ -9,6 +9,7 @@ import { downloadPaymentReceiptPdf } from '../../domain/members/exportPaymentRec
 vi.mock('../../data/bootstrap', () => ({ repos: {
   prepareFamilyReinstatement: vi.fn(), confirmFamilyReinstatement: vi.fn(),
   listFamilyAuditCases: vi.fn(), resolveFamilyAuditCase: vi.fn(), searchMembersHistorical: vi.fn(), reviewReinstatementMember: vi.fn(),
+  suggestReinstatementMembers: vi.fn(),
 } }));
 vi.mock('../../domain/accounting/exportReinstatementUpdatePdf', async importOriginal => ({
   ...await importOriginal(), downloadReinstatementUpdatePdf: vi.fn(),
@@ -76,6 +77,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-12-09T12:00:00Z'));
   repos.prepareFamilyReinstatement.mockResolvedValue(makePreview());
+  repos.suggestReinstatementMembers.mockResolvedValue([]);
   repos.confirmFamilyReinstatement.mockImplementation(async payload => success(payload));
   downloadPaymentReceiptPdf.mockResolvedValue('recibo.pdf');
 });
@@ -753,5 +755,27 @@ describe('trámite familiar con cierre atómico', () => {
     finish();
     await screen.findByText('Grupo reincorporado');
     await waitFor(() => expect(onBusyChange).toHaveBeenLastCalledWith(false));
+  });
+});
+
+describe('integrantes sugeridos al reincorporar', () => {
+  it('muestra los sugeridos, precarga el motivo y sólo vincula al confirmar el trámite', async () => {
+    const source = makeCategoryPreview();
+    const [holder, child] = source.household;
+    repos.prepareFamilyReinstatement.mockResolvedValue({ ...source, household: [holder] });
+    repos.suggestReinstatementMembers.mockResolvedValue([{ id: child.id, memberNumber: child.memberNumber, name: child.name,
+      status: 'inactive', bajaFecha: '2026-06-18', balance: 0, method: 'misma_baja_y_apellido', otherCandidates: 0 }]);
+    repos.reviewReinstatementMember.mockResolvedValue({ ...child, version: 'v2', historyVersion: null, toLabel: 'Grupo familiar', toTier: 'grupo_familiar_familiar' });
+    await start({ canReviewFamily: true }); family();
+    const group = await screen.findByRole('group', { name: 'Integrantes sugeridos' });
+    expect(within(group).getByText(/Misma fecha de baja familiar y mismo apellido que el titular · baja 18\/06\/2026/)).toBeTruthy();
+    expect(repos.suggestReinstatementMembers).toHaveBeenCalledWith(holder.id);
+    fireEvent.click(within(group).getByRole('button', { name: 'Revisar sugerido' }));
+    const motive = await screen.findByRole('textbox', { name: /Motivo para vincular/ });
+    expect(motive.value).toMatch(/Misma fecha de baja familiar/);
+    expect(repos.reviewReinstatementMember).toHaveBeenCalledWith(holder.id, child.id, false, null);
+    fireEvent.click(screen.getByRole('button', { name: 'Sumar al trámite' }));
+    expect(repos.confirmFamilyReinstatement).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Integrantes sugeridos' })).toBeNull());
   });
 });

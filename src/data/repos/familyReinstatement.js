@@ -40,6 +40,15 @@ export async function reviewReinstatementMember(holderId, candidateId, promote, 
   return person;
 }
 
+/** Integrantes sugeridos (inferidos de la baja familiar de LILA). Sólo lectura: cada uno se revisa y confirma aparte. */
+export async function suggestReinstatementMembers(holderId) {
+  requireMemberId(holderId);
+  const rows = await unwrap(sb().rpc('sugerir_integrantes_reincorporacion', { p_member_id: holderId }),
+    'No se pudieron consultar los integrantes sugeridos.');
+  if (!Array.isArray(rows)) throw new Error('La consulta de integrantes sugeridos no devolvió una lista.');
+  return rows.filter(row => isUuid(row?.id) && row.memberNumber);
+}
+
 /** Única escritura del asistente: actualiza, descuenta, cobra o financia y reincorpora. */
 export async function confirmFamilyReinstatement(payload) {
   requireRequest(payload);

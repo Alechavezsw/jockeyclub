@@ -4,6 +4,7 @@ import { BRAND, drawReportFooter, drawReportHeader, loadClubLogoDataUrl } from '
 
 export const UPDATE_STATUS = {
   full: 'Mes completo', partial: 'Remanente de un pago parcial', settled: 'Saldado · no se reabre',
+  excluded: 'Posterior a la baja · no se cobra',
 };
 const month = new Intl.DateTimeFormat('es-AR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const money = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' });
