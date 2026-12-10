@@ -278,8 +278,7 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
   }
 
   const manualAdditions = preview?.update?.manualAdditions || [];
-  const manualDefault = preview?.member?.categoryCorrection?.toTier === 'socio_familiar'
-    || preview?.member?.tier === 'socio_familiar' ? 70000 : 40000;
+  const manualDefault = 70000;
   const manualRate = Number(manualCapital || manualDefault);
   const availableIncluded = round((preview?.update?.rows || []).filter(row => row.status === 'unallocated')
     .reduce((sum,row) => sum + Number(row.originalCapital || 0),0));
@@ -302,7 +301,7 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
   const includedTotal = manualUseIncluded
     ? (manualIncluded.trim()==='' ? maxIncluded : amountInput(manualIncluded)) : 0;
   const canAddManual = selectedMonths.length>0 && manualAdditions.length+selectedMonths.length<=60
-    && [40000,70000].includes(manualRate) && Number.isFinite(includedTotal)
+    && manualRate === 70000 && Number.isFinite(includedTotal)
     && includedTotal>=0 && includedTotal<=maxIncluded
     && (manualReason.trim()==='' || manualReason.trim().length>=8);
   function toggleMonth(period) {
@@ -315,7 +314,7 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
     setManualPeriods(previous=>select
       ? [...new Set([...previous,...yearPeriods])] : previous.filter(period=>!period.startsWith(manualYear+'-')));
   }
-  const selectedSurcharge = round(selectedMonths.filter(period=>period>='2026-10' && period+'-10'<quoteToday).length*manualRate*0.1);
+  const selectedSurcharge = 0;
   const estimatedBalance = round((preview?.update?.available ? Number(preview.update.balanceAfter) : Number(preview?.balance || 0))
     + selectedMonths.length*manualRate + selectedSurcharge - (Number.isFinite(includedTotal)?includedTotal:0));
   function additionsForSelection() {
@@ -415,8 +414,8 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
   const planValid = !isPlan || (!hasExistingPlan && Number.isFinite(downPayment) && downPayment >= 0 && downPayment < debt
     && scheduleValid && form.planReference.trim().length >= 8 && form.conditions.trim().length >= 8);
   const administrativeAllowed = preview?.canReinstateWithOpenDebt === true && !activationOnly
-    && !hasExistingPlan && !manualAdditions.length && Number(preview.balance) > 0;
-  const resolutionValid = administrative ? administrativeAllowed && !form.updateDebt && discount === 0 : activationOnly ? keepingAccount : debt <= 0 || form.resolution === 'pay' || (form.resolution === 'plan' && debt > 0);
+    && !hasExistingPlan && Number(preview.balance) > 0;
+  const resolutionValid = administrative ? administrativeAllowed && discount === 0 : activationOnly ? keepingAccount : debt <= 0 || form.resolution === 'pay' || (form.resolution === 'plan' && debt > 0);
   const canReview = Boolean(preview && !needsFamilyReview && !blockers.length && selectionValid && discountValid && resolutionValid
     && paymentValid && planValid && form.reason.trim().length >= 8);
 
@@ -520,10 +519,10 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
       <dl className="family-reinstatement-totals"><dt>Saldo actual</dt><dd>{moneyLabel(preview.balance)}</dd></dl>
       {activationOnly && !needsFamilyReview ? <p className="family-reinstatement-note">El titular ya está activo. Se conserva su cuenta y se revisa el regreso de los integrantes seleccionados.</p>
         : canUpdate ? <>
-          <p className="family-reinstatement-note">Los meses comprobados se actualizan según la regla vigente. Las cuotas adicionales permiten elegir $70.000 o $40.000. Desde octubre de 2026, el mes vencido lleva el 10 %; los meses parciales conservan su remanente y los saldados siguen en cero.</p>
+          <p className="family-reinstatement-note">Cada cuota completa de reincorporación queda en $70.000 sin recargo, incluido el mes vigente. Los pagos parciales conservan su remanente y los meses saldados siguen en cero.</p>
           <DebtUpdateBreakdown preview={preview} showDownload={false} />
           <label className="family-reinstatement-choice"><input type="checkbox" checked={form.updateDebt}
-            onChange={event => edit({ updateDebt: event.target.checked }, true)} disabled={busyNow || manualAdditions.length>0} />
+            readOnly disabled />
             <span>Aplicar actualización de deuda documentada</span></label>
           <p className="family-reinstatement-note">{form.updateDebt
             ? 'La propuesta seleccionada se aplica al confirmar el trámite completo. Consultar o recalcular no modifica la cuenta.'
@@ -545,7 +544,7 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
             <label className="form-group"><span className="form-label">Valor de cuota</span>
               <select className="form-input" value={manualCapital || String(manualDefault)}
                 onChange={event=>{setManualCapital(event.target.value);setManualIncluded('');}}>
-                <option value="70000">Familiar · $70.000</option><option value="40000">Individual · $40.000</option>
+                <option value="70000">Cuota de reincorporación · $70.000</option>
               </select></label>
           </div>
           <p className="family-reinstatement-note">Marcá los meses que querés incluir en la reincorporación. Los registrados y futuros no se agregan dos veces.{baja && ` Baja: ${formatISODateLongAR(baja)}. También podés marcar meses posteriores por acuerdo administrativo.`}</p>
@@ -596,7 +595,7 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
           </>}
           <p className="family-reinstatement-note">Al agregar, confirmás los meses elegidos para el acuerdo. Los meses durante la baja no se generan automáticamente. Todavía no se modifica la cuenta.</p>
           <button type="button" className="btn btn-emerald" disabled={!canAddManual || busyNow} onClick={addSelectedMonths}>
-            {busy==='manual' ? 'Verificando…' : `Agregar ${selectedMonths.length||''} ${selectedMonths.length===1?'cuota':'cuotas'}`.replace(/  /g,' ')}</button>
+            {busy==='manual' ? 'Verificando…' : `Agregar ${selectedMonths.length||''} ${selectedMonths.length===1?'cuota':'cuotas'}`.replace(/ {2}/g,' ')}</button>
           {manualAdditions.length>0 && <ul className="family-reinstatement-review-people">{manualAdditions.map(row=>
             <li key={row.period}>{updatePeriodLabel(row.period)} · {moneyLabel(row.capital)}
               {' '}<button type="button" className="btn btn-secondary btn-sm" disabled={busyNow}
@@ -692,8 +691,8 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
             <label className="family-reinstatement-choice"><input type="radio" name={`${uid}-resolution`} checked={form.resolution === 'plan'}
               onChange={() => edit({ resolution: 'plan' }, true)} disabled={hasExistingPlan} />Acordar un plan de pagos</label>
             {administrativeAllowed && <label className="family-reinstatement-choice"><input type="radio" name={`${uid}-resolution`} checked={administrative}
-              onChange={() => edit({ resolution: 'administrative', updateDebt: false, discount: '', discountReason: '' }, true)} />
-              Regularización administrativa con deuda pendiente · conservar {moneyLabel(preview.balance)}</label>}
+              onChange={() => edit({ resolution: 'administrative', updateDebt: canUpdate, discount: '', discountReason: '' }, true)} />
+              Regularización administrativa con deuda pendiente · conservar {moneyLabel(baseBalance)}</label>}
           </fieldset>}
       {hasExistingPlan && <p className="family-reinstatement-note">Plan registrado: {PLAN_STATUS[preview.plan.status] || preview.plan.status} · pendiente {moneyLabel(preview.plan.outstandingAmount)}. Se conserva hasta que la cuenta sea regularizada.</p>}
 
