@@ -87,6 +87,7 @@ import { useAuth } from '../../context/AuthContext';
 import { isSupabaseConfigured, supabase } from '../../lib/supabase';
 import { repos } from '../../data/bootstrap';
 import { signedDuesReceiptUrl } from '../../data/storage';
+import { createCoalescedRefresh } from '../../lib/coalescedRefresh';
 
 const DETAIL_TABS = [
   { id: 'pagos', label: 'Pagos', icon: Wallet },
@@ -659,7 +660,10 @@ export default function MembersWithAppPanel({
     };
 
     void refreshInbox();
-    timer = window.setInterval(() => { void refreshInbox(); }, 4000);
+    // Lo nuevo llega por el aviso en vivo; el sondeo es sólo red de seguridad.
+    timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') schedule();
+    }, 60000);
 
     let channel = null;
     if (isSupabaseConfigured && supabase) {
@@ -674,9 +678,9 @@ export default function MembersWithAppPanel({
     }
 
     const onVis = () => {
-      if (document.visibilityState === 'visible') void refreshInbox();
+      if (document.visibilityState === 'visible') schedule();
     };
-    const onFocus = () => { void refreshInbox(); };
+    const onFocus = () => { schedule(); };
     document.addEventListener('visibilitychange', onVis);
     window.addEventListener('focus', onFocus);
 
@@ -750,41 +754,46 @@ export default function MembersWithAppPanel({
     };
 
     void loadLive();
-    timer = window.setInterval(() => { void loadLive(); }, 12000);
+    // Cualquier cobro o mensaje del club avisa acá: varios seguidos hacen una sola lectura.
+    const requestLive = createCoalescedRefresh(loadLive, { waitMs: 1500 });
+    timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') requestLive();
+    }, 60000);
 
     let channel = null;
     if (isSupabaseConfigured && supabase) {
       channel = supabase
         .channel(`members-app-${selectedId}`)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'member_payments' }, () => {
-          void loadLive();
+          requestLive();
         })
         .on('postgres_changes', { event: '*', schema: 'public', table: 'reservations' }, () => {
-          void loadLive();
+          requestLive();
         })
         .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, () => {
-          void loadLive();
+          requestLive();
         })
         .on('postgres_changes', { event: '*', schema: 'public', table: 'claims' }, () => {
-          void loadLive();
+          requestLive();
         })
         .on('postgres_changes', { event: '*', schema: 'public', table: 'access_logs' }, () => {
-          void loadLive();
+          requestLive();
         })
         .on('postgres_changes', { event: '*', schema: 'public', table: 'members' }, () => {
-          void loadLive();
+          requestLive();
         })
         .subscribe();
     }
 
     const onVis = () => {
-      if (document.visibilityState === 'visible') void loadLive();
+      if (document.visibilityState === 'visible') requestLive();
     };
     document.addEventListener('visibilitychange', onVis);
 
     return () => {
       cancelled = true;
       if (timer) window.clearInterval(timer);
+      requestLive.stop();
       document.removeEventListener('visibilitychange', onVis);
       if (channel) supabase?.removeChannel(channel);
     };
