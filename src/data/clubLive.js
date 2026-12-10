@@ -51,6 +51,31 @@ export function clubLiveTables() {
   return Object.keys(CLUB_LIVE_BUCKETS);
 }
 
+/**
+ * Con más asientos tocados que esto (un cierre, una importación) se relee el libro
+ * entero: una sola consulta grande sale más barata que muchas sueltas.
+ */
+export const JOURNAL_PATCH_LIMIT = 50;
+
+/**
+ * Aplica al libro sólo los asientos tocados: reemplaza o agrega los que volvieron
+ * y quita los que ya no están (borrados o fuera de alcance). Orden: fecha más nueva
+ * primero, como el libro completo.
+ */
+export function applyJournalPatch(prev, { ids = [], entries = [] } = {}) {
+  const touched = new Set(ids.map(String));
+  const kept = (prev || []).filter((entry) => !touched.has(String(entry?.id)));
+  const fresh = new Map();
+  for (const entry of entries || []) {
+    if (entry?.id) fresh.set(String(entry.id), entry);
+  }
+  const next = [...kept, ...fresh.values()];
+  return next
+    .map((entry, index) => ({ entry, index }))
+    .sort((a, b) => String(b.entry?.date || '').localeCompare(String(a.entry?.date || '')) || a.index - b.index)
+    .map(({ entry }) => entry);
+}
+
 function mergeById(...lists) {
   const byId = new Map();
   for (const list of lists) {
@@ -74,7 +99,7 @@ function mergeOwnWithOccupancy(own = [], occupancy = []) {
 }
 
 /** Relee un bloque. Si falla, el llamador deja la pantalla como estaba. */
-export async function pullClubLiveBucket(bucket, { repos, today, settingsKey, memberNumber } = {}) {
+export async function pullClubLiveBucket(bucket, { repos, today, settingsKey, memberNumber, journalIds } = {}) {
   if (!repos) return null;
 
   if (bucket === 'pool') {
@@ -131,6 +156,10 @@ export async function pullClubLiveBucket(bucket, { repos, today, settingsKey, me
   }
 
   if (bucket === 'journal') {
+    const ids = [...new Set((journalIds || []).filter(Boolean).map(String))];
+    if (ids.length && ids.length <= JOURNAL_PATCH_LIMIT && typeof repos.listJournalEntriesByIds === 'function') {
+      return { journalPatch: { ids, entries: (await repos.listJournalEntriesByIds(ids)) || [] } };
+    }
     return { journalEntries: (await repos.listJournalEntries()) || [] };
   }
 

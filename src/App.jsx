@@ -52,7 +52,8 @@ import { BrandSplash, JockeyWordmark, SilksBand } from './components/brand/Jocke
 import { notifyNextOnWaitlist } from './domain/reservations/waitlist';
 import { clubCancelledReservationNotice } from './domain/reservations/clubCancelNotice';
 import { bootstrapShellFromDb, bootstrapDeferredFromDb, bootstrapMembersFromDb, bootstrapErpFromDb, repos } from './data/bootstrap';
-import { MEMBER_LIVE_TABLES, clubLiveBucket, clubLiveTables, pullClubLiveBucket } from './data/clubLive';
+import { createCoalescedRefresh } from './lib/coalescedRefresh';
+import { MEMBER_LIVE_TABLES, applyJournalPatch, clubLiveBucket, clubLiveTables, pullClubLiveBucket } from './data/clubLive';
 import { drainAccessOutbox, enqueueAccessLog } from './domain/credentials/accessOutbox';
 import { useDailyBackup } from './hooks/useDailyBackup';
 import { todayAR } from './lib/arDate';
@@ -1724,13 +1725,18 @@ export default function ClubPortal() {
   useEffect(() => {
     if (!cloudMode || !isAuthenticated || !dbReady) return undefined;
     void refreshMessages();
-    const onFocus = () => { void refreshMessages(); };
+    // El aviso en vivo trae lo nuevo; el sondeo es sólo red de seguridad. Avisos
+    // seguidos (foco + pestaña, un envío masivo de comprobantes) hacen una lectura.
+    const request = createCoalescedRefresh(refreshMessages, { waitMs: 1500 });
+    const onFocus = () => { request(); };
     const onVis = () => {
-      if (document.visibilityState === 'visible') void refreshMessages();
+      if (document.visibilityState === 'visible') request();
     };
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onVis);
-    const timer = window.setInterval(() => { void refreshMessages(); }, 12000);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') request();
+    }, 60000);
 
     let channel = null;
     if (supabase) {
@@ -1739,7 +1745,7 @@ export default function ClubPortal() {
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'messages' },
-          () => { void refreshMessages(); }
+          () => { request(); }
         )
         .subscribe();
     }
@@ -1748,6 +1754,7 @@ export default function ClubPortal() {
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onVis);
       window.clearInterval(timer);
+      request.stop();
       if (channel) supabase?.removeChannel(channel);
     };
   }, [cloudMode, isAuthenticated, dbReady, refreshMessages]);
@@ -1767,13 +1774,16 @@ export default function ClubPortal() {
     if (!cloudMode || !isAuthenticated || !dbReady) return undefined;
     if (!allowedAdminTabs(userRole).includes('members')) return undefined;
     void refreshMembershipApplications();
-    const onFocus = () => { void refreshMembershipApplications(); };
+    const request = createCoalescedRefresh(refreshMembershipApplications, { waitMs: 1500 });
+    const onFocus = () => { request(); };
     const onVis = () => {
-      if (document.visibilityState === 'visible') void refreshMembershipApplications();
+      if (document.visibilityState === 'visible') request();
     };
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onVis);
-    const timer = window.setInterval(() => { void refreshMembershipApplications(); }, 12000);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') request();
+    }, 60000);
 
     let channel = null;
     if (supabase) {
@@ -1782,7 +1792,7 @@ export default function ClubPortal() {
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'membership_applications' },
-          () => { void refreshMembershipApplications(); }
+          () => { request(); }
         )
         .subscribe();
     }
@@ -1791,6 +1801,7 @@ export default function ClubPortal() {
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onVis);
       window.clearInterval(timer);
+      request.stop();
       if (channel) supabase?.removeChannel(channel);
     };
   }, [cloudMode, isAuthenticated, dbReady, userRole, refreshMembershipApplications]);
@@ -1912,7 +1923,14 @@ export default function ClubPortal() {
       }
     };
 
+    // Asientos que avisó la base desde la última lectura; null = releer el libro entero.
+    let journalTouched = new Set();
     const applyBucket = async (bucket) => {
+      let journalIds;
+      if (bucket === 'journal') {
+        journalIds = journalTouched ? [...journalTouched] : null;
+        journalTouched = new Set();
+      }
       const currentRole = clubLiveRef.current.role;
       const staff = canAccessAdmin(currentRole) || currentRole === 'gate_operator';
       const admin = canAccessAdmin(currentRole);
@@ -1927,12 +1945,20 @@ export default function ClubPortal() {
       if (opsOnly && !staff) return;
       if (adminOnly && !admin) return;
 
-      const patch = await pullClubLiveBucket(bucket, {
-        repos,
-        today: todayAR(),
-        settingsKey: clubLiveRef.current.settingsKey,
-        memberNumber: staff ? '' : clubLiveRef.current.memberId,
-      });
+      let patch;
+      try {
+        patch = await pullClubLiveBucket(bucket, {
+          repos,
+          today: todayAR(),
+          settingsKey: clubLiveRef.current.settingsKey,
+          memberNumber: staff ? '' : clubLiveRef.current.memberId,
+          journalIds,
+        });
+      } catch (err) {
+        // Si no se pudieron leer los asientos tocados, el próximo aviso relee el libro entero.
+        if (bucket === 'journal') journalTouched = null;
+        throw err;
+      }
       if (!patch) return;
       liveFreshRef.current[bucket] = true;
       if (Array.isArray(patch.poolAccesses)) setPoolAccesses(patch.poolAccesses);
@@ -1948,6 +1974,7 @@ export default function ClubPortal() {
       if (Array.isArray(patch.staffMembers)) setStaffMembers(patch.staffMembers);
       if (Array.isArray(patch.staffHrRecords)) setStaffHrRecords(patch.staffHrRecords);
       if (Array.isArray(patch.journalEntries)) setJournalEntries(patch.journalEntries);
+      if (patch.journalPatch) setJournalEntries((prev) => applyJournalPatch(prev, patch.journalPatch));
       if (patch.setting) paintSetting(patch.setting.key, patch.setting.value);
       if (patch.erp) clubLiveRef.current.applyErp(patch.erp);
     };
@@ -1979,6 +2006,11 @@ export default function ClubPortal() {
         (payload) => {
           if (table === 'app_settings') {
             clubLiveRef.current.settingsKey = payload?.new?.key || payload?.old?.key || '';
+          }
+          if (table === 'journal_entries' && journalTouched) {
+            const id = payload?.new?.id || payload?.old?.id;
+            if (id) journalTouched.add(String(id));
+            else journalTouched = null;
           }
           schedule(clubLiveBucket(table));
         },

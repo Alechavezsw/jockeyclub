@@ -227,7 +227,9 @@ export default function MessagingTab({
     void onRefresh();
     const onFocus = () => { void onRefresh(); };
     window.addEventListener('focus', onFocus);
-    const timer = window.setInterval(() => { void onRefresh(); }, 15000);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void onRefresh();
+    }, 60000);
     return () => {
       window.removeEventListener('focus', onFocus);
       window.clearInterval(timer);

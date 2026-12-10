@@ -72,6 +72,17 @@ export async function listJournalEntries({ onPage } = {}) {
   }
 }
 
+/** Sólo los asientos tocados, con sus líneas: el aviso en vivo no relee el libro entero. */
+export async function listJournalEntriesByIds(ids) {
+  const clean = [...new Set((ids || []).map(String).filter(isUuid))];
+  if (!clean.length) return [];
+  const rows = await unwrap(
+    sb().from('journal_entries').select('*, journal_lines(*)').in('id', clean),
+    'No se pudo leer el asiento',
+  );
+  return mapJournalPage(rows);
+}
+
 /** Un asiento con sus líneas (para hidratar caja / libro tras un cobro cloud). */
 export async function getJournalEntry(id) {
   if (!isUuid(id)) return null;

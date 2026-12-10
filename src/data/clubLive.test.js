@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clubLiveBucket, pullClubLiveBucket } from './clubLive';
+import { JOURNAL_PATCH_LIMIT, applyJournalPatch, clubLiveBucket, pullClubLiveBucket } from './clubLive';
 
 describe('clubLive', () => {
   it('agrupa la pileta, la caja y la cuota del socio', () => {
@@ -37,5 +37,42 @@ describe('clubLive', () => {
       { id: 'propia', memberId: '10' },
     ]);
     expect(patch.waitlist).toBeUndefined();
+  });
+
+  it('con asientos avisados relee sólo esos, no el libro entero', async () => {
+    const asked = [];
+    const repos = {
+      listJournalEntries: async () => { throw new Error('releyó el libro entero'); },
+      listJournalEntriesByIds: async (ids) => { asked.push(ids); return [{ id: 'b', date: '2026-12-10' }]; },
+    };
+    const patch = await pullClubLiveBucket('journal', { repos, journalIds: ['b', 'b', 'gone'] });
+    expect(asked).toEqual([['b', 'gone']]);
+    expect(patch.journalPatch).toEqual({ ids: ['b', 'gone'], entries: [{ id: 'b', date: '2026-12-10' }] });
+  });
+
+  it('sin asientos avisados, o con demasiados, relee el libro entero', async () => {
+    const repos = {
+      listJournalEntries: async () => [{ id: 'x' }],
+      listJournalEntriesByIds: async () => { throw new Error('no debía pedir por id'); },
+    };
+    expect(await pullClubLiveBucket('journal', { repos, journalIds: null })).toEqual({ journalEntries: [{ id: 'x' }] });
+    const many = Array.from({ length: JOURNAL_PATCH_LIMIT + 1 }, (_, i) => 'id' + i);
+    expect(await pullClubLiveBucket('journal', { repos, journalIds: many })).toEqual({ journalEntries: [{ id: 'x' }] });
+  });
+
+  it('aplica el parche: reemplaza, agrega, quita y respeta el orden por fecha', () => {
+    const prev = [
+      { id: 'c', date: '2026-12-09', concept: 'viejo' },
+      { id: 'a', date: '2026-12-08' },
+      { id: 'gone', date: '2026-12-07' },
+      { id: 'z', date: '2026-12-01' },
+    ];
+    const next = applyJournalPatch(prev, {
+      ids: ['c', 'gone', 'new'],
+      entries: [{ id: 'c', date: '2026-12-09', concept: 'anulado' }, { id: 'new', date: '2026-12-10' }],
+    });
+    expect(next.map((e) => e.id)).toEqual(['new', 'c', 'a', 'z']);
+    expect(next.find((e) => e.id === 'c').concept).toBe('anulado');
+    expect(applyJournalPatch(null, { ids: ['n'], entries: [{ id: 'n', date: '2026-12-10' }] })).toEqual([{ id: 'n', date: '2026-12-10' }]);
   });
 });
