@@ -1990,6 +1990,7 @@ export default function MembersTab({
         payment: result.payment,
         onSendMessage,
         kind: 'cuota',
+        deliverReceipt: payload.deliverReceipt,
       });
       if (result.also?.payment) {
         void deliverPaymentReceipt({
@@ -1997,6 +1998,7 @@ export default function MembersTab({
           payment: result.also.payment,
           onSendMessage,
           kind: 'cuota',
+          deliverReceipt: payload.deliverReceipt,
         });
       }
       await finishRegisteredAlta(result.member || account, draft);
@@ -2043,6 +2045,7 @@ export default function MembersTab({
         payment: result.payment,
         onSendMessage,
         kind: 'cuota',
+        deliverReceipt: payload.deliverReceipt,
       });
       if (result.also?.payment) {
         void deliverPaymentReceipt({
@@ -2050,6 +2053,7 @@ export default function MembersTab({
           payment: result.also.payment,
           onSendMessage,
           kind: 'cuota',
+          deliverReceipt: payload.deliverReceipt,
         });
       }
       setCollectMember(null);

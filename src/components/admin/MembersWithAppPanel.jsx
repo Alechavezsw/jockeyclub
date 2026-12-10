@@ -944,6 +944,7 @@ export default function MembersWithAppPanel({
         payment: result.payment,
         onSendMessage,
         kind: 'cuota',
+        deliverReceipt: payload.deliverReceipt,
       });
       if (result.also?.payment) {
         void deliverPaymentReceipt({
@@ -951,6 +952,7 @@ export default function MembersWithAppPanel({
           payment: result.also.payment,
           onSendMessage,
           kind: 'cuota',
+          deliverReceipt: payload.deliverReceipt,
         });
       }
       putMemberInList(result.member);

@@ -324,6 +324,7 @@ export default function TenisMembersPanel({
       payment,
       onSendMessage,
       kind: 'cuota',
+      deliverReceipt: payload.deliverReceipt,
     });
     setCollectTarget(null);
     setReceiptBanner({ member: paidMember, payment });

@@ -298,6 +298,7 @@ export default function CollectDuesDeskFlow({
       payment: saved?.payment || result.payment,
       onSendMessage,
       kind: 'cuota',
+      deliverReceipt: payload.deliverReceipt,
     });
     if (saved?.also?.payment) {
       void deliverPaymentReceipt({
@@ -305,6 +306,7 @@ export default function CollectDuesDeskFlow({
         payment: saved.also.payment,
         onSendMessage,
         kind: 'cuota',
+        deliverReceipt: payload.deliverReceipt,
       });
     }
     const paid = saved?.payment || result.payment;

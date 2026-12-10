@@ -13,6 +13,7 @@ import { sendCashPaymentReceipt } from '../accounting/cashPaymentReceiptDelivery
  * @param {object} [args.payment] Pago de cuota / genérico ({ amount, date, method, receiptNumber, concept, period })
  * @param {object} [args.cashDetail] Detalle de caja (buildCashPaymentDetail)
  * @param {function} [args.onSendMessage] Mensajería interna
+ * @param {boolean} [args.deliverReceipt=true] Envío elegido por el operador del cobro
  * @param {'cuota'|'reserva'|'porteria'|'pileta'|'otro'|string} [args.kind]
  */
 export function deliverMemberDuesReceipts(saved, onSendMessage) {
@@ -41,7 +42,11 @@ export async function deliverPaymentReceipt({
   cashDetail,
   onSendMessage,
   kind = 'otro',
+  deliverReceipt = true,
 } = {}) {
+  if (deliverReceipt === false) {
+    return { emailed: false, messaged: false, reason: 'operator-opt-out' };
+  }
   // Cuota: exentos nunca reciben comprobante de cuota.
   if (kind === 'cuota' && member && isDuesExemptMember(member)) {
     return { emailed: false, messaged: false, reason: 'dues-exempt' };

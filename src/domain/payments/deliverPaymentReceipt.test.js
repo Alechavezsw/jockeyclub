@@ -51,6 +51,20 @@ describe('deliverPaymentReceipt', () => {
     expect(sendDuesReceiptMessage).not.toHaveBeenCalled();
   });
 
+  it('no inicia mensajes, correo ni PDF cuando el operador desactiva el envío', async () => {
+    const result = await deliverPaymentReceipt({
+      member: { memberId: '10343', name: 'Ana', tier: 'socio_individual' },
+      payment: { amount: 332000, method: 'mixto', receiptNumber: 'RC-PRUEBA' },
+      cashDetail: { memberNumber: '10343', paymentTotal: 332000 },
+      onSendMessage: vi.fn(),
+      kind: 'cuota',
+      deliverReceipt: false,
+    });
+    expect(result).toEqual({ emailed: false, messaged: false, reason: 'operator-opt-out' });
+    expect(sendDuesReceiptMessage).not.toHaveBeenCalled();
+    expect(sendCashPaymentReceipt).not.toHaveBeenCalled();
+  });
+
   it('usa el detalle de caja cuando viene de movimientos', async () => {
     await deliverPaymentReceipt({
       cashDetail: { memberNumber: '10343', paymentTotal: 1000 },
