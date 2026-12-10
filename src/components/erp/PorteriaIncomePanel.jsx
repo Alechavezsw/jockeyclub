@@ -11,7 +11,7 @@ import {
   PORTERIA_TABLE_PAGE_SIZE,
 } from '../../domain/accounting/otherIncomes';
 import { poolGuestQuote } from '../../domain/pool/poolAccess';
-import { SHIFT_CATEGORIES, SHIFT_METHODS, shiftBreakdown, parseShiftValue, formatShiftValue } from '../../domain/accounting/porterShift';
+import { SHIFT_CATEGORIES, SHIFT_METHODS, shiftBreakdown, parseShiftValue, formatShiftValue, LARGE_GUEST_QUANTITY } from '../../domain/accounting/porterShift';
 import { downloadPorteriaIncomeReceiptPdf } from '../../domain/accounting/exportPorteriaIncomeReceiptPdf';
 import { repos } from '../../data/bootstrap';
 import { formatInstantAR, todayAR } from '../../lib/arDate';
@@ -36,6 +36,7 @@ export default function PorteriaIncomePanel({
 }) {
   const [date, setDate] = useState(todayAR);
   const [values, setValues] = useState({});
+  const [reviewedQuantity, setReviewedQuantity] = useState('');
   const [detail, setDetail] = useState('');
   const [bookNumber, setBookNumber] = useState('');
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
@@ -114,15 +115,23 @@ export default function PorteriaIncomePanel({
   try { shift = shiftBreakdown(values, poolSettings); }
   catch (err) { shift = null; amountError = err.message; }
 
+  const largeLines = (shift?.lines || []).filter(line => (line.category === 'guestWith' || line.category === 'guestWithout') && line.quantity >= LARGE_GUEST_QUANTITY);
+  const quantityReviewKey = JSON.stringify(shift?.lines || []);
+  const needsQuantityReview = largeLines.length > 0 && reviewedQuantity !== quantityReviewKey;
+
   function changeValue(category, method, input) {
     setValues(prev => ({ ...prev, [category]: { ...prev[category], [method]: input } }));
+    setReviewedQuantity('');
     setError('');
     setOk('');
   }
 
   function normalizeValue(category, method, input, quantity) {
     if (!input.trim()) return;
-    try { changeValue(category, method, formatShiftValue(parseShiftValue(input, { quantity }))); }
+    try {
+      const formatted = formatShiftValue(parseShiftValue(input, { quantity }));
+      if (formatted !== input) changeValue(category, method, formatted);
+    }
     catch { /* Dejar el texto y mostrar la validación, nunca convertirlo a cero. */ }
   }
   const selectedPorter = porters.find((row) => row.id === porterId) || null;
@@ -159,6 +168,10 @@ export default function PorteriaIncomePanel({
       setError('Cargá las entradas vendidas o el importe rendido.');
       return;
     }
+    if (needsQuantityReview) {
+      setError('Revisá la cantidad de entradas antes de registrar.');
+      return;
+    }
     if (shift.lines.some(line => line.category === 'other') && !detail.trim()) {
       setError('Describí el otro ingreso.');
       return;
@@ -183,11 +196,14 @@ export default function PorteriaIncomePanel({
         bookNumber,
       });
       if (typeof onCreate !== 'function') throw new Error('Guardado no disponible.');
-      const submitted = { ...income, id: requestId, shift };
+      const verifiedShift = largeLines.length ? {...shift,lines:shift.lines.map(line =>
+        largeLines.includes(line) ? {...line,largeQuantityConfirmed:true} : line)} : shift;
+      const submitted = { ...income, id: requestId, shift:verifiedShift };
       const saved = await onCreate(submitted);
       const receipt = saved && typeof saved === 'object' ? { ...submitted, ...saved } : submitted;
       setOk('Rendición registrada · ' + name + ' · ' + formatCurrency(income.amount));
       setValues({});
+      setReviewedQuantity('');
       setDetail('');
       setBookNumber('');
       setShowOther(false);
@@ -260,6 +276,11 @@ export default function PorteriaIncomePanel({
                   onBlur={e => normalizeValue(key,method,e.target.value,guest)} />
                 <span aria-hidden="true">{guest ? 'entradas' : 'pesos'}</span>
                 </span>
+                {guest && <small className="shift-field-subtotal">
+                  {shift?.lines.find(line=>line.category===key && line.method===method)
+                    ? formatCurrency(shift.lines.find(line=>line.category===key && line.method===method).amount)
+                    : 'Cantidad de entradas, no pesos'}
+                </small>}
               </label>
             ))}</div>
           </fieldset>;
@@ -272,10 +293,28 @@ export default function PorteriaIncomePanel({
           {Object.entries(SHIFT_METHODS).map(([key, label]) => <div key={key}>{key === 'efectivo' ? 'Efectivo a recibir' : label}<strong>{shift ? formatCurrency(shift.totals[key]) : '—'}</strong></div>)}
           <div>Total del turno<strong>{shift ? formatCurrency(shift.amount) : '—'}</strong></div>
         </div>
+        {largeLines.length > 0 && <section className="shift-quantity-review" aria-label="Revisar cantidad de entradas">
+          <strong>Revisá las cantidades elevadas</strong>
+          {largeLines.map(line=>{
+            const estimated = line.unitPrice>0 ? line.quantity/line.unitPrice : 0;
+            const canConvert = Number.isSafeInteger(estimated) && estimated>0 && estimated<LARGE_GUEST_QUANTITY;
+            return <div key={line.category+line.method}>
+              <p>{line.description}: ingresaste <b>{formatShiftValue(line.quantity)} entradas</b>, equivalentes a <b>{formatCurrency(line.amount)}</b>, no pesos.</p>
+              {canConvert && <button type="button" className="btn btn-secondary btn-sm"
+                onClick={()=>changeValue(line.category,line.method,formatShiftValue(estimated))}>
+                Usar {formatShiftValue(estimated)} entradas ({formatCurrency(line.quantity)})
+              </button>}
+            </div>;
+          })}
+          <label><input type="checkbox" checked={!needsQuantityReview}
+            onChange={e=>setReviewedQuantity(e.target.checked?quantityReviewKey:'')}/>
+            Confirmo que las cantidades indicadas son entradas efectivamente vendidas, no importes.
+          </label>
+        </section>}
         {amountError || error ? <p className="gate-income-error" role="alert">{amountError || error}</p> : null}
         {ok ? <p className="gate-income-ok" role="status">{ok}</p> : null}
 
-        <button type="submit" className="btn btn-primary" disabled={busy || Boolean(amountError)}>
+        <button type="submit" className="btn btn-primary" disabled={busy || Boolean(amountError) || needsQuantityReview}>
           {busy ? 'Registrando…' : 'Registrar rendición'}
         </button>
         </fieldset>

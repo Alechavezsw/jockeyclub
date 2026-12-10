@@ -1,6 +1,7 @@
 import { poolGuestQuote } from '../pool/poolAccess';
 import { money } from '../money';
 
+export const LARGE_GUEST_QUANTITY = 1000;
 export const SHIFT_METHODS = { efectivo: 'Efectivo', mercadopago: 'Mercado Pago' };
 export const SHIFT_CATEGORIES = {
   guestWithout: 'Invitados sin pileta',
@@ -40,7 +41,7 @@ export function parseShiftValue(raw, { quantity = false } = {}) {
 
 export function formatShiftValue(value) {
   return new Intl.NumberFormat('es-AR', {
-    minimumFractionDigits: 0, maximumFractionDigits: 2,
+    minimumFractionDigits: Number.isInteger(value) ? 0 : 2, maximumFractionDigits: 2,
   }).format(value);
 }
 
