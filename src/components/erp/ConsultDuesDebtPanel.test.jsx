@@ -7,9 +7,14 @@ import { downloadDuesDebtPdf } from '../../domain/accounting/exportDuesDebtPdf';
 import { setRuntimeTierCatalog } from '../../domain/members/tiers';
 
 vi.mock('../../lib/supabase', () => ({ isSupabaseConfigured: true, supabase: null }));
+vi.mock('../../data/snapshots', async importOriginal => ({
+  ...await importOriginal(), requireSnapshots: vi.fn(async () => []),
+}));
 vi.mock('../../domain/accounting/exportDuesDebtPdf', () => ({ downloadDuesDebtPdf: vi.fn() }));
 vi.mock('../../data/repos', () => ({
   invalidateMemberSearchCache: vi.fn(), searchMembersDirectory: vi.fn(async () => []),
+  prepareHistoricalPurge: vi.fn(), confirmHistoricalPurge: vi.fn(),
+  listHistoricalDuesMembers: vi.fn(), getMemberByNumber: vi.fn(),
   getMember: vi.fn(), listFeeLedgerLinesByMemberNumber: vi.fn(), listSettledSocialDueOns: vi.fn(),
   listDuesPeriodAdjustments: vi.fn(), listFrozenDuesAgreement: vi.fn(),
   listMemberPaymentPlan: vi.fn(), getFamilyReinstatementPlan: vi.fn(),
@@ -43,8 +48,8 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.resetAllMocks(); vi.useRealTimers(); setRuntimeTierCatalog(null); });
 
-function openAccount() {
-  render(<ConsultDuesDebtPanel members={[directory]} formatCurrency={String} />);
+function openAccount(props = {}) {
+  render(<ConsultDuesDebtPanel {...props} members={[directory]} formatCurrency={String} />);
   fireEvent.change(screen.getByLabelText(/Buscar socio/), { target: { value: directory.memberId } });
   fireEvent.click(screen.getByRole('button', { name: /Socia de prueba/ }));
 }
@@ -76,4 +81,46 @@ it('permite reintentar una lectura incompleta antes de mostrar importes o descar
   fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
   await waitFor(() => expect(download.disabled).toBe(false));
   expect(screen.getAllByText('Noviembre de 2026')).toHaveLength(1);
+});
+
+it('abre el saldo histórico desde el padrón completo aunque la ficha no esté en la lista local', async () => {
+  repos.listHistoricalDuesMembers.mockResolvedValue([{ memberId: directory.memberId, name: directory.name }]);
+  repos.getMemberByNumber.mockResolvedValue(directory);
+  render(<ConsultDuesDebtPanel manageHistorical members={[]} formatCurrency={String} />);
+  expect(repos.listHistoricalDuesMembers).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: /Ver socios con saldo histórico/ }));
+  const select = await screen.findByRole('combobox', { name: /Elegir socio/ });
+  fireEvent.change(select, { target: { value: directory.memberId } });
+  await screen.findByRole('table');
+  expect(repos.getMemberByNumber).toHaveBeenCalledWith(directory.memberId, { withPayments: true });
+  expect(screen.getByText(/Saldo pendiente de conciliación/).parentElement.textContent).toContain('75000');
+});
+
+it('pide motivo y confirmación para ajustar una ficha y vuelve a leer su saldo', async () => {
+  const onBalanceChanged = vi.fn();
+  repos.prepareHistoricalPurge.mockResolvedValue({memberId: directory.id, amount: 75000, balance: 185000, version: 'version-fixture'});
+  repos.confirmHistoricalPurge.mockImplementation(async () => {
+    repos.listFeeLedgerLinesByMemberNumber.mockResolvedValue(ledger.map(row => row.type === 'Ajuste administrativo' ? {...row, pending:0} : row));
+    return { memberId:directory.id, memberNumber:directory.memberId, entryId:'asiento-fixture', amount:75000, after:110000 };
+  });
+  openAccount({ manageHistorical:true, onBalanceChanged });
+  fireEvent.click(await screen.findByRole('button', { name:'Purgar saldo histórico' }));
+  const confirm = await screen.findByRole('button', { name:'Confirmar ajuste' });
+  expect(confirm.disabled).toBe(true);
+  expect(repos.confirmHistoricalPurge).not.toHaveBeenCalled();
+  expect(screen.getByText(/El saldo pasará de 185000 a 110000/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText(/Motivo del ajuste/), { target:{ value:'Corrección aprobada por Contaduría' } });
+  fireEvent.click(confirm);
+  await screen.findByText(/Ajuste histórico registrado por 75000/);
+  await waitFor(() => expect(repos.listFeeLedgerLinesByMemberNumber).toHaveBeenCalledTimes(2));
+  expect(repos.confirmHistoricalPurge).toHaveBeenCalledOnce();
+  expect(onBalanceChanged).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('button', { name:'Purgar saldo histórico' })).toBeNull();
+});
+
+it('la consulta común permite ver el saldo sin ofrecer ajustes', async () => {
+  openAccount();
+  await screen.findByRole('table');
+  expect(screen.queryByRole('button', { name:'Purgar saldo histórico' })).toBeNull();
+  expect(repos.prepareHistoricalPurge).not.toHaveBeenCalled();
 });

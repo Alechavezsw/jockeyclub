@@ -24,6 +24,9 @@ import { audit } from '../../data/repos/shared';
 import VirtualCard from '../VirtualCard';
 import GuestPassPanel from '../GuestPassPanel';
 import CollectDuesModal from './CollectDuesModal';
+import HistoricalDebtAdjustment from '../erp/HistoricalDebtAdjustment';
+import { accessinHistoryForMember } from '../../domain/accounting/accessinMemberHistory';
+import { unreconciledHistoricalBalance } from '../../domain/members/duesCollectObligations';
 import ModalDialog from '../ModalDialog';
 import { HouseholdGroupBajaModal, MemberLifecycleModal } from './MemberAdminModals';
 import { downloadMemberFichaPdf } from '../../domain/members/exportMemberFichaPdf';
@@ -582,6 +585,7 @@ export default function MemberProfilePanel({
   const [fichaPdfBusy, setFichaPdfBusy] = useState(false);
   const [duesAdjustments, setDuesAdjustments] = useState(null);
   const [duesBooks, setDuesBooks] = useState(null);
+  const [bookRevision, setBookRevision] = useState(0);
   const [planReload, setPlanReload] = useState(0);
   const familyPlanState = useFamilyReinstatementPlan(member, { reloadToken: planReload });
   const [lilaCorte, setLilaCorte] = useState(null);
@@ -651,10 +655,10 @@ export default function MemberProfilePanel({
         ? repos.listFrozenDuesAgreement(member.id).catch(() => null)
         : Promise.resolve(null),
     ]).then(([lines, agreement]) => {
-      if (!cancelled) setDuesBooks({ lines: lines || [], agreement: agreement || null });
+      if (!cancelled) setDuesBooks({ number, lines: lines || [], agreement: agreement || null });
     });
     return () => { cancelled = true; };
-  }, [selfService, member?.id, member?.memberId]);
+  }, [selfService, member?.id, member?.memberId, bookRevision]);
 
   const profileMemberId = memberNumberOf(member) || String(member?.memberId || member?.id || '');
   useEffect(() => {
@@ -1681,6 +1685,8 @@ export default function MemberProfilePanel({
   }));
   const balance = duesStanding.clear ? 0 : duesStanding.totalDebt;
   const hasDebt = !duesStanding.clear && balance > 0;
+  const heldHistory = canRegularize && duesBooks?.number === profileMemberId && !isFamilyDependent(member)
+    ? unreconciledHistoricalBalance({ ...member, feeLedgerLines: duesBooks.lines, accessinHistory: accessinHistoryForMember(member) }).amount : 0;
   const debtMonthCount = (duesStanding.months || []).length;
   const debtMonthCountLabel = debtMonthCount === 1 ? '1 mes' : `${debtMonthCount} meses`;
   const quota = quotaHeadline(member);
@@ -1899,6 +1905,18 @@ export default function MemberProfilePanel({
               <Banknote size={13} aria-hidden="true" /> Cobrar deuda
             </button>
           ) : null}
+          {heldHistory > 0 && (
+            <HistoricalDebtAdjustment key={member.id} account={member} visibleAmount={heldHistory}
+              formatCurrency={formatCurrency} onRefresh={() => { setDuesBooks(null); setBookRevision(n => n + 1); }}
+              onApplied={adjustment => {
+                setMembers?.(current => current.map(row => row.id === adjustment.memberId && Number(row.outstandingBalance) === Number(adjustment.before)
+                  ? { ...row, outstandingBalance: Number(adjustment.after) } : row), { alreadyPersisted: true });
+                setCollectFlash('Ajuste histórico registrado por ' + formatCurrency(adjustment.amount) + '. Saldo de ficha: ' + formatCurrency(adjustment.after) + '.');
+                repos.invalidateMemberSearchCache();
+                setDuesBooks(null);
+                setBookRevision(n => n + 1);
+              }} />
+          )}
           {canRegularize && hasDebt ? (
             <button
               type="button"
