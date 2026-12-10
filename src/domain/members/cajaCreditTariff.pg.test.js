@@ -125,6 +125,31 @@ describe('Caja: crédito persistido, tarifa vigente y operación única con func
     await expect(collect(old, form({ credit: 0, discount: 0, tennis: 12000 }))).rejects.toThrow('saldo seleccionado de cuota_social cambió');
     expect(await state(old)).toMatchObject({ balance: 72000, payments: 0, journals: 0 });
     await query(read('../../../supabase/migrations/20261209221500_cobro_credito_canonico_tarifa_conjunta.sql'));
+    await query(read('../../../supabase/migrations/20261210123000_excluir_saldo_historico_de_caja.sql'));
+  });
+
+
+  it.each([false,true])('cobra tres cuotas por 224000 sin imputar los 259000 sin mes (apertura previa=%s)', async hasOpening => {
+    const id = await member({balance:469000,due:'2026-10-10',noPeriods:!hasOpening});
+    const number=(await query('select member_number from members where id=$1',[id])).rows[0].member_number;
+    for (const due of ['2026-11-10','2026-12-10']) {
+      if (hasOpening) await query('insert into member_dues_periods values($1,$2,70000,70000,70000)',[id,due]);
+      await query("insert into fee_ledger_lines(id,member_number,line_date,type_label,amount,pending,collected) values($1,$2,$3,'Cuota (SOCIO FAMILIAR)',70000,70000,0)",[due+':'+id,number,due.slice(0,7)+'-01']);
+    }
+    await query("insert into fee_ledger_lines(id,member_number,type_label,amount,pending,collected,source) values($1,$2,'Ajuste administrativo',259000,259000,0,'connect_admin_reconciliation_20261123')",['history:'+id,number]);
+    if (hasOpening) await query("insert into member_dues_periods values($1,'1900-01-10',259000,259000,0)",[id]);
+    const f=form({credit:0,discount:0,capital:210000,surcharge:14000,method:'efectivo',due:'2026-10-10'});
+    f.dueOns=['2026-10-10','2026-11-10','2026-12-10'];
+    f.schedule=f.dueOns.map(dueOn=>({dueOn,capital:70000,lateBase:70000}));
+    f.nextDueDate='2027-01-10';
+    const result=await collect(id,f);
+    expect(result.imputations.map(i=>[i.dueOn,i.capital,i.surcharge])).toEqual([
+      ['2026-10-10',70000,7000],['2026-11-10',70000,7000],['2026-12-10',70000,0]]);
+    expect(await state(id)).toMatchObject({balance:259000,capital:210000,surcharge:14000,payments:1});
+    const {rows}=await query("select pending::float8 pending from fee_ledger_lines where id=$1",['history:'+id]);
+    expect(rows[0].pending).toBe(259000);
+    const opening=(await query("select capital_open::float8 open from member_dues_periods where member_id=$1 and due_on='1900-01-10'",[id])).rows;
+    expect(opening).toEqual(hasOpening?[{open:259000}]:[]);
   });
 
   it.each([{ method: 'mixto', pos: true }, { method: 'tarjeta', pos: true }, { method: 'mixto', pos: false }, { method: 'efectivo', pos: false }])(

@@ -342,9 +342,10 @@ export function socialExigibleCapitalForCollect(member) {
   const tennisPending = feeLedgerPendingCapital(member, { chargeScope: 'abono_tenis' });
   const socialLedger = feeLedgerPendingCapital(member, { chargeScope: 'social' });
   if (socialLedger > EPS) return socialLedger;
-  if (outstanding > EPS) return money(Math.max(0, outstanding - tennisPending));
+  const historicalHold = unreconciledHistoricalBalance(member).amount;
+  if (outstanding > EPS) return money(Math.max(0, outstanding - tennisPending - historicalHold));
   const lila = lilaUnpaidCapitalRaw(member);
-  if (lila != null && lila > EPS) return money(Math.max(0, lila - tennisPending));
+  if (lila != null && lila > EPS) return money(Math.max(0, lila - tennisPending - historicalHold));
   return 0;
 }
 
@@ -826,7 +827,7 @@ export function appRequestMatchesExigibleCapital(member, requestAmount, { tolera
   const tennis = feeLedgerPendingCapital(member, { chargeScope: 'abono_tenis' });
   const total = money(social + tennis);
   const ficha = money(Math.max(0, Number(member?.outstandingBalance) || 0));
-  const target = total > EPS ? total : ficha;
+  const target = total > EPS ? total : money(Math.max(0, ficha - unreconciledHistoricalBalance(member).amount));
   return Math.abs(asked - target) <= tolerance + EPS;
 }
 
@@ -835,5 +836,5 @@ export function totalExigibleCapitalForCollect(member) {
   const tennis = feeLedgerPendingCapital(member, { chargeScope: 'abono_tenis' });
   const fromParts = money(social + tennis);
   if (fromParts > EPS) return fromParts;
-  return money(Math.max(0, Number(member?.outstandingBalance) || 0));
+  return money(Math.max(0, (Number(member?.outstandingBalance) || 0) - unreconciledHistoricalBalance(member).amount));
 }

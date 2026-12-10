@@ -433,12 +433,9 @@ export default function CollectDuesDeskFlow({
               const toCollect = standing && !standing.clear
                 ? money(standing.totalDebt)
                 : money(preview.cash);
-              const ledgerReview = Boolean(preview?.ledgerDesync);
               const hintFull = standing && !standing.clear
                 ? duesStandingDisplayHint(standing, formatCurrency)
-                : (ledgerReview
-                  ? 'Al día · diferencias históricas pendientes de conciliación'
-                  : '');
+                : '';
               const hint = standing && !standing.clear
                 ? duesStandingDisplayHint(standing, formatCurrency, { compact: true })
                 : '';
@@ -457,7 +454,6 @@ export default function CollectDuesDeskFlow({
                         {doc ? ` · DNI ${doc}` : ''}
                         {category && category !== '—' ? ` · ${category}` : ''}
                         {inactive ? ' · Baja' : ''}
-                        {ledgerReview && (!standing || standing.clear) ? ' · Conciliación histórica' : ''}
                       </span>
                     </span>
                     <span className="cdd-desk-hit-side">

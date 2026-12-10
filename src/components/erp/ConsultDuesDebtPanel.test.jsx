@@ -54,7 +54,7 @@ function openAccount(props = {}) {
   fireEvent.click(screen.getByRole('button', { name: /Socia de prueba/ }));
 }
 
-it('la consulta y el PDF usan los mismos meses abiertos, con sus remanentes y saldo en revisión', async () => {
+it('la consulta y el PDF operativos usan los mismos meses abiertos, sin el saldo en auditoría', async () => {
   openAccount();
   const table = await screen.findByRole('table');
   expect(within(table).getAllByRole('row')).toHaveLength(3);
@@ -62,11 +62,11 @@ it('la consulta y el PDF usan los mismos meses abiertos, con sus remanentes y sa
   expect(within(table).getByRole('row', { name: /Noviembre de 2026 40000 4000 44000 Pago parcial/ })).toBeTruthy();
   expect(within(table).getByRole('row', { name: /Diciembre de 2026 70000 0 70000 Pendiente/ })).toBeTruthy();
   expect(screen.getByText('Total exigible').parentElement.textContent).toContain('114000');
-  expect(screen.getByText(/Saldo pendiente de conciliación/).parentElement.textContent).toContain('75000');
+  expect(screen.queryByText(/Saldo pendiente de conciliación/)).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Descargar PDF' }));
   expect(downloadDuesDebtPdf).toHaveBeenCalledOnce();
   expect(downloadDuesDebtPdf.mock.calls[0][0].debt).toMatchObject({
-    capital: 110000, interest: 4000, totalDebt: 114000, unallocated: 75000, reconciliationHold: true,
+    capital: 110000, interest: 4000, totalDebt: 114000, unallocated: 0, reconciliationHold: false,
     months: [{ periodKey: '2026-11', partial: true }, { periodKey: '2026-12' }],
   });
 });

@@ -76,7 +76,7 @@ Se cobran como máximo cuatro integrantes distintos por grupo familiar durante l
 
 El saldo de la ficha es el control. No se modifica para que coincida con el teórico.
 
-Si el teórico de meses verificados no cierra con el saldo, la diferencia queda a la vista y espera autorización. Los 249 ajustes sin mes se proponen, no se aplican solos.
+Si el teórico de meses verificados no cierra con el saldo, la diferencia se conserva exclusivamente para auditoría y ajuste autorizado, fuera de Caja, del buscador de cobros y de la consulta operativa. Las partidas sin mes no se muestran como advertencias al cobrar, no integran el total exigible ni reciben imputaciones de un pago de meses seleccionados. No se las convierte en un período de apertura cobrable ni se las elimina automáticamente. La purga individual sigue siendo un ajuste contable con motivo y confirmación.
 
 ## Casos que las pruebas cuidan
 

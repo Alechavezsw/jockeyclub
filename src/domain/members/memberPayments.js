@@ -67,6 +67,7 @@ import {
 } from './posFinancing';
 import { adjustmentsForPayment, periodAdjustmentNote } from './duesPeriodAdjustments';
 import { activeFamilyReinstatementPlan, ordinaryDuesMember, retainFinancedOpenPeriods, REINSTATEMENT_PERIOD_HOLD_REASON } from './familyReinstatementPlan';
+import { unreconciledHistoricalBalance } from './duesCollectObligations';
 
 function attachLedgerDesync(preview, member, {
   ledgerLines = null,
@@ -1090,6 +1091,7 @@ export function payMemberDues(member, {
     ...(stored > 0 || operationalOwed > 0 || !(requested > 0) ? {} : { amount: requested }),
   });
   const creditApplied = money(preview.creditApplied || 0);
+  const historicalHold = unreconciledHistoricalBalance(quoteMember, today).amount;
   let classicDue = selected
     ? selectedChoices.reduce(
       (sum, row) => sum + (Number(skipInterest ? row.capital : row.payable) || 0),
@@ -1097,7 +1099,7 @@ export function payMemberDues(member, {
     )
     // La cuenta conserva el capital financiado y remanentes en conciliación.
     // Un cobro implícito también debe limitarse a los períodos habilitados.
-    : (formalPlan ? money(preview.gross) : (skipInterest ? money(split.quota) : split.total));
+    : (formalPlan || historicalHold > 0.009 ? money(preview.gross) : (skipInterest ? money(split.quota) : split.total));
   if (!(stored > 0) && !(operationalOwed > 0) && requested > 0 && !selected) classicDue = requested;
   // Con saldo a favor usamos el preview (efectivo = bruto − crédito).
   // Sin crédito, el desglose clásico respeta el saldo de ficha.
@@ -1270,11 +1272,11 @@ export function payMemberDues(member, {
       schedule.reduce((sum, row) => sum + (Number(row.capital) || 0), 0),
     );
     // Débito / Galicia: al saldar el capital no genera ni deja el 10 % de mora.
-    const debitClearsResidual = !formalPlan && skipInterest
+    const debitClearsResidual = !formalPlan && historicalHold <= 0.009 && skipInterest
       && imputed.capital + 0.01 >= scheduleCapital
       && capitalLeft > 0.01
       && remainingCash <= 0.01;
-    const duesSettled = !formalPlan && !openDue
+    const duesSettled = !formalPlan && historicalHold <= 0.009 && !openDue
       && remainingCash <= 0.01
       && remainingChoices.length === 0
       && embedded > 0.01
@@ -1403,14 +1405,15 @@ export function collectionPreview(member, today = new Date(), {
   const explicitCredit = memberCreditBalance(member);
   const desync = duesBalanceDesync(member);
   const ledgerOpts = { ledgerLines, payments, imputations };
+  const historicalHold = unreconciledHistoricalBalance(member, today).amount;
+  const onlyHistorical = historicalHold > 0.009 && stored > 0.009 && stored <= historicalHold + 0.01 && !held.length;
 
   // Al día operativo y sin meses elegibles: no inventar deuda ni adelanto.
   // (Saldo a favor fuerte / ficha positiva sin choices siguen más abajo.)
   if (
     !selectedChoices.length
-    && operationalOwed <= 0.01
-    && stored >= -0.01
-    && stored <= 0.01
+    && ((operationalOwed <= 0.01 && stored >= -0.01 && stored <= 0.01)
+      || onlyHistorical)
   ) {
     return attachLedgerDesync({
       quota: 0,
@@ -2750,8 +2753,10 @@ export function duesCollectionGate(member, {
   const overFrozen = frozenLocked && asked > theoretical + 0.01;
   // La diferencia entre la tarifa vigente y el saldo de ficha no es un cargo aparte ni frena el cobro.
   const difference = 0;
-  const ceiling = money(Math.max(theoretical, recorded));
-  const noDebt = asked > 0.009 && theoretical <= 0.009 && (recorded <= 0.009 || held.length > 0) && !adelanto;
+  const historicalHold = unreconciledHistoricalBalance(member, when).amount;
+  const collectibleRecorded = money(Math.max(0, recorded - historicalHold));
+  const ceiling = money(Math.max(theoretical, collectibleRecorded));
+  const noDebt = asked > 0.009 && theoretical <= 0.009 && (collectibleRecorded <= 0.009 || held.length > 0) && !adelanto;
   const includesUnassignedTennis = cashDesk && !adelanto
     && asked > theoretical + 0.01 && tennisBalanceForReview(member, when) > 0;
   const blocked = needsReview || overFrozen || includesUnassignedTennis || noDebt;
