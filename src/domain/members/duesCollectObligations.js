@@ -622,35 +622,30 @@ function unexplainedSocialGap(member) {
  * No reabre un mes cobrado o regularizado y no pasa del saldo sin explicar.
  */
 export function planHistoryBackedMonths(member, paidOn = new Date()) {
-  const history = accessinSocialMonths(historyRowsOf(member));
+  const rows = historyRowsOf(member);
   const gap = unexplainedSocialGap(member);
+  const unresolvedCredit = rows.some(row => row.value < -EPS && (
+    /^saldo anterior/.test(plainHistoryText(row.type))
+    || (/pago|bonific/.test(plainHistoryText(row.type)) && !historyIsSocialRow(row)
+      && /cuota/.test(historyBlob(row)))
+  ));
+  if (unresolvedCredit) return { add: [], consumed: 0, gap };
+
+  const history = accessinSocialMonths(rows);
   const { covered, open } = ledgerSocialCoverage(member);
   for (const month of member?.reinstatementCoveredMonths || []) covered.add(month);
+  for (const dueOn of member?.settledSocialDueOns || []) covered.add(String(dueOn).slice(0, 7));
   const currentYm = collectionYm(paidOn);
-  let budget = gap;
   let consumed = 0;
-  const consume = (amount) => {
-    const used = money(Math.min(budget, amount));
-    if (!(used > EPS)) return false;
-    budget = money(budget - used);
-    consumed = money(consumed + used);
-    return true;
-  };
-
-  for (const row of history) {
-    if (!open.has(row.ym) || covered.has(row.ym)) continue;
-    if (!(row.historicalSurcharge > EPS)) continue;
-    consume(row.historicalSurcharge);
-  }
-
   const add = [];
   for (const row of history) {
+    if (covered.has(row.ym) || (currentYm && row.ym > currentYm)) continue;
+    if (open.has(row.ym)) {
+      consumed = money(consumed + row.historicalSurcharge);
+      continue;
+    }
     if (!(row.capitalOpen > EPS)) continue;
-    if (covered.has(row.ym) || open.has(row.ym)) continue;
-    if (currentYm && row.ym > currentYm) continue;
-    const cost = money(row.capitalOpen + row.historicalSurcharge);
-    if (cost > budget + EPS) continue;
-    if (!consume(cost)) continue;
+    consumed = money(consumed + row.capitalOpen + row.historicalSurcharge);
     add.push({
       dueOn: row.dueOn,
       capital: row.originalCapital,
@@ -662,6 +657,9 @@ export function planHistoryBackedMonths(member, paidOn = new Date()) {
     });
   }
 
+  // Si el historial supera el saldo sin explicar, elegir los primeros meses
+  // que entran en él inventaría una imputación. El auxiliar sigue disponible.
+  if (consumed > gap + EPS) return { add: [], consumed: 0, gap };
   return { add, consumed, gap };
 }
 

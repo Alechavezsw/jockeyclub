@@ -519,3 +519,32 @@ describe('cuota a tarifa vigente, por mes', () => {
     expect(member.outstandingBalance).toBe(275000);
   });
 });
+
+describe('conciliación del saldo histórico', () => {
+  const seed = () => ({
+    memberId: '99900401', tier: 'socio_familiar', outstandingBalance: 75000,
+    feeLedgerLines: [{ type: 'Ajuste administrativo', amount: 75000, pending: 75000 }],
+    accessinHistory: [{ date: '2026-05-01', type: 'Cuota', concept: 'Mayo del 2026', amount: 50000 }],
+  });
+
+  it.each([
+    { date: '2026-06-01', type: 'Cuota', concept: 'Junio del 2026', amount: 50000 },
+    { date: '2026-04-30', type: 'Saldo anterior', amount: -50000 },
+    { date: '2026-05-12', type: 'Pago', concept: 'Cuota y pulseras', amount: -65000 },
+  ])('conserva el ajuste cuando hay varias asignaciones posibles o créditos sin distribuir', (movement) => {
+    const member = seed();
+    member.accessinHistory.push(movement);
+    expect(collectionPeriodChoices(member, TODAY, { chargeScope: 'social' })).toEqual([]);
+    expect(unreconciledHistoricalBalance(member, TODAY).amount).toBe(75000);
+    expect(appMonthlyDebtForMember(member, { today: TODAY, documentedOnly: true })).toMatchObject({
+      totalDebt: 0, capital: 0, months: [], unallocated: 75000, reconciliationHold: true,
+    });
+  });
+
+  it('no reparte un saldo sin auxiliar usando la fecha del último pago', () => {
+    const member = { ...seed(), feeLedgerLines: [], accessinHistory: [], nextDueDate: '2026-10-10' };
+    expect(appMonthlyDebtForMember(member, { today: TODAY, documentedOnly: true })).toMatchObject({
+      totalDebt: 0, months: [], unallocated: 75000,
+    });
+  });
+});

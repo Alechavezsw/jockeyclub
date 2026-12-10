@@ -328,6 +328,10 @@ function allocateMonths(member, { remaining, firstUnpaid, lastPaymentDate, today
         ? prevDueBefore(latestOccurredDue(todayIso, member), member)
         : latestOccurredDue(todayIso, member)));
 
+  if (current.length && olderDue >= current[0].dueOn) {
+    olderDue = prevDueBefore(current[0].dueOn, member);
+  }
+
   for (let i = 0; i < MAX_MONTHS && leftover > EPS; i += 1) {
     if (!olderDue || current.length + older.length >= MAX_MONTHS) break;
     const taken = takeMonth(older, member, olderDue, leftover, { today });
@@ -346,7 +350,30 @@ function allocateMonths(member, { remaining, firstUnpaid, lastPaymentDate, today
   return { months, unallocated: Math.max(0, money(leftover)) };
 }
 
-export function appMonthlyDebtForMember(member, { today = new Date(), entries = [] } = {}) {
+// El auxiliar y los períodos abiertos pueden describir el mismo mes. Dos
+// importes distintos necesitan conciliación antes de ofrecer un total.
+function documentedMonthlyChoices(choices, todayIso) {
+  const byMonth = new Map();
+  const review = new Set();
+  for (const row of choices) {
+    if (!periodMonthOpened(row.dueOn, todayIso)) continue;
+    const month = row.dueOn.slice(0, 7);
+    const previous = byMonth.get(month);
+    if (row.needsReview || (previous && (previous.capital !== row.capital || previous.surcharge !== row.surcharge))) {
+      review.add(month);
+    }
+    byMonth.set(month, row);
+  }
+  const rows = [];
+  const reviewPeriods = [];
+  for (const [month, row] of byMonth) {
+    if (review.has(month)) reviewPeriods.push(row.label || duesMonthLabel(row.dueOn));
+    else rows.push(row);
+  }
+  return { rows, reviewPeriods };
+}
+
+export function appMonthlyDebtForMember(member, { today = new Date(), entries = [], documentedOnly = false } = {}) {
   if (!member) return null;
   const memberNumber = memberNumberOf(member);
   if (!memberNumber) return null;
@@ -368,7 +395,7 @@ export function appMonthlyDebtForMember(member, { today = new Date(), entries = 
     return null;
   }
 
-  const frozenBreakdown = exceptionalFrozenBreakdown(member, {
+  const frozenBreakdown = !documentedOnly && exceptionalFrozenBreakdown(member, {
     remaining: persisted,
     today,
     todayIso,
@@ -403,11 +430,16 @@ export function appMonthlyDebtForMember(member, { today = new Date(), entries = 
     };
   }
 
-  if (Array.isArray(member?.feeLedgerLines) && member.feeLedgerLines.length) {
-    const choices = collectionPeriodChoices(member, today, { chargeScope: 'social' });
-    const held = unreconciledHistoricalBalance(member);
-    const months = dropRemovedMonths(member, choices.map((row) => ({
-      dueOn: row.dueOn,
+  const hasLedger = Boolean(member.feeLedgerLines?.length);
+  if (hasLedger || documentedOnly) {
+    const choices = collectionPeriodChoices(member, today, { chargeScope: 'social', documentedOnly });
+    const held = unreconciledHistoricalBalance(member, today);
+    const { rows, reviewPeriods } = documentedOnly ? documentedMonthlyChoices(choices, todayIso) : { rows: choices, reviewPeriods: [] };
+    const months = dropRemovedMonths(member, rows.map((row) => ({
+      ...periodFromDueOn(row.dueOn),
+      periodLabel: row.label || duesMonthLabel(row.dueOn),
+      partial: Boolean(row.partial),
+      frozenHistorical: Boolean(row.frozenHistorical),
       label: row.label,
       capital: money(row.capital),
       interest: money(row.surcharge),
@@ -417,7 +449,9 @@ export function appMonthlyDebtForMember(member, { today = new Date(), entries = 
     const capital = money(months.reduce((sum, row) => sum + row.capital, 0));
     const interest = money(months.reduce((sum, row) => sum + row.interest, 0));
     const totalDebt = money(capital + interest);
-    if (totalDebt <= EPS) return null;
+    // Una ficha sin auxiliar puede contener un saldo anterior sin ningún mes documentado.
+    const unallocated = !hasLedger && documentedOnly ? money(Math.max(0, persisted - capital)) : held.amount;
+    if (totalDebt <= EPS && !documentedOnly) return null;
     const cal = duesNoticeCalendar(duesDueDayForMember(member));
     return {
       memberNumber,
@@ -428,15 +462,18 @@ export function appMonthlyDebtForMember(member, { today = new Date(), entries = 
       socialFee: getTierDisplayName(member.tier),
       sportsFee: '',
       status: member.status || 'active',
-      standing: months.length ? standingLabel(member, { todayIso, monthsBehind: months.length }) : 'Pendiente de conciliación',
+      standing: months.length ? standingLabel(member, { todayIso, monthsBehind: months.length })
+        : (unallocated > EPS || reviewPeriods.length ? 'Pendiente de conciliación' : 'Sin cuota social exigible'),
+      reviewPeriods,
       monthsBehind: months.length,
       dueDay: cal.dueDay,
       moraDay: cal.moraDay,
       totalDebt,
       capital,
       interest,
-      unallocated: held.amount,
-      reconciliationHold: held.amount > EPS,
+      unallocated,
+      reconciliationHold: unallocated > EPS,
+      frozenHistorical: months.some((row) => row.frozenHistorical),
       months,
       lines: linesFromEntries(entries),
       accessinId: member.memberId || memberNumber,
@@ -505,7 +542,7 @@ export function appMonthlyDebtForMember(member, { today = new Date(), entries = 
  * Resumen único de cuota para toda la app (portal + admin).
  * Misma fuente que Consultar deuda / PDF: capital + 10 % + meses + sin imputar.
  */
-export function memberDuesStandingSummary(member, { today = new Date(), entries = [] } = {}) {
+export function memberDuesStandingSummary(member, { today = new Date(), entries = [], documentedOnly = false } = {}) {
   if (!member) {
     return {
       clear: true,
@@ -565,7 +602,7 @@ export function memberDuesStandingSummary(member, { today = new Date(), entries 
 
   const stored = Number(member?.outstandingBalance) || 0;
   const credit = stored < -0.01 ? money(-stored) : 0;
-  const debt = appMonthlyDebtForMember(member, { today, entries });
+  const debt = appMonthlyDebtForMember(member, { today, entries, documentedOnly });
   if (!debt) {
     if (credit > 0.01) {
       return {
