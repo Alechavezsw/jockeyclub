@@ -84,6 +84,8 @@ export async function listCanonPayments() {
 
 export async function insertCanonPayment(p) {
   const row = {
+    // El mismo id que quedó como origen del asiento: pago y asiento quedan vinculados.
+    ...(isUuid(p.id) ? { id: p.id } : {}),
     concession_id: p.concessionId,
     period_label: p.period || null,
     amount: Number(p.amount) || 0,

@@ -59,6 +59,40 @@ const PAY_METHOD = {
   mercadopago: 'Mercado Pago',
 };
 
+const CANON_METHODS = [
+  ['transfer', 'Transferencia'],
+  ['cash', 'Efectivo'],
+  ['mercadopago', 'Mercado Pago'],
+  ['cheque', 'Cheque'],
+];
+
+/** «2026-11» → «Noviembre 2026»; textos libres («Septiembre y octubre 2026») quedan igual. */
+function periodLabel(period) {
+  const m = /^(\d{4})-(\d{2})$/.exec(String(period || ''));
+  if (!m) return period || 'Sin período';
+  const label = new Date(Number(m[1]), Number(m[2]) - 1, 1)
+    .toLocaleDateString('es-AR', { month: 'long', year: 'numeric' })
+    .replace(' de ', ' ');
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
+function formatThousands(raw) {
+  const digits = String(raw ?? '').replace(/\D/g, '');
+  return digits ? Number(digits).toLocaleString('es-AR') : '';
+}
+
+/** Mensajes técnicos de la base → algo que se entienda en el mostrador. */
+function friendlyPayError(err) {
+  const msg = String(err?.message || '');
+  if (/invalid input syntax|violates|duplicate key|PGRST|uuid/i.test(msg)) {
+    return 'No se pudo registrar el cobro por un error del sistema. No se guardó nada: probá de nuevo y, si se repite, avisá a soporte.';
+  }
+  if (/fetch|network|Failed to/i.test(msg)) {
+    return 'Sin conexión con el servidor. No se guardó nada: revisá internet y probá de nuevo.';
+  }
+  return msg || 'No se pudo registrar el cobro.';
+}
+
 function spaceLabel(spaceId) {
   return CONCESSION_SPACES.find((s) => s.id === spaceId)?.name || 'Sin espacio';
 }
@@ -95,6 +129,9 @@ export default function ConcessionsTab({
   const [detailTab, setDetailTab] = useState('resumen');
   const [payForm, setPayForm] = useState({ period: '', amount: '', method: 'transfer', note: '' });
   const [uploadingDocType, setUploadingDocType] = useState(null);
+  const [paying, setPaying] = useState(false);
+  const [payError, setPayError] = useState('');
+  const [lastSaved, setLastSaved] = useState(null);
 
   const { rows, totals } = useMemo(
     () => summarizeConcessions(sanitizeConcessionsList(concessions)),
@@ -123,6 +160,17 @@ export default function ConcessionsTab({
     [selected, canonPayments]
   );
 
+  const recentPayments = useMemo(
+    () => [...selectedPayments]
+      .sort((a, b) => String(b.recordedAt || b.date || '').localeCompare(String(a.recordedAt || a.date || '')))
+      .slice(0, 3),
+    [selectedPayments],
+  );
+  const lastPayment = recentPayments[0] || null;
+  const payAmount = Number(payForm.amount) || Number(selected?.monthlyFee) || 0;
+  const periodAlreadyPaid = Boolean(payForm.period)
+    && selectedPayments.some((p) => p.period === payForm.period);
+
   const progress = selected ? checklistProgress(selected) : null;
   const missingDocs = selected ? missingRequiredDocuments(selected) : [];
 
@@ -149,17 +197,27 @@ export default function ConcessionsTab({
     if (!selected?.id || detailTab !== 'canon') return;
     const unpaid = debt?.unpaidMonths || [];
     const current = new Date().toISOString().slice(0, 7);
-    setPayForm((prev) => ({
-      ...prev,
-      period: prev.period || unpaid[0] || current,
-      amount: prev.amount || (selected.monthlyFee ? String(selected.monthlyFee) : ''),
-    }));
+    setPayForm((prev) => {
+      // Otra concesión: el importe y el período de la anterior no se arrastran.
+      const base = prev.concessionId === selected.id
+        ? prev
+        : { period: '', amount: '', method: prev.method || 'transfer', note: '' };
+      return {
+        ...base,
+        concessionId: selected.id,
+        period: base.period || unpaid[0] || current,
+        amount: base.amount || (selected.monthlyFee ? String(selected.monthlyFee) : ''),
+      };
+    });
+    setPayError('');
   }, [selected?.id, selected?.monthlyFee, detailTab, debt?.unpaidMonths]);
 
   const registerPayment = async (e) => {
     e.preventDefault();
-    if (!selected || !recordCanonPayment) return;
+    if (!selected || !recordCanonPayment || paying) return;
     setError('');
+    setPayError('');
+    setPaying(true);
     try {
       const payment = await recordCanonPayment({
         concessionId: selected.id,
@@ -170,10 +228,13 @@ export default function ConcessionsTab({
         recordedBy,
         recordedByName: recordedByName || renewedBy,
       });
-      setPayForm({ period: '', amount: '', method: 'transfer', note: '' });
+      setPayForm({ concessionId: null, period: '', amount: '', method: payForm.method, note: '' });
+      setLastSaved({ ...payment, concessionId: payment?.concessionId || selected.id });
       void downloadCanonReceiptPdf({ concession: selected, payment });
     } catch (err) {
-      setError(err.message || 'No se pudo registrar el cobro.');
+      setPayError(friendlyPayError(err));
+    } finally {
+      setPaying(false);
     }
   };
 
@@ -483,93 +544,212 @@ export default function ConcessionsTab({
 
                 {detailTab === 'canon' && (
                   <div className="conc-panel conc-canon-panel">
-                    <div className="conc-canon-hero">
-                      <div>
+                    <div className="conc-canon-summary">
+                      <div className={`conc-canon-stat${debt?.totalDebt > 0 ? ' is-bad' : ''}`}>
                         <span>Deuda de canon</span>
-                        <strong className={debt?.totalDebt > 0 ? 'bad' : 'ok'}>
-                          {formatCurrency(debt?.totalDebt || 0)}
-                        </strong>
+                        <strong>{formatCurrency(debt?.totalDebt || 0)}</strong>
                         <em>
                           {debt?.noFeeConfigured
-                            ? 'Sin canon mensual cargado. Indicá el importe al cobrar.'
+                            ? 'No se calcula: falta el canon mensual'
                             : debt?.unpaidMonths?.length
-                              ? `${debt.unpaidMonths.length} mes(es) pendiente(s)`
+                              ? `${debt.unpaidMonths.length} ${debt.unpaidMonths.length === 1 ? 'mes pendiente' : 'meses pendientes'}`
                               : 'Al día'}
                         </em>
                       </div>
-                      <div>
+                      <div className="conc-canon-stat">
                         <span>Canon mensual</span>
-                        <strong>{formatCurrency(selected.monthlyFee || 0)}</strong>
+                        {selected.monthlyFee > 0
+                          ? <strong>{formatCurrency(selected.monthlyFee)}</strong>
+                          : <strong className="is-empty">Sin cargar</strong>}
+                        <em>
+                          {selected.monthlyFee > 0 ? 'Según contrato' : (
+                            <button type="button" className="conc-link-btn" onClick={() => setDetailTab('resumen')}>
+                              Cargarlo en el contrato
+                            </button>
+                          )}
+                        </em>
+                      </div>
+                      <div className="conc-canon-stat">
+                        <span>Último cobro</span>
+                        {lastPayment ? (
+                          <>
+                            <strong>{formatCurrency(lastPayment.amount)}</strong>
+                            <em>{periodLabel(lastPayment.period)} · {formatDate(lastPayment.date)}</em>
+                          </>
+                        ) : (
+                          <>
+                            <strong className="is-empty">—</strong>
+                            <em>Todavía no hay cobros</em>
+                          </>
+                        )}
                       </div>
                     </div>
 
-                    {!debt?.noFeeConfigured && debt?.unpaidMonths?.length > 0 ? (
-                      <div className="conc-period-chips" role="group" aria-label="Meses impagos">
-                        {debt.unpaidMonths.map((period) => (
-                          <button
-                            key={period}
-                            type="button"
-                            className={`conc-period-chip${payForm.period === period ? ' is-active' : ''}`}
-                            onClick={() => setPayForm({
-                              ...payForm,
-                              period,
-                              amount: payForm.amount || String(selected.monthlyFee || ''),
-                            })}
-                          >
-                            {period}
-                          </button>
-                        ))}
+                    <form className="conc-canon-card" onSubmit={registerPayment} aria-busy={paying}>
+                      <header className="conc-canon-card-head">
+                        <h4>Registrar cobro</h4>
+                        <span>Entra a caja y descarga el boleto</span>
+                      </header>
+
+                      {!debt?.noFeeConfigured && debt?.unpaidMonths?.length > 0 ? (
+                        <div className="conc-canon-field">
+                          <span className="conc-canon-label">Meses impagos</span>
+                          <div className="conc-period-chips" role="group" aria-label="Meses impagos">
+                            {debt.unpaidMonths.map((period) => (
+                              <button
+                                key={period}
+                                type="button"
+                                className={`conc-period-chip${payForm.period === period ? ' is-active' : ''}`}
+                                aria-pressed={payForm.period === period}
+                                onClick={() => setPayForm({
+                                  ...payForm,
+                                  period,
+                                  amount: payForm.amount || String(selected.monthlyFee || ''),
+                                })}
+                              >
+                                {periodLabel(period)}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ) : null}
+
+                      <div className="conc-canon-grid">
+                        <label className="conc-canon-field">
+                          <span className="conc-canon-label">Período</span>
+                          <input
+                            type="month"
+                            className="form-input"
+                            value={payForm.period}
+                            onChange={(e) => setPayForm({ ...payForm, period: e.target.value })}
+                            required
+                          />
+                        </label>
+                        <label className="conc-canon-field">
+                          <span className="conc-canon-label">Importe</span>
+                          <div className="conc-money-input">
+                            <span aria-hidden="true">$</span>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              className="form-input"
+                              placeholder={selected.monthlyFee ? formatThousands(selected.monthlyFee) : '0'}
+                              value={formatThousands(payForm.amount)}
+                              onChange={(e) => setPayForm({ ...payForm, amount: e.target.value.replace(/\D/g, '') })}
+                              required
+                            />
+                          </div>
+                        </label>
+                      </div>
+
+                      <div className="conc-canon-field">
+                        <span className="conc-canon-label" id="conc-pay-method">Medio de pago</span>
+                        <div className="conc-segmented" role="radiogroup" aria-labelledby="conc-pay-method">
+                          {CANON_METHODS.map(([value, label]) => (
+                            <button
+                              key={value}
+                              type="button"
+                              role="radio"
+                              aria-checked={payForm.method === value}
+                              className={payForm.method === value ? 'is-active' : ''}
+                              onClick={() => setPayForm({ ...payForm, method: value })}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <label className="conc-canon-field">
+                        <span className="conc-canon-label">Nota <small>(opcional)</small></span>
+                        <input
+                          type="text"
+                          className="form-input"
+                          placeholder="Ej.: transferencia del 10/12, comprobante 4521"
+                          value={payForm.note}
+                          onChange={(e) => setPayForm({ ...payForm, note: e.target.value })}
+                          maxLength={200}
+                        />
+                      </label>
+
+                      {periodAlreadyPaid ? (
+                        <p className="conc-canon-note is-warn" role="status">
+                          <AlertTriangle size={14} />
+                          {periodLabel(payForm.period)} ya tiene un cobro registrado. Si es otro pago, seguí; si no, revisá el historial.
+                        </p>
+                      ) : null}
+
+                      {payError ? (
+                        <p className="conc-canon-note is-bad" role="alert">
+                          <AlertTriangle size={14} />
+                          {payError}
+                        </p>
+                      ) : null}
+
+                      <footer className="conc-canon-card-foot">
+                        <div className="conc-canon-total">
+                          <span>Total a cobrar</span>
+                          <strong>{formatCurrency(payAmount)}</strong>
+                          <em>{payForm.period ? periodLabel(payForm.period) : 'Elegí el período'} · {PAY_METHOD[payForm.method]}</em>
+                        </div>
+                        <button
+                          type="submit"
+                          className="btn btn-primary conc-canon-submit"
+                          disabled={paying || !(payAmount > 0) || !payForm.period}
+                        >
+                          {paying
+                            ? <><RefreshCw size={15} className="spin" /> Registrando…</>
+                            : <><Receipt size={15} /> Cobrar y descargar boleto</>}
+                        </button>
+                      </footer>
+                    </form>
+
+                    {lastSaved && lastSaved.concessionId === selected.id ? (
+                      <div className="conc-canon-success" role="status">
+                        <CheckCircle2 size={18} />
+                        <div>
+                          <strong>Cobro registrado · {formatCurrency(lastSaved.amount)}</strong>
+                          <span>{periodLabel(lastSaved.period)}{lastSaved.receipt ? ` · Boleto ${lastSaved.receipt}` : ''}</span>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => { void downloadCanonReceiptPdf({ concession: selected, payment: lastSaved }); }}
+                        >
+                          <Download size={14} /> Boleto
+                        </button>
                       </div>
                     ) : null}
 
-                    <form className="conc-inline-form conc-canon-form" onSubmit={registerPayment}>
-                      <div>
-                        <label className="form-label">Período</label>
-                        <input
-                          type="month"
-                          className="form-input"
-                          value={payForm.period}
-                          onChange={(e) => setPayForm({ ...payForm, period: e.target.value })}
-                          required
-                        />
-                      </div>
-                      <div>
-                        <label className="form-label">Importe</label>
-                        <input
-                          type="number"
-                          className="form-input"
-                          min="1"
-                          step="1"
-                          placeholder={String(selected.monthlyFee || 'Importe')}
-                          value={payForm.amount}
-                          onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })}
-                          required
-                        />
-                      </div>
-                      <div>
-                        <label className="form-label">Medio</label>
-                        <select className="form-input" value={payForm.method} onChange={(e) => setPayForm({ ...payForm, method: e.target.value })}>
-                          <option value="transfer">Transferencia</option>
-                          <option value="cash">Efectivo</option>
-                          <option value="cheque">Cheque</option>
-                          <option value="mercadopago">Mercado Pago</option>
-                        </select>
-                      </div>
-                      <button type="submit" className="btn btn-primary btn-sm conc-canon-submit">
-                        <Receipt size={14} /> Cobrar y boleto
-                      </button>
-                    </form>
-                    <p className="conc-canon-hint">
-                      El cobro entra a caja. El boleto se descarga al cobrar; el historial completo está en Trazabilidad.
-                    </p>
-                    {selectedPayments.length > 0 ? (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => setDetailTab('trazabilidad')}
-                      >
-                        Ver historial de pagos ({selectedPayments.length})
-                      </button>
+                    {recentPayments.length > 0 ? (
+                      <section className="conc-canon-recent">
+                        <header>
+                          <h4>Últimos cobros</h4>
+                          <button type="button" className="conc-link-btn" onClick={() => setDetailTab('trazabilidad')}>
+                            Historial completo ({selectedPayments.length})
+                          </button>
+                        </header>
+                        <ul>
+                          {recentPayments.map((p) => (
+                            <li key={p.id}>
+                              <div>
+                                <strong>{periodLabel(p.period)}</strong>
+                                <span>{formatDate(p.date)} · {PAY_METHOD[p.method] || p.method || '—'}</span>
+                              </div>
+                              <b>{formatCurrency(p.amount)}</b>
+                              <button
+                                type="button"
+                                className="conc-icon-btn"
+                                title="Descargar boleto"
+                                aria-label={`Descargar boleto de ${periodLabel(p.period)}`}
+                                onClick={() => { void downloadCanonReceiptPdf({ concession: selected, payment: p }); }}
+                              >
+                                <Download size={15} />
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </section>
                     ) : null}
                   </div>
                 )}

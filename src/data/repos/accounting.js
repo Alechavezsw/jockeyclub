@@ -118,7 +118,8 @@ export async function insertJournalEntry(entry, { createdBy } = {}) {
       reference: entry.reference || null,
       status: entry.status == null ? 'posted' : entry.status,
       sourceModule: entry.sourceModule || 'manual',
-      sourceId: entry.sourceId || null,
+      // source_id es uuid: un id local (cp-…, cm-…) rompía el alta del asiento entero.
+      sourceId: isUuid(entry.sourceId) ? entry.sourceId : null,
       createdBy: created,
       lines: (entry.lines || []).map((line, index) => ({
         accountId: line.accountId,
@@ -143,8 +144,8 @@ export async function insertJournalEntry(entry, { createdBy } = {}) {
     reference: entry.reference || null,
     status: 'draft',
     source_module: entry.sourceModule || 'manual',
-    source_id: entry.sourceId || null,
-    created_by: createdBy || null,
+    source_id: isUuid(entry.sourceId) ? entry.sourceId : null,
+    created_by: created,
   };
   const saved = await unwrap(
     sb().from('journal_entries').insert(header).select().single(),
