@@ -61,7 +61,7 @@ import {
   coloniaConceptsForScope,
   summarizeColoniaAccount,
 } from '../../domain/colonia/coloniaLedger';
-import { coloniaEnrollPayChoices, quoteColoniaEnrollmentDue, quoteColoniaOpenDue } from '../../domain/colonia/coloniaLate';
+import { coloniaCuotaInterest, coloniaEnrollPayChoices, quoteColoniaEnrollmentDue, quoteColoniaOpenDue } from '../../domain/colonia/coloniaLate';
 import {
   buildColoniaEnrollmentReceipt,
   buildColoniaPaidReceiptFromEnrollment,
@@ -601,10 +601,15 @@ export default function ColoniaTab({
     [fichaScopes],
   );
   const fichaLateInterest = openDue.late ? openDue.interest : 0;
-  // Un solo mes sin interés pendiente. Si hay mora, el cobro va por mes/plan o todo (con interés).
-  const fichaSingleMonthDue = fichaOpenCuotas.length > 1 && fichaLateInterest <= 0
-    ? Math.max(0, Number(fichaOpenCuotas[0]?.open) || 0)
-    : 0;
+  const fichaSingleMonth = useMemo(() => {
+    if (fichaOpenCuotas.length <= 1) return null;
+    const first = fichaOpenCuotas[0];
+    const capital = Math.max(0, Number(first?.open) || 0);
+    if (!(capital > 0)) return null;
+    const monthKey = first?.month || openDue.monthKey;
+    const interest = coloniaCuotaInterest(capital, monthKey, todayIso(), season || COLONIA_SEASON_2026_2027);
+    return { capital, interest, total: capital + interest };
+  }, [fichaOpenCuotas, openDue.monthKey, season]);
   const fichaPayable = fichaDue + fichaLateInterest;
   const fichaReview = useMemo(
     () => coloniaPaymentsToComplete(payments, selectedEnrollment ? [selectedEnrollment] : []),
@@ -1836,12 +1841,12 @@ export default function ColoniaTab({
     setPayAmount(String(value));
   }
 
-  function collectScope(value, scope = null) {
+  function collectScope(value, scope = null, interestOverride = null) {
     if (payMethod === 'mercadopago') selectPaymentAmount(value, scope);
-    else void submitPayment(value, scope);
+    else void submitPayment(value, scope, interestOverride);
   }
 
-  async function submitPayment(amountOverride, scope = null) {
+  async function submitPayment(amountOverride, scope = null, interestOverride = null) {
     setMsg('');
     if (accountError) {
       setMsg('No se puede cobrar: la cuenta no se pudo verificar. Reintentá.');
@@ -1859,10 +1864,12 @@ export default function ColoniaTab({
     const charged = Number(amountOverride) > 0
       ? Number(amountOverride)
       : (Number(payAmount) > 0 ? Number(payAmount) : dueNow);
-    const interest = scope !== 'inscripcion' && fichaLateInterest > 0 && (
-      Math.abs(charged - fichaPayable) < 0.5
-      || Math.abs(charged - (fichaPlanDue + fichaLateInterest)) < 0.5
-    ) ? fichaLateInterest : 0;
+    const interest = interestOverride != null
+      ? Math.max(0, Number(interestOverride) || 0)
+      : (scope !== 'inscripcion' && fichaLateInterest > 0 && (
+        Math.abs(charged - fichaPayable) < 0.5
+        || Math.abs(charged - (fichaPlanDue + fichaLateInterest)) < 0.5
+      ) ? fichaLateInterest : 0);
     let payPos = null;
     if (coloniaMethodUsesCard(payMethod)) {
       payPos = posFor(payPosRef, charged);
@@ -2906,9 +2913,14 @@ export default function ColoniaTab({
                           {`Cobrar inscripción · ${money(fichaInscriptionDue)}`}
                         </button>
                       ) : null}
-                      {fichaSingleMonthDue > 0 ? (
-                        <button type="button" className="btn btn-sm" disabled={busy || Boolean(accountError)} onClick={() => collectScope(fichaSingleMonthDue, 'plan')}>
-                          {`Cobrar 1 mes · ${money(fichaSingleMonthDue)}`}
+                      {fichaSingleMonth ? (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={busy || Boolean(accountError)}
+                          onClick={() => collectScope(fichaSingleMonth.total, 'plan', fichaSingleMonth.interest)}
+                        >
+                          {`Cobrar 1 mes · ${money(fichaSingleMonth.total)}`}
                         </button>
                       ) : null}
                       {fichaPlanDue > 0 ? (
@@ -3100,14 +3112,14 @@ export default function ColoniaTab({
                           {`Cobrar inscripción · ${money(fichaInscriptionDue)}`}
                         </button>
                       ) : null}
-                      {fichaSingleMonthDue > 0 ? (
+                      {fichaSingleMonth ? (
                         <button
                           type="button"
                           className="btn btn-sm"
                           disabled={busy || Boolean(accountError)}
-                          onClick={() => collectScope(fichaSingleMonthDue, 'plan')}
+                          onClick={() => collectScope(fichaSingleMonth.total, 'plan', fichaSingleMonth.interest)}
                         >
-                          {`Cobrar 1 mes · ${money(fichaSingleMonthDue)}`}
+                          {`Cobrar 1 mes · ${money(fichaSingleMonth.total)}`}
                         </button>
                       ) : null}
                       {fichaPlanDue > 0 ? (
