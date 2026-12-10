@@ -56,8 +56,9 @@ export function poolSeasonSaleTenders(draft, total) {
     if (method === 'tarjeta' && row.planId) {
       tender.planId = row.planId;
       if (row.cardFinancing) {
-        const { mode, percent, fixedAmount, financingAmount, voucherTotal } = row.cardFinancing;
-        tender.cardFinancing = { mode, percent, fixedAmount, financingAmount, voucherTotal };
+        const { mode, percent, fixedAmount, financingAmount, voucherTotal, receiptVoucher } = row.cardFinancing;
+        tender.cardFinancing = { mode, percent, fixedAmount, financingAmount, voucherTotal,
+          ...(receiptVoucher != null ? { receiptVoucher } : {}) };
       }
     }
     return tender;

@@ -1,11 +1,12 @@
 /** Acceso a pileta: revisación médica, canon de temporada e invitados del día. */
 
+import { buildGateMemberIndex, queryGateMemberIndex } from '../credentials/gateSearch';
 import { isOperationalMember } from '../members/operationalVisibility';
 import { piletaPayAccess, seasonDuesGate } from './seasonDuesGate';
 import { todayAR } from '../../lib/arDate';
 import {
-  memberHasPoolSeasonPass,
   quotePersonPoolSeason,
+  householdSeasonCap,
 } from './poolSeasonBilling';
 import { poolSeasonCanonDateCounts, poolSeasonWindow } from './poolSeason';
 
@@ -92,12 +93,9 @@ export function mergePoolSettings(raw = {}) {
     next.memberSeasonFee = DEFAULT_POOL_SETTINGS.memberSeasonFee;
   }
   next.memberDayFee = next.memberSeasonFee;
-  next.maxPayingPerHousehold = Math.max(
-    0,
-    Number(src.maxPayingPerHousehold ?? DEFAULT_POOL_SETTINGS.maxPayingPerHousehold) || 0,
-  );
+  next.maxPayingPerHousehold = householdSeasonCap(src.maxPayingPerHousehold);
   next.freeUnderAgeYears = Math.max(
-    0,
+    4,
     Number(src.freeUnderAgeYears ?? DEFAULT_POOL_SETTINGS.freeUnderAgeYears) || 0,
   );
   const storedWith = src.guestWithPoolFee != null ? Number(src.guestWithPoolFee) : null;
@@ -346,13 +344,13 @@ export function evaluatePoolAccess(member, {
   if (!duesGate.blocked && payAccess.mora) blockers.push(payAccess.detail);
 
   const alreadyIn = Boolean(memberDayAccess(accesses, member.memberId, today));
-  const seasonPaid = memberHasPoolSeasonPass(accesses, member.memberId, today, cfg);
   const personQuote = quotePersonPoolSeason(member, {
     today,
     settings: cfg,
     members,
     accesses,
   });
+  const seasonPaid = personQuote.alreadyPaid;
   const paidToday = seasonPaid || listDayAccesses(accesses, today).some(
     (a) => a.kind === 'member'
       && String(a.memberId) === String(member.memberId)
@@ -455,6 +453,7 @@ export function enableMemberPoolAccess({
     accesses,
   });
   const fee = amount != null ? Number(amount) : Number(personQuote.amount) || 0;
+  if (fee > 0 && (personQuote.alreadyPaid || personQuote.canChoose === false)) throw new Error('Este integrante ya está cubierto para la temporada.');
   if (fee < 0) throw new Error('Importe inválido.');
   const resolvedMethod = fee > 0
     ? String(method || 'efectivo').toLowerCase()
@@ -675,11 +674,13 @@ export function memberPoolHistory(accesses = [], memberId) {
 
 export function poolCanonWaived(eval_ = {}) {
   return (Number(eval_?.seasonAmountDue) || 0) <= 0
-    && /sin canon/i.test(String(eval_?.seasonReason || ''));
+    && /sin canon|sin cargo/i.test(String(eval_?.seasonReason || ''));
 }
 
 export function poolCanonWaiverLabel(eval_ = {}) {
   if (/comisi[oó]n/i.test(String(eval_?.seasonReason || ''))) return 'Sin canon · comisión';
+  if (/^Menor de/i.test(eval_?.seasonReason || '')) return eval_.seasonReason;
+  if (/tope familiar/i.test(eval_?.seasonReason || '')) return 'Sin cargo · tope familiar cubierto';
   return 'Sin canon';
 }
 
@@ -721,80 +722,20 @@ export function poolEntranceVerdict(member, eval_ = {}, dues = 0) {
   };
 }
 
-function foldSearch(value) {
-  return String(value || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
+export function searchPoolMembers(members, query, { limit = 40, index } = {}) {
+  if (!String(query || '').trim()) return [];
+  return queryGateMemberIndex(index || buildGateMemberIndex(members), query, limit, { singleExact: false });
 }
 
-function nameSearchParts(member) {
-  const name = foldSearch([member?.name, member?.firstName, member?.lastName].filter(Boolean).join(' '));
-  return { name, tokens: name.split(/\s+/).filter(Boolean) };
-}
-
-/** Cada palabra del texto tiene que aparecer en el nombre, en cualquier orden. */
-function scoreNameWords(member, textWords) {
-  if (!textWords.length) return 0;
-  const { name, tokens } = nameSearchParts(member);
-  if (!tokens.length) return 0;
-  const used = new Set();
-  let exact = 0;
-  let prefixes = 0;
-  for (const word of textWords) {
-    const exactAt = tokens.findIndex((token, index) => !used.has(index) && token === word);
-    if (exactAt >= 0) {
-      used.add(exactAt);
-      exact += 1;
-      prefixes += 1;
-      continue;
-    }
-    const prefixAt = tokens.findIndex((token, index) => !used.has(index) && token.startsWith(word));
-    if (prefixAt >= 0) {
-      used.add(prefixAt);
-      prefixes += 1;
-      continue;
-    }
-    if (word.length < 3 || !name.includes(word)) return 0;
-  }
-  if (name.startsWith(textWords.join(' '))) return 92;
-  if (exact === textWords.length) return 88;
-  if (prefixes === textWords.length) return 82;
-  return 64;
-}
-
-export function searchPoolMembers(members = [], query, { limit = 40 } = {}) {
-  const raw = String(query || '').trim();
-  if (!raw) return [];
-  const q = foldSearch(raw);
-  const digits = raw.replace(/\D/g, '');
-  const textWords = q.split(/\s+/).flatMap((word) => {
-    const letters = word.replace(/[^a-z]/g, '');
-    return letters ? [letters] : [];
-  });
-  const scored = [];
-  for (const member of members) {
-    const nro = String(member.memberId || '').replace(/\D/g, '');
-    const dni = String(member.documentNumber || '').replace(/\D/g, '');
-    let score = 0;
-    if (digits && dni === digits) score = 100;
-    else if (digits && nro === digits) score = 90;
-    else if (digits && digits.length >= 3 && (dni.includes(digits) || nro.includes(digits))) score = 70;
-    score = Math.max(score, scoreNameWords(member, textWords));
-    if (score > 0) scored.push({ member, score });
-  }
-  return scored
-    .toSorted((a, b) => b.score - a.score
-      || (a.member.status === 'active' ? 0 : 1) - (b.member.status === 'active' ? 0 : 1)
-      || String(a.member.name || '').localeCompare(String(b.member.name || ''), 'es'))
-    .slice(0, limit)
-    .map((row) => row.member);
-}
-
-export function mergePoolSearchHits(local = [], remote = [], { limit = 30 } = {}) {
+export function mergePoolSearchHits(local = [], remote = [], { limit = 30, query = '' } = {}) {
   const seen = new Set();
   const out = [];
-  for (const member of [...local, ...remote]) {
+  const rows = [...local, ...remote];
+  const digits = /^[\d.\s-]+$/.test(query) ? query.replace(/\D/g, '') : '';
+  const exact = digits ? rows.filter(row => [row?.memberId, row?.documentNumber].some(value => (
+    String(value || '').replace(/\D/g, '') === digits
+  ))) : [];
+  for (const member of [...exact, ...rows]) {
     const id = String(member?.memberId || '');
     if (!id || seen.has(id)) continue;
     seen.add(id);

@@ -605,7 +605,8 @@ export default function useErpStore({
   useEffect(() => persist('jockey-cash-movements', cashMovements), [cashMovements]);
   useEffect(() => persist('jockey-accessin-cash-movements-v1', accessinCashMovements), [accessinCashMovements]);
   useEffect(() => persist('jockey-accessin-cheques-v1', accessinCheques), [accessinCheques]);
-  useEffect(() => persist('jockey-accessin-cobranzas-v1', accessinCobranzas), [accessinCobranzas]);
+  // El histórico de cobranzas es de solo lectura y se recupera del snapshot.
+  // Duplicarlo en localStorage agota la cuota del navegador en el modo local.
   useEffect(() => persist('jockey-accessin-supplier-payments-v1', accessinSupplierPayments), [accessinSupplierPayments]);
   useEffect(() => persist('jockey-accessin-bank-accounts-v1', accessinBankAccounts), [accessinBankAccounts]);
   useEffect(() => persist('jockey-interest-generators-v1', interestGenerators), [interestGenerators]);
@@ -763,6 +764,13 @@ export default function useErpStore({
     if (saved.movement) {
       setCashMovements(rows => [saved.movement, ...rows.filter(row => row.id !== saved.movement.id)]);
     }
+    return saved;
+  }, [setJournalEntries, setCashMovements]);
+
+  const recordPoolGuestSale = useCallback(async sale => {
+    const saved = await repos.recordPoolGuestSale(sale);
+    setJournalEntries(rows => [saved.journal, ...rows.filter(row => row.id !== saved.journal.id)]);
+    if (saved.movement) setCashMovements(rows => [saved.movement, ...rows.filter(row => row.id !== saved.movement.id)]);
     return saved;
   }, [setJournalEntries, setCashMovements]);
 
@@ -1486,6 +1494,12 @@ export default function useErpStore({
 
   const createOtherIncomeRecord = useCallback(async (item) => {
     if (cloud()) {
+      if (item.shift) {
+        const { income, journal } = await repos.recordPorterShift(item);
+        setJournalEntries(prev => [journal, ...prev.filter(row => row.id !== journal.id)]);
+        setOtherIncomes(prev => [income, ...prev.filter(row => row.id !== income.id)]);
+        return income;
+      }
       // Primero el ingreso (UUID real), después el asiento con sourceId = id.
       let saved = await repos.upsertOtherIncome({ ...item, journalEntryId: null });
       const entry = journalForOtherIncome({ ...item, ...saved, id: saved.id }, chartOfAccounts);
@@ -2397,6 +2411,7 @@ export default function useErpStore({
     addCashMovement,
     recordPoolCanon,
     recordPoolSeasonSale,
+    recordPoolGuestSale,
     openPoolDayCash,
     refreshPoolDayCash,
     poolDayCashOpen,

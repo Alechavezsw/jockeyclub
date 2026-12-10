@@ -8,6 +8,7 @@ import {
   memberJoinMonthKey,
 } from '../members/dues';
 import { attachHouseholdToMembers, isTitularMember } from '../members/households';
+import { isSocialBillingExcluded } from '../members/socialBillingExclusion';
 import {
   DUES_ADD_ON_TIER_IDS,
   DUES_LATE_TIER_IDS,
@@ -454,6 +455,8 @@ export function buildFeePeriodCharges(members = [], period, today = new Date(), 
       || adminFull
       || (/^\d{4}-\d{2}$/.test(coveredThrough) && periodKey <= coveredThrough);
     return duesChargeSlicesForMember(member, periodDate, { rules })
+      // Excluir solo la cuota social nueva; conservar los adicionales.
+      .filter((slice) => !isSocialBillingExcluded(member, periodKey) || isAddOnDuesTierId(slice.tierId))
       .filter((slice) => !commissionHome || isAddOnDuesTierId(slice.tierId))
       .filter((slice) => !skipSocial || isAddOnDuesTierId(slice.tierId))
       .map((slice) => {
@@ -679,9 +682,10 @@ export function aggregateFeeChargeDeltas(charges = []) {
     const dueOn = String(charge?.dueOn || '').slice(0, 10);
     if (/^\d{4}-\d{2}-\d{2}$/.test(dueOn)) {
       const late = !tierId || DUES_LATE_TIER_IDS.has(tierId) ? amount : 0;
-      const period = row.periods.get(dueOn) || { dueOn, capital: 0, lateBase: 0 };
+      const period = row.periods.get(dueOn) || { dueOn, capital: 0, lateBase: 0, tennisCapital: 0 };
       period.capital += amount;
       period.lateBase += late;
+      if (tierId === 'abono_tenis') period.tennisCapital += amount;
       row.periods.set(dueOn, period);
     }
     byId.set(memberId, row);
@@ -694,6 +698,7 @@ export function aggregateFeeChargeDeltas(charges = []) {
       dueOn: period.dueOn,
       capital: money(period.capital),
       lateBase: money(period.lateBase),
+      ...(!row.addOnOnly && period.tennisCapital > 0 ? { tennisCapital: money(period.tennisCapital) } : {}),
     })),
   }));
 }
@@ -775,7 +780,9 @@ export function feePackLinesFromMembers(members = [], periodDate = new Date(), t
     const ids = parseCuotaCategories(member?.cuotaCategories || member?.meta?.cuotaCategories)
       .map((name) => slugifyTierId(name))
       .filter(Boolean);
-    [...new Set(ids)].forEach(add);
+    [...new Set(ids)]
+      .filter((id) => !isSocialBillingExcluded(member, todayAR(periodDate).slice(0, 7)) || isAddOnDuesTierId(id))
+      .forEach(add);
   }
   return [...buckets.values()]
     .map((row) => ({ ...row, total: row.holders * row.amount }))

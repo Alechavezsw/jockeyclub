@@ -23,6 +23,7 @@ import {
   reservationPaidInFull,
 } from '../../domain/reservations/bookingReceipt';
 import {
+  reservationCollectedAmount,
   reservationOpenBalance,
   reservationTotalPrice,
 } from '../../domain/reservations/bookingRules';
@@ -474,7 +475,7 @@ export default function BookingsTab({
 
   const openReceiptMenu = (res) => {
     if (!res || res.status === 'cancelled') return;
-    if (!(reservationTotalPrice(null, res) > 0)) return;
+    if (!(reservationCollectedAmount(res) > 0)) return;
     setReceiptError('');
     setReceiptTarget(res);
   };
@@ -560,9 +561,16 @@ export default function BookingsTab({
       const cloudId = /^[0-9a-f-]{36}$/i.test(String(res.id || ''));
       if (isSupabaseConfigured && cloudId) {
         const saved = await completeReservationPayment(res.id, 'efectivo');
+        if (saved.already) {
+          setReservations?.(prev => (prev || []).map(row => row.id === res.id ? saved.reservation : row));
+          setActionsNotice('El alquiler ya estaba saldado. Podés reimprimir el comprobante.');
+          setOpenActionsId(res.id);
+          return;
+        }
         next = {
           ...next,
-          chargedPrice: Number(saved?.chargedPrice) || total,
+          balancePaymentMethod: saved.method || 'efectivo',
+          chargedPrice: Number(saved.chargedPrice) || total,
           paidInFull: true,
           balanceAmount: Number(saved?.balance) || balance,
         };
@@ -739,8 +747,7 @@ export default function BookingsTab({
                 <td className="bookings-col-gestion">
                   {(() => {
                     const actionsOpen = openActionsId === res.id;
-                    const canReceipt = res.status !== 'cancelled'
-                      && reservationTotalPrice(null, res) > 0;
+                    const canReceipt = res.status !== 'cancelled' && reservationCollectedAmount(res) > 0;
                     const { member, payment } = canReceipt
                       ? bookingPaymentForShare(res, members)
                       : { member: null, payment: null };
@@ -2222,13 +2229,13 @@ export default function BookingsTab({
                   onClick={() => { void downloadBookingReceipt(false); }}
                 >
                   <Download size={15} aria-hidden />
-                  {receiptBusy ? 'Generando…' : 'Descargar seña (50 %)'}
+                  {receiptBusy ? 'Generando…' : 'Descargar seña'}
                 </button>
               )}
               <button
                 type="button"
                 className={reservationPaidInFull(receiptTarget) ? 'btn btn-primary' : 'btn btn-secondary'}
-                disabled={receiptBusy}
+                disabled={receiptBusy || !reservationPaidInFull(receiptTarget)}
                 onClick={() => { void downloadBookingReceipt(true); }}
               >
                 <Download size={15} aria-hidden />

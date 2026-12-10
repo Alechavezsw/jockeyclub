@@ -268,6 +268,7 @@ export default function AdminNewReservationDialog({
     const reservation = result?.reservation || payload;
     if (total > 0 && method !== 'cuenta_corriente' && chargeAmount > 0) {
       const payment = buildBookingPaymentReceipt({
+        reservationId: reservation.id,
         member,
         facility,
         date,

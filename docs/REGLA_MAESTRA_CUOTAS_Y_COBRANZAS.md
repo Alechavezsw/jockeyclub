@@ -66,6 +66,12 @@ autorización del operador, períodos exigibles y que no haya doble imputación.
   sus permisos e idempotencia con datos ficticios. No confundir las validaciones
   antifraude con una prohibición de pagar conceptos juntos.
 
+En toda reincorporación familiar, Administración revisa el titular, busca integrantes activos o inactivos, recupera los vínculos y selecciona las categorías dentro del mismo trámite. La selección queda pendiente hasta la confirmación final. Esa confirmación guarda el grupo, la reincorporación y la resolución de la deuda en una transacción. Cancelar descarta la selección. Si el cierre falla, se revierte la operación completa.
+
+## Derecho de pileta por temporada
+
+Se cobran como máximo cuatro integrantes distintos por grupo familiar durante la temporada, aunque paguen en varias tandas. Al completar los cuatro pagos, el resto del grupo queda cubierto. Los menores de cuatro años están exentos y no ocupan lugares pagos. Una asistencia sin cargo tampoco ocupa un lugar.
+
 ## Conciliación
 
 El saldo de la ficha es el control. No se modifica para que coincida con el teórico.

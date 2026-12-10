@@ -1,3 +1,5 @@
+import { buildGateMemberIndex } from '../domain/credentials/gateSearch';
+import { useMemberDirectorySearch } from '../hooks/useMemberDirectorySearch';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Search, X, CheckCircle2, AlertCircle } from 'lucide-react';
@@ -18,10 +20,12 @@ import {
 } from '../domain/pool/poolAccess';
 import { todayISODateAR } from '../lib/arDate';
 import { isSupabaseConfigured } from '../lib/supabase';
-import { searchMembersDirectory, listMembersGateIndex, getMemberByNumber, attachPoolMedicalMarks } from '../data/repos';
+import { listMembersGateIndex, getMemberByNumber, attachPoolMedicalMarks } from '../data/repos';
 import { poolIngressToAccessLog } from '../domain/credentials/accessLog';
 import { familyPrincipalOf, memberNumberOf } from '../domain/members/households';
-import { listHouseholdByPrincipal } from '../data/repos';
+import { listHouseholdByPrincipal, listHouseholdPoolPasses } from '../data/repos';
+import { poolSeasonWindow } from '../domain/pool/poolSeason';
+import { memberHasPoolSeasonPass } from '../domain/pool/poolSeasonBilling';
 import { accessDuesDebt } from '../domain/pool/seasonDuesGate';
 import { withGateHolder } from '../data/gateStanding';
 import { usePoolGateHolder } from '../hooks/usePoolGateHolder';
@@ -56,15 +60,15 @@ export default function PoolEntranceView({
   const { user } = useAuth();
   const actorName = user?.fullName || user?.name || user?.email || '';
   const today = todayISODateAR();
-  const settings = mergePoolSettings(poolSettings);
+  const settings = useMemo(() => mergePoolSettings(poolSettings), [poolSettings]);
 
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState(null);
   const [picked, setPicked] = useState(null);
   const [directory, setDirectory] = useState(members);
   const [, setIndexLoading] = useState(() => isSupabaseConfigured && members.length === 0);
-  const [remoteHits, setRemoteHits] = useState([]);
-  const [searching, setSearching] = useState(false);
+  const { rows: remoteHits, busy: searching, error: searchError } = useMemberDirectorySearch(query, 'operational', true, 20);
+  const [medicalRows, setMedicalRows] = useState([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [household, setHousehold] = useState([]);
@@ -99,16 +103,31 @@ export default function PoolEntranceView({
   const candidate = useMemo(() => {
     if (!selectedId) return null;
     const id = String(selectedId);
-    const full = picked && String(picked.memberId) === id && picked.recordScope === 'full' ? picked : null;
-    if (full) return full;
+    if (picked && String(picked.memberId) === id) {
+      return medicalRows.find(row => row.source === picked)?.member || picked;
+    }
     return directory.find((m) => String(m.memberId) === id)
       || members.find((m) => String(m.memberId) === id)
       || remoteHits.find((m) => String(m.memberId) === id)
-      || (picked && String(picked.memberId) === id ? picked : null);
-  }, [directory, members, remoteHits, picked, selectedId]);
+      || null;
+  }, [directory, members, remoteHits, picked, selectedId, medicalRows]);
   const gate = usePoolGateHolder(candidate, candidate?.outstandingBalance);
   const selected = gate.ready ? candidate : null;
 
+  const householdPrincipal = selected
+    ? (familyPrincipalOf(selected) || memberNumberOf(selected) || '')
+    : '';
+
+  const [passRead, setPassRead] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  const passKey = householdPrincipal + '/' + today + '/' + attempt;
+  const passesReady = !isSupabaseConfigured || (passRead?.key === passKey && !passRead.error);
+  const gateAccesses = useMemo(() => {
+    if (!isSupabaseConfigured || passRead?.key !== passKey || passRead.error) return poolAccesses;
+    const recent = poolAccesses.filter(row => !passRead.numbers.has(String(row.memberId))
+      || !memberHasPoolSeasonPass([row], row.memberId, today, settings));
+    return [...passRead.passes, ...recent.filter(row => !passRead.ids.has(row.id))];
+  }, [poolAccesses, passRead, passKey, today, settings]);
   const roster = useMemo(() => {
     const byId = new Map((directory || []).map((row) => [String(row.memberId), row]));
     for (const row of household) {
@@ -117,22 +136,19 @@ export default function PoolEntranceView({
     return withGateHolder([...byId.values()], gate.holder);
   }, [directory, household, gate.holder]);
   const eval_ = useMemo(
-    () => evaluatePoolAccess(selected, { accesses: poolAccesses, today, settings, members: roster }),
-    [selected, poolAccesses, today, settings, roster],
+    () => evaluatePoolAccess(selected, { accesses: gateAccesses, today, settings, members: roster }),
+    [selected, gateAccesses, today, settings, roster],
   );
   const householdSnaps = useMemo(
     () => household.map((person) => ({
       person,
-      snap: evaluatePoolAccess(person, { accesses: poolAccesses, today, settings, members: roster }),
+      snap: evaluatePoolAccess(person, { accesses: gateAccesses, today, settings, members: roster }),
     })),
-    [household, poolAccesses, today, settings, roster],
+    [household, gateAccesses, today, settings, roster],
   );
-  const householdPrincipal = selected
-    ? (familyPrincipalOf(selected) || memberNumberOf(selected) || '')
-    : '';
-
   useEffect(() => {
     if (!selected) {
+      setPassRead(null);
       setHousehold([]);
       return undefined;
     }
@@ -144,8 +160,13 @@ export default function PoolEntranceView({
     setHousehold(local.length ? local : [selected]);
     if (!householdPrincipal || !isSupabaseConfigured) return undefined;
     let cancel = false;
-    listHouseholdByPrincipal(householdPrincipal).then((rows) => {
-      if (cancel || !Array.isArray(rows) || !rows.length) return;
+    listHouseholdByPrincipal(householdPrincipal).then(async (rows) => {
+      if (cancel) return;
+      if (!rows?.length) throw new Error('No se pudo verificar el grupo familiar.');
+      const passes = await listHouseholdPoolPasses(rows, poolSeasonWindow(today));
+      if (cancel) return;
+      setPassRead({ key: passKey, passes, numbers: new Set(rows.map(row => String(row.memberId))),
+        ids: new Set(passes.map(row => row.id)) });
       const byNumber = new Map((directory || []).map((row) => [String(row.memberId), row]));
       setHousehold(rows.map((row) => {
         const localRow = byNumber.get(String(row.memberId));
@@ -153,86 +174,53 @@ export default function PoolEntranceView({
           ? { ...row, ...localRow, birthDate: localRow.birthDate || row.birthDate }
           : row;
       }));
-    }).catch(() => {});
+    }).catch(() => {
+      if (!cancel) setPassRead({ key: passKey, error: true });
+    });
     return () => { cancel = true; };
-  }, [householdPrincipal]);
+  }, [passKey]);
 
   const dues = accessDuesDebt(selected, roster, { today }).owed;
   const verdict = poolEntranceVerdict(selected, eval_, dues);
   const guests = selected ? guestDayAccessesForHost(poolAccesses, selected.memberId, today) : [];
   const dayStats = poolDayStats(poolAccesses, today);
 
-  const hits = useMemo(() => {
-    const local = searchPoolMembers(directory, query, { limit: 8 });
-    return mergePoolSearchHits(local, remoteHits, { limit: 8 }).map((member) => ({
+  const searchIndex = useMemo(() => buildGateMemberIndex(directory), [directory]);
+  const visibleMembers = useMemo(() => {
+    const local = searchPoolMembers(directory, query, { limit: 8, index: searchIndex });
+    return mergePoolSearchHits(local, remoteHits, { limit: 8, query });
+  }, [directory, query, searchIndex, remoteHits]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !visibleMembers.length) return undefined;
+    const pending = visibleMembers.filter(member => !member.poolMedicalChecked &&
+      !medicalRows.some(row => row.source === member));
+    if (!pending.length) return undefined;
+
+    const controller = new AbortController();
+    attachPoolMedicalMarks(pending, { signal: controller.signal }).then(rows => {
+      if (controller.signal.aborted || !rows.length) return;
+      const byNumber = new Map(rows.map(member => [String(member.memberId), member]));
+      const fresh = pending.filter(source => byNumber.has(String(source.memberId)))
+        .map(source => ({ source, member: byNumber.get(String(source.memberId)) }));
+      if (fresh.length) {
+        setMedicalRows(previous => [...previous.filter(row => visibleMembers.includes(row.source)), ...fresh]);
+      }
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [visibleMembers, medicalRows]);
+
+  const hits = useMemo(() => visibleMembers.map(source => {
+    const member = medicalRows.find(row => row.source === source)?.member || source;
+    return {
       member,
       snap: evaluatePoolAccess(member, { accesses: poolAccesses, today, settings, members: directory }),
       dues: isSupabaseConfigured ? null : accessDuesDebt(member, directory, { today }).owed,
-    }));
-  }, [directory, remoteHits, query, poolAccesses, today, settings]);
-
-  const medicalAskedRef = useRef(new Set());
-  const hitKey = hits.map((row) => String(row.member?.memberId || '')).join('|');
-  useEffect(() => {
-    if (!isSupabaseConfigured || !hitKey) return undefined;
-    const pending = hits
-      .map((row) => row.member)
-      .filter((member) => (
-        member?.memberId
-        && !member.poolMedicalChecked
-        && !member.poolMedicalExpiresAt
-        && !member.poolMedicalTalonario
-        && !member.meta?.poolMedicalExpiresAt
-        && !medicalAskedRef.current.has(String(member.memberId))
-      ));
-    if (!pending.length) return undefined;
-    pending.forEach((member) => medicalAskedRef.current.add(String(member.memberId)));
-    let cancel = false;
-    attachPoolMedicalMarks(pending).then((rows) => {
-      if (cancel || !rows?.length) return;
-      const byId = new Map(rows.map((row) => [String(row.memberId), row]));
-      const paint = (list) => list.map((row) => byId.get(String(row.memberId)) || row);
-      setDirectory((prev) => paint(prev));
-      setRemoteHits((prev) => paint(prev));
-    }).catch(() => {});
-    return () => { cancel = true; };
-  }, [hitKey, hits]);
-
-  useEffect(() => {
-    const raw = query.trim();
-    const digits = raw.replace(/\D/g, '');
-    const enough = raw.length >= 2 || digits.length >= 3;
-    if (!enough || !isSupabaseConfigured) {
-      setRemoteHits([]);
-      setSearching(false);
-      return undefined;
-    }
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      setSearching(true);
-      searchMembersDirectory(raw, { limit: 20 })
-        .then((rows) => attachPoolMedicalMarks(rows || []))
-        .then((rows) => {
-          if (!cancelled) setRemoteHits(rows || []);
-        })
-        .catch((err) => {
-          if (!cancelled) {
-            setRemoteHits([]);
-            setError(err?.message || 'No se pudo buscar.');
-          }
-        })
-        .finally(() => {
-          if (!cancelled) setSearching(false);
-        });
-    }, 160);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
     };
-  }, [query]);
+  }), [visibleMembers, medicalRows, directory, poolAccesses, settings, today]);
 
   const handleEnable = async () => {
-    if (!selected) return;
+    if (!selected || !passesReady) return;
     if (!eval_.medical?.ok) {
       setError('Falta el apto médico para anotar el ingreso.');
       return;
@@ -244,15 +232,15 @@ export default function PoolEntranceView({
     setBusy(true);
     setError('');
     try {
-      const { entry, accesses } = recordPoolAttendance({
+      const { entry } = recordPoolAttendance({
         member: selected,
-        accesses: poolAccesses,
+        accesses: gateAccesses,
         today,
         actorName,
         members: roster,
         settings,
       });
-      setPoolAccesses(accesses);
+      setPoolAccesses([entry, ...poolAccesses]);
       if (typeof setEntryLogs === 'function') {
         const log = poolIngressToAccessLog(entry);
         if (log) setEntryLogs((prev) => [log, ...(prev || [])]);
@@ -270,7 +258,9 @@ export default function PoolEntranceView({
     setError('');
     if (!isSupabaseConfigured || !member?.memberId) return;
     getMemberByNumber(member.memberId).then((full) => {
-      if (full && String(full.memberId) === String(member.memberId)) setPicked(full);
+      if (full && String(full.memberId) === String(member.memberId)) {
+        setPicked(current => current === member ? full : current);
+      }
     }).catch(() => {});
   };
 
@@ -278,7 +268,6 @@ export default function PoolEntranceView({
     setQuery('');
     setSelectedId(null);
     setPicked(null);
-    setRemoteHits([]);
     setError('');
   };
 
@@ -329,10 +318,9 @@ export default function PoolEntranceView({
           onChange={(e) => {
             const next = e.target.value;
             setQuery(next);
-            if (!next.trim()) {
-              setSelectedId(null);
-              setError('');
-            }
+            setSelectedId(null);
+            setPicked(null);
+            setError('');
           }}
           placeholder="Nombre, DNI o Nº de socio…"
           autoComplete="off"
@@ -356,7 +344,10 @@ export default function PoolEntranceView({
         : 'Verificando cuota social…'}</p>}
       {error ? <p className="conc-error" role="alert">{error}</p> : null}
 
-      {selected ? (
+      {selected && !passesReady && (passRead?.key === passKey && passRead.error
+        ? <p role="alert">No se pudieron verificar los pases familiares. <button type="button" onClick={() => setAttempt(n => n + 1)}>Reintentar</button></p>
+        : <p role="status">Consultando los pases de temporada del grupo…</p>)}
+      {selected && passesReady ? (
         <section className={`pool-entrance-card is-${verdict.status}`} aria-live="polite">
           <button
             type="button"
@@ -486,11 +477,11 @@ export default function PoolEntranceView({
         </ul>
       ) : (
         <p className="pool-entrance-hint">
-          {searching
+          {searchError || (searching
             ? 'Buscando en el padrón…'
             : query.trim()
               ? 'Ningún socio con ese nombre, DNI o número.'
-              : 'Escribí nombre, DNI o número. No hace falta esperar el padrón completo.'}
+              : 'Escribí nombre, DNI o número. No hace falta esperar el padrón completo.')}
         </p>
       )}
     </div>

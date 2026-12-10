@@ -33,9 +33,8 @@ function walkPrefix(list, key, get, limit, onItem) {
   while (i < list.length && seen < limit) {
     const value = get(list[i]);
     if (!value.startsWith(key)) break;
-    onItem(list[i]);
+    if (onItem(list[i]) !== false) seen += 1;
     i += 1;
-    seen += 1;
   }
 }
 
@@ -54,7 +53,7 @@ export function buildMemberLookupIndex(members) {
       email: foldSearchText(row.email),
       idDigits: id.replace(/\D/g, ''),
       dni: String(row.documentNumber || row.dni || '').replace(/\D/g, ''),
-      phone: `${row.phone || ''}${row.phoneAlt || ''}`.replace(/\D/g, ''),
+      phones: [row.phone, row.phoneAlt].map(value => String(value || '').replace(/\D/g, '')),
     };
     rows.push(entry);
     if (entry.idDigits) {
@@ -80,7 +79,8 @@ export function buildMemberLookupIndex(members) {
   words.sort((a, b) => compare(a.word, b.word));
   const ids = rows.filter((entry) => entry.idDigits).toSorted((a, b) => compare(a.idDigits, b.idDigits));
   const dnis = rows.filter((entry) => entry.dni).toSorted((a, b) => compare(a.dni, b.dni));
-  const phones = rows.filter((entry) => entry.phone.length >= 6).toSorted((a, b) => compare(a.phone, b.phone));
+  const phones = rows.flatMap(entry => entry.phones.filter(phone => phone.length >= 6).map(phone => ({ phone, entry })));
+  phones.sort((a, b) => compare(a.phone, b.phone));
   const emails = rows.filter((entry) => entry.email).toSorted((a, b) => compare(a.email, b.email));
   return {
     count: rows.length,
@@ -121,17 +121,20 @@ export function searchMemberLookup(index, remoteRows, raw) {
     for (const entry of index.byDni.get(digits) || []) remember(found, entry, 0);
     walkDigits(index.ids, digits, (entry) => entry.idDigits, found);
     walkDigits(index.dnis, digits, (entry) => entry.dni, found);
-    if (digits.length >= 6) walkDigits(index.phones, digits, (entry) => entry.phone, found);
+    if (digits.length >= 6) {
+      walkPrefix(index.phones, digits, item => item.phone, pool, item => remember(found, item.entry, item.phone === digits ? 0 : 12));
+    }
   } else {
     const first = words[0] || folded;
-    const bucket = [];
-    walkPrefix(index.names, first, (entry) => entry.name, pool, (entry) => bucket.push(entry));
-    walkPrefix(index.words, first, (item) => item.word, pool, (item) => bucket.push(item.entry));
-    for (const entry of bucket) {
-      if (words.length > 1 && !words.every((word) => entry.name.includes(word))) continue;
+    const addName = (entry) => {
+      if (found.has(String(entry.row.memberId)) || !words.every(word => entry.name.includes(word))) return false;
       const rank = entry.name === folded ? 1 : entry.name.startsWith(folded) ? 2 : 3;
       remember(found, entry, rank);
-    }
+      return true;
+    };
+    walkPrefix(index.names, folded, entry => entry.name, pool, addName);
+    walkPrefix(index.names, first, entry => entry.name, pool, addName);
+    walkPrefix(index.words, first, item => item.word, pool, item => addName(item.entry));
     if (folded.includes('@') || (folded.includes('.') && folded.length >= 5)) {
       walkPrefix(index.emails, folded, (entry) => entry.email, pool, (entry) => remember(found, entry, 8));
     }

@@ -95,7 +95,7 @@ describe('Reactivar separa grupo y deuda', () => {
 
     const corte = within(deudaTable).getByText('Corte 3 nov').closest('tr').textContent;
     const connect = within(deudaTable).getByText('Connect').closest('tr').textContent;
-    const cobra = within(deudaTable).getByText('Se cobra').closest('tr').textContent;
+    const cobra = within(deudaTable).getByText('Referencia de cuenta').closest('tr').textContent;
     expect(corte).toContain('0,00');
     expect(corte).toContain('Este número no tiene deuda en el corte');
     expect(connect).toContain('0,00');

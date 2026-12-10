@@ -463,6 +463,7 @@ describe('colonia tesorería', () => {
       await query(migration('20261205144100_mp_cuenta_colonia'));
       await query(migration('20261205144200_mp_cuenta_colonia_grupo'));
       await query(migration('20261205144300_colonia_conciliacion_mostrador'));
+      await query(migration('20261206132551_colonia_cuatro_hermanos_una_operacion'));
       await query("alter table public.members add birth_date date, add tier text; create table if not exists public.app_settings(key text primary key,value jsonb)");
       const commission = migration('20261203110000_comision_hogar_sin_cuota');
       await query(commission.slice(0,commission.indexOf('insert into public.member_dues_entries')));
@@ -470,10 +471,12 @@ describe('colonia tesorería', () => {
       await query(migration('20260927190000_pool_accesses'));
       await query("insert into public.chart_of_accounts(code,name,account_type) values('4.1.02','Reservas e Instalaciones','income') on conflict do nothing");
       await query(migration('20261205150805_mp_pileta_temporada'));
+      await query(migration('20261206141000_mp_meses_por_concepto'));
       const posAuthority = migration('20261121180000_pos_financing_server_authority');
       await query(posAuthority.slice(posAuthority.indexOf('create or replace function public.payment_plans_catalog'),
         posAuthority.indexOf('grant execute on function public.authorize_pos_card_financing')));
       await query(migration('20261206092732_pileta_cobro_familiar_atomico'));
+      await query(migration('20261206122537_pileta_tope_familiar_temporada'));
       await query("alter table public.fee_ledger_lines add column description text default ''");
       const clear = migration('20261122153000_registrar_cobro_reject_ineligible_due_ons');
       await query(clear.slice(clear.indexOf('create or replace function public.cobro_admin_clear_rows'),
@@ -500,6 +503,29 @@ describe('colonia tesorería', () => {
       await query("insert into public.colonia_enrollments(id,season_id,student_id,guardian_id,plan_key,status) values($1,$2,$3,$4,'cuota','confirmada')",[enrollment,season,child,guardian]);
       await query("insert into public.colonia_charges(season_id,enrollment_id,student_id,concept,amount,note) values ($1,$2,$3,'colonia_inscripcion',50000,'Alta'),($1,$2,$3,'colonia_cuota',180000,'Cuota 2026-12'),($1,$2,$3,'colonia_cuota',180000,'Cuota 2027-01')",[season,enrollment,child]);
     });
+    it.each([70000,82000])('MP paga noviembre social y diciembre tenis con diciembre abierto por %i', async capitalDiciembre => {
+      const member=randomUUID(), number='MP-'+member, id=randomUUID();
+      await query("insert into public.members(id,member_number,outstanding_balance) values($1,$2,152000)",[member,number]);
+      await query("insert into public.member_dues_entries(member_id,amount,kind,source,charge_scope) values($1,152000,'opening',$2,'cuota_social')",[member,'apertura-'+id]);
+      await query("insert into public.member_dues_periods(member_id,due_on,capital,capital_open,late_base) values($1,'2026-11-10',70000,70000,70000),($1,'2026-12-10',$2,$2,70000)",[member,capitalDiciembre]);
+      await query(`insert into public.fee_ledger_lines(id,member_number,line_date,type_label,pending) values
+        ($1,$4,'2026-11-01','CUOTA SOCIAL',70000),($2,$4,'2026-12-01','CUOTA SOCIAL',70000),($3,$4,'2026-12-01','ABONO TENIS',12000)`,[id+'nov',id+'dic',id+'tenis',number]);
+      const items=[{scope:'cuota_social',dueOn:'2026-11-10',capital:70000,surcharge:7000},
+        {scope:'abono_tenis',dueOn:'2026-12-10',capital:12000,surcharge:0}];
+      const breakdown={items,socialCapital:70000,socialSurcharge:7000,socialAmount:77000,tennisAmount:12000,creditApplied:0};
+      const meta={chargeScope:'social_tenis',combinedQuoteValidated:true,chargeBreakdown:breakdown,socialAmount:77000,tennisAmount:12000};
+      await query("insert into public.mp_intents(id,member_id,member_number,kind,status,amount,currency,concept,meta) values($1,$2,$3,'dues','pending',89000,'ARS','Cuota y tenis',$4)",[id,member,number,meta]);
+      const result=await query("select public.apply_mp_approved_payment($1,$2,'approved',89000) as r",[id,'prueba-'+id]);
+      expect(result.rows[0].r).toMatchObject({applied:true});
+      const receipt=await query('select meta from public.member_payments where member_id=$1',[member]);
+      expect(receipt.rows[0].meta).toMatchObject({periodDueOns:['2026-11-10'],addonPeriodDueOns:['2026-12-10']});
+      const applied=await query("select due_on::text,capital::int from public.dues_imputations where member_id=$1",[member]);
+      expect(applied.rows).toEqual([{due_on:'2026-11-10',capital:70000}]);
+      const balances=await query('select due_on::text,capital_open::int from public.member_dues_periods where member_id=$1 order by due_on',[member]);
+      expect(balances.rows.map(row=>row.capital_open)).toEqual([0,70000]);
+      expect((await query('select pending::int from public.fee_ledger_lines where id=$1',[id+'dic'])).rows[0].pending).toBe(70000);
+    });
+
     async function intent(quote) {
       const id=randomUUID();
       await query("insert into public.mp_intents(id,kind,member_id,status,amount,currency,provider_payment_id,meta) values($1,'colonia',$2,'approved',$3,'ARS',$4,$5::jsonb)",
@@ -537,6 +563,38 @@ describe('colonia tesorería', () => {
               '2027-03-31', balance])).rows[0].sale;
         });
       }
+
+      it('cuenta pagos por persona entre tandas, conserva anticipos confirmados y exime al menor de cuatro', async () => {
+        const f = await family();
+        const add = async (suffix, birthday) => {
+          const n = f.number + suffix;
+          await query("insert into public.members(id,member_number,full_name,status,birth_date,meta) values($1,$2,'Familiar de prueba','active',$3,$4)",
+            [randomUUID(),n,birthday,{familyPrincipalNumber:f.number}]);
+          return n;
+        };
+        const day = (await query("select club_today()::text as day")).rows[0].day;
+        const birth = (await query("select (club_today()-interval '4 years'+interval '1 day')::date::text as day")).rows[0].day;
+        const third = await add('1','2000-01-01'), fourth = await add('2','2001-01-01');
+        const fifth = await add('3','2002-01-01'), baby = await add('4',birth);
+        const original = (await query("select value from app_settings where key='pool'")).rows[0];
+        try {
+          await query("insert into app_settings(key,value) values('pool',$1) on conflict(key) do update set value=excluded.value",
+            [{...original?.value, maxPayingPerHousehold:8,freeUnderAgeYears:1}]);
+          await expect(counter(f,{numbers:[baby]})).rejects.toThrow(/Menor de 4/);
+          const prior = (n,meta)=>query("insert into public.pool_accesses(access_date,kind,member_number,payment_amount,meta) values($1,'member',$2,0,$3)",
+            [day,n,{paymentScope:'season',...meta}]);
+          await prior(baby,{});
+          await prior(third,{paymentPreviouslyConfirmed:true});
+          await prior(third,{paymentPreviouslyConfirmed:true});
+          await counter(f,{numbers:[fourth,f.other]});
+          await counter(f,{numbers:[f.number]});
+          await expect(counter(f,{numbers:[fifth]})).rejects.toThrow(/grupo ya está cubierto/);
+          expect((await query('select count(*)::int n from pool_accesses where member_number=$1',[fifth])).rows[0].n).toBe(0);
+        } finally {
+          if (original) await query("update app_settings set value=$1 where key='pool'",[original.value]);
+          else await query("delete from app_settings where key='pool'");
+        }
+      });
 
       it('dos cajas simultáneas y un reintento generan un solo asiento y dos pases con el mixto exacto', async () => {
         const f = await family(), requests = [randomUUID(), randomUUID()];
@@ -954,8 +1012,8 @@ describe('colonia tesorería', () => {
         expect((await query("select id from public.journal_entries where source_id=$1",[order])).rowCount).toBe(0);
       }
     });
-    it.each([[2,340000],[3,500000]])('cobra una promoción por %i hermanos no socios y una inscripción por alumno',async(count,promo)=>{
-      const form={season,plan:'promo_'+count,scope:'todo',method:'transferencia',status:'confirmed',
+    it.each([[2,340000],[3,500000],[4,500000]])('cobra una promoción por %i hermanos no socios y una inscripción por alumno',async(count,promo)=>{
+      const form={season,plan:'promo_'+Math.min(count,3),scope:'todo',method:'transferencia',status:'confirmed',
         bank:'macro',reference:'PROMO-'+count,guardian:{full_name:'Tutor de prueba',document_number:'9999180'+count},
         students:Array.from({length:count},(_,i)=>({full_name:'Prueba '+i,birth_date:'2018-02-01',document_number:'999917'+count+i})),
         tenders:Array.from({length:count},(_,i)=>({amount:50000+(i===0?promo:0),capital:50000+(i===0?promo:0)}))};
@@ -964,6 +1022,9 @@ describe('colonia tesorería', () => {
       expect(sums.rows).toEqual([{concept:'colonia_inscripcion',n:count,total:50000*count},{concept:'colonia_promocion',n:1,total:promo}]);
       const total=(await query('select sum(amount)::int total from public.colonia_payments where enrollment_id=any($1::uuid[])',[ids])).rows[0].total;
       expect(total).toBe(50000*count+promo);
+      if (count===4) {
+        expect((await query('select plan_key from public.colonia_enrollments where id=$1',[ids[3]])).rows[0].plan_key).toBe('hermano_4');
+      }
       if (count===3) {
         const fourth={...form,plan:'hermano_4',scope:'inscripcion',
           students:[{full_name:'Cuarto de prueba',birth_date:'2018-01-01',document_number:'99991799'}],

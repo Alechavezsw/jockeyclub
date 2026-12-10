@@ -39,6 +39,62 @@ function duesOpenPeriodsRaw(member) {
   return null;
 }
 
+/** Remanente exigible sellado por Caja; nunca se deduce del saldo de la ficha. */
+export function verifiedDuesTariffRemainders(member) {
+  const rows = member?.duesTariffRemainders ?? member?.meta?.duesTariffRemainders;
+  const periods = duesOpenPeriodsRaw(member);
+  if (!Array.isArray(rows) || !Array.isArray(periods)) return [];
+  const ledger = ledgerLinesOf(member);
+  const paid = (member?.paymentHistory || []).filter((payment) => payment
+    && !['void', 'cancelled'].includes(payment.status)
+    && !payment.voidedAt && !payment.meta?.voidedAt);
+  const validAmount = (value) => value != null && value !== ''
+    && Number.isFinite(Number(value)) && Number(value) >= 0 && Number(value) === money(value);
+  const liveImputations = (payment, dueOn) => (payment?.imputations || []).filter((imputation) => (
+    String(imputation?.dueOn || imputation?.due_on || '').slice(0, 10) === dueOn
+    && !imputation.voidedAt && !imputation.voided_at
+  ));
+  return rows.flatMap((row) => {
+    const dueOn = String(row?.dueOn || '');
+    const rawAmounts = [row?.capitalOpen, row?.historicalCapitalOpen, row?.lateBase];
+    const values = rawAmounts.map(Number);
+    const periodCapitalOpen = row?.periodCapitalOpen ?? row?.capitalOpen;
+    const tennisCapitalOpen = row?.tennisCapitalOpen ?? 0;
+    if (row?.source !== 'caja_tarifa_vigente_v1'
+      || !/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(dueOn)
+      || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(row?.sourcePaymentId || ''))
+      || rawAmounts.some((value) => !validAmount(value))
+      || !validAmount(periodCapitalOpen) || !validAmount(tennisCapitalOpen)
+      || money(values[0] + Number(tennisCapitalOpen)) !== Number(periodCapitalOpen)
+      || !(values[0] > EPS) || values[2] > values[0]
+      || rows.filter((item) => String(item?.dueOn || '') === dueOn).length !== 1) return [];
+    if ((member?.settledSocialDueOns || []).some((due) => String(due).slice(0, 7) === dueOn.slice(0, 7))) return [];
+    const matching = periods.filter((period) => String(period?.dueOn || period?.due_on || '').slice(0, 10) === dueOn);
+    const period = matching[0];
+    if (matching.length !== 1 || period.voidedAt
+      || money(period.capitalOpen ?? period.capital_open ?? period.capital) !== Number(periodCapitalOpen)
+      || money(period.lateBase ?? period.late_base ?? 0) !== values[2]) return [];
+    const lines = ledger.filter((line) => linePeriodYm(line) === dueOn.slice(0, 7) && feeLedgerLineIsSocial(line));
+    if (!lines.length || money(lines.reduce((sum, line) => sum + Math.max(0, Number(line.pending) || 0), 0)) !== values[1]) return [];
+    // Caja hidrata todos los pagos y sus imputaciones: el UUID de meta, por sí solo,
+    // no prueba una obligación. El pago fuente debe seguir vigente y documentar ese resto.
+    const payment = paid.find((item) => item.id === row.sourcePaymentId);
+    const sourceImputations = liveImputations(payment, dueOn);
+    if (!payment || payment.status !== 'paid' || sourceImputations.length !== 1
+      || !validAmount(sourceImputations[0].capitalOpen ?? sourceImputations[0].capital_open)
+      || money(sourceImputations[0].capitalOpen ?? sourceImputations[0].capital_open) !== Number(periodCapitalOpen)) return [];
+    // Una imputación posterior que redujo o cerró el período invalida la copia vieja.
+    if (paid.some((item) => item.id !== row.sourcePaymentId && liveImputations(item, dueOn).some((imputation) => {
+      const open = imputation.capitalOpen ?? imputation.capital_open;
+      return validAmount(open) && Number(open) + EPS < Number(periodCapitalOpen);
+    }))) return [];
+    return [{ ...row, dueOn, capitalOpen: values[0], historicalCapitalOpen: values[1], lateBase: values[2],
+      ...(row.periodCapitalOpen != null ? { periodCapitalOpen: Number(periodCapitalOpen) } : {}),
+      ...(row.tennisCapitalOpen != null ? { tennisCapitalOpen: Number(tennisCapitalOpen) } : {}),
+    }];
+  });
+}
+
 function lilaUnpaidCapitalRaw(member) {
   const raw = member?.unpaidCapital ?? member?.meta?.unpaidCapital;
   if (raw == null || raw === '') return null;
@@ -97,7 +153,7 @@ function periodYmFromText(value) {
   return `${match[2]}-${MONTH_NUMBER[match[1]]}`;
 }
 
-function linePeriodYm(line) {
+export function linePeriodYm(line) {
   return asYm(
     line?.line_date
     || line?.lineDate
@@ -254,10 +310,12 @@ export function duesOpenPeriodsFromFeeLedger(member, { chargeScope = 'social' } 
       capitalOpen: 0,
       collected: 0,
       amount: 0,
+      reinstatementFinanced: 0,
       source: 'fee_ledger',
     };
     prev.capitalOpen = money(prev.capitalOpen + pending);
     prev.collected = money(prev.collected + (Number(line?.collected) || 0));
+    prev.reinstatementFinanced = money(prev.reinstatementFinanced + (Number(line?.reinstatementFinanced) || 0));
     prev.amount = money(prev.amount + (amount > EPS ? amount : pending));
     prev.capital = money(Math.max(prev.capital, prev.amount, prev.capitalOpen));
     byYm.set(ym, prev);
@@ -567,6 +625,7 @@ export function planHistoryBackedMonths(member, paidOn = new Date()) {
   const history = accessinSocialMonths(historyRowsOf(member));
   const gap = unexplainedSocialGap(member);
   const { covered, open } = ledgerSocialCoverage(member);
+  for (const month of member?.reinstatementCoveredMonths || []) covered.add(month);
   const currentYm = collectionYm(paidOn);
   let budget = gap;
   let consumed = 0;
@@ -654,10 +713,19 @@ export function collectionChoicesFromFeeLedger(member, paidOn = new Date(), {
   const scope = String(chargeScope || 'social').toLowerCase();
   const tennisScope = scope === 'addon' || scope === 'abono_tenis' || scope === 'tenis';
   const ledgerPeriods = duesOpenPeriodsFromFeeLedger(member, { chargeScope });
+  const remainders = tennisScope ? [] : verifiedDuesTariffRemainders(member);
+  const remainderByDue = new Map(remainders.map((row) => [row.dueOn, row]));
   const historyPeriods = tennisScope ? [] : planHistoryBackedMonths(member, paidOn).add;
-  const seen = new Set(ledgerPeriods.map((row) => String(row.dueOn).slice(0, 7)));
+  const seen = new Set([...ledgerPeriods, ...remainders].map((row) => String(row.dueOn).slice(0, 7)));
   const periods = [
     ...ledgerPeriods,
+    ...remainders.filter((row) => !ledgerPeriods.some((period) => period.dueOn === row.dueOn)).map((row) => {
+      const original = money(ledgerLinesOf(member)
+        .filter((line) => linePeriodYm(line) === row.dueOn.slice(0, 7) && feeLedgerLineIsSocial(line))
+        .reduce((sum, line) => sum + Math.max(0, Number(line.amount) || 0), 0));
+      return { dueOn: row.dueOn, amount: original, capital: original,
+        capitalOpen: row.historicalCapitalOpen, collected: money(original - row.historicalCapitalOpen) };
+    }),
     ...historyPeriods.filter((row) => !seen.has(String(row.dueOn).slice(0, 7))),
   ].toSorted((a, b) => String(a.dueOn).localeCompare(String(b.dueOn)));
   if (!periods.length) return null;
@@ -670,9 +738,13 @@ export function collectionChoicesFromFeeLedger(member, paidOn = new Date(), {
     const overdue = Number.isFinite(due.getTime()) && due < paidOn;
     const pending = money(row.capitalOpen);
     const applied = money(row.collected || 0);
+    const tariffRemainder = remainderByDue.get(dueOn);
     let originalCapital = money(row.amount || row.capital || pending);
-    let partial = applied > EPS && pending + EPS < originalCapital;
-    let capital = pending;
+    let partial = Boolean(tariffRemainder) || member?.reinstatementCoveredMonths?.includes(dueOn.slice(0, 7))
+      || ((applied > EPS || row.reinstatementFinanced > EPS) && pending + EPS < originalCapital);
+    let capital = tariffRemainder
+      ? money(tariffRemainder.capitalOpen + (scope === 'all' ? Math.max(0, pending - tariffRemainder.historicalCapitalOpen) : 0))
+      : pending;
     let tariffUpdate = 0;
     let needsReview = false;
     if (!partial && !tennisScope && typeof tariffOf === 'function') {
@@ -688,7 +760,7 @@ export function collectionChoicesFromFeeLedger(member, paidOn = new Date(), {
     const alreadyCharged = money(recorded.get(dueOn.slice(0, 7)) || 0);
     // Cuando se pagan cuota + tenis en el mismo período, la mora únicamente
     // se calcula sobre la parte de cuota social, nunca sobre el abono deportivo.
-    const lateCapital = scope === 'all'
+    const lateCapital = tariffRemainder ? tariffRemainder.lateBase : scope === 'all'
       ? money(Math.min(capital, ledgerLinesOf(member)
         .filter((line) => linePeriodYm(line) === dueOn.slice(0, 7) && feeLedgerLineIsSocial(line))
         .reduce((sum, line) => sum + Math.max(0, Number(line?.pending) || 0), 0)))
@@ -697,7 +769,7 @@ export function collectionChoicesFromFeeLedger(member, paidOn = new Date(), {
     const storedOpen = storedOpenRemainder(member, dueOn);
     // El período ya cobrado a medias manda sobre el auxiliar viejo (octubre $70.000 con resto $20.000).
     if (
-      storedOpen
+      !tariffRemainder && storedOpen
       && storedOpen.open > EPS
       && storedOpen.open + EPS < pending
       && storedOpen.open + EPS < capital
@@ -738,6 +810,7 @@ export function collectionChoicesFromFeeLedger(member, paidOn = new Date(), {
       kind: overdue ? 'overdue' : 'upcoming',
       chargeScope: tennisScope ? 'abono_tenis' : scope === 'all' ? 'all' : 'social',
       fromFeeLedger: true,
+      ...(tariffRemainder ? { fromTariffRemainder: true } : {}),
       fromAccessinHistory: row.source === 'accessin-history',
       historicalSurcharge: money(row.historicalSurcharge || 0),
       needsReview,

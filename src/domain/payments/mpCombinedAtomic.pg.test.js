@@ -46,8 +46,22 @@ beforeAll(async()=>{
   await query(`create trigger trg_member_dues_balance before update on public.members
     for each row execute function public.keep_member_dues_balance()`);
   await query(helper);
+  const desk = readFileSync(join(root,'supabase/migrations/20261206132549_caja_imputacion_por_concepto.sql'),'utf8');
+  await query(desk.slice(0,desk.indexOf('do $migration$')));
+  await query("create function public.dues_method_skips_surcharge(text) returns boolean language sql as $$select false$$; create function public.cobro_period_surcharge_open(uuid,date,numeric,numeric,date) returns numeric language sql as $$select round(least($3,$4)*0.1,2)$$");
+  const migrations = name => readFileSync(join(root,'supabase/migrations',name+'.sql'),'utf8');
+  await query("create schema auth; create function auth.uid() returns uuid language sql as $$select 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'::uuid$$; create function public.has_capability(text) returns boolean language sql as $$ select current_setting('test.sin_permiso',true) is distinct from 'on' $$; create function public.user_has_role(text) returns boolean language sql as $$ select false $$");
+  await query("alter table public.journal_entries add reference text, add created_by uuid, add posted_by uuid; alter table public.audit_logs add actor_id uuid; insert into public.chart_of_accounts(code,name) values ('1.1.01','Caja General')");
+  const pos = migrations('20261121180000_pos_financing_server_authority');
+  await query(pos.slice(pos.indexOf('create or replace function public.coa_id_by_name'),pos.indexOf('grant execute on function public.post_cuotas_journal_for_payment')));
+  const reverse = migrations('20261113170000_revert_dues_payment_full');
+  await query(reverse.slice(reverse.indexOf('create or replace function public.revert_dues_payment')));
+  await query(desk.slice(desk.indexOf('create function app_private.caja_asiento_conceptos'),desk.indexOf('do $migration$',desk.indexOf('create function app_private.caja_asiento_conceptos'))));
+  await query(desk.slice(desk.indexOf('create function app_private.caja_revertir_conceptos')));
   expect((await query('select public.mp_combined_reconciliation_ready() as ready')).rows[0].ready).toBe(false);
   await query(applyFn);
+  await query("create function app_private.puede_consultar_conciliacion() returns boolean language sql as $$ select current_setting('test.contaduria',true)='on' $$");
+  await query(migrations('20261206162046_conciliacion_anulacion_mercado_pago'));
   await query(paymentTriggerFn);
   await query('create trigger post_payment after insert on public.member_payments for each row execute function public.member_payment_posts_dues()');
 },180000);
@@ -310,4 +324,72 @@ describe('Acreditación completa MP cuota + tenis, atómica',()=>{
       {code:'2.1.08',debit:20000,credit:0},
     ]);
   });
+});
+
+it('Caja imputa noviembre social y diciembre tenis aunque el abono solo esté en el auxiliar', async () => {
+  const number='92145';
+  const { rows:[{ id }] }=await query("insert into public.members(id,member_number,outstanding_balance) values(gen_random_uuid(),$1,164000) returning id",[number]);
+  await query("insert into public.member_dues_entries(member_id,amount,kind,source) values($1,164000,'opening','opening:desk')",[id]);
+  await query("insert into public.member_dues_periods(member_id,due_on,capital,capital_open,late_base) values($1,'2026-11-10',82000,82000,70000),($1,'2026-12-10',70000,70000,0)",[id]);
+  for (const month of ['11','12']) {
+    await query("insert into public.fee_ledger_lines(id,member_number,line_date,type_label,pending) values($1,$2,$3,'Cuota social',70000),($4,$2,$3,'Abono tenis',12000)",['desk-social'+month,number,'2026-'+month+'-01','desk-tenis'+month]);
+  }
+  const form={socialAmount:77000,tennisAmount:12000,dueOns:['2026-11-10'],tennisPeriodDueOns:['2026-12-10']};
+  const receipt=(await query("insert into public.member_payments(member_id,amount,paid_at,method,concept,meta,idempotency_key) values($1,89000,'2026-12-05','efectivo','Cuota social y tenis',jsonb_build_object('chargeScope','all'),'cobro:desk') returning id",[id])).rows[0];
+  const post = data => query('select app_private.caja_aplicar_conceptos(p,$2,164000) r from public.member_payments p where id=$1',[receipt.id,data]);
+  await expect(post({...form,tennisPeriodDueOns:['2026-10-10']})).rejects.toThrow(/saldo/);
+  const result=(await post(form)).rows[0].r;
+  expect(result.outstandingBalance).toBe(82000);
+  expect(result.imputations).toMatchObject([{dueOn:'2026-11-10',capital:70000,surcharge:7000}]);
+  expect((await query('select id,pending::int n from public.fee_ledger_lines where member_number=$1 order by id',[number])).rows.map(r=>r.n)).toEqual([0,70000,12000,0]);
+  expect((await query('select capital_open::int n from public.member_dues_periods where member_id=$1 order by due_on',[id])).rows.map(r=>r.n)).toEqual([12000,70000]);
+  await expect(query("select app_private.caja_asiento_conceptos(jsonb_populate_record(p,jsonb_build_object('method','tarjeta')),$2) from public.member_payments p where id=$1",[receipt.id,form]))
+    .rejects.toThrow(/operación POS con cupón/);
+  const entry = (await query('select app_private.caja_asiento_conceptos(p,$2) j from public.member_payments p where id=$1',[receipt.id,form])).rows[0].j.entry;
+  expect(entry.status).toBe('posted');
+  const byAccount = async key => (await query('select code,debit::int,credit::int from public.journal_lines l join public.chart_of_accounts a on a.id=l.account_id where l.journal_entry_id=$1 order by code',[key])).rows;
+  expect(await byAccount(entry.id)).toEqual([{code:'1.1.01',debit:89000,credit:0},{code:'4.1.01',debit:0,credit:77000},{code:'4.1.07',debit:0,credit:12000}]);
+  const manual = await query("select public.solicitar_anulacion_cobros(array[$1::uuid],'Anulación sintética') as r",[receipt.id]);
+  expect(manual.rows[0].r).toEqual({status:'voided',balances:{[receipt.id]:164000}});
+  expect((await query('select outstanding_balance::int n from public.members where id=$1',[id])).rows[0].n).toBe(164000);
+  expect((await query('select id,pending::int n from public.fee_ledger_lines where member_number=$1 order by id',[number])).rows.map(r=>r.n)).toEqual([70000,70000,12000,12000]);
+  const inverse=(await query("select id from public.journal_entries where source_id=$1 and source_module='anulacion_cuotas'",[receipt.id])).rows[0].id;
+  expect(await byAccount(inverse)).toEqual([{code:'1.1.01',credit:89000,debit:0},{code:'4.1.01',credit:0,debit:77000},{code:'4.1.07',credit:0,debit:12000}]);
+  await expect(query("select public.revert_dues_payment($1,'Segundo intento')",[receipt.id])).rejects.toThrow(/anulado/);
+
+});
+
+it('dos solicitudes simultáneas conservan el pago MP, dejan una revisión y protegen también al cliente anterior', async () => {
+  const {member,intent} = await fixtureMember({number:'93234',intent:'11112222-3333-4444-8555-666677778888'});
+  await approve(intent,82000,'mp-sintetico-anulacion');
+  const {rows:[{id}]} = await query('select id from public.member_payments where member_id=$1',[member]);
+  const before = await snapshot(member,intent);
+  const pedir = () => query("select public.solicitar_anulacion_cobros(array[$1::uuid],'Pedido de prueba') as r",[id]);
+  const results = await Promise.all([pedir(),pedir()]);
+  expect(results.map(x=>x.rows[0].r)).toEqual(Array(2).fill({status:'pending_review',count:1}));
+  await expect(query("select public.revert_dues_payment($1,'Anulación antigua')",[id])).rejects.toThrow(/conciliación/i);
+  expect(await snapshot(member,intent)).toEqual(before);
+  expect((await query("select meta->>'status' as estado from public.member_payments where id=$1",[id])).rows[0].estado).toBe('paid');
+  expect((await query('select count(*)::int n from public.mp_dues_void_reviews where payment_id=$1 and intent_id=$2',[id,intent])).rows[0].n).toBe(1);
+  expect((await approve(intent,82000,'mp-sintetico-anulacion')).already).toBe(true);
+  const mixed = await query("insert into public.member_payments(member_id,amount,paid_at,method,concept,meta,idempotency_key) values($1,12000,'2026-12-05','efectivo','Abono tenis', '{}','cobro:manual-mixto') returning id",[member]);
+  const other = mixed.rows[0].id;
+  expect((await query("select public.solicitar_anulacion_cobros($1,'Revisión del lote') r",[[other,id]])).rows[0].r.status).toBe('pending_review');
+  expect((await query("select meta->>'status' estado from public.member_payments where id=$1",[other])).rows[0].estado).not.toBe('void');
+  const client = await pool.connect();
+  try {
+    await client.query('begin');
+    await client.query("set local test.sin_permiso='on'");
+    await expect(client.query("select public.solicitar_anulacion_cobros(array[$1::uuid],'Sin autorización')",[id])).rejects.toMatchObject({code:'42501'});
+    await client.query('rollback');
+    await client.query('begin');
+    await client.query('set local role authenticated');
+    expect((await client.query('select payment_id from public.mp_dues_void_reviews')).rows).toEqual([]);
+    await client.query("set local test.contaduria='on'");
+    expect((await client.query('select reason from public.mp_dues_void_reviews where payment_id=$1',[id])).rows).toEqual([{reason:'Pedido de prueba'}]);
+    await expect(client.query('delete from public.mp_dues_void_reviews where payment_id=$1',[id])).rejects.toMatchObject({code:'42501'});
+  } finally {
+    await client.query('rollback');
+    client.release();
+  }
 });

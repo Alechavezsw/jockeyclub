@@ -17,7 +17,7 @@ import {
   memberSearchPlan,
   operationalListFilter,
 } from '../../domain/members/operationalVisibility';
-import { householdIntegranteTierFor, resolveStoredMemberTier } from '../../domain/members/tiers';
+import { resolveStoredMemberTier } from '../../domain/members/tiers';
 import { todayAR } from '../../lib/arDate';
 import { isSupabaseConfigured, supabase } from '../../lib/supabase';
 import { isUuid, sb, fetchAllRows, fetchAllRowsParallel, audit } from './shared.js';
@@ -68,6 +68,8 @@ const MEMBERS_LIST_SELECT = [
   'dues_open_periods:meta->duesOpenPeriods',
   'fecha_alta_raw:meta->>fechaAltaRaw',
   'dues_free_through:meta->>duesFreeThrough',
+  'social_billing_excluded:meta->socialBillingExcluded',
+  'social_billing_resume_from:meta->>socialBillingResumeFrom',
   'birth_date',
   'baja_fecha:meta->>bajaFecha',
   'pending_baja:meta->>pendingBaja',
@@ -166,6 +168,10 @@ function listRowToMember(row) {
     recordScope: 'list',
   };
   if (cats) member.cuotaCategories = cats;
+  const socialBillingExcluded = row.social_billing_excluded ?? row.socialBillingExcluded ?? row.meta?.socialBillingExcluded;
+  if (socialBillingExcluded === true || socialBillingExcluded === 'true') member.socialBillingExcluded = true;
+  const socialBillingResumeFrom = row.social_billing_resume_from ?? row.socialBillingResumeFrom ?? row.meta?.socialBillingResumeFrom;
+  if (socialBillingResumeFrom != null) member.socialBillingResumeFrom = socialBillingResumeFrom;
   const commissionMark = row.commission_household ?? row.commissionHousehold ?? row.meta?.commissionHousehold;
   if (commissionMark === true || commissionMark === 'true' || commissionMark === 't' || commissionMark === '1') {
     member.commissionHousehold = true;
@@ -254,10 +260,15 @@ function yieldToUi() {
 
 const membersListInflight = { active: null, inactive: null };
 const membersListCache = { active: null, inactive: null };
+let membersListGeneration = 0;
 
 export function invalidateMembersListCache() {
+  membersListGeneration += 1;
   membersListCache.active = null;
   membersListCache.inactive = null;
+  // Una lectura anterior a la mutación no puede repoblar la caché ni pintar el padrón.
+  membersListInflight.active = null;
+  membersListInflight.inactive = null;
 }
 
 /**
@@ -411,9 +422,11 @@ export async function listAmetDeskMembers() {
 
 export async function listMembers({ onBatch, scope = 'active' } = {}) {
   const key = scope === 'inactive' ? 'inactive' : 'active';
+  const generation = membersListGeneration;
   if (scope === 'all') {
     const active = await listMembers({ onBatch, scope: 'active' });
     const inactive = await listMembers({ scope: 'inactive' });
+    if (generation !== membersListGeneration) return listMembers({ onBatch, scope });
     const rows = [...(active || []), ...(inactive || [])];
     onBatch?.(rows, { loaded: rows.length, total: rows.length, done: true });
     return rows;
@@ -432,22 +445,34 @@ export async function listMembers({ onBatch, scope = 'active' } = {}) {
   }
   if (membersListInflight[key]) {
     const shared = await membersListInflight[key];
+    if (generation !== membersListGeneration) return listMembers({ onBatch, scope });
     onBatch?.(shared, { loaded: shared.length, total: shared.length, done: true });
     return shared;
   }
 
-  membersListInflight[key] = downloadMembersList({ onBatch, scope: key })
+  const pending = downloadMembersList({
+    onBatch: (rows, progress) => {
+      if (generation === membersListGeneration) onBatch?.(rows, progress);
+    },
+    scope: key,
+  })
     .then((rows) => {
+      if (generation !== membersListGeneration) return listMembers({ onBatch, scope });
       const visible = (rows || []).filter((member) => (
         key === 'inactive' ? !isOperationalMember(member) : isOperationalMember(member)
       ));
       membersListCache[key] = visible;
       return visible;
     })
+    .catch((error) => {
+      if (generation !== membersListGeneration) return listMembers({ onBatch, scope });
+      throw error;
+    })
     .finally(() => {
-      membersListInflight[key] = null;
+      if (membersListInflight[key] === pending) membersListInflight[key] = null;
     });
-  return membersListInflight[key];
+  membersListInflight[key] = pending;
+  return pending;
 }
 
 async function downloadMembersListViaRpc({ onBatch, scope = 'active' } = {}) {
@@ -1041,17 +1066,16 @@ const POOL_MEDICAL_LOOKUP_SELECT = [
 ].join(', ');
 
 /** La búsqueda liviana no trae el apto. Lo completa para las filas que se están mostrando. */
-export async function attachPoolMedicalMarks(members = []) {
+export async function attachPoolMedicalMarks(members = [], { signal } = {}) {
   const list = (members || []).filter((row) => row?.memberId);
   const pending = list.filter((row) => !row.poolMedicalChecked && !M.poolMedicalPatchFromRow(row));
   if (!pending.length || !isSupabaseConfigured) {
     return list.map((row) => (row.poolMedicalChecked ? row : { ...row, poolMedicalChecked: true }));
   }
   const numbers = [...new Set(pending.map((row) => String(row.memberId)))].slice(0, 40);
-  const rows = await unwrap(
-    sb().from('members').select(POOL_MEDICAL_LOOKUP_SELECT).in('member_number', numbers),
-    'No se pudo leer el apto de pileta',
-  );
+  let request = sb().from('members').select(POOL_MEDICAL_LOOKUP_SELECT).in('member_number', numbers);
+  if (signal) request = request.abortSignal(signal);
+  const rows = await unwrap(request, 'No se pudo leer el apto de pileta');
   const byNumber = new Map((rows || []).map((row) => [String(row.member_number), row]));
   return list.map((member) => {
     const patch = M.poolMedicalPatchFromRow(byNumber.get(String(member.memberId)) || {});
@@ -1304,6 +1328,13 @@ export async function listHouseholdByPrincipal(principalNumber) {
   }
 }
 
+export async function hasHouseholdDependents(memberNumber) {
+  const rows = await unwrap(sb().from('members').select('id')
+    .eq('meta->>familyPrincipalNumber', memberNumber).neq('member_number', memberNumber).limit(1),
+  'No se pudo verificar si la ficha tiene integrantes a cargo.');
+  return rows.length > 0;
+}
+
 export function listFamilyAuditCases({ status, search, page }) {
   return unwrap(sb().rpc('auditar_familias', {
     p_estado: status, p_buscar: search, p_pagina: page,
@@ -1362,7 +1393,7 @@ export async function listMemberAdherents(memberDbId) {
   const rows = await unwrap(
     sb()
       .from('member_adherents')
-      .select('id, full_name, relationship, tier, status, outstanding_balance, disciplines')
+      .select('id, full_name, relationship, tier, status, outstanding_balance, disciplines, meta')
       .eq('member_id', memberDbId)
       .order('full_name'),
     'No se pudieron cargar adherentes'
@@ -1444,7 +1475,7 @@ export async function applyCategoryDuesAdjust({
   );
 }
 
-export async function upsertMember(member) {
+export async function upsertMember(member, { registroId = null } = {}) {
   invalidateMembersListCache();
   const row = M.memberToRow(member);
   if (member.recordScope === 'list') {
@@ -1467,8 +1498,25 @@ export async function upsertMember(member) {
   if (member.profileId) row.profile_id = member.profileId;
   row.meta = { ...collectMemberMeta(member), ...(row.meta || {}) };
   let saved;
+  if (registroId) {
+    const existing = await getMember(registroId);
+    if (existing) {
+      if (member.chargeFirstDues) {
+        await registerFirstSocialQuota(existing.id, { joinDate: existing.joinDate || member.joinDate || null });
+        return getMember(existing.id);
+      }
+      return existing;
+    }
+    row.id = registroId;
+    if (member.adherents?.length) {
+      row.meta.solicitudAltaFamiliar = {
+        integrantes: member.adherents,
+        requiereCobro: member.chargeFirstDues === true,
+      };
+    }
+  }
   let targetId = member.id || null;
-  if (!targetId && member.memberId) {
+  if (!registroId && !targetId && member.memberId) {
     const existing = await unwrap(
       sb().from('members').select('id').eq('member_number', member.memberId).maybeSingle()
     );
@@ -1509,9 +1557,9 @@ export async function upsertMember(member) {
     );
   }
 
-  if (Array.isArray(member.adherents)) {
+  if (!registroId && member.recordScope !== 'list' && Array.isArray(member.adherents)) {
     const persistable = member.adherents.filter((a) => a && !a.fromPadron);
-    await sb().from('member_adherents').delete().eq('member_id', saved.id);
+    await unwrap(sb().from('member_adherents').delete().eq('member_id', saved.id), 'No se pudieron actualizar los adherentes');
     if (persistable.length) {
       await unwrap(
         sb().from('member_adherents').insert(
@@ -1523,6 +1571,8 @@ export async function upsertMember(member) {
             status: a.status || 'active',
             outstanding_balance: Number(a.outstandingBalance) || 0,
             disciplines: a.disciplines || [],
+            meta: { ...a.meta, documentNumber: a.documentNumber ?? a.meta?.documentNumber,
+              birthDate: a.birthDate ?? a.meta?.birthDate, photo: a.photo ?? a.meta?.photo },
           }))
         ),
         'No se pudieron guardar adherentes'
@@ -1533,7 +1583,7 @@ export async function upsertMember(member) {
     try {
       await registerFirstSocialQuota(saved.id, { joinDate: member.joinDate || null });
     } catch (err) {
-      await sb().from('members').delete().eq('id', saved.id);
+      if (!registroId) await sb().from('members').delete().eq('id', saved.id);
       throw err;
     }
   }
@@ -1559,39 +1609,23 @@ export async function upsertMember(member) {
   return withMemberCard(M.memberFromRow(full));
 }
 
-/** Integrantes del alta: ficha propia, categoría del grupo (AMET queda en GRUPO FAMILIAR AMET) y sin cuota. */
-export async function persistAltaHousehold(titular) {
-  const people = (titular?.adherents || []).filter((row) => row?.name && !row.memberId && !row.fromPadron);
-  const principal = String(titular?.memberId || '').trim();
-  if (!people.length || !principal) return [];
-  const tier = householdIntegranteTierFor(titular.tier);
-  const groupName = titular.familyGroupName || `Grupo ${principal}`;
-  const saved = [];
-  for (const person of people) {
-    const memberId = await nextClubMemberNumber();
-    const row = await upsertMember({
-      name: String(person.name || '').trim(),
-      memberId,
-      documentType: 'DNI',
-      documentNumber: person.documentNumber || '',
-      birthDate: person.birthDate || null,
-      photo: person.photo || '',
-      tier,
-      relationship: person.relationship || 'Grupo familiar',
-      status: 'active',
-      joinDate: titular.joinDate || todayAR(),
-      disciplines: person.disciplines || [],
-      familyPrincipalNumber: principal,
-      familyGroupName: groupName,
-      address: titular.address || '',
-      city: titular.city || '',
-      province: titular.province || '',
-      postalCode: titular.postalCode || '',
-      paymentMethod: titular.paymentMethod || '',
-    });
-    saved.push(row);
-  }
-  return saved;
+/** Confirma el lote pendiente o suma una persona desde la ficha del titular. */
+export async function persistAltaHousehold(principal, person = null) {
+  const rows = await unwrap(sb().rpc('sumar_integrantes_familia', {
+    p_titular: String(principal), p_integrante: person,
+  }), 'No se pudo completar el grupo familiar');
+  if (!Array.isArray(rows) || !rows.length) throw new Error('La base no confirmó los integrantes.');
+  invalidateMembersListCache();
+  return rows.map(row => M.memberFromRow(row));
+}
+
+export async function familyEnrollmentPaid(titularId) {
+  return unwrap(sb().rpc('alta_familiar_cobrada', { p_titular_id: titularId }), 'No se pudo verificar el cobro del alta');
+}
+
+export async function getPendingHousehold(titularId) {
+  return unwrap(sb().from('alta_familia_pendiente').select('titular_id, integrantes')
+    .eq('titular_id', titularId).is('completada_en', null).maybeSingle(), 'No se pudo consultar el alta familiar pendiente');
 }
 
 /**
@@ -1608,7 +1642,7 @@ export async function setMemberLifecycle(member, {
   actorEmail = '',
   presentedOn = '',
   amount,
-  duesQuote, discount, discountDetail, requestId,
+  duesQuote, discount, discountDetail, requestId, expectedAuxiliary,
 } = {}) {
   if (!member?.id && !member?.memberId) throw new Error('Socio inválido');
   const meta = buildLifecycleMeta(collectMemberMeta(member), {
@@ -1637,6 +1671,7 @@ export async function setMemberLifecycle(member, {
       expectedBaja: member.bajaFecha || member.meta?.bajaFecha || null,
       expectedPrincipal: member.familyPrincipalNumber || member.meta?.familyPrincipalNumber || null,
     });
+    if (Number(discount) > 0) meta.lastLifecycle.expectedAuxiliary = expectedAuxiliary;
     const solicitud = Object.fromEntries(Object.entries(meta).filter(([key]) =>
       key === 'lastLifecycle' || key.startsWith('reactivate')));
     await unwrap(sb().rpc('confirmar_reactivacion_padron', {
@@ -2205,18 +2240,26 @@ export async function regularizarDeudaAdministrativa({
   return data;
 }
 
-/** Devuelve al saldo el capital que había bajado ese cobro. Exige un motivo. */
-export async function revertDuesPayment(paymentId, reason, { voidedByName = null } = {}) {
+export async function requestDuesPaymentVoids(ids, reason) {
   const why = String(reason || '').trim();
-  if (why.length < 8) {
-    throw new Error('Falta el motivo de la anulación (mínimo 8 caracteres).');
+  if (why.length < 8) throw new Error('Falta el motivo de la anulación (mínimo 8 caracteres).');
+  const result = await unwrap(sb().rpc('solicitar_anulacion_cobros', { p_payment_ids: ids, p_reason: why }),
+    'No se pudo procesar el pedido de anulación');
+  if (result?.status === 'pending_review') {
+    return { reviewPending: true, message: 'Pedido registrado en Conciliación de Mercado Pago. El cobro sigue pagado hasta verificar la devolución.' };
   }
-  const balance = await unwrap(
-    sb().rpc('revert_dues_payment', { p_payment_id: paymentId, p_reason: why }),
-    'No se pudo anular el cobro en el saldo',
-  );
-  const value = Number(balance);
-  if (!Number.isFinite(value)) throw new Error('La base no devolvió el saldo.');
+  if (result?.status !== 'voided' || !ids.every(id => result.balances?.[id] != null && Number.isFinite(Number(result.balances[id])))) {
+    throw new Error('La base no confirmó el resultado de la anulación.');
+  }
+  return result;
+}
+
+/** Devuelve al saldo el capital que había bajado ese cobro. Exige un motivo. */
+export async function revertDuesPayment(paymentId, reason, { voidedByName = null, withFinancialState = false } = {}) {
+  const why = String(reason || '').trim();
+  const result = await requestDuesPaymentVoids([paymentId], why);
+  if (result.reviewPending) return result;
+  const value = Number(result.balances[paymentId]);
 
   const who = String(voidedByName || '').trim();
   if (who) {
@@ -2248,7 +2291,10 @@ export async function revertDuesPayment(paymentId, reason, { voidedByName = null
       /* el saldo ya volvió; la trazabilidad de nombre es best-effort */
     }
   }
-  return value;
+  const operation = result.operations?.[paymentId];
+  return withFinancialState && operation && typeof operation === 'object' && !Array.isArray(operation)
+    ? { ...operation, outstandingBalance: value }
+    : value;
 }
 
 /** Recibo, imputación de períodos y saldo, en una sola transacción. */
@@ -2275,8 +2321,11 @@ export async function registrarCobro({ memberId, amount, periods, idempotencyKey
     payment: { ...M.paymentFromRow(paymentRow), imputations },
     outstandingBalance: balance,
     nextDueDate: data.nextDueDate ? String(data.nextDueDate).slice(0, 10) : null,
+    journal: data.journal || null,
     idempotent: Boolean(data.idempotent),
     imputations,
+    financialState: data.financialState && typeof data.financialState === 'object' && !Array.isArray(data.financialState)
+      ? data.financialState : null,
   };
 }
 
@@ -2357,6 +2406,8 @@ export async function registrarCobroPos({
     imputations,
     journal: data.journal || null,
     authorized: data.authorized === true,
+    financialState: data.financialState && typeof data.financialState === 'object' && !Array.isArray(data.financialState)
+      ? data.financialState : null,
   };
 }
 
@@ -2403,6 +2454,27 @@ export async function getLilaDeudaAnterior(memberNumber) {
   };
 }
 
+/** Antecedentes mensuales de la auditoría de inactivos; no genera cuotas ni modifica saldos. */
+export async function getInactiveDebtPlan(memberNumber, memberId = null) {
+  const normalizeNumber = value => String(value || '').replace(/\D/g, '').replace(/^0+/, '');
+  const key = normalizeNumber(memberNumber);
+  if (!key || !isSupabaseConfigured) return null;
+  const rows = await unwrap(sb().rpc('list_inactive_debt_plan', {
+    p_klass: null,
+    p_number: key,
+  }), 'No se pudo leer el desglose histórico de deuda.');
+  if (rows == null || (Array.isArray(rows) && rows.length === 0)) return null;
+  if (!Array.isArray(rows) || rows.length !== 1) {
+    throw new Error('No se pudo verificar a qué ficha corresponde el desglose de deuda.');
+  }
+  const row = rows[0];
+  if (normalizeNumber(row?.member_number) !== key
+      || (memberId != null && String(row?.member_id || '').toLowerCase() !== String(memberId).toLowerCase())) {
+    throw new Error('El desglose de deuda no corresponde a la ficha seleccionada. Volvé a consultar el socio.');
+  }
+  return row;
+}
+
 /** Autorización de financiación POS en servidor (catálogo app_settings). */
 export async function authorizePosCardFinancingServer(payload = {}) {
   const { data, error } = await sb().rpc('authorize_pos_card_financing', {
@@ -2418,4 +2490,25 @@ export async function authorizePosCardFinancingServer(payload = {}) {
     throw new Error(error.message || 'No se pudo autorizar la financiación POS');
   }
   return data;
+}
+
+/** Corrección de migración excepcional; no sustituye setMemberLifecycle. Requiere una ficha recién consultada. */
+export async function recoverFamilyPrincipalMigration(memberId, {
+  action, reason, evidence, expectedBalance, expectedUpdatedAt, requestId,
+} = {}) {
+  if (!isUuid(memberId) || !['recover', 'finish', 'recover_and_resume'].includes(action) || !expectedUpdatedAt
+      || expectedBalance == null || !requestId) throw new Error('Falta revisar la ficha y autorizar la operación.');
+  const result = await unwrap(sb().rpc('recuperar_titular_migracion', {
+    p_member_id: memberId, p_action: action, p_reason: reason, p_evidence: evidence,
+    p_expected_balance: expectedBalance, p_expected_updated_at: expectedUpdatedAt, p_request_id: requestId,
+  }), 'No se pudo recuperar el titular familiar');
+  invalidateMembersListCache();
+  invalidateMemberSearchCache();
+  return result;
+}
+
+export async function listFamilyMigrationRecoveryCandidates() {
+  const rows = await unwrap(sb().rpc('list_family_migration_recovery_candidates'), 'No se pudieron consultar los candidatos');
+  if (!Array.isArray(rows)) throw new Error('La base no confirmó los candidatos.');
+  return rows;
 }

@@ -77,6 +77,7 @@ export function buildColoniaEnrollmentReceipt({
   when = new Date(),
   cardPlanLabel = '',
   cardInstallments = 0,
+  fourthIndex = 3,
   cardInterestFree = false,
   cardFinancingAmount = 0,
 } = {}) {
@@ -101,7 +102,7 @@ export function buildColoniaEnrollmentReceipt({
     }
   }
   if (plan > 0) {
-    const planNames = perPupil ? names : [names.join(', ') || '—'];
+    const planNames = perPupil ? names.filter((_, index) => index !== fourthIndex) : [names.join(', ') || '—'];
     for (const name of planNames) {
       lines.push({
         concept: promo ? 'Promoción' : (planKey === 'temporada' ? 'Temporada' : 'Cuota Colonia'),

@@ -79,6 +79,9 @@ export function porteriaReceiptDetailRows(item) {
     ['Importe', money(item?.amount)],
     ['Medio de pago', porteriaReceiptMethodLabel(item)],
     ['Nº de talonario', String(item?.bookNumber || '').trim() || '—'],
+    ...(item.shift?.lines || []).map(line => [line.description,
+      line.category.startsWith('guest') ? line.quantity + ' × ' + money(line.unitPrice) + ' = ' + money(line.amount) : money(line.amount)]),
+    ...(item.shift ? [['Total efectivo', money(item.shift.totals.efectivo)], ['Total Mercado Pago', money(item.shift.totals.mercadopago)]] : []),
     ['Descripción', String(item?.notes || '').trim() || '—'],
     ['Rindió', whoRendered],
     ['Recibió', whoReceived],
@@ -135,15 +138,17 @@ async function buildPorteriaIncomeReceiptDoc(item) {
   y += 8;
 
   for (const [label, value] of porteriaReceiptDetailRows(item)) {
+    if (y > 245) { doc.addPage(); y = 24; }
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9);
     doc.setTextColor(60, 60, 60);
-    doc.text(`${label.toUpperCase()}:`, 16, y);
+    const labels = doc.splitTextToSize(label.toUpperCase(), 44);
+    doc.text(labels, 16, y);
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(30, 30, 30);
     const lines = doc.splitTextToSize(String(value), 130);
     doc.text(lines, 62, y);
-    y += Math.max(6.5, lines.length * 5);
+    y += Math.max(6.5, Math.max(lines.length, labels.length) * 5);
   }
 
   y += 6;

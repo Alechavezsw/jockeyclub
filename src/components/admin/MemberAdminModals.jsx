@@ -1,9 +1,9 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Copy, Eye, EyeOff, FileDown, KeyRound, Mail, RefreshCw, Search, Sparkles, X } from 'lucide-react';
 
 const LilaArchiveModal = lazy(() => import('./LilaArchiveModal'));
+const EMPTY_MEMBERS = Object.freeze([]);
 import { openJevFloat } from './jevFloatBus';
-import { collectionDiscount } from '../../domain/members/memberPayments';
 
 function WhatsAppIcon({ size = 16 }) {
   return (
@@ -19,52 +19,21 @@ import ModalDialog from '../ModalDialog';
 import { generatePassword, portalLoginFromEmail } from '../../domain/auth/credentials';
 import {
   MEMBER_STATUS_REASONS,
-  REACTIVATE_OPTIONS,
   canReactivateMember,
   reasonLabel,
 } from '../../domain/members/memberAdminActions';
 import { isTitularMember, memberMatchesDirectoryQuery } from '../../domain/members/households';
 import { PADRON_BAJA_OPTIONS } from '../../domain/members/membershipMoves';
 import { money } from '../../domain/money';
-import { appMonthlyDebtForMember } from '../../domain/accounting/appMonthlyDebts';
-import { downloadDuesDebtPdf } from '../../domain/accounting/exportDuesDebtPdf';
-import { collectionPeriodChoices, reactivateChargeQuote } from '../../domain/members/dues';
-import { duesMonthLabel, duesMonthsPhrase } from '../../domain/members/duesImputations';
+import { isHistoricalDuplicateMember } from '../../domain/members/memberDuplicates';
+import { downloadReinstatementDebtPdf } from '../../domain/accounting/exportReinstatementDebtPdf';
+import { reinstatementDebtBreakdown } from '../../domain/members/reinstatementDebtBreakdown';
 import { todayISODateAR } from '../../lib/arDate';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { repos } from '../../data/bootstrap';
 import ReactivacionCuenta from './ReactivacionCuenta';
-
-function reactivateDebtPdfPayload(member) {
-  if (!member) return null;
-  const fromStanding = appMonthlyDebtForMember(member, { today: new Date() });
-  if (fromStanding?.months?.length) return fromStanding;
-  const choices = collectionPeriodChoices(member, new Date());
-  const months = choices.map((row) => ({
-    periodKey: String(row.dueOn).slice(0, 7),
-    periodLabel: row.label || duesMonthLabel(row.dueOn),
-    dueOn: row.dueOn,
-    capital: money(row.capital),
-    interest: money(row.surcharge),
-  }));
-  const capital = months.reduce((sum, row) => sum + money(row.capital), 0);
-  const interest = months.reduce((sum, row) => sum + money(row.interest), 0);
-  const ficha = money(Math.max(0, Number(member.outstandingBalance) || 0));
-  const totalDebt = money(Math.max(ficha, capital + interest));
-  if (!(totalDebt > 0.01) && !months.length) return null;
-  return {
-    memberNumber: member.memberId || member.memberNumber,
-    memberName: member.name,
-    dni: member.documentNumber || member.dni || '',
-    socialFee: member.tier || '',
-    standing: totalDebt > 0.01 ? 'Con saldo' : 'Al día',
-    capital: capital || ficha,
-    interest,
-    unallocated: months.length ? Math.max(0, money(ficha - capital)) : ficha,
-    totalDebt,
-    months,
-  };
-}
+import ReinstatementDebtBreakdown from './ReinstatementDebtBreakdown';
+import FamilyReinstatementWizard from './FamilyReinstatementWizard';
 
 /**
  * Modal de motivo (suspender / activar / baja) — queda auditado.
@@ -636,32 +605,29 @@ export function HouseholdGroupBajaModal({
 }
 
 /**
- * Reactiva un socio de baja o con baja programada. La baja anterior no se borra.
+ * Revisa deuda e historial; el asistente confirma pago o convenio y reincorporación juntos.
  */
 export function MemberReactivateModal({
   open,
-  members = [],
+  members = EMPTY_MEMBERS,
   initialMember = null,
   onClose,
-  onConfirm,
+  onCompleted,
+  canReviewFamily,
 }) {
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState([]);
   const [searching, setSearching] = useState(false);
   const [selected, setSelected] = useState(null);
-  const operationKey = useRef(null);
   const [reload, setReload] = useState(0);
   const [readError, setReadError] = useState('');
   const [priced, setPriced] = useState(null);
   const [corteDebt, setCorteDebt] = useState(undefined);
-  const [reasonId, setReasonId] = useState('');
-  const [presentedOn, setPresentedOn] = useState(() => todayISODateAR());
-  const [detail, setDetail] = useState('');
+  const [historyRead, setHistoryRead] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [completed, setCompleted] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
-  const [discountInput, setDiscountInput] = useState('');
-  const [discountDetail, setDiscountDetail] = useState('');
   const [lilaOpen, setLilaOpen] = useState(false);
 
   useEffect(() => {
@@ -672,14 +638,10 @@ export function MemberReactivateModal({
     setSelected(initialMember || null);
     setPriced(null);
     setReadError('');
-    setDiscountInput('');
-    setDiscountDetail('');
-    operationKey.current = null;
-    setReasonId('');
-    setPresentedOn(todayISODateAR());
-    setDetail('');
+    setHistoryRead(null);
     setError('');
     setBusy(false);
+    setCompleted(false);
     setPdfBusy(false);
   }, [open, initialMember]);
 
@@ -727,6 +689,7 @@ export function MemberReactivateModal({
 
   useEffect(() => {
     setReadError('');
+    setHistoryRead(null);
     if (!open || !selected || !isSupabaseConfigured) {
       setPriced(selected);
       setCorteDebt(null);
@@ -735,6 +698,12 @@ export function MemberReactivateModal({
     let cancelled = false;
     setPriced(null);
     setCorteDebt(undefined);
+    repos.getInactiveDebtPlan(selected.memberId, selected.id).then(plan => {
+      if (!cancelled) setHistoryRead({ id: selected.id, memberNumber: selected.memberId, plan, error: '' });
+    }).catch(err => {
+      if (!cancelled) setHistoryRead({ id: selected.id, memberNumber: selected.memberId, plan: null,
+        error: err?.message || 'No se pudo consultar el desglose histórico.' });
+    });
     Promise.all([
       repos.getMember(selected.id),
       repos.listFeeLedgerLinesByMemberNumber(selected.memberId),
@@ -752,17 +721,11 @@ export function MemberReactivateModal({
     return () => { cancelled = true; };
   }, [open, selected, reload]);
 
-  useEffect(() => {
-    operationKey.current = null;
-    setDiscountInput('');
-    setDiscountDetail('');
-  }, [selected?.id]);
-
   if (!open) return null;
 
-  const reason = REACTIVATE_OPTIONS.find((opt) => opt.id === reasonId) || null;
   const reviewed = priced?.id === selected?.id && priced?.memberId === selected?.memberId ? priced : null;
-  const eligible = canReactivateMember(reviewed);
+  const historicalDuplicate = isHistoricalDuplicateMember(reviewed);
+  const eligible = canReactivateMember(reviewed) && !historicalDuplicate;
   const saldo = money(reviewed?.outstandingBalance || 0);
   const saldoLabel = new Intl.NumberFormat('es-AR', {
     style: 'currency',
@@ -770,108 +733,31 @@ export function MemberReactivateModal({
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(saldo);
-  const quoteMember = reviewed;
-  const ledgerReady = !isSupabaseConfigured || Array.isArray(quoteMember?.feeLedgerLines);
+  const ledgerReady = !isSupabaseConfigured || Array.isArray(reviewed?.feeLedgerLines);
   const corteReady = !isSupabaseConfigured || corteDebt !== undefined;
   const booksReady = Boolean(reviewed && ledgerReady && corteReady && !readError);
-  const chargeQuote = selected && booksReady
-    ? reactivateChargeQuote(quoteMember, {
-      ledgerLines: quoteMember?.feeLedgerLines || [],
-      corte: corteDebt || null,
-    })
-    : { amount: 0, choices: [], source: 'pending' };
-  const owedChoices = chargeQuote.choices;
-  const owedTotal = chargeQuote.amount;
-  const owedMonthsLabel = owedChoices.map((row) => {
-    const label = row.label || duesMonthLabel(row.dueOn);
-    const amount = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 0 }).format(row.payable || 0);
-    return row.surcharge > 0.01
-      ? `${label} · ${amount}`
-      : `${label} · ${amount}`;
-  }).join('\n');
-  const duesQuote = owedChoices.map((row) => ({
-    dueOn: String(row.dueOn).slice(0, 10),
-    label: row.label || duesMonthLabel(row.dueOn),
-    capital: money(row.capital),
-    surcharge: money(row.surcharge),
-    payable: money(row.payable),
-  }));
+  const historyMatches = Boolean(historyRead && selected && historyRead.id === selected.id
+    && String(historyRead.memberNumber) === String(selected.memberId));
+  const historyLoading = Boolean(isSupabaseConfigured && selected && !historyMatches);
+  const historyError = historyMatches ? historyRead.error : '';
+  const debtBreakdown = booksReady ? reinstatementDebtBreakdown(reviewed, {
+    ledgerLines: reviewed.feeLedgerLines || [],
+    corte: corteDebt || null,
+    plan: historyMatches ? historyRead.plan : null,
+  }) : null;
   const bajaPrevia = String(reviewed?.bajaMotivo || reviewed?.meta?.bajaMotivo || '').trim();
 
-  const confirm = async () => {
-    if (!selected) {
-      setError('Elegí el socio.');
-      return;
-    }
-    if (!eligible) {
-      setError('Ese socio no está de baja.');
-      return;
-    }
-    const note = detail.trim();
-    const fecha = String(presentedOn || '').slice(0, 10);
-    if (!reason) {
-      setError('Elegí el motivo de la reactivación.');
-      return;
-    }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha) || fecha > todayISODateAR()) {
-      setError('Elegí la fecha de la reactivación.');
-      return;
-    }
-    if (!booksReady) {
-      setError('Todavía se está leyendo la deuda de esta ficha.');
-      return;
-    }
-    if (reason.id === 'otro' && note.length < 4) {
-      setError('En Otro contá el motivo, al menos unas palabras.');
-      return;
-    }
-    setBusy(true);
-    setError('');
-    try {
-      operationKey.current ??= crypto.randomUUID();
-      const discountValue = money(discountInput === '' ? 0 : discountInput);
-      let concession = { discount: 0, detail: '' };
-      if (discountValue > 0.009) {
-        concession = collectionDiscount(owedTotal > 0.01 ? owedTotal : saldo, {
-          discount: discountValue, detail: discountDetail,
-        });
-      }
-      await onConfirm({
-        member: reviewed,
-        requestId: operationKey.current,
-        reasonId: reason.id,
-        reasonLabel: reason.label,
-        detail: note,
-        presentedOn: fecha,
-        amount: owedTotal > 0.01 ? owedTotal : saldo,
-        owedMonthsLabel,
-        duesQuote,
-        discount: concession.discount,
-        discountDetail: concession.detail,
-      });
-    } catch (err) {
-      setError(err?.message || 'No se pudo registrar la reactivación.');
-      setBusy(false);
-    }
-  };
-
   const downloadDebtPdf = async () => {
-    if (!selected) {
-      setError('Elegí el socio.');
+    if (!booksReady || historyLoading || historyError || !debtBreakdown) {
+      setError('Esperá a que termine la consulta del desglose de esta ficha.');
       return;
     }
     setPdfBusy(true);
     setError('');
     try {
-      let priced = selected;
-      if (selected?.id && typeof repos.listFrozenDuesAgreement === 'function') {
-        const agreement = await repos.listFrozenDuesAgreement(selected.id).catch(() => null);
-        if (agreement) priced = { ...selected, frozenDuesAgreement: agreement };
-      }
-      const debt = reactivateDebtPdfPayload(priced);
-      await downloadDuesDebtPdf({ member: priced, debt, asOf: new Date() });
+      await downloadReinstatementDebtPdf({ member: reviewed, breakdown: debtBreakdown, asOf: new Date() });
     } catch (err) {
-      setError(err?.message || 'No se pudo generar el PDF de meses adeudados.');
+      setError(err?.message || 'No se pudo generar el PDF del desglose.');
     } finally {
       setPdfBusy(false);
     }
@@ -883,7 +769,7 @@ export function MemberReactivateModal({
       onClose={busy ? undefined : onClose}
       labelledBy="member-reactivate-title"
       contentStyle={{
-        width: 'min(94vw, 640px)',
+          width: 'min(94vw, 760px)',
         padding: '1.25rem',
         background: 'var(--bg-secondary)',
         border: '1px solid var(--border-glass)',
@@ -892,10 +778,10 @@ export function MemberReactivateModal({
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginBottom: '0.85rem' }}>
         <div>
           <h4 id="member-reactivate-title" className="serif-font" style={{ margin: 0, color: 'var(--text-gold)' }}>
-            Reactivar socio
+            Reincorporar socio
           </h4>
           <p style={{ margin: '0.35rem 0 0', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-            Se reincorpora solo la persona elegida. La baja anterior queda en su historial.
+            Revisá la deuda, elegí los integrantes y confirmá el pago o el plan para volver al circuito de socios.
           </p>
         </div>
         <button type="button" className="btn btn-secondary btn-sm" onClick={onClose} disabled={busy} aria-label="Cerrar">
@@ -903,7 +789,7 @@ export function MemberReactivateModal({
         </button>
       </div>
 
-      <label className="form-group" style={{ display: 'block', marginBottom: '0.65rem' }}>
+      {!initialMember && <label className="form-group" style={{ display: 'block', marginBottom: '0.65rem' }}>
         <span className="form-label">Socio *</span>
         <div className="members-search-field">
           <Search size={16} aria-hidden="true" className="members-search-icon" />
@@ -917,10 +803,10 @@ export function MemberReactivateModal({
             }}
             placeholder="Nombre, Nº de socio o DNI"
             autoComplete="off"
-            disabled={busy}
+            disabled={busy || completed}
           />
         </div>
-      </label>
+      </label>}
 
       {selected ? (
         <p style={{ margin: '0 0 0.75rem', fontSize: '0.88rem' }}>
@@ -929,7 +815,7 @@ export function MemberReactivateModal({
           {selected.memberId}
           {selected.documentNumber ? ` · DNI ${selected.documentNumber}` : ''}
           {bajaPrevia ? ` · Baja: ${bajaPrevia}` : ''}
-          {reviewed && !eligible ? ' · No está de baja' : ''}
+          {historicalDuplicate ? ' · Ficha histórica duplicada: requiere revisión' : reviewed && !eligible ? ' · No está de baja' : ''}
         </p>
       ) : hits.length > 0 ? (
         <ul className="members-search-requests" aria-label="Socios de baja" style={{ marginBottom: '0.75rem' }}>
@@ -939,7 +825,7 @@ export function MemberReactivateModal({
                 type="button"
                 className="members-search-request"
                 onClick={() => setSelected(member)}
-                disabled={busy}
+                disabled={busy || completed}
               >
                 <strong>{member.name || `Socio ${member.memberId}`}</strong>
                 <span>
@@ -958,68 +844,37 @@ export function MemberReactivateModal({
       )}
 
       {readError && <p role="alert">{readError} <button type="button" className="btn btn-secondary btn-sm"
-        onClick={() => setReload(n => n + 1)}>Volver a consultar</button></p>}
-      <div className="members-stat-cards members-baja-reasons" role="radiogroup" aria-label="Motivo de reactivación" style={{ marginBottom: '0.45rem' }}>
-        {REACTIVATE_OPTIONS.map((opt) => (
-          <button
-            key={opt.id}
-            type="button"
-            role="radio"
-            aria-checked={reasonId === opt.id}
-            className={`members-stat-card${reasonId === opt.id ? ' is-on' : ''}`}
-            style={{ '--stat-accent': opt.color }}
-            onClick={() => setReasonId(opt.id)}
-            disabled={busy}
-          >
-            <span>{opt.label}</span>
+        onClick={() => setReload(n => n + 1)} disabled={busy || completed}>Volver a consultar</button></p>}
+      {selected && <section aria-label="Deuda de la ficha" style={{ marginBottom: '1rem' }}>
+        <h4>{completed ? 'Estado de cuenta revisado antes de reincorporar' : 'Estado de cuenta'}</h4>
+        {!booksReady ? <p role="status">Consultando saldo y movimientos…</p> : <>
+          <p><strong>{saldo < -0.009 ? 'Saldo a favor: ' : 'Saldo Connect: '}{saldoLabel}</strong></p>
+          <ReinstatementDebtBreakdown breakdown={debtBreakdown} historyLoading={historyLoading}
+            historyError={historyError} onRetry={() => setReload(n => n + 1)} retryDisabled={busy || completed} />
+          <button type="button" className="btn btn-secondary btn-sm" onClick={downloadDebtPdf}
+            disabled={busy || pdfBusy || historyLoading || Boolean(historyError)}>
+            <FileDown size={14} aria-hidden="true" />
+            {pdfBusy ? 'PDF…' : 'Descargar desglose en PDF'}
           </button>
-        ))}
-      </div>
-      <p style={{ margin: '0 0 0.85rem', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-        {reason ? `Motivo elegido: ${reason.label}. Queda en la ficha y en la auditoría.` : 'Elegí un motivo. Queda en la ficha y en la auditoría.'}
-      </p>
-
-      <label className="form-group" style={{ display: 'block', marginBottom: '0.65rem', maxWidth: '16rem' }}>
-        <span className="form-label">Fecha de la reactivación *</span>
-        <input
-          className="form-input"
-          type="date"
-          max={todayISODateAR()}
-          value={presentedOn}
-          onChange={(e) => setPresentedOn(e.target.value)}
-          disabled={busy}
-          required
-        />
-      </label>
-      {selected ? (
-        <ReactivacionCuenta
-          member={reviewed || selected}
-          propia={booksReady ? owedTotal : 0}
-          lista={booksReady}
-          movimientos={booksReady ? (quoteMember?.feeLedgerLines || []) : null}
-        />
-      ) : null}
-      <label className="form-group" style={{ display: 'block', marginBottom: '0.55rem' }}>
-        <span className="form-label">Cuotas abiertas</span>
-        <textarea
-          className="form-input"
-          rows={Math.min(6, Math.max(2, owedChoices.length || 2))}
-          value={
-            !selected
-              ? ''
-              : (!booksReady
-                ? 'Leyendo la deuda de LILA…'
-                : (owedMonthsLabel
-                  || (saldo > 0.01 ? `Saldo de esta ficha · ${saldoLabel}` : 'Sin cuotas abiertas en esta ficha.')))
-          }
-          placeholder={selected ? 'Leyendo la deuda de LILA…' : 'Se calculan al elegir el socio'}
-          readOnly
-          aria-readonly="true"
-          aria-live="polite"
-          tabIndex={-1}
-          style={{ resize: 'none' }}
-        />
-      </label>
+        </>}
+      </section>}
+      {booksReady && eligible && isSupabaseConfigured && <FamilyReinstatementWizard
+        key={reviewed.id}
+        member={reviewed}
+        onBusyChange={setBusy}
+        onCancel={onClose}
+        canReviewFamily={canReviewFamily}
+        onCompleted={async result => {
+          setCompleted(true);
+          await onCompleted?.(result);
+        }}
+      />}
+      {booksReady && eligible && !isSupabaseConfigured && <p role="alert">
+        Conectá la base del club para revisar y confirmar esta reincorporación.
+      </p>}
+      <details style={{ marginBottom: '0.85rem' }}>
+        <summary>Ver antecedentes, movimientos y opciones administrativas</summary>
+        {selected && <ReactivacionCuenta member={reviewed || selected} lista={booksReady} movimientos={booksReady ? reviewed?.feeLedgerLines || [] : null} />}
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginBottom: '0.85rem' }}>
         <button
           type="button"
@@ -1047,68 +902,14 @@ export function MemberReactivateModal({
           <Sparkles size={14} aria-hidden="true" />
           Que JEV busque
         </button>
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          onClick={downloadDebtPdf}
-          disabled={busy || pdfBusy || !selected}
-        >
-          <FileDown size={14} aria-hidden="true" />
-          {pdfBusy ? 'PDF…' : 'Descargar PDF de meses'}
-        </button>
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '0.65rem' }}>
-        <label className="form-group" style={{ display: 'block' }}>
-          <span className="form-label">Descuento</span>
-          <input
-            className="form-input"
-            type="number"
-            min="0"
-            step="1"
-            value={discountInput}
-            onChange={(e) => setDiscountInput(e.target.value)}
-            disabled={busy || !selected}
-            placeholder="0"
-          />
-        </label>
-        <label className="form-group" style={{ display: 'block' }}>
-          <span className="form-label">Por qué se descuenta</span>
-          <input
-            className="form-input"
-            value={discountDetail}
-            onChange={(e) => setDiscountDetail(e.target.value)}
-            disabled={busy || !selected}
-            placeholder="Detalle, si hay descuento"
-          />
-        </label>
-      </div>
-      <p style={{ margin: '-0.35rem 0 0.85rem', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-        El grupo y la deuda van en tablas aparte. Se cobra el saldo de Connect. Si Connect está en cero, se cobra la deuda del corte. El descuento no cambia el capital.
-      </p>
-
-      <label className="form-group" style={{ display: 'block', marginBottom: '0.85rem' }}>
-        <span className="form-label">Detalle {reason?.id === 'otro' ? '*' : ''}</span>
-        <textarea
-          className="form-input"
-          rows={2}
-          value={detail}
-          onChange={(e) => setDetail(e.target.value)}
-          placeholder={reason?.id === 'otro' ? 'Contá el motivo' : 'Nota o expediente, si hace falta'}
-          disabled={busy}
-          style={{ resize: 'vertical' }}
-        />
-      </label>
-
+      </details>
       {error ? <p className="conc-error" role="alert">{error}</p> : null}
-
-      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+      {(!booksReady || !eligible) && <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
         <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>
           Cancelar
         </button>
-        <button type="button" className="btn btn-emerald" onClick={confirm} disabled={busy || !selected || !reason || !eligible || !booksReady}>
-          {busy ? 'Guardando…' : 'Confirmar reactivación'}
-        </button>
-      </div>
+      </div>}
     </ModalDialog>
     {lilaOpen && selected ? (
       <Suspense fallback={null}>

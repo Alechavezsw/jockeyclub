@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../lib/supabase', () => ({ isSupabaseConfigured: true }));
 
+const { revertDuesPayment } = vi.hoisted(() => ({ revertDuesPayment: vi.fn() }));
 const registrarCobroPos = vi.fn();
 const registrarCobro = vi.fn();
 const findDuesJournalBySourceId = vi.fn(async () => null);
@@ -18,7 +19,7 @@ vi.mock('../../data/repos', async () => {
     findDuesJournalBySourceId: (...args) => findDuesJournalBySourceId(...args),
     patchMemberPaymentChargeScope: vi.fn(async () => null),
     quitarRecargoCuota: vi.fn(),
-    revertDuesPayment: vi.fn(),
+    revertDuesPayment,
   };
 });
 
@@ -122,4 +123,15 @@ describe('B9 persist POS atómico', () => {
     expect(addJournalEntry).not.toHaveBeenCalled();
     expect(saved.authorized).toBe(true);
   }, 15000);
+});
+
+
+it('mantiene ficha, libro y diario cuando un cobro acreditado se deriva a conciliación', async () => {
+  const review = { reviewPending: true, message: 'En conciliación' };
+  revertDuesPayment.mockResolvedValueOnce(review);
+  const payment = { id: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', status: 'void', voidReason: 'Revisar la devolución' };
+  const handlers = { setMembers: vi.fn(), updateMember: vi.fn(), addJournalEntry: vi.fn(), onAccountEntry: vi.fn() };
+  const result = await persistDuesCollection({ member: { id: 'socio' }, payment }, handlers);
+  expect(result).toEqual(review);
+  for (const handler of Object.values(handlers)) expect(handler).not.toHaveBeenCalled();
 });

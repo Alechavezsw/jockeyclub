@@ -58,6 +58,7 @@ beforeAll(async () => {
   await query(migration('20261206100729_auditoria_familias_inactivos'));
   await query(migration('20261206102515_reactivacion_operativa_desde_padron'));
   await query(migration('20261206104205_acelerar_busqueda_padron_y_auditoria'));
+  await query(migration('20261206124208_auditoria_familiar_filtro_normalizado'));
 }, 120000);
 
 beforeEach(async () => {
@@ -77,6 +78,15 @@ beforeEach(async () => {
 afterAll(async () => { client?.release(); if (ctx) await stopEmbeddedPostgres(ctx); });
 
 describe('auditar y remediar familias desde Connect', () => {
+  it('acepta los filtros históricos vacíos o con espacios al buscar y al listar', async () => {
+    for (const search of ['', '101']) {
+      const pendientes = await cases('pendientes', search);
+      expect(await cases(null, search)).toEqual(pendientes);
+      expect(await cases('  ', search)).toEqual(pendientes);
+      expect(await cases(' inactivos ', search)).toEqual(await cases('inactivos', search));
+    }
+    await expect(cases('desconocido')).rejects.toThrow(/Filtro de revisión inválido/);
+  });
   it('la búsqueda acotada conserva el mismo caso y versión que la lista completa', async () => {
     await query(`update members set meta=meta || '{"familyPrincipalNumber":"303"}'::jsonb where member_number='101'`);
     const all = await cases('inactivos');

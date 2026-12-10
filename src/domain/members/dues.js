@@ -18,11 +18,13 @@ import {
 import { discountOnAmount, resolveDiscountRules } from '../accounting/discountApplication';
 import { familyPrincipalOf, isFamilyDependent, isTitularMember, memberNumberOf } from './households';
 import { familyDependentShouldLeave } from './familyStanding';
+import { isSocialBillingExcluded } from './socialBillingExclusion';
 import { todayAR } from '../../lib/arDate';
 import { money } from '../money';
 import { activeDuesPeriodAdjustments, applyDuesPeriodAdjustments } from './duesPeriodAdjustments';
 import { applyFrozenDuesPeriods } from './frozenDuesAgreement';
 import { applyMemberPaymentPlan } from './paymentPlan';
+import { ordinaryDuesMember, REINSTATEMENT_PERIOD_HOLD_REASON } from './familyReinstatementPlan';
 import {
   duesMonthLabel,
   firstSocialQuotaLabel,
@@ -33,7 +35,9 @@ import {
 } from './duesImputations';
 import {
   collectionChoicesFromFeeLedger,
+  verifiedDuesTariffRemainders,
   feeLedgerPendingCapital,
+  duesOpenPeriodsFromFeeLedger,
   listFeeLedgerAdminReconcileClears,
   socialExigibleCapitalForCollect,
   tennisLedgerByDueOn,
@@ -1166,9 +1170,9 @@ export function openPeriodUncoveredCapital(member, dueOn, openCapital, {
   const ficha = money(Math.max(0, Number(member?.outstandingBalance) || 0));
   // El snapshot guarda en `capital` lo que falta. Si el cobro de ese mes es más grande
   // que ese resto (y la ficha sigue debiendo), el cobro ya está descontado: no se resta otra vez.
-  const remainderAlreadyNet = !hasOpenField
-    && ficha > 0.01
-    && paid > money(cap * 1.1) + 0.01;
+  const remainderAlreadyNet = verifiedDuesTariffRemainders(member)
+    .some((remainder) => remainder.dueOn === target && (remainder.periodCapitalOpen ?? remainder.capitalOpen) === cap)
+    || (!hasOpenField && ficha > 0.01 && paid > money(cap * 1.1) + 0.01);
   let rem = remainderAlreadyNet ? cap : money(Math.max(0, cap - paidExtra));
   if (rem <= 0.01) return 0;
 
@@ -1380,6 +1384,35 @@ export function socialDuesStoredBalance(member, { entries = [] } = {}) {
   // no el capital_open crudo. Sin períodos, la ficha.
   if (periodsHydrated) return money(Math.max(outstanding, uncovered));
   return Math.max(outstanding, openCap);
+}
+
+/** Remanente de la fila combinada que el auxiliar identifica como tenis. */
+export function confirmedTennisRemainder(member) {
+  const covered = new Set((member?.settledSocialDueOns || []).map(date => date.slice(0, 7)));
+  const openByMonth = new Map();
+  const protectedOpen = new Map();
+  const socialMonths = new Set(duesOpenPeriodsFromFeeLedger(member, { chargeScope: 'social' })
+    .map(row => row.dueOn.slice(0, 7)));
+  for (const row of duesOpenPeriodsOf(member) || []) {
+    if (!row || row.voidedAt) continue;
+    const month = String(row.dueOn || row.due_on || '').slice(0, 7);
+    const open = Number(row.capitalOpen ?? row.capital_open) || 0;
+    if (open <= 0) continue;
+    if (covered.has(month)) openByMonth.set(month, (openByMonth.get(month) || 0) + open);
+    else if (isSocialBillingExcluded(member, month) && !socialMonths.has(month)
+      && (Number(row.lateBase ?? row.late_base) || 0) <= 0.009) {
+      protectedOpen.set(month, (protectedOpen.get(month) || 0) + open);
+    }
+  }
+  let total = 0;
+  for (const row of tennisLedgerByDueOn(member).values()) {
+    const month = row.dueOn.slice(0, 7);
+    const protectedCapital = protectedOpen.get(month) || 0;
+    // La exclusión no es un pago social. Exigir coincidencia exacta del período deportivo.
+    total += covered.has(month) ? Math.min(openByMonth.get(month) || 0, row.pending)
+      : protectedCapital > 0.009 && Math.abs(protectedCapital - row.pending) <= 0.01 ? protectedCapital : 0;
+  }
+  return money(total);
 }
 
 function socialDuesAmountDue(member, todayStart) {
@@ -1902,6 +1935,15 @@ export function memberCoveredDueOns(member, { chargeScope = 'all' } = {}) {
     if (!due || !(cap > 0.01)) continue;
     if (openPeriodUncoveredCapital(member, due, cap, { periodRow: row }) > 0.01) set.delete(due);
   }
+  if (scope !== 'addon') {
+    const tennis = scope === 'all' ? tennisLedgerByDueOn(member) : null;
+    for (const date of member?.settledSocialDueOns || []) {
+      const month = date.slice(0, 7);
+      if (tennis?.get(month + '-10')?.pending > 0.009) continue;
+      set.add(month);
+      push(date);
+    }
+  }
   return set;
 }
 
@@ -1983,7 +2025,8 @@ function rewriteJoinFeeRows(member, rows) {
 
 function dueOnAlreadyCovered(dueOn, coveredDueOns) {
   if (!coveredDueOns || coveredDueOns.size === 0) return false;
-  return coveredDueOns.has(String(dueOn || '').slice(0, 10));
+  const date = String(dueOn || '').slice(0, 10);
+  return coveredDueOns.has(date) || coveredDueOns.has(date.slice(0, 7));
 }
 
 /**
@@ -2526,6 +2569,9 @@ export function reactivateChargeQuote(member, { ledgerLines = null, corte = null
 
 /** Deuda del corte 3 nov, guardada en Connect. Si la ficha ya tiene saldo, manda Connect. */
 export function lilaCorteDebtChoices(member) {
+  const formalPlan = member?.familyReinstatementPlan;
+  if (member?.meta?.reincorporationRequestId || member?.reincorporationRequestId
+    || (formalPlan?.id && formalPlan.memberId === member?.id && formalPlan.status === 'paid')) return null;
   const row = member?.lilaDeudaCorte;
   const total = money(row?.total);
   const ficha = money(Math.max(0, Number(member?.outstandingBalance) || 0));
@@ -2547,7 +2593,12 @@ export function lilaCorteDebtChoices(member) {
 }
 
 export function collectionPeriodChoices(member, today = new Date(), { chargeScope = 'all' } = {}) {
-  const withPlan = (rows) => applyMemberPaymentPlan(member, rows);
+  member = ordinaryDuesMember(member);
+  const withPlan = (rows) => applyMemberPaymentPlan(member, rows).map(row => (
+    row.chargeScope !== 'abono_tenis' && member?.reinstatementCoveredMonths?.includes(String(row.dueOn).slice(0, 7))
+      ? { ...row, reinstatementCollectionHold: true, needsReview: true, reviewReason: REINSTATEMENT_PERIOD_HOLD_REASON }
+      : row
+  ));
   const kept = lilaReactivatePeriodChoices(member);
   if (kept && (chargeScope === 'all' || chargeScope === 'social')) return withPlan(kept);
   const corte = lilaCorteDebtChoices(member);
@@ -2581,7 +2632,8 @@ function baseCollectionPeriodChoices(member, today = new Date(), { chargeScope =
   // Si ficha = 0, el pending del auxiliar es conciliación histórica — no reabre cobro.
   const fichaBalance = money(Math.max(0, Number(member?.outstandingBalance) || 0));
   const hasLedger = Array.isArray(member?.feeLedgerLines) && member.feeLedgerLines.length > 0;
-  if ((scope === 'social' || scope === 'all') && fichaBalance > 0.01 && hasLedger) {
+  if ((scope === 'social' || scope === 'all') && hasLedger
+    && (fichaBalance > 0.01 || verifiedDuesTariffRemainders(member).length > 0)) {
     const ledgerChoices = collectionChoicesFromFeeLedger(member, paidOn, {
       // 'all' permite una sola operación con cuota + tenis sin sumar mora a tenis.
       // 'social' se conserva para cotizaciones de cuota social exclusivamente.
@@ -2727,7 +2779,8 @@ function socialMonthIsNotAdvance(member, dueOn, paidSet) {
 export function advanceSocialPeriodChoices(member, today = new Date(), {
   months = ADVANCE_SOCIAL_MONTHS,
 } = {}) {
-  if (!member || isDuesExemptMember(member) || isFamilyDependent(member)) return [];
+  // No ofrecer cuotas nuevas a un titular excluido; sus obligaciones históricas siguen cobrables.
+  if (!member || isSocialBillingExcluded(member) || isDuesExemptMember(member) || isFamilyDependent(member)) return [];
   const paidOn = startOfDay(today);
   const paidSet = memberCoveredDueOns(member, { chargeScope: 'social' });
   const day = duesDueDayForMember(member);
@@ -2738,6 +2791,7 @@ export function advanceSocialPeriodChoices(member, today = new Date(), {
     const cursor = new Date(paidOn.getFullYear(), paidOn.getMonth() + step, 1);
     const dueOn = toISODate(duesDateOnDueDay(cursor.getFullYear(), cursor.getMonth(), day));
     if (String(dueOn).slice(0, 7) <= currentKey) continue;
+    if (isSocialBillingExcluded(member, dueOn)) continue;
     if (socialMonthIsNotAdvance(member, dueOn, paidSet)) continue;
     if (duesPeriodMonthStarted(dueOn, paidOn)) continue;
     const choice = periodChoiceFromDue(member, dueOn, paidOn, 'advance', { chargeScope: 'social' });
@@ -2758,7 +2812,7 @@ export function advanceSocialPeriodChoices(member, today = new Date(), {
 
 /** Meses exigibles más los adelantos. El adelanto no entra si nadie lo eligió. */
 export function choicesForCollection(member, today = new Date(), options = {}) {
-  const owed = collectionPeriodChoices(member, today, options);
+  const owed = collectionPeriodChoices(member, today, options).filter(row => !row.reinstatementCollectionHold);
   if (normalizeDuesChargeScope(options.chargeScope) === 'addon') return owed;
   const seen = new Set(owed.map((row) => String(row.dueOn).slice(0, 10)));
   return [

@@ -1,5 +1,8 @@
+import { isOperationalMember } from '../../domain/members/operationalVisibility';
+import { isHistoricalDuplicateMember } from '../../domain/members/memberDuplicates';
+import PendingFamilyEnrollment from './PendingFamilyEnrollment';
 import { usePoolGateHolder } from '../../hooks/usePoolGateHolder';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft, User, CreditCard, Users, Wallet, DoorOpen, CalendarDays, Receipt,
@@ -10,6 +13,9 @@ import {
 } from 'lucide-react';
 import MemberColoniaPanel from './MemberColoniaPanel';
 import MemberPaymentPlanSection from './MemberPaymentPlanSection';
+import FamilyReinstatementPlanSection from './FamilyReinstatementPlanSection';
+import { useFamilyReinstatementPlan } from '../../hooks/useFamilyReinstatementPlan';
+import { ordinaryDuesMember } from '../../domain/members/familyReinstatementPlan';
 import { planImputationsForDueOns } from '../../domain/members/paymentPlan';
 import { coloniaBadgeForHouseholdMember } from '../../domain/colonia/coloniaPortal';
 import { isSupabaseConfigured } from '../../lib/supabase';
@@ -39,7 +45,7 @@ import {
   membershipTenureLabel,
   shouldOfferVitalicio,
 } from '../../domain/members/membership';
-import { canAdjustMemberBalance, canChangeHouseholdTitularidad, canRemoveDuesSurcharge, canVoidDuesPayment, hasSystemAdminRole } from '../../domain/auth/roles';
+import { canAdjustMemberBalance, canChangeHouseholdTitularidad, canCollectDues, canRemoveDuesSurcharge, canVoidDuesPayment, hasSystemAdminRole } from '../../domain/auth/roles';
 import { profileEmailDisplay } from '../../domain/messaging/clubMailSearch';
 import { useAuth } from '../../context/AuthContext';
 import { formatDateTimeAR, formatInstantAR, todayISODateAR } from '../../lib/arDate';
@@ -488,6 +494,8 @@ function applyRegularidadForm(person, form) {
 }
 
 /** Perfil institucional completo del socio titular. */
+const NO_ENROLLMENTS = [];
+
 export default function MemberProfilePanel({
   member,
   members = [],
@@ -541,6 +549,8 @@ export default function MemberProfilePanel({
   const [cardMember, setCardMember] = useState(null);
   const [familyEdit, setFamilyEdit] = useState(null);
   const [familyEditMsg, setFamilyEditMsg] = useState('');
+  const [familySaving, setFamilySaving] = useState(false);
+  const familySaveLock = useRef(false);
   const [familyFix, setFamilyFix] = useState(null);
   const [familyFixBusy, setFamilyFixBusy] = useState(false);
   const [familyFixMsg, setFamilyFixMsg] = useState('');
@@ -564,7 +574,8 @@ export default function MemberProfilePanel({
   const [householdReady, setHouseholdReady] = useState(false);
   const [householdEpoch, setHouseholdEpoch] = useState(0);
   const [groupPrincipal, setGroupPrincipal] = useState({ memberId: '', number: '' });
-  const [coloniaEnrollments, setColoniaEnrollments] = useState([]);
+  const [enrollments, setEnrollments] = useState(null);
+  const coloniaEnrollments = enrollments && enrollments.memberId === member?.id ? enrollments.rows : NO_ENROLLMENTS;
   const [accountExtras, setAccountExtras] = useState({ pileta: [], colonia: [] });
   const [attendanceRows, setAttendanceRows] = useState({ pileta: [], colonia: [], ready: false });
   const profileBodyRef = useRef(null);
@@ -572,9 +583,10 @@ export default function MemberProfilePanel({
   const [duesAdjustments, setDuesAdjustments] = useState(null);
   const [duesBooks, setDuesBooks] = useState(null);
   const [planReload, setPlanReload] = useState(0);
+  const familyPlanState = useFamilyReinstatementPlan(member, { reloadToken: planReload });
   const [lilaCorte, setLilaCorte] = useState(null);
   const setMembersRef = useRef(setMembers);
-  setMembersRef.current = setMembers;
+  useEffect(() => { setMembersRef.current = setMembers; }, [setMembers]);
   const [searchParams, setSearchParams] = useSearchParams();
   const needLedger = !selfService && (section === 'movimientos' || section === 'trazabilidad');
   const { version: cobrosSnapshotVersion } = useSnapshots(
@@ -589,8 +601,6 @@ export default function MemberProfilePanel({
     return true;
   });
   const canCollect = !selfService && Boolean(setMembers || updateMember);
-  const canDropMonth = ['admin', 'superadmin'].includes(String(role || '').toLowerCase())
-    || (Array.isArray(roles) && roles.some((item) => ['admin', 'superadmin'].includes(String(item?.roleKey || item?.key || item?.role || item || '').toLowerCase())));
   const canRegularize = !selfService && isSupabaseConfigured && canAdjustMemberBalance({ roles, role });
   const disciplineOptions = useMemo(() => {
     const fromCatalog = getDisciplineOptions(disciplineCatalog);
@@ -753,20 +763,20 @@ export default function MemberProfilePanel({
   /** Colonia del hogar (cuenta independiente; no toca outstanding_balance). */
   useEffect(() => {
     if (!member?.id || !isSupabaseConfigured) {
-      setColoniaEnrollments([]);
+      setEnrollments(null);
       return undefined;
     }
     let cancelled = false;
     (async () => {
       try {
         if (typeof repos.coloniaListForMember !== 'function') {
-          if (!cancelled) setColoniaEnrollments([]);
+          if (!cancelled) setEnrollments(null);
           return;
         }
         const res = await repos.coloniaListForMember(member.id);
-        if (!cancelled) setColoniaEnrollments(res?.enrollments || []);
+        if (!cancelled) setEnrollments({ memberId: member.id, rows: res?.enrollments || [] });
       } catch {
-        if (!cancelled) setColoniaEnrollments([]);
+        if (!cancelled) setEnrollments(null);
       }
     })();
     return () => { cancelled = true; };
@@ -789,15 +799,16 @@ export default function MemberProfilePanel({
         : Promise.resolve([]),
     ]).then(([pileta, coloniaPays, coloniaDays]) => {
       if (cancelled) return;
-      setAccountExtras({ pileta: pileta || [], colonia: coloniaPays || [] });
-      setAttendanceRows({ pileta: pileta || [], colonia: coloniaDays || [], ready: true });
+      setAccountExtras({ memberId: member.id, pileta: pileta || [], colonia: coloniaPays || [] });
+      setAttendanceRows({ memberId: member.id, pileta: pileta || [], colonia: coloniaDays || [], ready: true });
     });
     return () => { cancelled = true; };
   }, [section, member?.id, member?.memberId, coloniaEnrollments]);
 
+  const recoverySearch = titularidad?.recovery === true;
   const titularidadQuery = titularidad?.query || '';
   useEffect(() => {
-    if (!titularidad || titularidad.step === 'menu') {
+    if (!titularidad?.step || titularidad.step === 'menu') {
       setTitularidadHits([]);
       setTitularidadSearch(false);
       return undefined;
@@ -805,7 +816,8 @@ export default function MemberProfilePanel({
     const raw = String(titularidadQuery || '').trim();
     const digits = raw.replace(/\D/g, '');
     const enough = raw.length >= 2 || digits.length >= 2;
-    if (!enough || !isSupabaseConfigured || typeof repos.searchMembersDirectory !== 'function') {
+    const search = recoverySearch ? repos.searchMembersHistorical : repos.searchMembersDirectory;
+    if (!enough || !isSupabaseConfigured || typeof search !== 'function') {
       setTitularidadHits([]);
       setTitularidadSearch(false);
       return undefined;
@@ -813,12 +825,15 @@ export default function MemberProfilePanel({
     let cancelled = false;
     const timer = window.setTimeout(() => {
       setTitularidadSearch(true);
-      repos.searchMembersDirectory(raw, { limit: 8 })
+      search(raw, { limit: 8 })
         .then((rows) => {
           if (!cancelled) setTitularidadHits(rows || []);
         })
-        .catch(() => {
-          if (!cancelled) setTitularidadHits([]);
+        .catch((err) => {
+          if (!cancelled) {
+            setTitularidadHits([]);
+            if (recoverySearch) setTitularidadMsg(err?.message || 'No se pudo consultar el padrón.');
+          }
         })
         .finally(() => {
           if (!cancelled) setTitularidadSearch(false);
@@ -828,7 +843,7 @@ export default function MemberProfilePanel({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [titularidad, titularidadQuery]);
+  }, [titularidad?.step, titularidadQuery, recoverySearch]);
 
   const familyGroup = useMemo(() => {
     const titular = householdExtras.find((row) => memberNumberOf(row) === householdPrincipal)
@@ -1014,7 +1029,7 @@ export default function MemberProfilePanel({
     return { savedRows, effective, pending };
   };
 
-  const openAddFamily = () => {
+  const openAddFamily = useCallback(() => {
     setFamilyEditMsg('');
     setFamilyEdit({
       isNew: true,
@@ -1030,12 +1045,36 @@ export default function MemberProfilePanel({
         disciplines: [],
         photo: '',
         relationship: 'Grupo familiar',
-        memberId: allocateNextMemberNumber(members),
+        id: crypto.randomUUID(),
+        memberId: isSupabaseConfigured ? '' : allocateNextMemberNumber(members),
         regularidadStart: false,
         regularidadEnd: false,
       },
     });
-  };
+  }, [defaultFamilyTier, members]);
+
+  useEffect(() => {
+    if (!profileMemberId || !canEditFamily || searchParams.get('agregarIntegrante') !== '1') return;
+    setSection('familia');
+    openAddFamily();
+    setSearchParams(prev => {
+      const next = new URLSearchParams(prev);
+      next.delete('agregarIntegrante');
+      return next;
+    }, { replace: true });
+  }, [profileMemberId, canEditFamily, searchParams, openAddFamily, setSearchParams]);
+
+  useEffect(() => {
+    if (!profileMemberId || !canChangeTitularidad || searchParams.get('recuperarGrupo') !== '1') return;
+    setSection('familia');
+    setTitularidadMsg('');
+    setTitularidad({ step: 'sumar', recovery: true, query: '', host: null, reason: '' });
+    setSearchParams(prev => {
+      const next = new URLSearchParams(prev);
+      next.delete('recuperarGrupo');
+      return next;
+    }, { replace: true });
+  }, [profileMemberId, canChangeTitularidad, searchParams, setSearchParams]);
 
   const traceFamilyMove = async (person, next) => {
     const entry = next?.meta?.familyGroupCorrection;
@@ -1119,13 +1158,31 @@ export default function MemberProfilePanel({
         if ((familyRows || []).some((row) => memberNumberOf(row) === number)) {
           throw new Error('Esa persona ya está en este grupo.');
         }
+        if (titularidad.recovery) {
+          if (isHistoricalDuplicateMember(target) || /fallec|defunci|difunt/i.test([target.bajaMotivo, target.meta?.bajaMotivo, target.meta?.bajaKind].join(' '))) {
+            throw new Error('La ficha es histórica o registra fallecimiento. Revisá su identidad antes de vincularla.');
+          }
+          if (isOperationalMember(target) && !isOperationalMember(member)) {
+            throw new Error('Esta persona está activa. Primero reincorporá al titular para conservar el acceso del integrante.');
+          }
+          const prior = familyPrincipalOf(target);
+          if (householdPrincipal !== profileMemberId || (prior && prior !== number)) {
+            throw new Error('La ficha pertenece a otro titular. Revisá el vínculo en la sección Familia.');
+          }
+          if (await repos.hasHouseholdDependents(number)) {
+            throw new Error('Esta persona tiene integrantes a cargo. Revisá su grupo antes de vincularla.');
+          }
+        }
         const next = correctedFamilyLink(target, {
           principalNumber: householdPrincipal,
           groupName: shownGroupName || `Grupo ${householdPrincipal}`,
           reason,
           actorName,
         });
-        await updateMember(next);
+        const saved = await updateMember(next);
+        if (titularidad.recovery && (!saved || familyPrincipalOf(saved) !== householdPrincipal)) {
+          throw new Error('La base no confirmó el vínculo. Consultá nuevamente la ficha.');
+        }
         await traceFamilyMove(target, next);
       }
       setTitularidad(null);
@@ -1139,26 +1196,16 @@ export default function MemberProfilePanel({
 
   const persistNewFamilyMember = async (form) => {
     const host = familyGroup.titular || member;
-    const principalId = familyPrincipalOf(host) || memberNumberOf(host);
-    const requested = String(form.memberId || '').replace(/\D/g, '');
-    let memberId = requested || allocateNextMemberNumber(members);
-    if (!requested && typeof repos.nextClubMemberNumber === 'function') {
-      try {
-        memberId = await repos.nextClubMemberNumber(members);
-      } catch {
-        /* correlativo local solo sin nube */
-      }
+    const principalId = householdPrincipal || familyPrincipalOf(host) || memberNumberOf(host);
+    const requested = String(form.memberId || '').trim();
+    if (isSupabaseConfigured) {
+      const certs = applyRegularidadForm({}, form);
+      const rows = await repos.persistAltaHousehold(principalId, { ...form, regularidadCertificates: certs.regularidadCertificates });
+      setMembers?.(prev => [...rows, ...prev.filter(row => row.id !== rows[0].id)], { alreadyPersisted: true });
+      return null;
     }
-    if (isSupabaseConfigured && typeof repos.getMemberByNumber === 'function') {
-      try {
-        const existing = await repos.getMemberByNumber(memberId);
-        if (existing) return 'Ya existe un socio con esa credencial.';
-      } catch {
-        /* si falla el lookup, el upsert de abajo responde */
-      }
-    } else if (findMemberByNumber(members, memberId)) {
-      return 'Ya existe un socio con esa credencial.';
-    }
+    const memberId = requested || allocateNextMemberNumber(members);
+    if (findMemberByNumber(members, memberId)) return 'Ya existe un socio con esa credencial.';
     const groupName = host?.familyGroupName || member?.familyGroupName || `Grupo ${principalId}`;
     const principalNum = Number.parseInt(principalId, 10);
     const familyPrincipalNumber = Number.isFinite(principalNum) ? principalNum : principalId;
@@ -1198,34 +1245,6 @@ export default function MemberProfilePanel({
         regularidadCertificates: withCerts.regularidadCertificates,
       }),
     };
-
-    if (isSupabaseConfigured) {
-      if (typeof repos.upsertMember !== 'function') {
-        return 'No hay conexión con la base para guardar el integrante.';
-      }
-      let saved;
-      try {
-        saved = await repos.upsertMember(newMember);
-      } catch (err) {
-        return err?.message || 'No se pudo guardar el integrante en la base.';
-      }
-      if (host && !familyPrincipalOf(host) && typeof updateMember === 'function') {
-        await updateMember({
-          ...host,
-          familyPrincipalNumber,
-          familyGroupName: groupName,
-          updatedAt: new Date().toISOString(),
-        });
-      }
-      if (typeof setMembers === 'function' && saved) {
-        setMembers((prev) => {
-          const id = memberNumberOf(saved);
-          const without = (prev || []).filter((row) => memberNumberOf(row) !== id);
-          return [saved, ...without];
-        });
-      }
-      return null;
-    }
 
     if (setMembers) {
       setMembers((prev) => [newMember, ...(prev || [])]);
@@ -1652,13 +1671,14 @@ export default function MemberProfilePanel({
   const status = STATUS_COPY[member.status] || STATUS_COPY.pending;
   const appAccess = memberAppAccess(member);
   const duesExempt = isDuesExemptMember(member);
-  const duesBooksReady = selfService || !isSupabaseConfigured || duesBooks !== null;
-  const duesStanding = memberDuesStandingSummary({
+  const duesBooksReady = (selfService || !isSupabaseConfigured || duesBooks !== null) && familyPlanState.ready;
+  const duesStanding = memberDuesStandingSummary(ordinaryDuesMember({
     ...member,
+    familyReinstatementPlan: familyPlanState.plan,
     ...(Array.isArray(duesAdjustments) ? { duesPeriodAdjustments: duesAdjustments } : {}),
     ...(duesBooks?.lines?.length ? { feeLedgerLines: duesBooks.lines } : {}),
     ...(duesBooks?.agreement ? { frozenDuesAgreement: duesBooks.agreement } : {}),
-  });
+  }));
   const balance = duesStanding.clear ? 0 : duesStanding.totalDebt;
   const hasDebt = !duesStanding.clear && balance > 0;
   const debtMonthCount = (duesStanding.months || []).length;
@@ -1721,6 +1741,8 @@ export default function MemberProfilePanel({
 
   return (
     <div className="glass-card fade-in member-profile">
+      {familyPlanState.error && <p role="alert">{familyPlanState.error} <button type="button" className="btn btn-secondary btn-sm" onClick={familyPlanState.reload}>Volver a consultar el plan</button></p>}
+      {familyPlanState.plan?.status === 'active' && <p className="mp-balance-hint">Plan de reincorporación vigente · pendiente {formatCurrency(familyPlanState.plan.outstandingAmount)}. <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSection('plan')}>Ver calendario del plan</button></p>}
       <header className="mp-hero">
         <div className="mp-hero-main">
           <div className="mp-hero-toolbar">
@@ -2565,6 +2587,13 @@ export default function MemberProfilePanel({
                 </div>
               ) : null}
             </div>
+            {isSupabaseConfigured && canEditFamily && member?.id && householdPrincipal === memberNumberOf(member) && (
+              <PendingFamilyEnrollment key={member.id} titular={member} onComplete={rows => {
+                const ids = new Set(rows.map(row => row.id));
+                setMembers?.(prev => [...rows, ...prev.filter(row => !ids.has(row.id))], { alreadyPersisted: true });
+                setHouseholdEpoch(n => n + 1);
+              }} />
+            )}
             {!householdReady ? (
               <p className="mp-family-loading" role="status" aria-live="polite">
                 <Loader2 size={16} className="mp-family-loading-spin" />
@@ -2764,16 +2793,27 @@ export default function MemberProfilePanel({
         )}
 
         {section === 'plan' && (
-          <MemberPaymentPlanSection
-            member={member}
-            ledgerLines={duesBooks?.lines || []}
-            agreement={duesBooks?.agreement || null}
-            corte={lilaCorte?.deuda || null}
-            adjustments={duesAdjustments}
-            formatCurrency={formatCurrency}
-            selfService={selfService}
-            onCollect={() => setCollectOpen(true)}
-            reloadToken={planReload}
+          <FamilyReinstatementPlanSection key={member.id} member={member} planState={familyPlanState}
+            formatCurrency={formatCurrency} selfService={selfService}
+            canCollect={canCollect && canCollectDues({ roles, role })}
+            onPaid={async () => {
+              const fresh = await repos.getMember(member.id, { withPayments: true });
+              if (fresh) {
+                setMembers?.(previous => (previous || []).map(row => row.id === fresh.id ? { ...row, ...fresh } : row));
+              }
+              setPlanReload(value => value + 1);
+            }}
+            empty={<MemberPaymentPlanSection
+              member={member}
+              ledgerLines={duesBooks?.lines || []}
+              agreement={duesBooks?.agreement || null}
+              corte={lilaCorte?.deuda || null}
+              adjustments={duesAdjustments}
+              formatCurrency={formatCurrency}
+              selfService={selfService}
+              onCollect={() => setCollectOpen(true)}
+              reloadToken={planReload}
+            />}
           />
         )}
 
@@ -2914,12 +2954,16 @@ export default function MemberProfilePanel({
                               voidedById: user?.id || null,
                               reason,
                             });
-                            await persistDuesVoid(result, {
+                            const outcome = await persistDuesVoid(result, {
                               setMembers,
                               updateMember,
                               addJournalEntry,
                               onAccountEntry,
                             });
+                            if (outcome?.reviewPending) {
+                              setCollectFlash(outcome.message);
+                              return;
+                            }
                             if (isSupabaseConfigured && member?.id && typeof repos.getMember === 'function') {
                               const fresh = await repos.getMember(member.id, { withPayments: true }).catch(() => null);
                               const lines = member.memberId && typeof repos.listFeeLedgerLinesByMemberNumber === 'function'
@@ -2978,8 +3022,8 @@ export default function MemberProfilePanel({
         {section === 'cuenta' && (
           <CuentaCorriente
             payments={member?.paymentHistory || []}
-            pileta={accountExtras.pileta}
-            colonia={accountExtras.colonia}
+            pileta={accountExtras.memberId === member?.id ? accountExtras.pileta : []}
+            colonia={accountExtras.memberId === member?.id ? accountExtras.colonia : []}
             formatCurrency={formatCurrency}
           />
         )}
@@ -3004,7 +3048,7 @@ export default function MemberProfilePanel({
 
         {section === 'asistencia' && (
           <AsistenciaSocio
-            ready={attendanceRows.ready}
+            ready={attendanceRows.memberId === member?.id && attendanceRows.ready}
             pileta={attendanceRows.pileta}
             colonia={attendanceRows.colonia}
             bookings={bookings}
@@ -3333,7 +3377,7 @@ export default function MemberProfilePanel({
 
       {familyEdit ? (
         <ModalDialog
-          onClose={() => setFamilyEdit(null)}
+          onClose={() => { if (!familySaveLock.current) setFamilyEdit(null); }}
           labelledBy="family-edit-title"
           contentClassName="modal-content glass-panel"
           contentStyle={{
@@ -3348,7 +3392,7 @@ export default function MemberProfilePanel({
             <h4 id="family-edit-title" className="serif-font" style={{ margin: 0, fontSize: '1.15rem', color: 'var(--text-gold)' }}>
               {familyEdit.isNew ? 'Agregar integrante' : 'Editar integrante'}
             </h4>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setFamilyEdit(null)}>
+            <button type="button" className="btn btn-secondary btn-sm" disabled={familySaving} onClick={() => setFamilyEdit(null)}>
               <X size={14} /> Cerrar
             </button>
           </div>
@@ -3363,6 +3407,9 @@ export default function MemberProfilePanel({
                 setFamilyEditMsg('El nombre es obligatorio.');
                 return;
               }
+              if (familySaveLock.current) return;
+              familySaveLock.current = true;
+              setFamilySaving(true);
               void (async () => {
                 if (familyEdit.isNew) {
                   const error = await persistNewFamilyMember({ ...form, name });
@@ -3402,7 +3449,8 @@ export default function MemberProfilePanel({
                 }
                 setFamilyEdit(null);
                 setHouseholdEpoch((n) => n + 1);
-              })();
+              })().catch(error => setFamilyEditMsg(error.message || 'No se pudo guardar el integrante.'))
+                .finally(() => { familySaveLock.current = false; setFamilySaving(false); });
             }}
           >
             <div className="mp-edit-field" style={{ gridColumn: '1 / -1' }}>
@@ -3437,6 +3485,7 @@ export default function MemberProfilePanel({
                 <label className="form-label">Credencial</label>
                 <input
                   className="form-input"
+                  placeholder="Automática al guardar"
                   value={familyEdit.form.memberId || ''}
                   onChange={(ev) => setFamilyEdit((curr) => curr ? { ...curr, form: { ...curr.form, memberId: ev.target.value } } : curr)}
                 />
@@ -3529,7 +3578,7 @@ export default function MemberProfilePanel({
                   value={familyEdit.form.tier}
                   onChange={(ev) => setFamilyEdit((curr) => curr ? { ...curr, form: { ...curr.form, tier: ev.target.value } } : curr)}
                 >
-                  {tiers.filter((t) => !String(t.id).startsWith('interes_por_transaccion')).map((t) => (
+                  {tiers.filter(t => familyEdit.isNew ? String(t.id).startsWith('grupo_familiar_') : !String(t.id).startsWith('interes_por_transaccion')).map((t) => (
                     <option key={t.id} value={t.id}>{t.name}</option>
                   ))}
                 </select>
@@ -3596,7 +3645,7 @@ export default function MemberProfilePanel({
               </div>
             </div>
             <div className="mp-edit-actions">
-              <button type="submit" className="btn btn-primary" disabled={!updateMember && !setMembers}>
+              <button type="submit" className="btn btn-primary" disabled={familySaving || (!updateMember && !setMembers)}>
                 {familyEdit.isNew ? 'Agregar al grupo' : 'Guardar'}
               </button>
               {familyEditMsg ? <span className="mp-edit-ok" style={{ color: '#f87171' }}>{familyEditMsg}</span> : null}
@@ -3818,7 +3867,7 @@ export default function MemberProfilePanel({
             padding: '1.25rem',
           }}
         >
-          <h4 id="titularidad-title" className="serif-font" style={{ marginTop: 0 }}>Cambio de titularidad</h4>
+          <h4 id="titularidad-title" className="serif-font" style={{ marginTop: 0 }}>{titularidad.recovery ? 'Vincular integrante al grupo' : 'Cambio de titularidad'}</h4>
           {titularidad.step === 'menu' ? (
             <div style={{ display: 'grid', gap: '0.45rem' }}>
               <p style={{ marginTop: 0, color: 'var(--text-secondary)', fontSize: '0.88rem' }}>
@@ -3857,7 +3906,8 @@ export default function MemberProfilePanel({
               }}
             >
               <p style={{ marginTop: 0, color: 'var(--text-secondary)', fontSize: '0.88rem' }}>
-                {titularidad.step === 'numero'
+                {titularidad.recovery ? `Buscá la ficha activa o inactiva que corresponde al grupo de ${member.name} (Nº ${profileMemberId}). Dejale un motivo al vínculo y volvé al trámite para actualizar los integrantes.`
+                  : titularidad.step === 'numero'
                   ? 'El grupo pasa a este número en toda la app: cuota, alquiler y portal. El saldo de cada ficha no se mueve.'
                   : 'Esa persona sale de su grupo y entra en este, en toda la app. El saldo no se mueve.'}
               </p>
@@ -3866,7 +3916,11 @@ export default function MemberProfilePanel({
                 <input
                   className="form-input"
                   value={titularidad.query}
-                  onChange={(ev) => setTitularidad((curr) => (curr ? { ...curr, query: ev.target.value, host: null } : curr))}
+                  onChange={(ev) => {
+                    setTitularidadMsg('');
+                    setTitularidadHits([]);
+                    setTitularidad((curr) => (curr ? { ...curr, query: ev.target.value, host: null } : curr));
+                  }}
                   placeholder="Número o apellido"
                   autoComplete="off"
                   disabled={titularidadBusy}
@@ -3884,7 +3938,7 @@ export default function MemberProfilePanel({
               ) : null}
               {!titularidad.host && titularidadHits.length ? (
                 <ul style={{ listStyle: 'none', margin: '0 0 0.75rem', padding: 0, display: 'grid', gap: '0.35rem', maxHeight: 180, overflow: 'auto' }}>
-                  {titularidadHits.map((hit) => {
+                  {titularidadHits.filter(hit => !titularidad.recovery || memberNumberOf(hit) !== profileMemberId).map((hit) => {
                     const hitNumber = memberNumberOf(hit);
                     return (
                       <li key={hit.id || hitNumber}>
@@ -3895,7 +3949,7 @@ export default function MemberProfilePanel({
                           disabled={titularidadBusy}
                           onClick={() => setTitularidad((curr) => (curr ? { ...curr, query: hitNumber, host: hit } : curr))}
                         >
-                          <span>{hit.name || 'Socio'}</span>
+                          <span>{hit.name || 'Socio'}{titularidad.recovery && hit.status === 'inactive' ? ' · Inactivo' : ''}</span>
                           <b>Nº {hitNumber}</b>
                         </button>
                       </li>
@@ -3919,7 +3973,7 @@ export default function MemberProfilePanel({
                   type="button"
                   className="btn btn-secondary"
                   disabled={titularidadBusy}
-                  onClick={() => setTitularidad((curr) => (curr ? { ...curr, step: 'menu', query: '', host: null, reason: '' } : curr))}
+                  onClick={() => titularidad.recovery ? setTitularidad(null) : openTitularidad()}
                 >
                   Volver
                 </button>

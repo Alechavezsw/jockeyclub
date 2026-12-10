@@ -40,11 +40,13 @@ beforeAll(async () => {
     create function public.member_is_dues_exempt(m public.members) returns boolean language sql as $$select false$$;
     insert into public.chart_of_accounts(code,name) values('4.1.02','Reservas e Instalaciones'),('1.1.01','Caja');
     insert into public.facilities(id,name) values('salon','Salón');`);
-  await query('insert into public.members(id,member_number,outstanding_balance) values($1,\'A\',70000),($2,\'B\',70000)',[member,other]);
+  await query('insert into public.members(id,member_number,outstanding_balance,meta) values($1,\'A\',70000,$3),($2,\'B\',70000,$4)',[member,other,{socialBillingExcluded:true},{}]);
   await query(sql('20261205144000_mp_combined_atomic_apply').match(/execute \$apply\$([\s\S]*?)\$apply\$/)[1]);
   const caja = sql('20261118230000_pago_pos_tarjetas_a_cobrar');
   await query(caja.slice(caja.indexOf('create or replace function public.completar_pago_reserva')));
+  await query(sql('20261115130000_registrar_cobro_inicial_reserva'));
   await query(sql('20261205161000_mp_reserva_saldo'));
+  await query(sql('20261206132554_reservas_importes_comprobados'));
 },180000);
 beforeEach(async () => {
   await query('truncate public.reservations,public.mp_intents,public.journal_lines,public.journal_entries,public.audit_logs');

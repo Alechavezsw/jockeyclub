@@ -4,6 +4,7 @@ import {
   formatMonthsBehind,
   isDuesExemptMember,
   socialDuesStoredBalance,
+  confirmedTennisRemainder,
 } from '../domain/members/dues';
 import { collectionPreview } from '../domain/members/memberPayments';
 import {
@@ -11,9 +12,12 @@ import {
   summarizePaymentHistory,
 } from '../domain/members/paymentHistory';
 import { todayISODateAR } from '../lib/arDate';
+import { hasSocialRecoveryLifecycle, isSocialBillingExcluded } from '../domain/members/socialBillingExclusion';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { repos } from '../data/bootstrap';
 import { accessinHistoryForMember } from '../domain/accounting/accessinMemberHistory';
+import { ordinaryDuesMember, activeFamilyReinstatementPlan } from '../domain/members/familyReinstatementPlan';
+import { useFamilyReinstatementPlan } from './useFamilyReinstatementPlan';
 
 function standingFromRpc(raw) {
   if (!raw) return null;
@@ -51,6 +55,7 @@ export function useMemberDuesStanding(member, {syncStanding = true} = {}) {
   const [remoteAdjustments, setRemoteAdjustments] = useState(null);
   const [persisted, setPersisted] = useState(null);
   const [loading, setLoading] = useState(false);
+  const familyPlanState = useFamilyReinstatementPlan(remoteFicha || member);
   const syncedFor = useRef('');
   const seenMemberKey = useRef(memberKey);
   const seedLen = member?.paymentHistory?.length || 0;
@@ -91,7 +96,7 @@ export function useMemberDuesStanding(member, {syncStanding = true} = {}) {
       try {
         const dbId = knownId || await repos.findMemberDbIdByNumber(number);
         if (!alive) return;
-        const [rows, ficha, ledgerLines, agreement, adjustments] = await Promise.all([
+        const [rows, ficha, ledgerLines, agreement, adjustments, settled] = await Promise.all([
           dbId ? repos.listMemberPayments(dbId) : Promise.resolve([]),
           dbId ? repos.getMember(dbId, { withPayments: false }) : Promise.resolve(null),
           number && typeof repos.listFeeLedgerLinesByMemberNumber === 'function'
@@ -103,10 +108,13 @@ export function useMemberDuesStanding(member, {syncStanding = true} = {}) {
           dbId && typeof repos.listDuesPeriodAdjustments === 'function'
             ? repos.listDuesPeriodAdjustments(dbId).catch(() => [])
             : Promise.resolve([]),
+          dbId && typeof repos.listSettledSocialDueOns === 'function'
+            ? repos.listSettledSocialDueOns(dbId).catch(() => null)
+            : Promise.resolve(null),
         ]);
         if (!alive) return;
         if (rows.length) setRemoteHistory(rows);
-        if (ficha) setRemoteFicha(ficha);
+        if (ficha) setRemoteFicha(Array.isArray(settled) ? { ...ficha, settledSocialDueOns: settled } : ficha);
         if (ledgerLines?.length) setRemoteLedger(ledgerLines);
         setFrozenAgreement(agreement || null);
         setRemoteAdjustments(adjustments || []);
@@ -118,7 +126,7 @@ export function useMemberDuesStanding(member, {syncStanding = true} = {}) {
     })();
 
     return () => { alive = false; };
-  }, [member?.id, member?.memberId, member?.joinDate]);
+  }, [member?.id, member?.memberId, member?.joinDate, member?.outstandingBalance, member?.updatedAt, seedLen, seedId]);
 
   useEffect(() => {
     if (!isSupabaseConfigured || !syncStanding) return undefined;
@@ -141,7 +149,7 @@ export function useMemberDuesStanding(member, {syncStanding = true} = {}) {
   const today = useMemo(() => new Date(`${todayISODateAR()}T12:00:00`), []);
   const memberForHistory = useMemo(() => {
     if (!member) return member;
-    const base = remoteFicha ? { ...member, ...remoteFicha } : member;
+    const base = { ...(remoteFicha ? { ...member, ...remoteFicha } : member), familyReinstatementPlan: familyPlanState.plan };
     const withAgreement = frozenAgreement
       ? { ...base, frozenDuesAgreement: frozenAgreement }
       : base;
@@ -171,13 +179,13 @@ export function useMemberDuesStanding(member, {syncStanding = true} = {}) {
         ...withLedger,
         paymentHistory: remoteHistory.length ? remoteHistory : (withLedger.paymentHistory || []),
         lastPaymentDate: persisted?.lastPaymentDate || base.lastPaymentDate,
-        nextDueDate: persisted?.nextDue || base.nextDueDate,
+        nextDueDate: hasSocialRecoveryLifecycle(withLedger) && persisted ? persisted.nextDue : (persisted?.nextDue || base.nextDueDate),
         // RPC solo pisa si viene; no perder duesOpenPeriods de la ficha remota.
         outstandingBalance: rpcOutstanding != null ? rpcOutstanding : base.outstandingBalance,
       };
     }
     return withLedger;
-  }, [member, remoteHistory, persisted, remoteFicha, remoteLedger, frozenAgreement, remoteAdjustments]);
+  }, [member, remoteHistory, persisted, remoteFicha, remoteLedger, frozenAgreement, remoteAdjustments, familyPlanState.plan]);
 
   const history = useMemo(
     () => getMemberPaymentHistory(memberForHistory, {
@@ -187,16 +195,21 @@ export function useMemberDuesStanding(member, {syncStanding = true} = {}) {
     [memberForHistory, today]
   );
   const summary = useMemo(() => {
-    const fromHistory = summarizePaymentHistory(history, memberForHistory, { today });
-    if (isDuesExemptMember(memberForHistory)) return fromHistory;
+    const ordinaryMember = ordinaryDuesMember(memberForHistory);
+    const financed = Boolean(activeFamilyReinstatementPlan(memberForHistory));
+    const fromHistory = summarizePaymentHistory(history, ordinaryMember, { today });
+    if (isDuesExemptMember(ordinaryMember)) return fromHistory;
 
+    const recovery = hasSocialRecoveryLifecycle(memberForHistory);
     const memberForDebt = {
-      ...memberForHistory,
+      ...ordinaryMember,
       lastPaymentDate: persisted?.lastPaymentDate || fromHistory.lastDuesDate || memberForHistory?.lastPaymentDate,
-      nextDueDate: persisted?.nextDue || fromHistory.nextDue || memberForHistory?.nextDueDate,
+      nextDueDate: financed ? ordinaryMember?.nextDueDate
+        : recovery && persisted ? persisted.nextDue : (persisted?.nextDue || fromHistory.nextDue || memberForHistory?.nextDueDate),
     };
     // Misma cifra que Consultar deuda / acceso: ficha + períodos abiertos.
-    const stored = socialDuesStoredBalance(memberForDebt);
+    const tennis = confirmedTennisRemainder(memberForDebt);
+    const stored = Math.max(0, socialDuesStoredBalance(memberForDebt) - tennis);
     const debt = stored > 0.01
       ? appMonthlyDebtForMember({ ...memberForDebt, outstandingBalance: stored }, { today })
       : null;
@@ -206,7 +219,11 @@ export function useMemberDuesStanding(member, {syncStanding = true} = {}) {
     );
 
     // Ficha en 0 sin obligaciones: no arrastrar monthsBehind del RPC ni del historial.
-    const monthsBehind = stored > 0.01
+    const monthsBehind = financed
+      ? (preview.periods || []).filter(row => row.kind === 'overdue').length
+      : stored > 0.01 && recovery && persisted
+      ? Math.max(0, Number(persisted.monthsBehind) || 0)
+      : stored > 0.01
       ? Math.max(
         Number(debt?.monthsBehind) || 0,
         Number(persisted?.monthsBehind) || 0,
@@ -227,12 +244,12 @@ export function useMemberDuesStanding(member, {syncStanding = true} = {}) {
       ? (Number(debt.totalDebt) || 0)
       : (owes
         ? (Number(preview.cash) > 0.01 ? Number(preview.cash) : outstanding)
-        : (Number(preview.cash) > 0.01 ? Number(preview.cash) : 0));
+        : (tennis > 0 || isSocialBillingExcluded(memberForDebt, todayISODateAR(today)) ? 0 : Math.max(0, Number(preview.cash) || 0)));
     // next_due_date de ficha = próximo de cuenta (p. ej. 10/12). No es el período a pagar.
-    const nextAccountDue = persisted?.nextDue
+    const nextAccountDue = recovery && persisted ? persisted.nextDue : (persisted?.nextDue
       || memberForHistory?.nextDueDate
       || fromHistory.nextDue
-      || null;
+      || null);
     const debtDueOns = (debt?.months || [])
       .map((row) => String(row?.dueOn || '').slice(0, 10))
       .filter(Boolean)
@@ -259,7 +276,8 @@ export function useMemberDuesStanding(member, {syncStanding = true} = {}) {
       dueDay: persisted?.dueDay || fromHistory.dueDay,
       debtMonths: debt?.months || [],
       unallocated: Number(debt?.unallocated) || 0,
-      standing: debt?.standing || (owes ? 'Con saldo' : 'Al día'),
+      standing: financed ? (monthsBehind ? 'En mora' : owes ? 'Cuota vigente' : 'Al día')
+        : debt?.standing || (owes ? 'Con saldo' : 'Al día'),
     };
   }, [history, memberForHistory, today, persisted]);
 
@@ -270,12 +288,15 @@ export function useMemberDuesStanding(member, {syncStanding = true} = {}) {
     || socialDuesStoredBalance(memberForHistory || {}) > 0.01
     || memberForHistory?.nextDueDate
   );
-  const pending = Boolean(isSupabaseConfigured && loading && !hasLocalSignal);
+  const pending = Boolean(isSupabaseConfigured && (
+    !familyPlanState.ready || (memberKey && !memberForHistory?.id) || (loading && !hasLocalSignal)
+  ));
 
   return {
     summary,
     history,
     member: memberForHistory,
+    familyPlanState,
     loading,
     pending,
     lateLabel: formatMonthsBehind(summary.monthsBehind),

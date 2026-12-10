@@ -1,5 +1,6 @@
 /** Reglas de reserva tal como están configuradas en Lila para cada espacio. */
 
+import { money } from '../money.js';
 import { findTier } from '../members/tiers.js';
 import { isActivityOnlyMember, isColoniaGuestMember, isCommissionMember } from '../members/dues.js';
 import { memberMayOperateAccount } from '../members/households.js';
@@ -39,10 +40,10 @@ export function reservationTotalPrice(facilityOrAmount, reservation = null) {
   if (isAnheloSpace(facilityOrAmount)) return ANHELO_RENTAL_PRICE;
   if (typeof facilityOrAmount === 'number' || typeof facilityOrAmount === 'string') {
     const n = Number(facilityOrAmount);
-    return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+    return Number.isFinite(n) && n > 0 ? money(n) : 0;
   }
   const fromFacility = Number(facilityOrAmount?.defaultPrice);
-  return Number.isFinite(fromFacility) && fromFacility > 0 ? Math.round(fromFacility) : 0;
+  return Number.isFinite(fromFacility) && fromFacility > 0 ? money(fromFacility) : 0;
 }
 
 /**

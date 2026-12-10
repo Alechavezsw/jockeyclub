@@ -11,6 +11,8 @@ import { paymentIsTennisAbonoOnly, socialAndTennisReceiptParts } from './dues';
 import { getTierDisplayName } from './tiers';
 import { duesMonthLabel, duesMonthsPhrase } from './duesImputations';
 import { paymentPlanIsInterestFree } from '../system/paymentPlans';
+import { resolvePosVoucherAmount } from './posFinancing';
+import { poolReceiptTotals } from '../pool/poolReceipt';
 
 export function isTennisAbonoPayment(payment) {
   return paymentIsTennisAbonoOnly(payment);
@@ -341,6 +343,16 @@ function cardPlanOf(source) {
   return { fin, label, installments, financing, interestFree };
 }
 
+function cardVoucherRounding(fin, voucherAmount) {
+  if (fin?.voucherTotal == null) return 0;
+  const calculated = Number(fin.voucherTotal);
+  const actual = Number(voucherAmount);
+  if (!Number.isFinite(calculated) || !Number.isFinite(actual)) return 0;
+  const cents = Math.round(actual * 100) - Math.round(calculated * 100);
+  // Sólo el centavo admitido por la autorización es un ajuste de redondeo.
+  return Math.abs(cents) === 1 ? cents / 100 : 0;
+}
+
 /** Plan de tarjeta para el boleto: nombre, cuotas y si es sin interés o con recargo. */
 export function receiptCardPlanRows(payment) {
   const card = cardPlanOf(payment);
@@ -351,13 +363,19 @@ export function receiptCardPlanRows(payment) {
   if (card.interestFree) rows.push(['INTERÉS', 'Sin interés']);
   const fin = card.fin;
   if (fin && card.financing > 0.01) {
+    const voucherAmount = resolvePosVoucherAmount(
+      payment?.amount ?? (Number(fin.baseAmount) || 0) + (Number(fin.surchargeAmount) || 0),
+      fin,
+      payment?.voucherAmount ?? payment?.receiptParse?.amount,
+    );
+    const rounding = cardVoucherRounding(fin, voucherAmount);
     rows.push(['CAPITAL POS', formatCurrency(fin.baseAmount != null ? fin.baseAmount : payment?.amount)]);
     rows.push(['FINANCIACIÓN TARJETA', formatCurrency(fin.financingAmount)]);
-    rows.push(['TOTAL CUPÓN', formatCurrency(
-      fin.voucherTotal != null
-        ? fin.voucherTotal
-        : (Number(fin.baseAmount) || 0) + Number(fin.financingAmount),
-    )]);
+    rows.push(['TOTAL CUPÓN', formatCurrency(voucherAmount)]);
+    if (rounding) {
+      rows.push(['CUPÓN CALCULADO', formatCurrency(fin.voucherTotal)]);
+      rows.push(['REDONDEO CUPÓN', formatCurrency(rounding)]);
+    }
     if (fin.authReference) rows.push(['REF. POS', String(fin.authReference)]);
     rows.push([
       'MODALIDAD',
@@ -399,9 +417,7 @@ export function receiptPaymentSplits(payment) {
       const cardFinancing = row.cardFinancing && typeof row.cardFinancing === 'object'
         ? row.cardFinancing
         : null;
-      const resolvedVoucher = cardFinancing?.voucherTotal != null
-        ? Number(cardFinancing.voucherTotal)
-        : voucherAmount;
+      const resolvedVoucher = resolvePosVoucherAmount(amount, cardFinancing, voucherAmount);
       return {
         method: String(row.method || '').trim().toLowerCase(),
         label: String(row.label || METHOD[String(row.method || '').trim().toLowerCase()] || row.method || 'Medio').trim(),
@@ -409,6 +425,7 @@ export function receiptPaymentSplits(payment) {
         voucherAmount: Number.isFinite(resolvedVoucher) && resolvedVoucher > amount + 0.01
           ? Math.round(resolvedVoucher * 100) / 100
           : 0,
+        voucherRoundingAdjustment: cardVoucherRounding(cardFinancing, resolvedVoucher),
         cardFinancing,
         reference: receiptSplitReference(row),
         journalAccount: String(row.journalAccount || '').trim(),
@@ -591,7 +608,7 @@ async function buildPaymentReceiptDoc({ member, payment: sourcePayment, kind = '
   const creditApplied = Number(payment.creditApplied);
   const onAccount = !isBooking && isOnAccountPayment(payment);
   const totalPrice = Number(payment.totalPrice);
-  const splits = !isBooking ? receiptPaymentSplits(payment) : [];
+  const splits = receiptPaymentSplits(payment);
   const infoRows = [
     ['SOCIO', String(member?.name || '—').toUpperCase()],
     ['N° SOCIO', String(member?.memberId || '—')],
@@ -632,11 +649,14 @@ async function buildPaymentReceiptDoc({ member, payment: sourcePayment, kind = '
         const finNote = Number(fin?.financingAmount) > 0.01
           ? ` · financ. ${formatCurrency(fin.financingAmount)}`
           : (card.interestFree ? ' · sin interés' : '');
+        const roundingNote = row.voucherRoundingAdjustment
+          ? ` · calculado ${formatCurrency(fin.voucherTotal)} · redondeo ${formatCurrency(row.voucherRoundingAdjustment)}`
+          : '';
         return [
           splits.length === 2
-            ? (index === 0 ? 'MEDIO 1' : 'MEDIO 2')
+            ? (isBooking ? ['SEÑA', 'SALDO'][index] : ['MEDIO 1', 'MEDIO 2'][index])
             : (index === 0 ? 'MEDIOS' : ''),
-          `${detail}: ${amount}${voucherNote}${finNote}`,
+          `${detail}: ${amount}${voucherNote}${finNote}${roundingNote}`,
         ];
       })
       : []),
@@ -743,21 +763,22 @@ async function buildPaymentReceiptDoc({ member, payment: sourcePayment, kind = '
     }
   }
 
-  const cardInterest = Number(payment?.cardFinancing?.financingAmount) || 0;
   const poolReceipt = payment?.kind === 'pileta' || /pileta/i.test(corresponds);
-  if (poolReceipt && cardInterest > 0.01) {
-    bodyRows.push(['', 'Intereses tarjeta', formatCurrency(cardInterest), formatCurrency(cardInterest)]);
+  const poolTotals = poolReceipt ? poolReceiptTotals(payment) : null;
+  for (const card of poolTotals?.cards || []) {
+    bodyRows.push(['', `Financiación tarjeta · ${card.label}`, formatCurrency(card.financingAmount), formatCurrency(card.financingAmount)]);
   }
-  const paidTotal = poolReceipt && cardInterest > 0.01
-    ? (Number(payment.cardFinancing?.voucherTotal) || (Number(payment.amount) || 0) + cardInterest)
-    : payment.amount;
+  if (poolTotals?.roundingAdjustment) {
+    bodyRows.push(['', 'Redondeo cupón', formatCurrency(poolTotals.roundingAdjustment), formatCurrency(poolTotals.roundingAdjustment)]);
+  }
+  const paidTotal = poolTotals ? poolTotals.paidTotal : payment.amount;
 
   autoTable(doc, {
     startY: y + 4,
     head: [['FECHA', 'CORRESPONDE A', 'MONTO', 'ABONADO']],
     body: bodyRows,
     foot: [
-      ['', '', onAccount ? 'ENTREGADO' : 'TOTAL PAGO', formatCurrency(paidTotal)],
+      ['', '', onAccount ? 'ENTREGADO' : poolTotals && !poolTotals.complete ? 'IMPORTE SERVICIO' : 'TOTAL PAGO', formatCurrency(paidTotal)],
     ],
     styles: { fontSize: 9, cellPadding: 2.4 },
     headStyles: { fillColor: BRAND.green, textColor: BRAND.cream, fontStyle: 'bold' },

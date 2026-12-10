@@ -73,3 +73,28 @@ it('registra el rechazo, lo revisa desde ambas pantallas y admite en la siguient
   fireEvent.click(screen.getByRole('button', { name: 'Abrir ficha' }));
   expect(openMember).toHaveBeenCalledWith(child.memberId);
 });
+
+it('Enter durante una consulta lenta o fallida no registra un rechazo de portería', async () => {
+  const { repos } = await import('../data/bootstrap');
+  let fail;
+  const search = vi.spyOn(repos, 'searchMembersDirectory').mockImplementation(
+    () => new Promise((_, reject) => { fail = reject; }),
+  );
+  const log = vi.fn();
+  try {
+    render(<MemoryRouter><AccessControlView members={[]} entryLogs={[]}
+      setEntryLogs={log} formatCurrency={String} /></MemoryRouter>);
+    const input = screen.getByLabelText('Buscar socio');
+    fireEvent.change(input, { target: { value: 'Apellido de prueba' } });
+    fireEvent.submit(input.closest('form'));
+    expect(log).not.toHaveBeenCalled();
+    await waitFor(() => expect(search).toHaveBeenCalledTimes(1));
+    fail(new Error('Sin conexión'));
+    await screen.findByText('Sin conexión');
+    fireEvent.submit(input.closest('form'));
+    expect(log).not.toHaveBeenCalled();
+    expect(screen.queryByText('Socio no encontrado')).toBeNull();
+  } finally {
+    search.mockRestore();
+  }
+});

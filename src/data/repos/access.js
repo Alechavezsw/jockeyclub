@@ -147,17 +147,39 @@ export async function listHouseholdPoolPasses(members, { previousClose, close })
     M.poolAccessFromRow({ ...row, member_number: row.member_number || byId.get(row.member_id) }));
 }
 
-export async function recordPoolSeasonSale({ requestId, payer, numbers, total, tenders, seasonEnd, reviewedBalance }) {
-  const data = await unwrap(sb().rpc('record_pool_season_sale', {
-    p_request_id: requestId, p_payer: payer, p_numbers: numbers, p_total: total,
-    p_tenders: tenders, p_season_end: seasonEnd, p_reviewed_balance: reviewedBalance,
-  }), 'No se pudo registrar el cobro de pileta');
+function poolSaleFromRow(data) {
+  if (data?.legacy) return { legacy: true };
   return {
     passes: data.passes.map(M.poolAccessFromRow),
     journal: M.journalFromRow(data.journal, data.lines),
     movement: data.movement ? M.cashMovementFromRow(data.movement) : null,
     tenders: data.tenders,
+    payer: data.payer ? M.memberFromRow(data.payer) : null,
   };
+}
+
+export async function recordPoolSeasonSale({ requestId, payer, numbers, total, tenders, seasonEnd, reviewedBalance }) {
+  return poolSaleFromRow(await unwrap(sb().rpc('record_pool_season_sale', {
+    p_request_id: requestId, p_payer: payer, p_numbers: numbers, p_total: total,
+    p_tenders: tenders, p_season_end: seasonEnd, p_reviewed_balance: reviewedBalance,
+  }), 'No se pudo registrar el cobro de pileta'));
+}
+
+export async function recordPoolGuestSale({ requestId, host, guestName, withPool, total, tenders }) {
+  return poolSaleFromRow(await unwrap(sb().rpc('record_pool_guest_sale', {
+    p_request_id: requestId, p_host: host, p_guest_name: guestName, p_with_pool: withPool,
+    p_total: total, p_tenders: tenders,
+  }), 'No se pudo registrar el cobro del invitado'));
+}
+
+export async function getPoolGuestTariff(withPool) {
+  return unwrap(sb().rpc('pool_guest_sale_tariff', { p_with_pool: withPool }), 'No se pudo verificar la tarifa del invitado');
+}
+
+export async function getPoolSaleReceipt({ journalId, requestId = null }) {
+  return poolSaleFromRow(await unwrap(sb().rpc('pool_sale_receipt', {
+    p_journal_id: journalId || null, p_request_id: requestId,
+  }), 'No se pudo recuperar el comprobante de pileta'));
 }
 
 export async function insertPoolAccess(entry, memberDbId = null) {

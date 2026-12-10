@@ -78,6 +78,7 @@ import {
 } from '../../domain/members/appPaymentRequests';
 import { appPaymentRequestPeriodDisplay } from '../../domain/members/duesPaymentRequestPeriods';
 import MpReconciliationList from '../MpReconciliationList';
+import MpVoidReviews from '../MpVoidReviews';
 import VirtualCard from '../VirtualCard';
 import CollectDuesModal from './CollectDuesModal';
 import ModalDialog from '../ModalDialog';
@@ -1329,6 +1330,7 @@ export default function MembersWithAppPanel({
       </header>
 
       <MpReconciliationList staff formatCurrency={formatCurrency} />
+      <MpVoidReviews formatCurrency={formatCurrency} />
 
       {flash ? (
         <p className="members-app-desk__flash" role="status">{flash}</p>

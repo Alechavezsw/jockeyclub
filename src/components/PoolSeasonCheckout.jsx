@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { myPoolSeasonQuote } from '../data/repos/profiles';
 import { accountCheckoutChoices } from '../domain/payments/portalCombinedCheckout';
 import { useMemberDuesStanding } from '../hooks/useMemberDuesStanding';
@@ -19,7 +19,7 @@ export default function PoolSeasonCheckout({member, poolNumbers, poolAmount, mod
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const desk = mode === 'qr';
-  const {social, tennis, credit} = accountCheckoutChoices(choicesReady ? member : null);
+  const {social, tennis, credit} = useMemo(() => accountCheckoutChoices(choicesReady ? member : null), [choicesReady, member]);
   const items = [...(socialIncluded ? social : []), ...(tennisIncluded ? tennis : [])];
   const account = items.length > 0;
   const applied = socialIncluded && social.length ? credit : 0;

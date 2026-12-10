@@ -61,6 +61,7 @@ export default function MemberAccessView() {
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
   const [accessHits, setAccessHits] = useState([]);
+  const [accessHitQuery, setAccessHitQuery] = useState('');
   const [showSearchHint, setShowSearchHint] = useState(false);
   const [accessPicked, setAccessPicked] = useState(null);
   const [joinConflicts, setJoinConflicts] = useState(emptyJoinConflicts);
@@ -97,30 +98,33 @@ export default function MemberAccessView() {
     }
     const cached = repos.peekMembersDirectory(raw, { limit: 8 });
     if (cached) {
+      setAccessHitQuery(raw);
       setAccessHits(cached);
       setShowSearchHint(false);
       return undefined;
     }
-    let cancelled = false;
+    const controller = new AbortController();
     const hintTimer = window.setTimeout(() => {
-      if (!cancelled) setShowSearchHint(true);
+      if (!controller.signal.aborted) setShowSearchHint(true);
     }, 280);
     const timer = window.setTimeout(() => {
-      repos.searchMembersDirectory(raw, { limit: 8 })
+      repos.searchMembersDirectory(raw, { limit: 8, signal: controller.signal })
         .then((rows) => {
-          if (!cancelled) setAccessHits(rows || []);
+          if (controller.signal.aborted) return;
+          setAccessHitQuery(raw);
+          setAccessHits(rows || []);
         })
         .catch((err) => {
-          if (cancelled) return;
+          if (controller.signal.aborted) return;
           setAccessHits([]);
           if (/Demasiadas búsquedas/i.test(err?.message || '')) setError(err.message);
         })
         .finally(() => {
-          if (!cancelled) setShowSearchHint(false);
+          if (!controller.signal.aborted) setShowSearchHint(false);
         });
     }, 450);
     return () => {
-      cancelled = true;
+      controller.abort();
       window.clearTimeout(timer);
       window.clearTimeout(hintTimer);
     };
@@ -526,7 +530,7 @@ export default function MemberAccessView() {
                   ) : null}
                 </>
               ) : null}
-              {!accessPicked && accessHits.length > 0 ? (
+              {!accessPicked && accessHitQuery === accessForm.fullName.trim() && accessHits.length > 0 ? (
                 <ul className="join-lookup__list" role="listbox">
                   {accessHits.map((member) => (
                     <li key={member.id}>

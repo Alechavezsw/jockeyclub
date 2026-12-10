@@ -241,6 +241,7 @@ export default function AdminView({
   setPoolAccesses,
   recordPoolCanon,
   recordPoolSeasonSale,
+  recordPoolGuestSale,
   poolSettings = DEFAULT_POOL_SETTINGS,
   setPoolSettings,
   clubSettings,
@@ -1725,6 +1726,7 @@ export default function AdminView({
 
       <WarmPane on={screenTab === 'members_vinculos'}>
         <HouseholdReviewPage
+          formatCurrency={formatCurrency}
           members={members}
           setMembers={manageMembers ? setMembers : null}
         />
@@ -1779,6 +1781,7 @@ export default function AdminView({
           formatCurrency={formatCurrency}
           recordPoolCanon={recordPoolCanon}
           recordPoolSeasonSale={recordPoolSeasonSale}
+          recordPoolGuestSale={recordPoolGuestSale}
           onUpsertMemberAccountEntry={erp.upsertMemberAccountEntryRecord}
           cashSessions={erp.cashSessions || []}
           cashRegisters={erp.cashRegisters || []}

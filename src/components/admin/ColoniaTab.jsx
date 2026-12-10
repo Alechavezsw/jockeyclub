@@ -612,12 +612,13 @@ export default function ColoniaTab({
   const pupilCount = rosterPreview.length;
   const namedPupils = Math.max(1, filledSiblings);
   const enrollPlans = useMemo(
-    () => coloniaVisibleEnrollPlans({ pupilCount: namedPupils, fourthEligible }),
+    () => coloniaVisibleEnrollPlans({ pupilCount: namedPupils,
+    priorPupils: priorFamily.length, fourthEligible }),
     [namedPupils, fourthEligible],
   );
   useEffect(() => {
     if (!enrollPlans.plans.some((row) => row.key === planKey)) {
-      setPlanKey(COLONIA_PLAN_KEYS.cuota);
+      setPlanKey(enrollPlans.plans[0].key);
     }
   }, [enrollPlans, planKey]);
   const billEach = coloniaSinPromoEach(student.memberKind, planKey);
@@ -625,6 +626,7 @@ export default function ColoniaTab({
     planKey,
     memberKind: student.memberKind,
     pupilCount: namedPupils,
+    priorPupils: priorFamily.length,
     tariffs: prices,
     paidOn: todayIso(),
     season: season || COLONIA_SEASON_2026_2027,
@@ -747,6 +749,7 @@ export default function ColoniaTab({
     planKey,
     memberKind: student.memberKind,
     pupilCount: namedPupils,
+    priorPupils: priorFamily.length,
     tariffs: prices,
     paidOn: todayIso(),
     season: season || COLONIA_SEASON_2026_2027,
@@ -1681,8 +1684,9 @@ export default function ColoniaTab({
       const group = counterEnrollmentData();
       const pupilPrices = group.students.map((_,index) => {
         const perPupil = billEach || enrollQuote.perPupil;
-        const planPart = perPupil || index === 0 ? Number(enrollQuote.planEach) || 0 : 0;
-        const interest = billEach ? enrollmentInterest / namedPupils : index === 0 ? enrollmentInterest : 0;
+        const chargesPlan = perPupil ? index !== enrollQuote.fourthIndex : index === 0;
+        const planPart = chargesPlan ? Number(enrollQuote.planEach) || 0 : 0;
+        const interest = chargesPlan ? enrollmentInterest / (perPupil ? enrollQuote.paidPupils : 1) : 0;
         return {
           amount:coloniaAmountForPayScope(enrollScope, {inscriptionAmount:inscriptionDue,planAmount:planPart}) + interest,
           capital:inscriptionDue + planPart,
@@ -1763,6 +1767,7 @@ export default function ColoniaTab({
     const titular = (household || []).find((row) => memberNumberOf(row) === principalNumber) || anchorMember;
     const holdScope = enrollHold.scope || 'todo';
     const receipt = buildColoniaEnrollmentReceipt({
+      fourthIndex: enrollQuote.fourthIndex,
       pupils: rosterPreview.filter((row) => row.fullName?.trim()),
       planKey,
       memberKind: student.memberKind,
@@ -2632,6 +2637,7 @@ export default function ColoniaTab({
                       planKey: key,
                       memberKind: student.memberKind,
                       pupilCount: namedPupils,
+                      priorPupils: priorFamily.length,
                       tariffs: prices,
                       paidOn: todayIso(),
                       season: season || COLONIA_SEASON_2026_2027,

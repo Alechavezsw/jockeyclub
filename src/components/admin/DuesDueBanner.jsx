@@ -12,7 +12,7 @@ import {
   resolveFeePeriods,
 } from '../../domain/accounting/feeBilling';
 import { liquidatedTotalForMonth } from '../../domain/accounting/feePeriodLiquidation';
-import { collectDeltaAfterCut, composeClubFinance, dueCollectBoard, duesCollectionFromMonthlySummary, financeFromMonthlySummary, freshMonthCollectBoard, lilaBookCutDate, lilaContabilidadFromSnapshots } from '../../domain/accounting/opsFinanceSnapshot';
+import { collectDeltaAfterCut, dueCollectBoard, duesCollectionFromMonthlySummary, financeFromMonthlySummary, freshMonthCollectBoard, lilaBookCutDate, lilaContabilidadFromSnapshots } from '../../domain/accounting/opsFinanceSnapshot';
 import { monthlyBalanceSeed } from '../../domain/accounting/monthlyBalance';
 import { monthlyBalanceSummarySeed } from '../../domain/accounting/monthlyBalanceSummary';
 import {
@@ -271,17 +271,6 @@ export default function DuesDueBanner({
   const lilaCut = useSnapshotSeed(
     enabled ? (heavyMoney ? LILA_MONEY_SNAPSHOTS : LILA_MONEY_LIGHT) : [],
     readLilaMoney,
-  );
-  const money = useMemo(
-    () => composeClubFinance({
-      lila: lilaCut,
-      members: deferredMembers,
-      journalEntries,
-      chartOfAccounts,
-      feePeriods,
-      today,
-    }) || lilaCut,
-    [lilaCut, deferredMembers, journalEntries, chartOfAccounts, feePeriods, today],
   );
   const monthKey = String(today).slice(0, 7);
   const seededMoves = useMemo(() => {

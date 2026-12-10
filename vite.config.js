@@ -25,16 +25,10 @@ export default defineConfig({
           groups: [
             { name: 'lucide', test: /[\\/]node_modules[\\/]lucide-react[\\/]/, priority: 20 },
             { name: 'supabase', test: /[\\/]node_modules[\\/]@supabase[\\/]/, priority: 20 },
-            // Sin arrastrar helpers compartidos: si entran acá, el index importa el PDF entero.
+            // Excel y los generadores de PDF se cargan al exportar (src/lib/office.js).
             {
               name: 'xlsx',
               test: /[\\/]node_modules[\\/]xlsx[\\/]/,
-              priority: 30,
-              includeDependenciesRecursively: false,
-            },
-            {
-              name: 'jspdf',
-              test: /[\\/]node_modules[\\/](jspdf(?:-autotable)?|html2canvas|canvg|fflate|fast-png|pako|iobuffer)[\\/]/,
               priority: 30,
               includeDependenciesRecursively: false,
             },

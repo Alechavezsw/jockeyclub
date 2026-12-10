@@ -2,6 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { memberMayOperate } from "../_shared/operationalMember.ts";
 import { authorizeMpCounterDiscount, isTennisCharge } from "../_shared/mpSettlement.js";
+import { approvedPoolGuestCheckout } from "../_shared/mpPoolGuestCheckout.js";
 import {
   MP_COMBINED_SCOPE,
   MP_POOL_ACCOUNT_SCOPE,
@@ -455,6 +456,7 @@ Deno.serve(async (req) => {
     }
 
     let poolQuote = null;
+    let poolGuestQuote = null;
     let poolAccountProof = null;
     let poolNumbers: string[] = [];
     async function readPoolQuote() {
@@ -485,6 +487,21 @@ Deno.serve(async (req) => {
         return json(409,{error:"Cambió el importe del derecho a pileta. Actualizá la selección."});
       if (withPool) poolAccountProof = quote.data;
       concept = "Derecho a pileta temporada · " + poolNumbers.join(", ");
+    }
+    // Validar antes de crear una intención o pedir un QR al proveedor. Los pagos
+    // ya aprobados siguen su acreditación/conciliación existente en el webhook.
+    if (kind === "pool" && !poolSeason) {
+      const { data: poolSettings, error: poolSettingsError } = await admin
+        .from("app_settings").select("value").eq("key", "pool").maybeSingle();
+      if (poolSettingsError) return json(503, { error: "No se pudo verificar la tarifa de invitados." });
+      try {
+        poolGuestQuote = approvedPoolGuestCheckout(poolSettings?.value, {
+          amount: body?.amount, guestName: body?.guestName, withPool: body?.withPool,
+        });
+      } catch (err) {
+        return json(409, { error: err instanceof Error ? err.message : "Revisá el cobro del invitado." });
+      }
+      concept = "Invitado con pileta · " + poolGuestQuote.guestName;
     }
 
     if (withColonia && member && (accountDesk || (isStaff && member.profile_id !== user.id))) {
@@ -683,14 +700,18 @@ Deno.serve(async (req) => {
     let accountColoniaProof = null;
     if (kind === "dues") {
       const { data: held, error } = await admin.from("mp_intents")
-        .select("id, amount, provider_payment_id, breakdown:meta->chargeBreakdown")
+        .select("id, amount, provider_payment_id, breakdown:meta->chargeBreakdown, recovery:meta->socialRecoveryConflict")
         .eq("member_id", member?.id).eq("kind", "dues").eq("status", "approved")
         .is("applied_at", null).eq("meta->>reconciliationState", "pending");
       if (error) return json(503, { error: "No se pudo verificar si ya hay un pago en conciliación." });
       const items = requestingBreakdown ? body?.chargeBreakdown?.items : duesScheduleOf(body?.schedule)?.map(
         (row) => ({ scope: "cuota_social", dueOn: row.dueOn }),
       );
-      const existing = (held || []).find((row) => overlapsMpReconciliation(row.breakdown?.items, items));
+      const wantsSocial = requestingBreakdown
+        ? Array.isArray(items) && items.some((item: {scope?: string}) => item.scope === "cuota_social")
+        : true;
+      const existing = (held || []).find((row) => overlapsMpReconciliation(row.breakdown?.items, items)
+        || (wantsSocial && row.recovery === true));
       if (existing) return json(200, {
         id: existing.id, kind, status: "approved", amount: existing.amount,
         providerPaymentId: existing.provider_payment_id, reconciliationPending: true, relatedPayment: true,
@@ -802,7 +823,17 @@ Deno.serve(async (req) => {
        && isTennisCharge(concept, body?.chargeScope) && !combinedQuote) {
       return json(400, { error: "El pago necesita el desglose de cuota social y tenis." });
     }
-    const guestName = String(body?.guestName || "").trim().slice(0, 80);
+    // Sólo valida nuevos cobros sociales; los servicios independientes y pagos aprobados no cambian.
+    if (member?.id && (kind === "dues" || kind === "subscription") &&
+        (!combinedQuote || Number(combinedQuote.socialAmount) > 0.009)) {
+      const items = combinedQuote ? combinedQuote.items.filter(item => item.scope === "cuota_social")
+        : (duesScheduleOf(body?.schedule) || []).map(row => ({ scope: "cuota_social", dueOn: row.dueOn }));
+      const { error } = await admin.rpc("assert_social_recovery_checkout", {
+        p_member_id: member.id, p_items: items, p_subscription: kind === "subscription",
+      });
+      if (error) return json(error.code === "P0001" ? 409 : 503, { error: error.message || "No se pudo verificar el período social." });
+    }
+    const guestName = poolGuestQuote?.guestName || String(body?.guestName || "").trim().slice(0, 80);
     const booking = body?.booking && typeof body.booking === "object"
       ? (body.booking as Record<string, unknown>)
       : null;
@@ -881,6 +912,7 @@ Deno.serve(async (req) => {
         external_reference: familyTicket || crypto.randomUUID(),
         meta: {
           guestName: guestName || undefined,
+          ...(poolGuestQuote ? { poolGuestQuote, withPool: true } : {}),
           ...(poolQuote ? {poolNumbers,poolQuote,...(poolAccountProof ? {poolAccountProof} : {})} : {}),
           channel,
           ...(discount > 0 && (kind === "dues" || kind === "subscription")

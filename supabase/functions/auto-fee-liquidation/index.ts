@@ -86,6 +86,8 @@ type MemberLite = {
   familyGroupName: string;
   bajaFecha: string;
   duesFreeThrough: string;
+  socialBillingExcluded?: boolean;
+  socialBillingResumeFrom?: string;
   duesCoveredThrough: string;
   prepaidDueOns: string[];
   joinedAt: string;
@@ -294,7 +296,9 @@ function chargeSlicesForMember(member: MemberLite, onIso: string, rules: Discoun
   const slices = new Map<string, { tierId: string; category: string; amount: number }>();
   const push = (person: MemberLite | MemberLite["adherents"][0], id: string) => {
     if (isAmetInterestTierId(id)) return;
-    if (exempt && !DUES_ADD_ON_TIER_IDS.has(id)) return;
+    const resume = member.socialBillingResumeFrom;
+    const socialExcluded = member.socialBillingExcluded === true || Boolean(resume && (!/^\d{4}-(0[1-9]|1[0-2])$/.test(resume) || onIso.slice(0, 7) < resume));
+    if ((exempt || socialExcluded) && !DUES_ADD_ON_TIER_IDS.has(id)) return;
     const gross = tierAmount(id);
     if (!gross) return;
     const amount = discountOnAmount(gross, rules, {
@@ -372,7 +376,7 @@ function buildCharges(
 }
 
 function aggregateDeltas(charges: Charge[]) {
-  const byId = new Map<string, { memberId: string; amount: number; periods: Map<string, { dueOn: string; capital: number; lateBase: number }> }>();
+  const byId = new Map<string, { memberId: string; amount: number; periods: Map<string, { dueOn: string; capital: number; lateBase: number; tennisCapital: number }> }>();
   for (const charge of charges) {
     const memberId = String(charge.memberId || "").trim();
     const amount = Number(charge.addAmount) || 0;
@@ -383,9 +387,10 @@ function aggregateDeltas(charges: Charge[]) {
     if (/^\d{4}-\d{2}-\d{2}$/.test(dueOn)) {
       const tierId = String(charge.tierId || "").trim().toLowerCase();
       const late = !tierId || DUES_LATE_TIER_IDS.has(tierId) ? amount : 0;
-      const period = row.periods.get(dueOn) || { dueOn, capital: 0, lateBase: 0 };
+      const period = row.periods.get(dueOn) || { dueOn, capital: 0, lateBase: 0, tennisCapital: 0 };
       period.capital += amount;
       period.lateBase += late;
+      if (tierId === "abono_tenis") period.tennisCapital += amount;
       row.periods.set(dueOn, period);
     }
     byId.set(memberId, row);
@@ -401,6 +406,7 @@ function aggregateDeltas(charges: Charge[]) {
         dueOn: period.dueOn,
         capital: money(period.capital),
         lateBase: money(period.lateBase),
+        ...(!addOnOnly && period.tennisCapital > 0 ? { tennisCapital: money(period.tennisCapital) } : {}),
       })),
     };
   });
@@ -502,6 +508,8 @@ async function loadMembers(admin: SupabaseClient): Promise<MemberLite[]> {
         familyGroupName: String(meta.familyGroupName || ""),
         bajaFecha: String(meta.bajaFecha || "").slice(0, 10),
         duesFreeThrough: String(meta.duesFreeThrough || "").slice(0, 7),
+        socialBillingExcluded: meta.socialBillingExcluded === true,
+        socialBillingResumeFrom: typeof meta.socialBillingResumeFrom === 'string' ? meta.socialBillingResumeFrom : undefined,
         duesCoveredThrough: String(meta.duesCoveredThrough || "").slice(0, 7),
         prepaidDueOns: Array.isArray(meta.prepaidSocialDueOns)
           ? meta.prepaidSocialDueOns.map((value) => String(value || "").slice(0, 10))

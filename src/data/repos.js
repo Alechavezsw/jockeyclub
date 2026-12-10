@@ -15,3 +15,4 @@ export * from './repos/colonia.js';
 export * from './repos/duesAdjustments.js';
 export * from './repos/frozenDues.js';
 export * from './repos/paymentPlans.js';
+export * from './repos/familyReinstatement.js';

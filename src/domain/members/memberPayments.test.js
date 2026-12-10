@@ -59,6 +59,17 @@ describe('payMemberDues', () => {
     expect(payment.amount).toBe(32000);
   });
 
+  it('reintenta el cobro del alta familiar con la misma referencia de recibo y de asiento', () => {
+    const member = { memberId: '881111', name: 'Prueba', tier: 'socio_familiar', outstandingBalance: 70000,
+      duesOpenPeriods: [{ dueOn: '2026-12-10', capital: 70000, capitalOpen: 70000 }], paymentHistory: [] };
+    const options = { method: 'efectivo', today: new Date('2026-12-06T12:00:00'), operationId: 'alta-familiar-123' };
+    const first = recordDuesCollection(member, options);
+    const retry = recordDuesCollection(member, { ...options, today: new Date('2026-12-06T14:00:00') });
+    expect(first.payment.id).toBe(options.operationId);
+    expect(retry.payment.id).toBe(first.payment.id);
+    expect(retry.journalEntry.sourceId).toBe(first.journalEntry.sourceId);
+  });
+
   it('clears debt and appends payment history', () => {
     const member = {
       memberId: '2026887744320988',
@@ -1012,7 +1023,10 @@ describe('payMemberDues', () => {
     expect(result.payment.amount).toBe(0);
     expect(result.payment.creditApplied).toBeGreaterThan(0);
     expect(result.member.outstandingBalance).toBe(-(100000 - result.payment.creditApplied));
-    expect(result.journalEntry).toBeNull();
+    expect(result.journalEntry.lines).toEqual([
+      { account: 'Cuotas Sociales Cobradas por Adelantado', type: 'debit', amount: result.payment.creditApplied },
+      { account: 'Cuotas Sociales', type: 'credit', amount: result.payment.creditApplied },
+    ]);
   });
 
   it('si cobra un adherente, baja el saldo del titular', () => {
@@ -1586,6 +1600,16 @@ describe('financiación POS núcleo', () => {
         chargeScope: 'all',
         today: new Date('2026-12-05T12:00:00-03:00'),
       });
+      const otherMonth = {...member, outstandingBalance: 82000, duesOpenPeriods: [
+        {dueOn:'2026-11-10',capital:70000,capitalOpen:70000,lateBase:0},
+        {dueOn,capital:12000,capitalOpen:12000,lateBase:0}],
+        feeLedgerLines: [{...member.feeLedgerLines[0],date:'2026-11-01'},member.feeLedgerLines[1]]};
+      const crossed = recordDuesCollection(otherMonth, {
+        method:'efectivo',amount:82000,periodDueOns:['2026-11-10'],tennisPeriodDueOns:[dueOn],
+        chargeScope:'all',today:new Date('2026-12-05T12:00:00-03:00'),
+      });
+      expect(crossed.payment.periodDueOns).toEqual(['2026-11-10']);
+      expect(crossed.payment.tennisPeriodDueOns).toEqual([dueOn]);
       expect(result.also).toBeUndefined();
       expect(result.payment.amount).toBe(82000);
       expect(result.payment.socialAmount).toBe(70000);
