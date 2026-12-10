@@ -493,6 +493,7 @@ describe('colonia tesorería', () => {
       await query(cashBalance.slice(cashBalance.indexOf('create or replace function public.completar_pago_reserva')));
       await query(migration('20261205161000_mp_reserva_saldo'));
       await query(migration('20261210163500_colonia_sincronizar_pagos_acreditados'));
+      await query(migration('20261210181500_colonia_primera_cuota_diciembre'));
       await query("update public.colonia_seasons set promotion_periodicity='season' where code='2026-2027'");
       season = (await query("select id from public.colonia_seasons where code='2026-2027'")).rows[0].id;
       await query("insert into public.members(id,member_number,profile_id,outstanding_balance) values ($1,'TEST-COLONIA',$2,70000)",[payerId,actorId]);
@@ -503,6 +504,39 @@ describe('colonia tesorería', () => {
       await query("insert into public.colonia_students(id,full_name,birth_date,member_kind,identity_key) values($1,'Alumno de prueba','2018-01-15','no_socio',$2)",[child,'test:'+child]);
       await query("insert into public.colonia_enrollments(id,season_id,student_id,guardian_id,plan_key,status) values($1,$2,$3,$4,'cuota','confirmada')",[enrollment,season,child,guardian]);
       await query("insert into public.colonia_charges(season_id,enrollment_id,student_id,concept,amount,note) values ($1,$2,$3,'colonia_inscripcion',50000,'Alta'),($1,$2,$3,'colonia_cuota',180000,'Cuota 2026-12'),($1,$2,$3,'colonia_cuota',180000,'Cuota 2027-01')",[season,enrollment,child]);
+    });
+    it('impide generar noviembre y conserva la fecha de alta de una cuota anticipada',async()=>{
+      await expect(query("insert into public.colonia_charges(season_id,enrollment_id,student_id,concept,amount,note) values($1,$2,$3,'colonia_cuota',180000,'Cuota 2026-11')",[season,enrollment,child])).rejects.toThrow(/primera cuota de Colonia/);
+      await expect(query("insert into public.colonia_charges(season_id,enrollment_id,student_id,concept,amount,note,created_at) values($1,$2,$3,'colonia_cuota',180000,'Plan cuota','2026-11-25')",[season,enrollment,child])).rejects.toThrow(/ya está en la cuenta/);
+      await query("update public.colonia_charges set status='void' where enrollment_id=$1 and note='Cuota 2026-12'",[enrollment]);
+      const early=(await query("insert into public.colonia_charges(season_id,enrollment_id,student_id,concept,amount,note,created_at) values($1,$2,$3,'colonia_cuota',180000,'Plan cuota','2026-11-25') returning note,created_at::text",[season,enrollment,child])).rows[0];
+      expect(early.note).toMatch(/^Cuota 2026-12/);
+      expect(early.created_at).toMatch(/^2026-11-25/);
+    });
+    it('corrige un cargo duplicado y consume el anticipo sin registrar un pago nuevo',async()=>{
+      // Recrea exactamente una cuenta histórica: inscripción + dos cargos,
+      // dos pagos reales. No se crea ninguna cuota futura para absorber el exceso.
+      await query("alter table public.colonia_charges disable trigger colonia_billing_period_guard");
+      try { await query("update public.colonia_charges set note='Cuota 2026-11' where enrollment_id=$1 and note='Cuota 2027-01'",[enrollment]); }
+      finally { await query("alter table public.colonia_charges enable trigger colonia_billing_period_guard"); }
+      const stamp=randomUUID();
+      for(const [i,amount] of [230000,180000].entries()){
+        const paymentId=(await query("insert into public.colonia_payments(season_id,enrollment_id,student_id,guardian_id,method,amount,status,idempotency_key,confirmed_at,created_at) values($1,$2,$3,$4,'transferencia',$5,'confirmed',$6,'2026-12-10',$7::timestamptz) returning id",[season,enrollment,child,guardian,amount,stamp+':'+i,'2026-12-10T'+(i===0?'12':'13')+':00:00Z'])).rows[0].id;
+        const journal=(await query("insert into public.journal_entries(fiscal_period_id,entry_date,concept,status,source_module,source_id) select id,'2026-12-10','Colonia prueba','posted','colonia',$1 from public.fiscal_periods order by id limit 1 returning id",[paymentId])).rows[0].id;
+        await query("update public.colonia_payments set journal_entry_id=$2 where id=$1",[paymentId,journal]);
+      }
+      const snapshot=()=>query("select id,amount::int,method,journal_entry_id from public.colonia_payments where enrollment_id=$1 order by created_at,id",[enrollment]).then(r=>r.rows);
+      const before=await snapshot();
+      await query(migration('20261210181500_colonia_primera_cuota_diciembre'));
+      await query(migration('20261210181500_colonia_primera_cuota_diciembre'));
+      expect(await snapshot()).toEqual(before);
+      expect((await query("select note,status from colonia_charges where enrollment_id=$1 and concept='colonia_cuota' order by note",[enrollment])).rows).toEqual([
+        {note:'Cuota 2026-11',status:'void'},{note:'Cuota 2026-12',status:'posted'}]);
+      expect((await query("select meta->'coloniaAdvanceCorrection' as credit from public.colonia_payments where id=$1",[before[1].id])).rows[0].credit.amount).toBe(180000);
+      expect((await query("select app_private.colonia_open_items($1,'2026-12-10') as items",[enrollment])).rows[0].items).toEqual([]);
+      await query("insert into public.colonia_charges(season_id,enrollment_id,student_id,concept,amount,note) values($1,$2,$3,'colonia_cuota',180000,'Cuota 2027-01')",[season,enrollment,child]);
+      expect((await query("select app_private.colonia_open_items($1,'2027-01-11') as items",[enrollment])).rows[0].items).toEqual([]);
+      expect(await snapshot()).toEqual(before);
     });
     it.each([70000,82000])('MP paga noviembre social y diciembre tenis con diciembre abierto por %i', async capitalDiciembre => {
       const member=randomUUID(), number='MP-'+member, id=randomUUID();
