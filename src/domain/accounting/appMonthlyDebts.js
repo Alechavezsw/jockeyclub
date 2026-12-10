@@ -702,7 +702,7 @@ export function duesStandingDisplayHint(summary, formatCurrency, { compact = fal
   const breakdown = duesMonthBreakdown(summary.months, formatCurrency);
   if (!compact && breakdown.length) {
     const extra = [];
-    if (Number(summary.unallocated) > 0) extra.push(`sin imputar ${formatCurrency(summary.unallocated)}`);
+    if (Number(summary.unallocated) > 0 && !summary.debt?.reconciliationHold) extra.push(`sin imputar ${formatCurrency(summary.unallocated)}`);
     return [...breakdown, ...extra].join(' · ');
   }
   const parts = [];
@@ -719,7 +719,7 @@ export function duesStandingDisplayHint(summary, formatCurrency, { compact = fal
   } else if (!compact && summary.hint) {
     return summary.hint;
   }
-  if (Number(summary.unallocated) > 0 && typeof formatCurrency === 'function') {
+  if (Number(summary.unallocated) > 0 && !summary.debt?.reconciliationHold && typeof formatCurrency === 'function') {
     parts.push(`sin imputar ${formatCurrency(summary.unallocated)}`);
   }
   return parts.join(' · ') || summary.standing || '';

@@ -184,7 +184,10 @@ export default function ConsultDuesDebtPanel({
     setBusy(true);
     setError('');
     try {
-      await downloadDuesDebtPdf({ member: account, debt, asOf: new Date(asOf + 'T12:00:00') });
+      const printableDebt = !manageHistorical && debt?.reconciliationHold
+        ? { ...debt, unallocated: 0, reconciliationHold: false }
+        : debt;
+      await downloadDuesDebtPdf({ member: account, debt: printableDebt, asOf: new Date(asOf + 'T12:00:00') });
     } catch (err) {
       setError(err?.message || 'No se pudo generar el PDF.');
     } finally {
@@ -337,7 +340,7 @@ export default function ConsultDuesDebtPanel({
                   ? `Saldo a favor: ${formatCurrency(standing.creditBalance || standing.credit || 0)}.`
                   : 'Estado operativo: Al día. Sin deuda de cuota social exigible.'}
               </p>
-              {reviewMonths.length ? (
+              {manageHistorical && reviewMonths.length ? (
                 <div className="table-responsive" style={{ marginTop: '0.85rem' }}>
                   <h4 className="consult-debt-title" style={{ fontSize: '1rem', marginBottom: '0.5rem' }}>
                     Conciliación histórica
@@ -379,7 +382,7 @@ export default function ConsultDuesDebtPanel({
                   <span>Intereses</span>
                   <strong>{formatCurrency(standing.interestExigible)}</strong>
                 </div>
-                {debt && Number(debt.unallocated) > 0.009 ? (
+                {manageHistorical && debt && Number(debt.unallocated) > 0.009 ? (
                   <div>
                     <span>Saldo pendiente de conciliación · fuera del total</span>
                     <strong>{formatCurrency(debt.unallocated)}</strong>

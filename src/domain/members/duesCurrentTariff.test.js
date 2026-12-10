@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { appMonthlyDebtForMember } from '../accounting/appMonthlyDebts';
-import { collectionDiscount, collectionPreview, duesCollectionGate } from './memberPayments';
+import { collectionDiscount, collectionPreview, duesCollectionGate, recordDuesCollection } from './memberPayments';
 import { setRuntimeTierCatalog } from './tiers';
 import { collectionPeriodChoices, collectionTennisPeriodChoices, duesAmountForMember } from './dues';
 import {
@@ -546,5 +546,41 @@ describe('conciliación del saldo histórico', () => {
     expect(appMonthlyDebtForMember(member, { today: TODAY, documentedOnly: true })).toMatchObject({
       totalDebt: 0, months: [], unallocated: 75000,
     });
+  });
+});
+
+describe('Caja: saldo sin período aislado del cobro', () => {
+  const date = new Date('2026-12-09T15:00:00-03:00');
+  const dueOns = ['2026-10-10','2026-11-10','2026-12-10'];
+  const adjustment = { type: 'Ajuste administrativo', source: 'connect_admin_reconciliation_20261123', amount: 259000, pending: 259000 };
+  function account() {
+    return { memberId: 'fixture-historical', tier: 'socio_familiar', status: 'active',
+      cuotaCategories: ['SOCIO FAMILIAR'], outstandingBalance: 469000, nextDueDate: dueOns[0],
+      paymentHistory: [], feeLedgerLines: [
+        ...dueOns.map(dueOn => ({date: dueOn, type:'Cuota (SOCIO FAMILIAR)', amount:70000, pending:70000, collected:0})),
+        adjustment,
+      ] };
+  }
+  it('cobra $224.000 y conserva el saldo contable sin mes', () => {
+    setRuntimeTierCatalog([{ id: 'socio_familiar', name: 'SOCIO FAMILIAR', monthlyDues: 70000, isActive:true }]);
+    try {
+      const member = account();
+      expect(collectionPreview(member,date,{chargeScope:'social'})).toMatchObject({quota:210000,surcharge:14000,cash:224000});
+      expect(duesCollectionGate(member,{amount:224000,paidOn:date,chargeScope:'social',cashDesk:true}))
+        .toMatchObject({blocked:false,theoretical:224000,ceiling:224000});
+      const result = recordDuesCollection(member,{method:'efectivo',today:date,chargeScope:'social',periodDueOns:dueOns,amount:224000});
+      expect(result.payment.amount).toBe(224000);
+      expect(result.member.outstandingBalance).toBe(259000);
+      expect(result.payment.periodDueOns).toEqual(dueOns);
+      expect(member.outstandingBalance).toBe(469000);
+    } finally { setRuntimeTierCatalog(null); }
+  });
+  it('no inventa otro cobro si sólo queda la partida sin mes', () => {
+    const member = {...account(), outstandingBalance:259000, feeLedgerLines:[adjustment], duesOpenPeriods:[]};
+    expect(collectionPreview(member,date,{chargeScope:'social'})).toMatchObject({gross:0,cash:0,clear:true});
+    expect(socialExigibleCapitalForCollect(member)).toBe(0);
+    expect(duesCollectionGate(member,{amount:259000,paidOn:date,chargeScope:'social',cashDesk:true})).toMatchObject({blocked:true,ceiling:0});
+    expect(() => recordDuesCollection(member,{method:'efectivo',today:date,amount:259000,chargeScope:'social'})).toThrow(/saldo pendiente/i);
+    expect(unreconciledHistoricalBalance(member,date).amount).toBe(259000);
   });
 });

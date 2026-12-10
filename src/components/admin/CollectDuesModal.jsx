@@ -23,7 +23,6 @@ import {
 import {
   appRequestMatchesExigibleCapital,
   feeLedgerPendingCapital,
-  unreconciledHistoricalBalance,
 } from '../../domain/members/duesCollectObligations';
 import { accessinHistoryForMember } from '../../domain/accounting/accessinMemberHistory';
 import { duesMonthsPhrase } from '../../domain/members/duesImputations';
@@ -1752,7 +1751,7 @@ export default function CollectDuesModal({
             }}
           >
             <p style={{ margin: 0, fontWeight: 700, color: 'var(--text-gold)' }}>
-              Acuerdo de deuda histórica
+              Acuerdo de pago vigente
             </p>
             <p style={{ margin: '0.35rem 0 0', fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
               {memberIdentity}
@@ -1956,19 +1955,6 @@ export default function CollectDuesModal({
                 );
               })}
             </ul>
-            {unreconciledHistoricalBalance(account).amount > 0.009 ? (
-              <div style={{ marginTop: '0.7rem', padding: '0.7rem 0.75rem', borderRadius: 8, border: '1px dashed var(--border-glass)' }}>
-                <p style={{ margin: 0, fontSize: '0.78rem', letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-gold)' }}>
-                  Saldo histórico pendiente de conciliación
-                </p>
-                <p className="tabular-nums" style={{ margin: '0.35rem 0 0', fontWeight: 700 }}>
-                  {formatCurrency(unreconciledHistoricalBalance(account).amount)}
-                </p>
-                <p style={{ margin: '0.35rem 0 0', color: 'var(--text-muted)', fontSize: '0.82rem' }}>
-                  No es una cuota. No entra en este cobro y el saldo de la ficha queda como está hasta que el club lo autorice.
-                </p>
-              </div>
-            ) : null}
           </div>
         ) : null}
 

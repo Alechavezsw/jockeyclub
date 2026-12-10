@@ -195,3 +195,29 @@ describe('Caja: varios conceptos, una operación y un recibo', () => {
     expect(payment.periodDueOns).toEqual([`${new Date().toISOString().slice(0, 7)}-10`]);
   });
 });
+
+it('Caja no muestra ni cobra los $259.000 sin período de la cuenta de prueba', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-09T15:00:00-03:00'));
+  try {
+    const member = { ...fixture(), cuotaCategories: ['SOCIO FAMILIAR'], outstandingBalance: 469000,
+      nextDueDate: '2026-10-10', duesOpenPeriods: ['10','11','12'].map(month => ({
+        dueOn: `2026-${month}-10`, capital: 70000, capitalOpen: 70000, lateBase: 70000,
+      })), feeLedgerLines: [
+        ...['10','11','12'].map(month => ({ date: `2026-${month}-01`, type: 'Cuota (SOCIO FAMILIAR)',
+          amount: 70000, pending: 70000, collected: 0 })),
+        { type: 'Ajuste administrativo', source: 'connect_admin_reconciliation_20261123', amount: 259000, pending: 259000 },
+      ] };
+    const onConfirm = vi.fn(async () => {});
+    render(<CollectDuesModal member={member} onClose={() => {}} onConfirm={onConfirm} formatCurrency={fmt} />);
+    await screen.findByText(/^Meses del recibo$/i);
+    expect(screen.queryByText(/Saldo histórico pendiente de conciliación/i)).toBeNull();
+    expect(screen.queryByText(/No es una cuota\. No entra en este cobro/i)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Acreditar efectivo/i }));
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
+    expect(onConfirm.mock.calls[0][0]).toMatchObject({
+      amount: 224000, periodDueOns: ['2026-10-10', '2026-11-10', '2026-12-10'],
+    });
+    expect(member.outstandingBalance).toBe(469000);
+  } finally { vi.useRealTimers(); }
+});
