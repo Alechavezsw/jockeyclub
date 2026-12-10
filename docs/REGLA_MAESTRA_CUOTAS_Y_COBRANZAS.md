@@ -68,6 +68,10 @@ autorización del operador, períodos exigibles y que no haya doble imputación.
 
 En toda reincorporación familiar, Administración revisa el titular, busca integrantes activos o inactivos, recupera los vínculos y selecciona las categorías dentro del mismo trámite. La selección queda pendiente hasta la confirmación final. Esa confirmación guarda el grupo, la reincorporación y la resolución de la deuda en una transacción. Cancelar descarta la selección. Si el cierre falla, se revierte la operación completa.
 
+## Agregar cuotas en reincorporación
+
+Administración puede identificar un mes pendiente que falta en la actualización del titular individual o familiar y elegir $40.000 o $70.000 de capital, con motivo documentado. Se conserva la regla especial de mora desde octubre de 2026 y el mes vigente sin recargo hasta el día 10. No se duplican períodos registrados, pagados, regularizados ni financiados. No se agregan meses futuros ni meses intermedios de baja; el mes de regreso puede incluirse una sola vez. Si parte de esa cuota ya estaba en la cuenta, se identifica ese importe para reclasificarlo sin duplicar la deuda. La cotización no escribe: el cierre atómico verifica nuevamente las cuotas y su importe y registra la auditoría junto con el pago o el plan. No cambia la categoría ni la tarifa de facturación ordinaria.
+
 ## Derecho de pileta por temporada
 
 Se cobran como máximo cuatro integrantes distintos por grupo familiar durante la temporada, aunque paguen en varias tandas. Al completar los cuatro pagos, el resto del grupo queda cubierto. Los menores de cuatro años están exentos y no ocupan lugares pagos. Una asistencia sin cargo tampoco ocupa un lugar.

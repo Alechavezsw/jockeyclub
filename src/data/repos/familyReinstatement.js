@@ -28,6 +28,19 @@ export async function prepareFamilyReinstatement(memberId) {
   return result;
 }
 
+/** Borrador de cuotas adicionales, sin escrituras. */
+export async function quoteReinstatementAddedMonths(memberId, additions) {
+  requireMemberId(memberId);
+  const result = await unwrap(sb().rpc('cotizar_cuotas_reincorporacion', {
+    p_member_id: memberId, p_additions: additions,
+  }), 'No se pudieron cotizar las cuotas adicionales.');
+  if (!result || !result.snapshot || !Array.isArray(result.household)
+    || (additions.length && (!result.update?.manualQuoteHash || !Array.isArray(result.update.manualAdditions)))) {
+    throw new Error('No se pudo verificar la nueva actualización de deuda.');
+  }
+  return result;
+}
+
 export async function reviewReinstatementMember(holderId, candidateId, promote, historyVersion = null) {
   requireMemberId(holderId);
   requireMemberId(candidateId);

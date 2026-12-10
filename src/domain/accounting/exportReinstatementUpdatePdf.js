@@ -55,7 +55,7 @@ export async function downloadReinstatementUpdatePdf({ member, balance, update, 
     return [undated ? 'Sin período' : updatePeriodLabel(row.period),
       `${amount(row.originalTotal)}\nCapital: ${amount(row.originalCapital)}\nRecargo: ${amount(row.originalSurcharge)}`,
       undated ? '—' : amount(row.capital), undated ? '—' : amount(row.surcharge), amount(row.total),
-      [undated ? 'Saldo pendiente de conciliación' : UPDATE_STATUS[row.status], row.reason].filter(Boolean).join('\n')];
+      [undated ? 'Saldo pendiente de conciliación' : row.source === 'manual' ? 'Cuota agregada' : UPDATE_STATUS[row.status], row.reason].filter(Boolean).join('\n')];
   });
   autoTable(doc, { ...table, startY: doc.lastAutoTable.finalY + 5,
     head: detailed ? [['Período', 'Pendiente anterior', 'Capital propuesto', 'Recargo propuesto', 'Total', 'Detalle']] : [['Estado de la actualización']],
