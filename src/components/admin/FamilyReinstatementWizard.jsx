@@ -137,20 +137,24 @@ function accountPreview(data, requestedId) {
   return data;
 }
 
-function UpdateDownload({ preview, applied = false, disabled = false }) {
+function UpdateDownload({ preview, applied = false, disabled = false, resolvePreview = null, label = 'Descargar actualización en PDF' }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function download() {
     setBusy(true); setError('');
     try {
-      await downloadReinstatementUpdatePdf({ member: preview.member, balance: preview.balance, update: preview.update, applied });
+      const data = resolvePreview ? await resolvePreview() : preview;
+      if (!data) return;
+      const update = updateRowsValid(data.update || {}, data.balance) ? data.update
+        : { available: false, reason: data.update?.reason || 'No hay una actualización documentada para aplicar.' };
+      await downloadReinstatementUpdatePdf({ member: data.member, balance: Number(data.balance), update, applied });
     } catch (err) {
       setError(err?.message || 'No se pudo descargar la actualización. Podés reintentar.');
     } finally { setBusy(false); }
   }
   return <>
     <button type="button" className="btn btn-secondary btn-sm" disabled={busy || disabled} onClick={download}>
-      <FileDown size={15} aria-hidden="true" />{busy ? 'Preparando PDF…' : 'Descargar actualización en PDF'}
+      <FileDown size={15} aria-hidden="true" />{busy ? 'Preparando PDF…' : label}
     </button>
     {error && <p role="alert" className="family-reinstatement-error">{error}</p>}
   </>;
@@ -279,11 +283,21 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
   const manualRate = Number(manualCapital || manualDefault);
   const availableIncluded = round((preview?.update?.rows || []).filter(row => row.status === 'unallocated')
     .reduce((sum,row) => sum + Number(row.originalCapital || 0),0));
-  const currentMonth = todayISODateAR().slice(0,7);
+  // La cotización y el selector comparten la fecha del club y la baja del titular,
+  // incluso al entrar desde un integrante. Nunca se habilita un mes de baja.
+  const quoteToday = preview?.manualMonthLimits?.today || todayISODateAR();
+  const currentMonth = quoteToday.slice(0,7);
+  const baja = preview?.manualMonthLimits?.baja
+    || (preview?.member?.id===member.id ? String(member.bajaFecha || member.meta?.bajaFecha || '').slice(0,10) : '');
   const existingPeriods = new Set((preview?.update?.rows || []).map(row => row.period).filter(Boolean));
-  const selectedMonths = [...new Set(manualPeriods)].filter(period => period <= currentMonth && !existingPeriods.has(period)).sort();
-  const yearPeriods = MONTH_NAMES.map((_,index)=>periodKey(manualYear,index))
-    .filter(period=>period<=currentMonth && !existingPeriods.has(period));
+  function monthUnavailable(period) {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period) || period<'1901-01' || period>currentMonth) return 'Futuro';
+    if (existingPeriods.has(period)) return 'Registrado';
+    if (baja && period+'-10'>baja && period!==currentMonth) return 'En baja';
+    return '';
+  }
+  const selectedMonths = [...new Set(manualPeriods)].filter(period=>!monthUnavailable(period)).sort();
+  const yearPeriods = MONTH_NAMES.map((_,index)=>periodKey(manualYear,index)).filter(period=>!monthUnavailable(period));
   const maxIncluded = round(Math.min(availableIncluded,selectedMonths.length*manualRate));
   const includedTotal = manualUseIncluded
     ? (manualIncluded.trim()==='' ? maxIncluded : amountInput(manualIncluded)) : 0;
@@ -301,29 +315,57 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
     setManualPeriods(previous=>select
       ? [...new Set([...previous,...yearPeriods])] : previous.filter(period=>!period.startsWith(manualYear+'-')));
   }
-  function addSelectedMonths() {
-    if (!canAddManual) return;
-    // El operador selecciona expresamente los meses impagos y decide si aplica
-    // parte del saldo existente. El servidor vuelve a validar cada mes.
+  const selectedSurcharge = round(selectedMonths.filter(period=>period>='2026-10' && period+'-10'<quoteToday).length*manualRate*0.1);
+  const estimatedBalance = round((preview?.update?.available ? Number(preview.update.balanceAfter) : Number(preview?.balance || 0))
+    + selectedMonths.length*manualRate + selectedSurcharge - (Number.isFinite(includedTotal)?includedTotal:0));
+  function additionsForSelection() {
+    // El servidor vuelve a verificar cada mes y la distribución del saldo previo.
     let remaining=round(includedTotal);
-    const additions=selectedMonths.map(period=>{
+    return [...manualAdditions,...selectedMonths.map(period=>{
       const included=round(Math.min(manualRate,remaining));
       remaining=round(remaining-included);
       return { period, capital:manualRate, included, reason:manualReason.trim() || MANUAL_REASON };
-    });
-    return quoteManual([...manualAdditions,...additions]);
+    })];
   }
-  async function quoteManual(additions) {
+  function addSelectedMonths() {
+    if (!canAddManual) return;
+    return quoteManual(additionsForSelection());
+  }
+  function recalculateUpdate() {
+    if (selectedMonths.length && !canAddManual) {
+      setError('Revisá el importe incluido, la cantidad de meses o la nota antes de recalcular.');
+      return;
+    }
+    return quoteManual(selectedMonths.length ? additionsForSelection() : manualAdditions,{allowNewSnapshot:true});
+  }
+  async function quoteManual(additions,{allowNewSnapshot=false}={}) {
     if (inFlight.current || !preview) return;
     inFlight.current=true; const requestEpoch=++epoch.current;
     setBusy('manual'); setError('');
     try {
-      const data=accountPreview(await repos.quoteReinstatementAddedMonths(accountId,additions),accountId);
+      const data=accountPreview(additions.length
+        ? await repos.quoteReinstatementAddedMonths(accountId,additions)
+        : await repos.prepareFamilyReinstatement(accountId),accountId);
       if (requestEpoch!==epoch.current) return;
-      if (data.snapshot!==preview.snapshot) throw new Error('La cuenta cambió. Recalculá la actualización antes de continuar.');
+      if (data.member.id!==preview.member.id) throw new Error('Cambió el titular. Volvé a abrir la reincorporación.');
+      const changed=data.snapshot!==preview.snapshot;
+      if (changed && !allowNewSnapshot) throw new Error('La cuenta cambió. Recalculá la actualización antes de continuar.');
       setPreview(data);
-      edit({ updateDebt: additions.length>0 || data.update?.available===true }, true);
+      if (changed) {
+        const principal=data.household.find(person=>person.id===data.member.id);
+        if (!principal) throw new Error('La consulta no identifica al titular.');
+        const requested=data.household.find(person=>person.id===member.id);
+        const householdIds=[principal.id];
+        if (requested && requested.id!==principal.id && canReturn(requested)) householdIds.push(requested.id);
+        setForm({...freshForm(),householdIds,updateDebt:data.update?.available===true && !data.activationOnly,
+          resolution:data.activationOnly?'keep':'pay'});
+        setNotice('La cuenta se actualizó. Revisá el nuevo total antes de confirmar.');
+        attempt.current=null;setReview(null);
+      } else {
+        edit({ updateDebt: additions.length>0 || data.update?.available===true }, true);
+      }
       setManualPeriods([]); setManualIncluded(''); setManualReason('');
+      return data;
     } catch(err) {
       if (requestEpoch===epoch.current) setError(err?.message || 'No se pudo agregar la cuota. Revisá el período.');
     } finally {
@@ -458,7 +500,7 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
         className={index < stepIndex ? 'is-complete' : ''}><span aria-hidden="true">{index + 1}</span>{label}</li>)}
     </ol>}
     {notice && <p className="family-reinstatement-note" role="status">{notice}</p>}
-    {error && <p className="family-reinstatement-error" role="alert">{error}</p>}
+    {error && step!=='update' && <p className="family-reinstatement-error" role="alert">{error}</p>}
     {busy === 'prepare' && <p role="status">Consultando saldo, actualización y grupo familiar…</p>}
 
     {step === 'start' && <>
@@ -504,16 +546,16 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
                 <option value="70000">Familiar · $70.000</option><option value="40000">Individual · $40.000</option>
               </select></label>
           </div>
-          <p className="family-reinstatement-note">Marcá todos los meses impagos que faltan. Los registrados y los futuros no se pueden seleccionar.</p>
+          <p className="family-reinstatement-note">Marcá los meses impagos que faltan. Los registrados, futuros y los meses intermedios de baja no se seleccionan.{baja && ` Baja: ${formatISODateLongAR(baja)}. Podés agregar el mes de regreso si corresponde.`}</p>
           <div className="family-manual-months" role="group" aria-label="Meses de la cuota">
             {MONTH_NAMES.map((name,index)=>{
               const period=periodKey(manualYear,index);
-              const already=existingPeriods.has(period);
-              const disabled=!/^\d{4}$/.test(manualYear)||manualYear<'1901'||period>currentMonth||already;
+              const unavailable=monthUnavailable(period);
+              const disabled=Boolean(unavailable);
               return <label key={period} className={`family-manual-month${manualPeriods.includes(period)?' is-selected':''}${disabled?' is-disabled':''}`}>
                 <input type="checkbox" checked={manualPeriods.includes(period) && !disabled} disabled={disabled}
                   onChange={()=>toggleMonth(period)} aria-label={`${name} de ${manualYear}`} />
-                <span>{name}{already && <small>Registrado</small>}</span>
+                <span>{name}{unavailable && <small>{unavailable}</small>}</span>
               </label>;
             })}
           </div>
@@ -526,7 +568,12 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
           {selectedMonths.length>0 && <>
             <p><strong>{selectedMonths.length} {selectedMonths.length===1?'mes seleccionado':'meses seleccionados'}</strong>
               {' · '}Capital {moneyLabel(selectedMonths.length*manualRate)}</p>
-            <p className="family-reinstatement-note">{selectedMonths.map(updatePeriodLabel).join(' · ')}. El sistema calcula el recargo al agregar.</p>
+            <p className="family-reinstatement-note">{selectedMonths.map(updatePeriodLabel).join(' · ')}</p>
+            <dl className="family-reinstatement-totals">
+              <dt>Recargos de la selección</dt><dd>{moneyLabel(selectedSurcharge)}</dd>
+              <dt>Nuevo total estimado</dt><dd>{moneyLabel(estimatedBalance)}</dd>
+            </dl>
+            <p className="family-reinstatement-note">El total definitivo se verifica al recalcular o descargar.</p>
             {availableIncluded>0 && <div className="family-manual-included">
               <label className="family-reinstatement-choice"><input type="checkbox" checked={manualUseIncluded}
                 onChange={event=>{setManualUseIncluded(event.target.checked);setManualIncluded('');}} />
@@ -561,10 +608,16 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
           <p>Administración puede identificar al titular en este trámite.</p>}
       </div>}
       <div className="family-reinstatement-actions">
-        {preview.update && <UpdateDownload disabled={busyNow || selectedMonths.length>0} preview={preview}/>}
-        <button type="button" className="btn btn-secondary" onClick={() => refresh()} disabled={busyNow}>Recalcular actualización</button>
+        {preview.update && <UpdateDownload disabled={busyNow} preview={preview}
+          resolvePreview={selectedMonths.length ? recalculateUpdate : null}/>}
+        <button type="button" className="btn btn-secondary" onClick={recalculateUpdate} disabled={busyNow}>Recalcular actualización</button>
         <button type="button" className="btn btn-emerald" onClick={() => go('family')} disabled={busyNow || selectedMonths.length>0 || needsFamilyReview || blockers.length > 0}>Reincorporar grupo familiar</button></div>
-      {selectedMonths.length>0 && <p className="family-reinstatement-note">Agregá o limpiá los meses seleccionados antes de descargar el PDF o continuar.</p>}
+      {error && <p className="family-reinstatement-error" role="alert">{error}</p>}
+      {error && selectedMonths.length>0 && preview.update && <div className="family-recovery-actions">
+        <span className="family-reinstatement-note">La selección no pudo verificarse. Podés descargar el cálculo anterior sin esos meses:</span>
+        <UpdateDownload preview={preview} disabled={busyNow} label="Descargar cálculo anterior en PDF"/>
+      </div>}
+      {selectedMonths.length>0 && <p className="family-reinstatement-note">Recalcular o descargar el PDF verifica y agrega la selección. No registra un pago.</p>}
     </>}
 
     {preview && step === 'family' && <>
