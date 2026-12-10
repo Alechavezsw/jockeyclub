@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, beforeEach, afterAll, expect, it } from 'vitest';
 import { startEmbeddedPostgres, stopEmbeddedPostgres } from '../../test/embeddedPostgresHarness.js';
 
-const migration = readFileSync(new URL('../../../supabase/migrations/20261210105413_purgar_saldo_historico_sin_periodo.sql', import.meta.url), 'utf8');
+const migration = readFileSync(new URL('../../../supabase/migrations/20261210110324_purgar_saldo_historico_sin_periodo.sql', import.meta.url), 'utf8');
 const member = 'ad000000-0000-4000-8000-000000000001';
 const actor = 'ad000000-0000-4000-8000-000000000002';
 const request = 'ad000000-0000-4000-8000-000000000003';
