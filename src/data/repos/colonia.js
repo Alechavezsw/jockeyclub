@@ -35,6 +35,15 @@ export async function listColoniaSeasons() {
   return data || [];
 }
 
+export async function getColoniaEnrollment(enrollmentId) {
+  requireCloud();
+  const {data,error}=await sb().from('colonia_enrollments')
+    .select('*,student:colonia_students(*),guardian:colonia_guardians(*)')
+    .eq('id',enrollmentId).single();
+  if(error) mapRpcMissing(error,'No se pudo actualizar la inscripción.');
+  return data;
+}
+
 export async function coloniaPortalCatalog() {
   requireCloud();
   const {data,error} = await sb().rpc('colonia_portal_catalog');
@@ -292,7 +301,6 @@ export async function coloniaPostCharge({ enrollmentId, concept, planKey, amount
 export async function syncColoniaMonthlyCuotas({ enrollmentId, charges, season, amount }) {
   const missing = coloniaMissingCuotaMonths({ charges, season });
   if (!enrollmentId || !(Number(amount) > 0) || !missing.length) return charges || [];
-  let changed = false;
   for (const month of missing) {
     try {
       await coloniaPostCharge({
@@ -302,14 +310,12 @@ export async function syncColoniaMonthlyCuotas({ enrollmentId, charges, season, 
         amount,
         note: `Cuota ${month}`,
       });
-      changed = true;
     } catch (err) {
       const text = String(err?.message || '');
       if (/una vez por grupo|ya está en la cuenta|ya está registrado/i.test(text)) continue;
       throw err;
     }
   }
-  if (!changed) return charges || [];
   return listColoniaCharges(enrollmentId);
 }
 

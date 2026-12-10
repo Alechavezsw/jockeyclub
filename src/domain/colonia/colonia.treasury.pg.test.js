@@ -492,6 +492,7 @@ describe('colonia tesorería', () => {
       const cashBalance = migration('20261118230000_pago_pos_tarjetas_a_cobrar');
       await query(cashBalance.slice(cashBalance.indexOf('create or replace function public.completar_pago_reserva')));
       await query(migration('20261205161000_mp_reserva_saldo'));
+      await query(migration('20261210163500_colonia_sincronizar_pagos_acreditados'));
       await query("update public.colonia_seasons set promotion_periodicity='season' where code='2026-2027'");
       season = (await query("select id from public.colonia_seasons where code='2026-2027'")).rows[0].id;
       await query("insert into public.members(id,member_number,profile_id,outstanding_balance) values ($1,'TEST-COLONIA',$2,70000)",[payerId,actorId]);
@@ -880,15 +881,21 @@ describe('colonia tesorería', () => {
       expect((await quote('2026-12-05','inscripcion',null)).amount).toBe(0);
       expect((await query('select status from public.colonia_enrollments where id=$1',[enrollment])).rows[0].status).toBe('observada');
     });
-    it('confirma una inscripción pendiente de pago cuando queda completamente cubierta',async()=>{
-      await query("update public.colonia_enrollments set status='pendiente_pago' where id=$1",[enrollment]);
+    it.each(['pendiente_pago','pendiente'])('confirma la inscripción %s de mostrador cuando queda cubierta',async(initialStatus)=>{
+      await query("update public.colonia_enrollments set status=$2,source='admin' where id=$1",[enrollment,initialStatus]);
       const first=await intent(await quote('2026-12-05','inscripcion',50000));
       await query('select public.colonia_apply_mp_intent($1)',[first]);
       const status=async()=>(await query('select status from public.colonia_enrollments where id=$1',[enrollment])).rows[0].status;
-      expect(await status()).toBe('pendiente_pago');
+      expect(await status()).toBe(initialStatus);
       const second=await intent(await quote('2026-12-05','plan',360000));
       await query('select public.colonia_apply_mp_intent($1)',[second]);
       expect(await status()).toBe('confirmada');
+      await query("update public.colonia_enrollments set status='pendiente' where id=$1",[enrollment]);
+      expect((await query('select app_private.colonia_confirm_paid_admin($1) ok',[enrollment])).rows[0].ok).toBe(true);
+      expect(await status()).toBe('confirmada');
+      await query("update public.colonia_enrollments set status='observada' where id=$1",[enrollment]);
+      expect((await query('select app_private.colonia_confirm_paid_admin($1) ok',[enrollment])).rows[0].ok).toBe(false);
+      expect(await status()).toBe('observada');
     });
     it.each(['efectivo','transferencia','tarjeta'])('revierte altas con importe diferente y contabiliza el grupo una vez por %s',async(method)=>{
       await query("update public.cash_sessions set status='open' where id=$1",[sessionId]);

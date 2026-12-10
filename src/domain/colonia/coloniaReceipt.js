@@ -2,14 +2,9 @@
  * Comprobante de inscripción a Colonia. No es factura ni cuota social.
  */
 
-import { coloniaMethodLabel } from './coloniaConstants';
-import { allocateColoniaPayments } from './coloniaLedger';
-import {
-  COLONIA_OFFICIAL_TARIFFS_2026_2027,
-  coloniaPlanChargedPerPupil,
-  inscriptionAmount,
-  planAmountFor,
-} from './coloniaTariffs';
+import { coloniaMethodLabel, COLONIA_CHARGE_CONCEPTS } from './coloniaConstants';
+import { allocateColoniaPayments, moneyArs } from './coloniaLedger';
+import { coloniaPlanChargedPerPupil } from './coloniaTariffs';
 import { loadJsPdf } from '../../lib/office';
 import {
   CLUB_NAME,
@@ -167,81 +162,60 @@ function isLiveColoniaCharge(charge) {
   return String(charge?.status || 'posted') !== 'void';
 }
 
-/**
- * Comprobante de pago acreditado: inscripción + mes/plan de esa ficha.
- * Usa cargos publicados y el último pago confirmado (método y fecha).
+/** Comprobante de una operación confirmada, no del saldo acumulado.
+ * Si no existe detalle histórico imputable, conserva el importe real sin
+ * inventar cargos, meses ni conceptos. Las operaciones conjuntas mantienen su recibo.
  */
 export function buildColoniaPaidReceiptFromEnrollment({
-  enrollment,
-  charges = [],
-  payments = [],
-  tariffs = COLONIA_OFFICIAL_TARIFFS_2026_2027,
-  socioName = '',
-  socioNumber = '',
-  when = new Date(),
+  enrollment, charges = [], payments = [], paymentId = null,
+  socioName = '', socioNumber = '', when = new Date(),
 } = {}) {
   if (!enrollment?.id) return null;
   const student = enrollment.student || {};
   const guardian = enrollment.guardian || {};
   const planKey = enrollment.plan_key || enrollment.planKey || 'cuota';
   const kind = student.member_kind || student.memberKind || 'socio';
-  const ownCharges = (charges || []).filter(
-    (charge) => enrollmentRowId(charge) === enrollment.id && isLiveColoniaCharge(charge),
-  );
-  const confirmed = (payments || []).filter(
-    (payment) => enrollmentRowId(payment) === enrollment.id && isConfirmedColoniaPayment(payment),
-  );
-  if (!confirmed.length) return null;
-
-  // Preferir lo efectivamente cobrado (inscripción y mes separables).
-  const allocated = allocateColoniaPayments({ charges: ownCharges, payments: confirmed });
-  let inscription = allocated
-    .filter((row) => String(row.concept || '') === 'colonia_inscripcion')
-    .reduce((sum, row) => sum + Math.round(Number(row.paid) || 0), 0);
-  let plan = allocated
-    .filter((row) => String(row.concept || '') !== 'colonia_inscripcion')
-    .reduce((sum, row) => sum + Math.round(Number(row.paid) || 0), 0);
-  if (!(inscription + plan > 0)) {
-    inscription = ownCharges
-      .filter((charge) => String(charge.concept || '') === 'colonia_inscripcion')
-      .reduce((sum, charge) => sum + Math.round(Number(charge.amount) || 0), 0);
-    plan = ownCharges
-      .filter((charge) => String(charge.concept || '') !== 'colonia_inscripcion')
-      .reduce((sum, charge) => sum + Math.round(Number(charge.amount) || 0), 0);
-  }
-  if (!(inscription + plan > 0)) {
-    inscription = inscriptionAmount(tariffs);
-    plan = planKey === 'hermano_4' ? 0 : Math.round(Number(planAmountFor(tariffs, kind, planKey)) || 0);
-  }
-  if (!(inscription + plan > 0)) return null;
-
-  const latest = [...confirmed].toSorted((a, b) => String(
-    b.confirmed_at || b.confirmedAt || b.created_at || b.createdAt || '',
-  ).localeCompare(String(
-    a.confirmed_at || a.confirmedAt || a.created_at || a.createdAt || '',
-  )))[0];
-  const paidAt = latest?.confirmed_at || latest?.confirmedAt || latest?.created_at || latest?.createdAt;
-
-  if (latest?.meta?.accountReceiptId) return {accountReceiptId:latest.meta.accountReceiptId};
-  if (latest?.meta?.familyOperationId) return {familyId:latest.meta.familyOperationId};
-  return buildColoniaEnrollmentReceipt({
-    pupils: [{ fullName: student.full_name || student.fullName }],
-    planKey,
-    memberKind: kind,
-    inscriptionAmount: inscription,
-    planAmount: plan,
-    socioName: socioName
-      || guardian.full_name
-      || guardian.fullName
-      || '',
-    socioNumber: socioNumber
-      || student.member_number
-      || student.memberNumber
-      || '',
-    method: latest?.method || 'efectivo',
-    paymentStatus: 'confirmed',
-    when: paidAt ? new Date(paidAt) : when,
+  const ownCharges = charges.filter(c => enrollmentRowId(c) === enrollment.id && isLiveColoniaCharge(c));
+  const confirmed = payments.filter(p => enrollmentRowId(p) === enrollment.id && isConfirmedColoniaPayment(p));
+  const paidAt = p => p.confirmed_at || p.confirmedAt || p.created_at || p.createdAt || '';
+  const chosen = paymentId != null ? confirmed.find(p => String(p.id) === String(paymentId)) :
+    confirmed.toSorted((a,b) => String(paidAt(b)).localeCompare(String(paidAt(a))) || String(b.id).localeCompare(String(a.id)))[0];
+  if (!chosen) return null;
+  if (chosen.meta?.accountReceiptId) return { accountReceiptId: chosen.meta.accountReceiptId };
+  if (chosen.meta?.familyOperationId) return { familyId: chosen.meta.familyOperationId };
+  const total = moneyArs(chosen.amount);
+  if (total <= 0) return null;
+  const ordered = confirmed.toSorted((a,b) => String(a.created_at || a.createdAt || '').localeCompare(String(b.created_at || b.createdAt || '')) || String(a.id).localeCompare(String(b.id)));
+  const index = ordered.indexOf(chosen);
+  const before = allocateColoniaPayments({ charges: ownCharges, payments: ordered.slice(0,index) });
+  const after = allocateColoniaPayments({ charges: ownCharges, payments: ordered.slice(0,index+1) });
+  const date = paidAt(chosen) ? new Date(paidAt(chosen)) : when;
+  const base = buildColoniaEnrollmentReceipt({
+    pupils: [student], planKey, memberKind: kind,
+    socioName: socioName || guardian.full_name || guardian.fullName || '',
+    socioNumber: socioNumber || student.member_number || student.memberNumber || '',
+    method: chosen.method || 'efectivo', paymentStatus:'confirmed', when:date,
   });
+  const lines = [];
+  let remaining = total;
+  for (let i=0;i<after.length;i++) {
+    const row = after[i];
+    const applied = Math.min(remaining, Math.max(0,moneyArs(row.paid - before[i].paid)));
+    if (applied <= 0) continue;
+    const label = row.concept === 'colonia_cuota' ? 'Cuota Colonia' : (COLONIA_CHARGE_CONCEPTS[row.concept] || row.label);
+    const mes = row.month ? (row.concept === 'colonia_cuota' ? coloniaReceiptMonthLabel('cuota', new Date(row.month+'-15T12:00:00-03:00')) : row.month) : 'Sin período identificado';
+    lines.push({ concept:label, detail:'', alumno:pupilName(student), mes, amount:applied });
+    remaining=moneyArs(remaining-applied);
+  }
+  if (remaining>0) lines.push({concept:'Pago Colonia', detail:'Imputación histórica no identificada', alumno:pupilName(student), mes:'Sin período identificado', amount:remaining});
+  const pos=chosen.meta?.pos || chosen.meta?.card || chosen.meta?.cardFinancing || {};
+  const financing=moneyArs(pos.financingAmount);
+  return {...base, lines, total, month:[...new Set(lines.map(l=>l.mes))].join(', '),
+    receiptNumber:chosen.id ? 'COL-'+chosen.id : undefined, reference:chosen.external_reference || chosen.reference || '',
+    paidOn:Number.isNaN(date.getTime())?'':date.toLocaleString('es-AR',{timeZone:'America/Argentina/San_Juan'}),
+    cardPlanLabel:pos.planLabel || '', cardInstallments:Number(pos.installments)||0, cardInterestFree:pos.interestFree===true,
+    cardFinancingAmount:financing, voucherTotal:pos.voucherTotal!=null?moneyArs(pos.voucherTotal):null,
+  };
 }
 
 function fileSlug(value) {
@@ -328,6 +302,8 @@ export async function downloadColoniaEnrollmentReceipt(receipt) {
     ['Promoción', receipt.promoLabel],
     ['Plan', receipt.planLabel],
     ['Método de pago', receipt.method],
+    ...(receipt.reference ? [['Referencia', receipt.reference]] : []),
+    ...(receipt.paidOn ? [['Fecha de pago', receipt.paidOn]] : []),
     ...(receipt.cardPlanLabel ? [['Plan tarjeta', receipt.cardPlanLabel]] : []),
     ...(receipt.cardInstallments > 1 ? [['Cuotas tarjeta', String(receipt.cardInstallments)]] : []),
     ...(receipt.cardInterestFree
@@ -382,16 +358,16 @@ export async function downloadColoniaEnrollmentReceipt(receipt) {
       doc.addPage();
       y = 18;
     }
-    doc.text(line.concept, 16, y);
+    doc.text(doc.splitTextToSize(line.concept, 42), 16, y);
     doc.setFont('helvetica', 'normal');
     doc.text(alumno, 62, y);
-    doc.text(line.mes, 120, y);
+    doc.text(doc.splitTextToSize(line.mes, 47), 120, y);
     doc.text(money(line.amount), 196, y, { align: 'right' });
     if (line.detail) {
       y += 4.2;
       doc.setFontSize(8);
       doc.setTextColor(100, 100, 100);
-      doc.text(line.detail, 16, y);
+      doc.text(doc.splitTextToSize(line.detail, 178), 16, y);
     }
     y += Math.max(6.5, alumno.length * 4.4);
   }
