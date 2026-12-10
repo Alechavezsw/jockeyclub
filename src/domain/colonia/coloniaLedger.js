@@ -181,9 +181,11 @@ function monthLabel(date) {
 
 /** Meses de la temporada. Sin fecha de fin, la colonia de verano llega hasta febrero. */
 export function coloniaAccountMonths(season, today = new Date()) {
-  const start = monthStart(season?.activities_start_on || season?.activitiesStartOn
+  const activityStart = monthStart(season?.activities_start_on || season?.activitiesStartOn
     || season?.enrollment_opens_on || season?.enrollmentOpensOn)
     || new Date(today.getFullYear(), today.getMonth(), 1);
+  const start = season?.code==='2026-2027' || monthKeyFromDate(activityStart)==='2026-11'
+    ? new Date(2026,11,1) : activityStart;
   let end = monthStart(season?.activities_end_on || season?.activitiesEndOn);
   if (!end) {
     end = start.getMonth() >= 9
@@ -243,8 +245,8 @@ export function buildColoniaAccountRows({
       const kind = enrollment.student?.member_kind || enrollment.student?.memberKind || 'socio';
       const monthly = plan === 'cuota'
         || (periodicity === 'monthly' && (plan === 'promo_2' || plan === 'promo_3'));
-      const monthAmount = monthly ? (Number(planAmountFor(tariffs, kind, plan)) || 0) : 0;
-      const owed = summary.balanceDue;
+      const monthAmount = monthly ? Math.max(0,moneyArs((Number(planAmountFor(tariffs,kind,plan))||0)+Math.min(0,summary.balanceDue))) : 0;
+      const owed = Math.max(0,summary.balanceDue);
       let status = 'pago';
       if (owed > 0) status = 'falta';
       else if (summary.pendingConfirmation > 0) status = 'pendiente';
@@ -293,10 +295,12 @@ function cuotaMonthOf(charge) {
 export function coloniaMissingCuotaMonths({ charges = [], season, today = new Date() } = {}) {
   const cuotas = liveCharges(charges).filter((row) => String(row.concept || '') === 'colonia_cuota');
   if (!cuotas.length) return [];
-  const covered = new Set(cuotas.map(cuotaMonthOf).filter(Boolean));
+  const billingMonths=coloniaAccountMonths(season,today);
+  const firstBilling=billingMonths[0]?.key;
+  const covered=new Set(cuotas.map(cuotaMonthOf).filter(Boolean).map(key=>firstBilling && key<firstBilling ? firstBilling : key));
   const first = [...covered].sort()[0];
   const current = monthKeyFromDate(today);
-  return coloniaAccountMonths(season, today)
+  return billingMonths
     .map((month) => month.key)
     .filter((key) => key >= first && (!current || key <= current) && !covered.has(key));
 }
@@ -336,6 +340,10 @@ export function buildColoniaMonthRows({
   const months = coloniaAccountMonths(season, today);
   const keys = months.map((month) => month.key);
   const currentKey = monthKeyFromDate(today);
+  if(!keys.includes(monthKey)) return [];
+  // La inscripción o temporada abonada antes de diciembre se incluye en el
+  // primer corte de cuenta, no crea una mensualidad de noviembre.
+  const reportPeriod = key=> key && keys[0] && key<keys[0] ? keys[0] : key;
   const chargeMap = rowsByEnrollment(charges);
   const paymentMap = rowsByEnrollment(payments);
   const nextLabel = months.find((month) => month.key === monthKey)?.label || coloniaNextMonthLabel(today);
@@ -361,22 +369,27 @@ export function buildColoniaMonthRows({
       const actual = allocateColoniaPayments({charges:ownCharges,payments:ownPayments});
       const reserved = allocateColoniaPayments({charges:ownCharges,payments:ownPayments,includePending:true});
       const dated = actual.length > 0 && actual.every(row=>/^\d{4}-\d{2}$/.test(row.month));
-      const actualHere = dated ? actual.filter(row=>row.month===monthKey) : [];
+      const actualHere = dated ? actual.filter(row=>reportPeriod(row.month)===monthKey) : [];
       if (dated && actualHere.length) {
         collected = moneyArs(actualHere.reduce((sum,row)=>sum+row.paid,0));
         owed = moneyArs(actualHere.reduce((sum,row)=>sum+row.open,0));
-        pendingHere = moneyArs(Math.max(0, reserved.filter(row=>row.month===monthKey).reduce((sum,row)=>sum+row.paid,0)-collected));
-        status = owed > 0 ? (pendingHere >= owed ? 'pendiente' : 'falta') : (pendingHere > 0 || (waiting > 0 && monthKey===currentKey) ? 'pendiente' : 'pago');
+        pendingHere = moneyArs(Math.max(0, reserved.filter(row=>reportPeriod(row.month)===monthKey).reduce((sum,row)=>sum+row.paid,0)-collected));
+        status = owed > 0 ? (pendingHere >= owed ? 'pendiente' : 'falta') : (pendingHere > 0 || (waiting > 0 && monthKey===reportPeriod(currentKey)) ? 'pendiente' : 'pago');
       } else if (dated && monthly) {
         if (!keys.includes(monthKey) || monthKey < actual.map(row=>row.month).sort()[0]) return [];
         if (dueParts.monthTariff > 0) {
-          if (monthKey > currentKey) { status='proximo'; nextAmount=dueParts.monthTariff; }
-          else { status='falta'; owed=dueParts.monthTariff; }
+          const credit=Math.max(0,moneyArs(pool-actual.filter(r=>r.concept!=='colonia_interes').reduce((sum,r)=>sum+r.paid,0)));
+          const earlierMissing=keys.filter(key=>key<monthKey && key>=reportPeriod(actual.map(r=>r.month).sort()[0]) &&
+            !actual.some(r=>reportPeriod(r.month)===key)).length;
+          const available=Math.max(0,moneyArs(credit-earlierMissing*dueParts.monthTariff));
+          const nextDue=Math.max(0,moneyArs(dueParts.monthTariff-available));
+          if (monthKey > currentKey) { status='proximo'; nextAmount=nextDue; }
+          else { status=nextDue>0?'falta':'pago'; owed=nextDue; }
         }
       } else if (dated) {
         return [];
       } else if (!monthly) {
-        const anchor = monthKeyFromDate(ownCharges[0]?.created_at || ownCharges[0]?.createdAt) || keys[0];
+        const anchor = reportPeriod(monthKeyFromDate(ownCharges[0]?.created_at || ownCharges[0]?.createdAt)) || keys[0];
         if (anchor !== monthKey) return [];
         const contracted = ownCharges.length
           ? liveCharges(ownCharges).reduce((sum, charge) => sum + moneyArs(charge.amount), 0)

@@ -250,7 +250,7 @@ export function buildMemberColoniaHome(enrollments = [], tariffs = COLONIA_OFFIC
     const monthly = row.plan_key === 'cuota' || row.planKey === 'cuota';
     const kind = row.student?.member_kind || row.student?.memberKind || row.member_kind || 'socio';
     const nextAmount = monthly && bal.balance <= 0
-      ? (Number(planAmountFor(tariffs, kind, 'cuota')) || 0)
+      ? Math.max(0,Math.round(((Number(planAmountFor(tariffs,kind,'cuota'))||0)+Math.min(0,bal.balance))*100)/100)
       : 0;
     return { row, bal, nextAmount };
   });

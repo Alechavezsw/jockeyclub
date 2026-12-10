@@ -475,7 +475,7 @@ export default function ColoniaPortalView({
                     <div>
                       <strong>{row.student_name}</strong>
                       <div className="muted">
-                        {coloniaStatusLabel(row.status)} · {row.plan_key} · Saldo {money(bal.balance)}
+                        {coloniaStatusLabel(row.status)} · {row.plan_key} · {bal.balance<0?'Saldo a favor':'Saldo'} {money(Math.abs(bal.balance))}
                         {nextAmount > 0 ? ` · ${nextLabel} ${money(nextAmount)}` : ''}
                       </div>
                     </div>

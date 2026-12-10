@@ -101,6 +101,7 @@ describe('interés de la cuota de Colonia', () => {
     expect(late).toMatchObject({
       inscription: 100000,
       planCapital: 300000,
+      monthKey:'2026-12',
       interest: 0,
       total: 400000,
       late: false,

@@ -303,12 +303,12 @@ describe('administración Colonia — cuenta por mes', () => {
     },
   ];
 
-  it('la temporada de verano va de noviembre a febrero', () => {
+  it('las mensualidades de verano van de diciembre a febrero', () => {
     expect(coloniaAccountMonths(season, new Date(2026, 10, 24)).map((month) => month.key))
-      .toEqual(['2026-11', '2026-12', '2027-01', '2027-02']);
+      .toEqual(['2026-12', '2027-01', '2027-02']);
   });
 
-  it('un pago cubre noviembre y deja la cuota de diciembre', () => {
+  it('un pago anticipado cubre diciembre y no genera una cuota de noviembre', () => {
     const shared = {
       enrollments,
       charges: [
@@ -325,13 +325,13 @@ describe('administración Colonia — cuenta por mes', () => {
     const anaNov = november.find((row) => row.enrollment.id === 'mes');
     const anaDec = december.find((row) => row.enrollment.id === 'mes');
     const anaJan = january.find((row) => row.enrollment.id === 'mes');
-    expect(anaNov).toMatchObject({ status: 'pago', owed: 0, summary: { totalCollected: 200000 } });
-    expect(anaDec).toMatchObject({ status: 'falta', owed: 150000, summary: { totalCollected: 0 } });
+    expect(anaNov).toBeUndefined();
+    expect(anaDec).toMatchObject({ status: 'pago', owed: 0, summary: { totalCollected: 200000 } });
     expect(anaJan).toMatchObject({ status: 'proximo', owed: 0, nextAmount: 150000 });
     expect(december.map((row) => row.enrollment.id)).toContain('temp');
     expect(january.map((row) => row.enrollment.id)).not.toContain('temp');
-    expect(november.find((row) => row.enrollment.id === 'herm')).toMatchObject({ status: 'falta', owed: 410000 });
-    expect(december.map((row) => row.enrollment.id)).not.toContain('herm');
+    expect(november).toEqual([]);
+    expect(december.find((row) => row.enrollment.id === 'herm')).toMatchObject({ status: 'falta', owed: 410000 });
   });
 
   it('la cuota de cada mes entra en la cuenta y no se suma dos veces en el mismo mes', () => {
@@ -349,7 +349,7 @@ describe('administración Colonia — cuenta por mes', () => {
       charges: charges.slice(0, 2),
       season,
       today: new Date(2026, 11, 1),
-    })).toEqual(['2026-12']);
+    })).toEqual([]);
     const december = buildColoniaMonthRows({
       enrollments: [{
         id: 'mes',
@@ -357,14 +357,14 @@ describe('administración Colonia — cuenta por mes', () => {
         plan_key: 'cuota',
         student: { full_name: 'Iola', member_kind: 'no_socio' },
       }],
-      charges: charges.map((row) => ({ ...row, enrollment_id: 'mes' })),
+      charges: [charges[0],charges[2]].map((row) => ({ ...row, enrollment_id: 'mes' })),
       payments: [{ enrollment_id: 'mes', amount: 230000, status: 'confirmed' }],
       tariffs: COLONIA_OFFICIAL_TARIFFS_2026_2027,
       season,
       monthKey: '2026-12',
       today: new Date(2026, 11, 1),
     });
-    expect(december[0]).toMatchObject({ status: 'falta', owed: 180000 });
+    expect(december[0]).toMatchObject({ status: 'pago', owed: 0, summary:{totalCollected:230000} });
   });
 
   it('el segundo hermano no repite el plan y un pago pendiente no se da por cobrado', () => {
@@ -400,14 +400,11 @@ describe('administración Colonia — cuenta por mes', () => {
     };
     const november = buildColoniaMonthRows({ ...shared, monthKey: '2026-11' });
     const december = buildColoniaMonthRows({ ...shared, monthKey: '2026-12' });
-    expect(november.find((row) => row.enrollment.id === 'mayor')).toMatchObject({
-      status: 'pendiente',
-      owed: 0,
-      summary: { totalCollected: 330000 },
+    expect(november).toEqual([]);
+    expect(december.find((row) => row.enrollment.id === 'mayor')).toMatchObject({
+      status: 'pendiente', owed: 0, summary:{totalCollected:330000},
     });
-    expect(november.find((row) => row.enrollment.id === 'menor')).toMatchObject({ status: 'falta', owed: 50000 });
-    expect(december.find((row) => row.enrollment.id === 'mayor')).toMatchObject({ status: 'proximo', nextAmount: 280000 });
-    expect(december.find((row) => row.enrollment.id === 'menor')).toMatchObject({ status: 'pago', nextAmount: 0 });
+    expect(december.find((row) => row.enrollment.id === 'menor')).toMatchObject({status:'falta',owed:50000});
   });
 });
 
@@ -842,7 +839,7 @@ describe('administración Colonia — inscripción y cobro', () => {
     expect(receipt.alumnos).toEqual(['Emilia Daher Ferrero']);
     expect(receipt.socioName).toBe('Cristian Sergio Bonilla');
     expect(receipt.socioNumber).toBe('10146');
-    expect(receipt.month).toBe('Noviembre de 2026');
+    expect(receipt.month).toBe('Diciembre de 2026');
     expect(receipt.promoLabel).toBe('No');
     expect(receipt.method).toBe('Pago POS');
     expect(receipt.lines.map((line) => [line.concept, line.alumno, line.amount])).toEqual([
@@ -967,8 +964,23 @@ describe('Colonia: comprobante por operación y destino real',()=>{
     expect(buildColoniaPaidReceiptFromEnrollment({enrollment,charges:[],payments,paymentId:'c'})).toMatchObject({total:150000,lines:[{concept:'Pago Colonia',amount:150000}]});
   });
   it('un pago con destino cuota no salda una inscripción pendiente',()=>{
-    const rows=buildColoniaMonthRows({enrollments:[enrollment],charges,payments:[payments[1]],monthKey:'2026-11',
+    const rows=buildColoniaMonthRows({enrollments:[enrollment],charges:[charges[0],charges[2]],payments:[payments[1]],monthKey:'2026-12',
       season:{activities_start_on:'2026-11-30',activities_end_on:'2027-02-28'},today:new Date('2026-12-10T12:00:00-03:00')});
     expect(rows[0].summary).toMatchObject({totalCollected:150000,balanceDue:50000});
+  });
+  it('preserva el comprobante del anticipo y no anuncia otra cuota ya cubierta',()=>{
+    const corrected=[charges[0],{...charges[2]}];
+    const fixedPayments=[payments[0],payments[1],{...payments[2],meta:{appliesTo:['colonia_cuota'],coloniaAdvanceCorrection:{amount:150000}}}];
+    const season={code:'2026-2027',activities_start_on:'2026-11-30',activities_end_on:'2027-02-28'};
+    const now=new Date('2026-12-10T12:00:00-03:00');
+    expect(summarizeColoniaAccount({charges:corrected,payments:fixedPayments})).toMatchObject({balanceDue:-150000,totalCollected:350000,totalContracted:200000});
+    const report=buildColoniaMonthRows({enrollments:[enrollment],charges:corrected,payments:fixedPayments,monthKey:'2027-01',season,today:now});
+    expect(report[0]).toMatchObject({status:'proximo',nextAmount:0});
+    const january={...charges[2],id:'j',note:'Cuota 2027-01',created_at:'2027-01-01'};
+    expect(summarizeColoniaAccount({charges:[...corrected,january],payments:fixedPayments}).balanceDue).toBe(0);
+    for(const list of [corrected,[...corrected,january]]){
+      expect(buildColoniaPaidReceiptFromEnrollment({enrollment,charges:list,payments:fixedPayments,paymentId:'c'})).toMatchObject({
+        total:150000,methodKey:'transferencia',reference:'REF-PRUEBA',lines:[{concept:'Anticipo Colonia',amount:150000}]});
+    }
   });
 });
