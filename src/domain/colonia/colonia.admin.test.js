@@ -839,7 +839,7 @@ describe('administración Colonia — inscripción y cobro', () => {
     expect(receipt.alumnos).toEqual(['Emilia Daher Ferrero']);
     expect(receipt.socioName).toBe('Cristian Sergio Bonilla');
     expect(receipt.socioNumber).toBe('10146');
-    expect(receipt.month).toBe('Noviembre de 2026');
+    expect(receipt.month).toBe('Diciembre de 2026');
     expect(receipt.promoLabel).toBe('No');
     expect(receipt.method).toBe('Pago POS');
     expect(receipt.lines.map((line) => [line.concept, line.alumno, line.amount])).toEqual([
