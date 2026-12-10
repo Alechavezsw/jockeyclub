@@ -1154,14 +1154,8 @@ export default function ColoniaTab({
 
   function openInscriptoCharge(row) {
     if (!row) return;
-    if (!(enrollmentOwed(row) > 0)) {
-      setChargeOpen(false);
-      setMsg('No debe Colonia.');
-      return;
-    }
     setMsg('');
     setSelectedEnrollment(row);
-    refreshAccount(row.id, row);
     setChargeOpen(true);
   }
 
@@ -1195,7 +1189,7 @@ export default function ColoniaTab({
     setMsg('');
     const receipt = paidReceiptForEnrollment(enrollment);
     if (!receipt) {
-      setMsg('Todavía no hay pago acreditado para descargar inscripción + mes.');
+      setMsg('Todavía no hay pago acreditado para descargar el comprobante.');
       return;
     }
     setBusy(true);
@@ -1209,7 +1203,7 @@ export default function ColoniaTab({
         ? buildColoniaFamilyReceipt(await repos.coloniaFamilyForEnrollment(enrollment.id,receipt.familyId))
         : receipt;
       await downloadColoniaEnrollmentReceipt(printable);
-      setMsg('Se descargó el comprobante de inscripción y mes de Colonia.');
+      setMsg('Se descargó el comprobante del último pago de Colonia.');
     } catch (err) {
       setMsg(err?.message || 'No se pudo descargar el comprobante.');
     } finally {
@@ -1581,6 +1575,7 @@ export default function ColoniaTab({
     ]);
     setStats(st);
     setEnrollments(en);
+    setSelectedEnrollment(prev=>prev ? en.find(row=>row.id===prev.id)||prev : null);
     if (!seasonChargesRows.ok || !seasonPaymentRows.ok) {
       setFinanceError(seasonChargesRows.error?.message || seasonPaymentRows.error?.message || 'No se pudieron leer los movimientos de Colonia.');
     } else {
@@ -2877,100 +2872,13 @@ export default function ColoniaTab({
         </section>
       ) : null}
 
-      <ModalDialog
-            open={chargeOpen && Boolean(selectedEnrollment)}
-            onClose={() => setChargeOpen(false)}
-            labelledBy="colonia-cobro-titulo"
-            contentStyle={{ maxWidth: '720px', width: 'min(720px, 94vw)', padding: '1.1rem 1.15rem' }}
-          >
-            {selectedEnrollment ? (
-              <div className="colonia-ficha">
-                <header className="colonia-ficha-head" style={{ display: 'flex', justifyContent: 'space-between', gap: '0.75rem' }}>
-                  <div>
-                    <h4 id="colonia-cobro-titulo">{selectedEnrollment.student?.full_name || 'Alumno'}</h4>
-                    <p className="muted">
-                      {selectedEnrollment.student?.member_kind === 'no_socio' ? 'No socio' : 'Socio'}
-                      {' · '}
-                      {coloniaPlanLabel(selectedEnrollment.plan_key)}
-                      {selectedEnrollment.guardian?.full_name ? ` · Responsable ${selectedEnrollment.guardian.full_name}` : ''}
-                    </p>
-                  </div>
-                  <button type="button" className="btn btn-sm" onClick={() => setChargeOpen(false)}>Cerrar</button>
-                </header>
-                {canCollect && selectedEnrollment.status !== 'cancelada' && fichaDue > 0 ? (
-                  <div className="colonia-ficha-charge">
-                    <p className="muted">
-                      Inscripción {money(fichaInscriptionDue)}
-                      {' · '}
-                      mes/plan {money(fichaPlanDue)}
-                      {fichaLateInterest > 0 ? ` · interés 15 % ${money(fichaLateInterest)}` : ''}
-                      {' · '}
-                      a cobrar {money(fichaPayable)}
-                    </p>
-                    <div className="colonia-pay-scopes" role="group" aria-label="Cobro separable">
-                      {fichaInscriptionDue > 0 ? (
-                        <button type="button" className="btn btn-sm" disabled={busy || Boolean(accountError)} onClick={() => collectScope(fichaInscriptionDue, 'inscripcion')}>
-                          {`Cobrar inscripción · ${money(fichaInscriptionDue)}`}
-                        </button>
-                      ) : null}
-                      {fichaSingleMonth ? (
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          disabled={busy || Boolean(accountError)}
-                          onClick={() => collectScope(fichaSingleMonth.total, 'plan', fichaSingleMonth.interest)}
-                        >
-                          {`Cobrar 1 mes · ${money(fichaSingleMonth.total)}`}
-                        </button>
-                      ) : null}
-                      {fichaPlanDue > 0 ? (
-                        <button type="button" className="btn btn-sm" disabled={busy || Boolean(accountError)} onClick={() => collectScope(fichaPlanDue + fichaLateInterest, 'plan')}>
-                          {`Cobrar mes/plan · ${money(fichaPlanDue + fichaLateInterest)}`}
-                        </button>
-                      ) : null}
-                      <button type="button" className="btn btn-sm primary" disabled={busy || Boolean(accountError)} onClick={() => collectScope(fichaPayable)}>
-                        {`Cobrar todo · ${money(fichaPayable)}`}
-                      </button>
-                    </div>
-                    <ColoniaPayDesk
-                      method={payMethod}
-                      onMethod={setPayMethod}
-                      bankId={payBankId}
-                      onBank={setPayBankId}
-                      reference={payRef}
-                      onReference={setPayRef}
-                      disabled={busy}
-                      notes={false}
-                      plans={paymentPlans}
-                      amount={fichaPayable}
-                      posRef={payPosRef}
-                    />
-                    {payMethod === 'mercadopago' ? (
-                      <MercadoPagoCheckout
-                        kind="colonia"
-                        mode="qr"
-                        amount={Number(payAmount) > 0 ? Number(payAmount) : fichaPayable}
-                        coloniaScope={payTarget || 'todo'}
-                        enrollmentId={selectedEnrollment.id}
-                        memberNumber={fichaSocio?.memberNumber || ''}
-                        concept={`Colonia de Verano · ${selectedEnrollment.student?.full_name || ''}`}
-                        disabled={busy}
-                        onApproved={() => {
-                          void refreshAccount(selectedEnrollment.id);
-                          void reloadSeasonLists();
-                        }}
-                      />
-                    ) : (
-                      <button type="button" className="btn primary" disabled={busy} onClick={() => collectScope(fichaPayable)}>
-                        {`Confirmar cobro · ${money(fichaPayable)}`}
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <p className="muted">No debe Colonia.</p>
-                )}
-              </div>
-            ) : null}
+      <ModalDialog open={chargeOpen && Boolean(selectedEnrollment)} onClose={()=>setChargeOpen(false)}
+        labelledBy="colonia-cobro-titulo" contentStyle={{maxWidth:'780px',width:'min(780px,94vw)',padding:'1rem'}}>
+        {chargeOpen && selectedEnrollment && <>
+          <h3 id="colonia-cobro-titulo">Cuenta de Colonia</h3>
+          <ColoniaCashPanel key={selectedEnrollment.id} initialEnrollment={selectedEnrollment}
+            roles={roles} role={role} paymentPlans={paymentPlans} onAccountChanged={reloadSeasonLists}/>
+        </>}
       </ModalDialog>
 
       {activeSection === 'alumnos' ? (
@@ -3053,7 +2961,7 @@ export default function ColoniaTab({
                           type="button"
                           className="btn btn-sm"
                           disabled={busy || !canReceipt}
-                          title={canReceipt ? 'Descargar inscripción + mes' : 'Sin pago acreditado'}
+                          title={canReceipt ? 'Descargar último pago acreditado' : 'Sin pago acreditado'}
                           onClick={(event) => downloadPaidReceipt(row, event)}
                         >
                           <FileDown size={14} aria-hidden="true" />
@@ -3328,7 +3236,7 @@ export default function ColoniaTab({
                           type="button"
                           className="btn btn-sm"
                           disabled={busy || !canReceipt}
-                          title={canReceipt ? 'Descargar inscripción + mes' : 'Sin pago acreditado'}
+                          title={canReceipt ? 'Descargar último pago acreditado' : 'Sin pago acreditado'}
                           onClick={(event) => downloadPaidReceipt(row.enrollment, event)}
                         >
                           <FileDown size={14} aria-hidden="true" />
@@ -3425,7 +3333,7 @@ export default function ColoniaTab({
 
       {activeSection === 'cobranzas' ? (
         <section className="colonia-panel">
-          <ColoniaCashPanel roles={roles} role={role} paymentPlans={paymentPlans} />
+          <ColoniaCashPanel roles={roles} role={role} paymentPlans={paymentPlans} onAccountChanged={reloadSeasonLists} />
           <div className="colonia-grid-2" style={{ marginTop: '1.25rem' }}>
           <div>
             <h3><Wallet size={16} /> Cobranza Colonia</h3>
