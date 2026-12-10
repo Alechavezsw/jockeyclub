@@ -5,6 +5,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { startEmbeddedPostgres, stopEmbeddedPostgres } from '../../test/embeddedPostgresHarness.js';
+import { validatePaymentSplits } from './memberPayments.js';
+
+// El mismo plan ficticio que carga fixture_plans, del lado de la caja.
+const PLANS_FOR_DESK = [{ id: 'issuer-12', label: 'Visa 12 ficticia', installments: 12,
+  financingMode: 'issuer_keeps', allowOperatorOverride: true, active: true }];
 
 const read = name => readFileSync(new URL(name, import.meta.url), 'utf8');
 const originalSql = read('../../../supabase/migrations/20261121180000_pos_financing_server_authority.sql');
@@ -304,6 +309,25 @@ describe('descuento antes de financiación POS, con asiento atómico', () => {
       { name: 'Descuentos sobre cuotas', debit: 64000, credit: 0 },
       { name: 'Cuotas Sociales', debit: 0, credit: 574000 },
     ]);
+  });
+
+  it('mixto armado por la caja: el fijo cargado en el tramo POS llega a la autorización', async () => {
+    const m = await fixture();
+    // Los tramos salen de validatePaymentSplits, como los manda la caja (el fijo como texto
+    // del input). Antes el tramo perdía financingFixed y el servidor cotizaba sin financiación.
+    const { splits } = validatePaymentSplits([
+      { method: 'efectivo', amount: 100000, capitalAmount: 100000, surchargeAmount: 0 },
+      { method: 'tarjeta', amount: 410000, capitalAmount: 396000, surchargeAmount: 14000,
+        paymentPlanId: 'issuer-12', financingFixed: '92704.75', voucherAmount: 502704.75,
+        receiptName: 'FICTICIO-MIXTO-CAJA',
+        receiptParse: { source: 'manual', amount: 502704.75, reference: 'FICTICIO-MIXTO-CAJA' } },
+    ], 510000, { plans: PLANS_FOR_DESK, capital: 496000, surcharge: 14000 });
+    const result = await collect(m, form({ method: 'mixto', paymentPlanId: null,
+      financingFixed: null, voucherAmount: null, receiptParse: null, cardFinancing: null,
+      paymentSplits: splits }));
+    expect(result.payment.meta.paymentSplits[1].cardFinancing).toMatchObject({
+      financingBase: 396000, surchargeAmount: 14000, financingAmount: 92704.75, voucherTotal: 502704.75,
+    });
   });
 
   it('social y tenis con descuento y crédito conserva una operación y dos ingresos por concepto', async () => {

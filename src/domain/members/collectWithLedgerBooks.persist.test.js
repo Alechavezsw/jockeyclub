@@ -60,6 +60,11 @@ describe('persistir el cobro mixto con POS de una socia con hueco en el libro', 
     const sent = (periods.dueOns || periods.schedule.map((row) => row.dueOn))
       .map((dueOn) => String(dueOn).slice(0, 10));
     expect(sent).toEqual(RECEIPT_DUE_ONS);
+    // La RPC autoriza cada tramo POS con su financiación: el fijo cargado en caja tiene
+    // que viajar en el tramo, o el servidor calcula el cupón sin financiación.
+    const pos = periods.paymentSplits.find((row) => row.method === 'tarjeta');
+    expect(Number(pos.financingFixed)).toBe(54750);
+    expect(Number(pos.voucherAmount)).toBe(354750);
     expect(saved.payment.id).toBe('11111111-1111-4111-8111-111111111111');
   }, 15000);
 
