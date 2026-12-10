@@ -759,23 +759,60 @@ describe('trámite familiar con cierre atómico', () => {
 });
 
 describe('integrantes sugeridos al reincorporar', () => {
-  it('muestra los sugeridos, precarga el motivo y sólo vincula al confirmar el trámite', async () => {
+  function setupSuggestions() {
     const source = makeCategoryPreview();
-    const [holder, child] = source.household;
+    const [holder, first, second] = source.household;
     repos.prepareFamilyReinstatement.mockResolvedValue({ ...source, household: [holder] });
-    repos.suggestReinstatementMembers.mockResolvedValue([{ id: child.id, memberNumber: child.memberNumber, name: child.name,
-      status: 'inactive', bajaFecha: '2026-06-18', balance: 0, method: 'misma_baja_y_apellido', otherCandidates: 0 }]);
-    repos.reviewReinstatementMember.mockResolvedValue({ ...child, version: 'v2', historyVersion: null, toLabel: 'Grupo familiar', toTier: 'grupo_familiar_familiar' });
+    repos.suggestReinstatementMembers.mockResolvedValue([first, second].map(person => ({
+      ...person, bajaFecha: '2026-06-18', method: 'misma_baja_y_apellido',
+    })));
+    const reviewed = person => ({ ...person, version: 'v2', historyVersion: null,
+      toLabel: 'Grupo familiar', toTier: 'grupo_familiar_familiar' });
+    repos.reviewReinstatementMember.mockImplementation(async (_holderId, id) => reviewed(id === first.id ? first : second));
+    return { holder, first, second, reviewed };
+  }
+
+  it('confirma a la persona elegida con un clic y la incluye una sola vez en el cierre del trámite', async () => {
+    const { holder, first, second, reviewed } = setupSuggestions();
+    let finish;
+    repos.reviewReinstatementMember.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     await start({ canReviewFamily: true }); family();
     const group = await screen.findByRole('group', { name: 'Integrantes sugeridos' });
-    expect(within(group).getByText(/Misma fecha de baja familiar y mismo apellido que el titular · baja 18\/06\/2026/)).toBeTruthy();
-    expect(repos.suggestReinstatementMembers).toHaveBeenCalledWith(holder.id);
-    fireEvent.click(within(group).getByRole('button', { name: 'Revisar sugerido' }));
-    const motive = await screen.findByRole('textbox', { name: /Motivo para vincular/ });
-    expect(motive.value).toMatch(/Misma fecha de baja familiar/);
-    expect(repos.reviewReinstatementMember).toHaveBeenCalledWith(holder.id, child.id, false, null);
-    fireEvent.click(screen.getByRole('button', { name: 'Sumar al trámite' }));
+    const button = within(group).getByRole('button', { name: new RegExp(first.memberNumber) });
+    expect(button.textContent).toBe('Confirmar');
+    fireEvent.click(button); fireEvent.click(button);
+    expect(repos.reviewReinstatementMember).toHaveBeenCalledExactlyOnceWith(holder.id, first.id, false, null);
+    expect(screen.getByRole('button', { name: 'Continuar al descuento' }).disabled).toBe(true);
+    finish(reviewed(first));
+    await within(group).findByText('Confirmado');
+    expect(within(group).getByRole('button', { name: new RegExp(second.memberNumber) }).textContent).toBe('Confirmar');
+    expect(screen.queryByRole('textbox', { name: /Motivo para vincular/ })).toBeNull();
+    expect(screen.getByRole('checkbox', { name: new RegExp(first.memberNumber) }).checked).toBe(true);
     expect(repos.confirmFamilyReinstatement).not.toHaveBeenCalled();
-    await waitFor(() => expect(screen.queryByRole('group', { name: 'Integrantes sugeridos' })).toBeNull());
+    discountStep(); settlement(); reason(); cash(); review();
+    fireEvent.click(screen.getByRole('button', { name: 'Cobrar y reincorporar grupo' }));
+    await screen.findByText('Grupo reincorporado');
+    expect(repos.confirmFamilyReinstatement).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      householdIds: [holder.id, first.id], familyDraft: { promote: false, links: [{
+        id: first.id, version: 'v2', historyVersion: null, reason: expect.stringMatching(/Misma fecha de baja familiar/),
+      }] },
+    }));
+  });
+
+  it('muestra un bloqueo en la fila y permite reintentar o quitar la selección', async () => {
+    const { first } = setupSuggestions();
+    repos.reviewReinstatementMember.mockRejectedValueOnce(new Error('El integrante tiene cuotas propias pendientes.'));
+    await start({ canReviewFamily: true }); family();
+    const group = await screen.findByRole('group', { name: 'Integrantes sugeridos' });
+    const button = () => within(group).getByRole('button', { name: new RegExp(first.memberNumber) });
+    fireEvent.click(button());
+    expect((await within(group).findByRole('alert')).textContent).toContain('cuotas propias pendientes');
+    expect(screen.queryByRole('checkbox', { name: new RegExp(first.memberNumber) })).toBeNull();
+    fireEvent.click(button());
+    await within(group).findByText('Confirmado');
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar del trámite' }));
+    expect(button().textContent).toBe('Confirmar');
+    expect(within(group).queryByText('Confirmado')).toBeNull();
+    expect(repos.confirmFamilyReinstatement).not.toHaveBeenCalled();
   });
 });

@@ -81,3 +81,5 @@
 .family-recovery-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .family-recovery-actions .btn { max-width: 100%; white-space: normal; }
 .family-recovery-person { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; padding: .6rem 0; }
+.family-recovery-suggestions .family-recovery-person > div { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+.family-recovery-suggestions .family-recovery-person p { margin: .2rem 0 0; }
