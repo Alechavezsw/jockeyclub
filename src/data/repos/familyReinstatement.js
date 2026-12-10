@@ -28,6 +28,18 @@ export async function prepareFamilyReinstatement(memberId) {
   return result;
 }
 
+export async function reviewReinstatementMember(holderId, candidateId, promote, historyVersion = null) {
+  requireMemberId(holderId);
+  requireMemberId(candidateId);
+  const person = await unwrap(sb().rpc('revisar_integrante_reincorporacion', {
+    p_member_id: holderId, p_integrante_id: candidateId, p_promover: promote, p_version_historica: historyVersion,
+  }), 'No se pudo revisar el vínculo familiar.');
+  if (person?.id !== candidateId || !person.version || !person.toTier || !person.toLabel || person.eligible !== true) {
+    throw new Error('No se pudo verificar la ficha del integrante.');
+  }
+  return person;
+}
+
 /** Única escritura del asistente: actualiza, descuenta, cobra o financia y reincorpora. */
 export async function confirmFamilyReinstatement(payload) {
   requireRequest(payload);
@@ -39,7 +51,7 @@ export async function confirmFamilyReinstatement(payload) {
     throw new Error('Revisá la selección del titular y su grupo familiar.');
   }
   const result = await unwrap(
-    sb().rpc('confirmar_reincorporacion_familiar', { p_payload: payload }),
+    sb().rpc(payload.familyDraft ? 'confirmar_reincorporacion_con_vinculos' : 'confirmar_reincorporacion_familiar', { p_payload: payload }),
     'No se pudo confirmar la reincorporación del grupo.',
   );
   if (result?.memberId !== payload.memberId || result?.operational !== true
@@ -47,6 +59,11 @@ export async function confirmFamilyReinstatement(payload) {
     || result.householdIds.length !== payload.householdIds.length
     || result.householdIds.some(id => !payload.householdIds.includes(id))) {
     throw new Error('No se pudo verificar la confirmación. Reintentá la misma operación para consultar su resultado.');
+  }
+  if (payload.familyDraft && (!Array.isArray(result.familyChanges)
+    || payload.familyDraft.links.some(link => !result.familyChanges.some(row => row.memberId === link.id && row.toPrincipal))
+    || (payload.familyDraft.promote && !result.familyChanges.some(row => row.memberId === payload.memberId && row.toTier === 'socio_familiar')))) {
+    throw new Error('No se pudo verificar el grupo confirmado. Reintentá la misma operación.');
   }
   return result;
 }

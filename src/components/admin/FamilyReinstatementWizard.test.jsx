@@ -8,7 +8,7 @@ import { downloadPaymentReceiptPdf } from '../../domain/members/exportPaymentRec
 
 vi.mock('../../data/bootstrap', () => ({ repos: {
   prepareFamilyReinstatement: vi.fn(), confirmFamilyReinstatement: vi.fn(),
-  listFamilyAuditCases: vi.fn(), resolveFamilyAuditCase: vi.fn(),
+  listFamilyAuditCases: vi.fn(), resolveFamilyAuditCase: vi.fn(), searchMembersHistorical: vi.fn(), reviewReinstatementMember: vi.fn(),
 } }));
 vi.mock('../../domain/accounting/exportReinstatementUpdatePdf', async importOriginal => ({
   ...await importOriginal(), downloadReinstatementUpdatePdf: vi.fn(),
@@ -111,24 +111,39 @@ describe('trámite familiar con cierre atómico', () => {
     expect(repos.confirmFamilyReinstatement).not.toHaveBeenCalled();
   });
 
-  it('recupera un vínculo documentado y vuelve al grupo sin reincorporarlo automáticamente', async () => {
+  it.each(['historial','padrón'])('selecciona desde %s en el mismo trámite y aplica el vínculo únicamente al confirmar', async sourceName => {
     const source = makeCategoryPreview();
     const [holder, child] = source.household;
-    repos.prepareFamilyReinstatement.mockResolvedValueOnce({ ...source, household: [holder] })
-      .mockResolvedValueOnce({ ...source, household: [holder, child], snapshot: 'nuevo' });
-    const row = { id: child.id, member_number: child.memberNumber, full_name: child.name, version: 'v1',
-      candidate: holder.memberNumber, lila: holder.memberNumber, signals: ['lila'] };
-    repos.listFamilyAuditCases.mockResolvedValue({ rows: [row], page: 1, total: 1 });
-    repos.resolveFamilyAuditCase.mockResolvedValue({});
-    await start({ onReviewFamily: vi.fn() }); family();
-    expect(screen.getByRole('link', { name: 'Vincular una ficha existente' }).getAttribute('href')).toContain('/90001?recuperarGrupo=1');
-    fireEvent.click(screen.getByRole('button', { name: 'Buscar grupo anterior' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Revisar vínculo' }));
-    fireEvent.change(screen.getByRole('textbox', { name: /Motivo para vincular/ }), { target: { value: 'Grupo verificado en LILA' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Confirmar vínculo familiar' }));
-    expect((await screen.findByRole('checkbox', { name: /Familiar de prueba 1/ })).checked).toBe(false);
-    expect(repos.resolveFamilyAuditCase).toHaveBeenCalledWith(row, 'corregir', 'Grupo verificado en LILA');
+    repos.prepareFamilyReinstatement.mockResolvedValue({ ...source, household: [holder] });
+    const historyVersion = sourceName === 'historial' ? 'v1' : null;
+    repos.listFamilyAuditCases.mockResolvedValue({ rows: [{ id: child.id, member_number: child.memberNumber, full_name: child.name,
+      candidate: holder.memberNumber, version: 'v1', signals: ['lila'] }], page: 1, total: 1 });
+    repos.searchMembersHistorical.mockResolvedValue([{ id: child.id, name: child.name, memberId: child.memberNumber }]);
+    repos.reviewReinstatementMember.mockResolvedValue({ ...child, version:'v2', historyVersion, toLabel:'Grupo familiar', toTier:'grupo_familiar_familiar' });
+    await start({ canReviewFamily: true }); family();
+    expect(screen.queryByRole('link')).toBeNull();
+    if (historyVersion) {
+      fireEvent.click(screen.getByRole('button', { name:'Buscar grupo anterior' }));
+      fireEvent.click(await screen.findByRole('button',{ name:'Revisar vínculo' }));
+    } else {
+      fireEvent.click(screen.getByRole('button',{ name:'Vincular una ficha existente' }));
+      fireEvent.change(screen.getByLabelText('Buscar integrante por número, nombre o DNI'),{target:{value:child.memberNumber}});
+      fireEvent.click(screen.getByRole('button',{name:'Buscar en el padrón'}));
+      fireEvent.click(await screen.findByRole('button',{name:new RegExp(child.memberNumber)}));
+    }
+    fireEvent.change(await screen.findByRole('textbox',{name:/Motivo para vincular/}),{target:{value:'Vínculo revisado en el padrón'}});
+    fireEvent.click(screen.getByRole('button',{name:'Sumar al trámite'}));
     expect(repos.confirmFamilyReinstatement).not.toHaveBeenCalled();
+    expect(repos.resolveFamilyAuditCase).not.toHaveBeenCalled();
+    discountStep(); settlement(); reason(); cash(); review();
+    expect(screen.getByText(/Se vinculará a/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:'Cobrar y reincorporar grupo'}));
+    await screen.findByText('Grupo reincorporado');
+    expect(repos.confirmFamilyReinstatement).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      householdIds:[holder.id,child.id], familyDraft:{promote:false,links:[{
+        id:child.id,version:'v2',historyVersion,reason:'Vínculo revisado en el padrón',
+      }]},
+    }));
   });
 
   it('muestra el saldo íntegro al elegir la autorización administrativa y envía solo esa operación', async () => {
@@ -179,14 +194,12 @@ describe('trámite familiar con cierre atómico', () => {
   });
 
   it('deriva una ficha sin titular comprobado a revisión sin cobrar ni activar', async () => {
-    const onReviewFamily = vi.fn();
     repos.prepareFamilyReinstatement.mockResolvedValue(makePreview({ needsFamilyReview: true, blockers: [] }));
-    const { onCompleted } = await start({ onReviewFamily });
+    const { onCompleted } = await start({ canReviewFamily: true });
     expect(screen.getByText(/Ficha a revisar:/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Reincorporar grupo familiar' }).disabled).toBe(true);
-    expect(screen.getByRole('note', { name: 'Revisión del vínculo familiar' }).textContent).toMatch(/Socios → Revisión vínculos/);
-    fireEvent.click(screen.getByRole('button', { name: 'Revisar vínculo familiar' }));
-    expect(onReviewFamily).toHaveBeenCalledExactlyOnceWith(member);
+    expect(screen.getByLabelText('Buscar titular por número, nombre o DNI')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Buscar en el padrón' })).toBeTruthy();
     expect(repos.confirmFamilyReinstatement).not.toHaveBeenCalled();
     expect(onCompleted).not.toHaveBeenCalled();
     expect(screen.queryByText('Grupo reincorporado')).toBeNull();
@@ -197,7 +210,7 @@ describe('trámite familiar con cierre atómico', () => {
       blockers: ['Falta verificar al titular documentado.'] }));
     await start();
     expect(screen.getByText(/Primero identificá al titular del grupo/)).toBeTruthy();
-    expect(screen.getByText(/Socios → Revisión vínculos/)).toBeTruthy();
+    expect(screen.getByText(/Administración puede identificar al titular/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Revisar vínculo familiar' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Reincorporar grupo familiar' }).disabled).toBe(true);
     expect(repos.confirmFamilyReinstatement).not.toHaveBeenCalled();
@@ -208,13 +221,11 @@ describe('trámite familiar con cierre atómico', () => {
       blockers: ['El titular documentado no tiene ficha en Connect.'] });
     data.member = { ...data.member, status: 'active', operational: true };
     repos.prepareFamilyReinstatement.mockResolvedValue(data);
-    const onReviewFamily = vi.fn();
-    await start({ onReviewFamily });
+    await start({ canReviewFamily: true });
     expect(screen.getByText(/Ficha a revisar:/)).toBeTruthy();
     expect(screen.queryByText(/El titular ya está activo/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Reincorporar grupo familiar' }).disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Revisar vínculo familiar' }));
-    expect(onReviewFamily).toHaveBeenCalledExactlyOnceWith(member);
+    expect(screen.getByRole('button', { name: 'Buscar en el padrón' })).toBeTruthy();
     expect(repos.confirmFamilyReinstatement).not.toHaveBeenCalled();
   });
 
