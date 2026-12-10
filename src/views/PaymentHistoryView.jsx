@@ -67,6 +67,7 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
   const [receiptPreview, setReceiptPreview] = useState('');
   const [notifiedKey, setNotifiedKey] = useState('');
   const [openSubscription, setOpenSubscription] = useState(null);
+  const [restartingAdhesion, setRestartingAdhesion] = useState(false);
   const bank = CLUB_BANK_ACCOUNTS[0];
   const {
     summary,
@@ -641,17 +642,44 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
               <p className="pay-hist-note">Pagá la deuda arriba (Mercado Pago o transferencia) y después podés adherirte.</p>
             ) : subscriptionPending ? (
               <div className="pay-hist-note" style={{ display: 'grid', gap: '0.55rem' }}>
-                <span>Ya hay una adhesión abierta. Completala en Mercado Pago o esperá la confirmación.</span>
                 {subscriptionInitPoint ? (
-                  <a className="btn btn-secondary btn-sm" href={subscriptionInitPoint} target="_blank" rel="noreferrer">
-                    Continuar adhesión
-                  </a>
-                ) : null}
+                  <>
+                    <span>
+                      Ya hay una adhesión abierta. Completala en Mercado Pago
+                      {openSubscription?.payer_email ? <> entrando con <strong>{openSubscription.payer_email}</strong></> : null}.
+                      Con otro mail, Mercado Pago no te deja terminar.
+                    </span>
+                    <a className="btn btn-secondary btn-sm" href={subscriptionInitPoint} target="_blank" rel="noreferrer">
+                      Continuar adhesión
+                    </a>
+                  </>
+                ) : (
+                  <span>La adhesión anterior no se pudo crear en Mercado Pago. Empezala de nuevo.</span>
+                )}
+                {restartingAdhesion || !subscriptionInitPoint ? (
+                  <MercadoPagoCheckout
+                    kind="subscription"
+                    subscribe
+                    restartAdhesion
+                    payerEmail={openSubscription?.payer_email || profile?.contactEmail || profile?.email || ''}
+                    label="Empezar la adhesión de nuevo"
+                    amount={subscribeAmount}
+                    memberNumber={profile?.memberId}
+                    concept={`Suscripción cuota social · ${profile?.name || 'socio'}`}
+                    disabled={standingPending || socialQuoteUnverified || subscribeAmount <= 0 || owesBeforeSubscribe}
+                    onApproved={() => setMessage(`Adhesión lista. Mercado Pago debitará la cuota cada mes, el día ${dueDay}.`)}
+                  />
+                ) : (
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRestartingAdhesion(true)}>
+                    Usar otro mail o empezar de nuevo
+                  </button>
+                )}
               </div>
             ) : (
               <MercadoPagoCheckout
                 kind="subscription"
                 subscribe
+                payerEmail={profile?.contactEmail || profile?.email || ''}
                 amount={subscribeAmount}
                 memberNumber={profile?.memberId}
                 concept={`Suscripción cuota social · ${profile?.name || 'socio'}`}

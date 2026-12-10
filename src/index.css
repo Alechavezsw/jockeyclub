@@ -11924,6 +11924,29 @@ a.ops-outline-btn {
   font-size: 0.82rem;
   color: var(--text-secondary);
 }
+.mp-box-payer {
+  display: grid;
+  gap: 0.3rem;
+  min-width: 0;
+}
+.mp-box-payer span {
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+.mp-box-payer input {
+  width: 100%;
+  min-width: 0;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border, #d8c7a4);
+  border-radius: 10px;
+  font: inherit;
+  font-size: 16px;
+  background: #fff;
+}
+.mp-box-payer small {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
 .mp-box-ok { color: #096755; }
 .mp-box-err { color: #b42318; }
 .mp-spin { animation: mp-spin 0.8s linear infinite; }

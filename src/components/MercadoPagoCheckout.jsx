@@ -5,6 +5,7 @@ import { isSupabaseConfigured } from '../lib/supabase';
 import { createMercadoPagoCheckout, getMercadoPagoIntent } from '../data/repos';
 import { assertDuesCollectionAuthorized } from '../domain/members/memberPayments';
 import { isMpPaidStatus, mpChannelFor } from '../domain/payments/mercadoPago';
+import { normalizePayerEmail, payerEmailProblem } from '../../supabase/functions/_shared/mpSubscriptionPayer.js';
 
 function formatCurrency(amount) {
   return new Intl.NumberFormat('es-AR', {
@@ -37,6 +38,8 @@ export default function MercadoPagoCheckout({
   mode = 'redirect',
   label,
   subscribe = false,
+  payerEmail: suggestedPayer = '',
+  restartAdhesion = false,
   onApproved,
   disabled = false,
   member = null,
@@ -45,6 +48,8 @@ export default function MercadoPagoCheckout({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [checkout, setCheckout] = useState(null);
+  // Mercado Pago solo deja terminar la adhesión a la cuenta de este mail.
+  const [payer, setPayer] = useState(() => (payerEmailProblem(suggestedPayer) ? '' : normalizePayerEmail(suggestedPayer)));
   const bookingRequest = useRef(null);
   const receiptRevision = useRef(0);
   const approvedRef = useRef(onApproved);
@@ -123,6 +128,13 @@ export default function MercadoPagoCheckout({
       setError('Mercado Pago necesita el libro conectado.');
       return;
     }
+    if (nextKind === 'subscription') {
+      const problem = payerEmailProblem(payer);
+      if (problem) {
+        setError(problem);
+        return;
+      }
+    }
     const revision = receiptRevision.current;
     setBusy(true);
     setError('');
@@ -153,6 +165,9 @@ export default function MercadoPagoCheckout({
         coloniaFamilyId,
         releaseFamilyDraft,
         channel: mpChannelFor({ kind: nextKind, mode, subscribe }),
+        ...(nextKind === 'subscription'
+          ? { payerEmail: normalizePayerEmail(payer), ...(restartAdhesion ? { restartAdhesion: true } : {}) }
+          : {}),
       });
       if (revision !== receiptRevision.current) return;
       if (created.released) {
@@ -184,6 +199,21 @@ export default function MercadoPagoCheckout({
 
   return (
     <div className="mp-box">
+      {subscribe && !checkout ? (
+        <label className="mp-box-payer">
+          <span>Mail de tu cuenta de Mercado Pago</span>
+          <input
+            type="email"
+            inputMode="email"
+            autoComplete="email"
+            value={payer}
+            disabled={busy}
+            onChange={(event) => { setPayer(event.target.value); setError(''); }}
+            placeholder="nombre@gmail.com"
+          />
+          <small>Entrá a Mercado Pago con este mismo mail y con una tarjeta cargada. Con otra cuenta, Mercado Pago no te deja terminar la adhesión.</small>
+        </label>
+      ) : null}
       {!checkout ? (
         <button
           type="button"
@@ -205,7 +235,7 @@ export default function MercadoPagoCheckout({
             <strong><QrCode size={14} /> {onsite ? 'QR de mostrador' : 'Mercado Pago'}</strong>
             <p>
               {subscribe
-                ? 'Escaneá el código o abrí Mercado Pago. El débito queda cuando confirma, el día 10.'
+                ? `Entrá a Mercado Pago con ${checkout.payerEmail || normalizePayerEmail(payer)}: con otro mail no te deja terminar. Escaneá el código o abrí la adhesión. El débito queda activo cuando confirmás.`
                 : onsite
                   ? `${formatCurrency(amount)}. El socio escanea con la app de Mercado Pago. El cobro se acredita solo cuando confirma.`
                   : `${formatCurrency(amount)}. Escaneá el código o abrí Mercado Pago. El cobro se acredita cuando confirma.`}

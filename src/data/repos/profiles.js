@@ -475,6 +475,8 @@ export async function createMercadoPagoCheckout({
   coloniaFamilyId = null,
   releaseFamilyDraft = false,
   channel,
+  payerEmail = '',
+  restartAdhesion = false,
   origin = typeof window !== 'undefined' ? window.location.origin : '',
 } = {}) {
   return invokeFunction('mp-create', {
@@ -497,6 +499,8 @@ export async function createMercadoPagoCheckout({
     coloniaFamilyId,
     ...(releaseFamilyDraft ? {releaseFamilyDraft:true} : {}),
     channel,
+    ...(payerEmail ? { payerEmail } : {}),
+    ...(restartAdhesion ? { restartAdhesion: true } : {}),
     origin,
   }, 'No se pudo abrir Mercado Pago');
 }
