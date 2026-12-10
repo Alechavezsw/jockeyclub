@@ -20,6 +20,7 @@ import {
   subscriptionBillingDay,
   subscriptionTariffMayUpdate,
 } from "../_shared/mpSubscriptionRules.js";
+import { adhesionRestartReason, normalizePayerEmail, payerEmailProblem } from "../_shared/mpSubscriptionPayer.js";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -548,6 +549,14 @@ Deno.serve(async (req) => {
       }
     }
 
+    // Mail de la cuenta de Mercado Pago con la que el socio se adhiere.
+    // Sin plan, Mercado Pago rechaza el alta si el que paga entra con otro mail.
+    const requestedPayer = channel === "subscription" ? normalizePayerEmail(body?.payerEmail) : "";
+    if (requestedPayer) {
+      const problem = payerEmailProblem(requestedPayer);
+      if (problem) return json(400, { error: problem, needsPayerEmail: true });
+    }
+
     // Adhesión al débito: sin deuda de cuota y una sola abierta por socio.
     if (channel === "subscription" || kind === "subscription") {
       const outstanding = Number(member?.outstanding_balance) || 0;
@@ -559,7 +568,7 @@ Deno.serve(async (req) => {
       }
       const { data: openSubs, error: openErr } = await admin
         .from("mp_intents")
-        .select("id, status, amount, init_point, sandbox_init_point, preapproval_id, created_at")
+        .select("id, status, amount, payer_email, init_point, sandbox_init_point, preapproval_id, created_at, meta")
         .eq("kind", "subscription")
         .eq("member_id", member?.id)
         .in("status", ["pending", "in_process", "authorized", "approved"])
@@ -580,7 +589,50 @@ Deno.serve(async (req) => {
           ...(drift ? { amountDrift: drift } : {}),
         });
       }
-      const pending = (openSubs || [])[0] || null;
+      let pending = (openSubs || [])[0] || null;
+      const restartReason = adhesionRestartReason(pending, {
+        payerEmail: requestedPayer,
+        restart: body?.restartAdhesion === true,
+      });
+      if (restartReason) {
+        // Se dan de baja todas las adhesiones sin autorizar antes de abrir otra.
+        for (const old of openSubs || []) {
+          if (!["pending", "in_process"].includes(String(old.status || "").toLowerCase())) continue;
+          if (old.preapproval_id) {
+            try {
+              await mpJson(`/preapproval/${old.preapproval_id}`, token, {
+                method: "PUT",
+                body: { status: "cancelled" },
+                idempotencyKey: `cancel-${old.id}`,
+              });
+            } catch (err) {
+              const remote = await mpJson(`/preapproval/${old.preapproval_id}`, token).catch(() => null);
+              const closed = ["cancelled", "paused"].includes(String(remote?.status || "").toLowerCase());
+              if (!closed) {
+                return json(409, {
+                  error: "Mercado Pago no dio de baja la adhesión anterior. Probá de nuevo en unos minutos.",
+                  detail: err instanceof Error ? err.message : undefined,
+                  id: old.id,
+                });
+              }
+            }
+          }
+          // Sin pasar por apply_mp_subscription: la ficha del socio no registra
+          // una adhesión que nunca se autorizó, y así no queda atada al
+          // preapproval viejo cuando se autorice el nuevo.
+          const { error: closeErr } = await admin.from("mp_intents").update({
+            status: old.preapproval_id ? "cancelled" : "rejected",
+            updated_at: new Date().toISOString(),
+            meta: {
+              ...((old.meta || {}) as Record<string, unknown>),
+              cancelledReason: `adhesion_${restartReason}`,
+              cancelledAt: new Date().toISOString(),
+            },
+          }).eq("id", old.id).in("status", ["pending", "in_process"]);
+          if (closeErr) return json(500, { error: closeErr.message || "No se pudo cerrar la adhesión anterior." });
+        }
+        pending = null;
+      }
       if (pending) {
         const initPoint = String(pending.init_point || pending.sandbox_init_point || "");
         const drift = subscriptionAmountDrift(pending.amount, amount);
@@ -665,6 +717,7 @@ Deno.serve(async (req) => {
             amount: drift ? amount : (money(pending.amount) || amount),
             already: true,
             reused: true,
+            payerEmail: pending.payer_email || null,
             ...(drift ? { amountUpdated: true, amountDrift: drift } : {}),
           });
         }
@@ -690,7 +743,15 @@ Deno.serve(async (req) => {
     const pending = `${origin}${backPath}?mp=pending`;
     const notify = `${supabaseUrl}/functions/v1/mp-webhook`;
     const { data: profile } = await admin.from("profiles").select("document_number, email").eq("id", user.id).maybeSingle();
-    const email = (coloniaDesk || accountDesk) ? firstDeliverableEmail(member?.email) : firstDeliverableEmail(member?.email, profile?.email, user.email);
+    const email = channel === "subscription" && requestedPayer
+      ? requestedPayer
+      : (coloniaDesk || accountDesk) ? firstDeliverableEmail(member?.email) : firstDeliverableEmail(member?.email, profile?.email, user.email);
+    if (channel === "subscription") {
+      // Antes de abrir el cobro: un mail que Mercado Pago no va a aceptar deja
+      // una adhesión que el socio nunca puede terminar.
+      const problem = payerEmailProblem(email);
+      if (problem) return json(400, { error: problem, needsPayerEmail: true, suggestedEmail: email || null });
+    }
     const dni = dniOf(member?.document_number) || ((coloniaDesk || accountDesk) ? "" : dniOf(profile?.document_number));
 
     // El socio paga una sola vez: el servicio coteja cada concepto contra el
@@ -1036,8 +1097,11 @@ Deno.serve(async (req) => {
       if (!email) {
         return json(400, { error: "Para el débito mensual hace falta un mail real del socio." });
       }
-      const created = await mpJson("/preapproval", token, {
+      let created: Record<string, unknown>;
+      try {
+        created = await mpJson("/preapproval", token, {
         method: "POST",
+        idempotencyKey: `adhesion-${intent.id}`,
         body: {
           reason: concept,
           external_reference: intent.id,
@@ -1054,16 +1118,30 @@ Deno.serve(async (req) => {
           status: "pending",
           notification_url: notify,
         },
-      });
+        });
+      } catch (err) {
+        created = { error: err instanceof Error ? err.message : "Mercado Pago rechazó la adhesión." };
+      }
       const initPoint = String(created.init_point || created.sandbox_init_point || "");
+      if (!created.id || !initPoint) {
+        // Sin enlace, la adhesión no se puede completar: se cierra y se guarda
+        // el motivo, así el socio puede volver a intentar.
+        const reason = String(created.error || "Mercado Pago no devolvió el enlace de adhesión.");
+        await admin.from("mp_intents").update({
+          status: "rejected",
+          updated_at: new Date().toISOString(),
+          meta: { ...((intent.meta || {}) as Record<string, unknown>), adhesionError: reason.slice(0, 300) },
+        }).eq("id", intent.id);
+        console.error(`Adhesión ${intent.id}: Mercado Pago no la creó: ${reason}`);
+        return json(502, { error: `Mercado Pago no creó la adhesión: ${reason}`, payerEmail: email });
+      }
       await admin.from("mp_intents").update({
-        preapproval_id: created.id ? String(created.id) : null,
-        init_point: initPoint || null,
+        preapproval_id: String(created.id),
+        init_point: initPoint,
         sandbox_init_point: created.sandbox_init_point ? String(created.sandbox_init_point) : null,
         updated_at: new Date().toISOString(),
       }).eq("id", intent.id);
-      if (!initPoint) return json(502, { error: "Mercado Pago no devolvió el enlace de adhesión." });
-      return json(200, { id: intent.id, kind, channel, status: "pending", initPoint, qrData: null, amount });
+      return json(200, { id: intent.id, kind, channel, status: "pending", initPoint, qrData: null, amount, payerEmail: email });
     }
 
     if (channel === "onsite") {
