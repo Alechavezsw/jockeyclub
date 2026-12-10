@@ -7,7 +7,7 @@ import {
 import CollectReceiptActionsBanner from './CollectReceiptActionsBanner';
 import ModalDialog from '../ModalDialog';
 import { useAuth } from '../../context/AuthContext';
-import { canEditFeePackAmounts, canReopenFeePeriod } from '../../domain/auth/roles';
+import { canAdjustMemberBalance, canEditFeePackAmounts, canReopenFeePeriod } from '../../domain/auth/roles';
 import { notaAjusteCuota, requestDuesPaymentVoids, sendImportReceiptsBatch } from '../../data/repos';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { formatCurrency } from '../../domain/accounting/journal';
@@ -1111,6 +1111,9 @@ export default function CuotasPanel({
   if (view === 'consult_debt') {
     return (
       <ConsultDuesDebtPanel
+        manageHistorical={canAdjustMemberBalance(user)}
+        onBalanceChanged={adjustment => setMembers?.(current => current.map(member => member.id === adjustment.memberId && Number(member.outstandingBalance) === Number(adjustment.before)
+          ? { ...member, outstandingBalance: Number(adjustment.after) } : member), { alreadyPersisted: true })}
         members={members}
         accountEntries={memberAccountEntries}
         onBack={() => goHome()}

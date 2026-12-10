@@ -1,6 +1,7 @@
 import { unwrap, throwOnError } from '../errors';
 import { debitListingPeriodOptions, maskDebitCard, previousDebitListingPeriod } from '../../domain/accounting/debitListings';
 import { registeredDebitPaymentFromRow } from '../../domain/accounting/registeredDebitPayments';
+import { feeLedgerLineIsUnassignedAdjustment } from '../../domain/members/duesCollectObligations';
 import { sb, audit } from './shared.js';
 import { feePeriodClosureFromRow, interestGeneratorFromRow, interestRunFromRow } from './ledgers.js';
 
@@ -251,6 +252,37 @@ export async function listFeeLedgerLines(accountId) {
     if (!batch || batch.length < pageSize) break;
   }
   return lines;
+}
+
+export async function prepareHistoricalPurge(memberId) {
+  return unwrap(sb().rpc('preparar_purga_historica', { p_member_id: memberId }),
+    'No se pudo verificar el saldo histórico');
+}
+
+export async function confirmHistoricalPurge({ memberId, amount, version, reason, requestId }) {
+  return unwrap(sb().rpc('purgar_saldo_historico', {
+    p_member_id: memberId, p_amount: amount, p_version: version, p_reason: reason, p_request_id: requestId,
+  }), 'No se pudo aplicar el ajuste histórico');
+}
+
+export async function listHistoricalDuesMembers() {
+  const members = new Map();
+  const pageSize = 500;
+  for (let from = 0; ; from += pageSize) {
+    const rows = await unwrap(
+      sb().from('fee_ledger_lines')
+        .select('id,member_number,member_name,type_label,description,source')
+        .is('line_date', null).gt('pending', 0).order('id').range(from, from + pageSize - 1),
+      'No se pudo consultar el padrón con saldos históricos',
+    );
+    for (const row of rows || []) {
+      if (row.member_number && feeLedgerLineIsUnassignedAdjustment(row)) {
+        members.set(row.member_number, { memberId: row.member_number, name: row.member_name });
+      }
+    }
+    if (!rows || rows.length < pageSize) break;
+  }
+  return [...members.values()].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'es'));
 }
 
 /** Líneas contables de un Nº de socio (para integridad ficha vs ledger). */

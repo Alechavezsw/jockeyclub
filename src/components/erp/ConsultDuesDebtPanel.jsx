@@ -14,6 +14,10 @@ import {
   buildOperationalDuesStanding,
 } from '../../domain/members/operationalDuesStanding';
 import { isSupabaseConfigured } from '../../lib/supabase';
+import { feeLedgerLineIsUnassignedAdjustment } from '../../domain/members/duesCollectObligations';
+import { requireSnapshots } from '../../data/snapshots';
+import HistoricalDebtAdjustment from './HistoricalDebtAdjustment';
+import HistoricalDebtPicker from './HistoricalDebtPicker';
 import * as repos from '../../data/repos';
 
 function formatMoney(n) {
@@ -35,6 +39,8 @@ export default function ConsultDuesDebtPanel({
   members = [],
   accountEntries = [],
   onBack,
+  manageHistorical = false,
+  onBalanceChanged,
   formatCurrency = formatMoney,
 }) {
   const [query, setQuery] = useState('');
@@ -43,6 +49,7 @@ export default function ConsultDuesDebtPanel({
   const [remoteBusy, setRemoteBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [lastAdjustment, setLastAdjustment] = useState(null);
   const [result, setResult] = useState(null);
   const [attempt, setAttempt] = useState(0);
   const snapshot = result?.selected === selected && result?.attempt === attempt ? result : null;
@@ -70,6 +77,9 @@ export default function ConsultDuesDebtPanel({
         repos.listMemberPaymentPlan(full.id),
         repos.getFamilyReinstatementPlan(full.id),
       ]);
+      if (feeLedgerLines.some(line => line.pending > 0 && feeLedgerLineIsUnassignedAdjustment(line))) {
+        await requireSnapshots(['accessinDetailedCurrentAccounts']);
+      }
       return {
         ...full, feeLedgerLines, settledSocialDueOns, duesPeriodAdjustments,
         frozenDuesAgreement, duesPaymentPlan, familyReinstatementPlan,
@@ -154,6 +164,7 @@ export default function ConsultDuesDebtPanel({
     const full = fromPadron && localBal >= remoteBal
       ? { ...row, ...fromPadron }
       : { ...(fromPadron || {}), ...row };
+    setLastAdjustment(null);
     setResult(null);
     setRemoteHits([]);
     setRemoteBusy(false);
@@ -238,6 +249,7 @@ export default function ConsultDuesDebtPanel({
           placeholder="Nº de socio o nombre"
           autoComplete="off"
         />
+        {!selected && manageHistorical && isSupabaseConfigured ? <HistoricalDebtPicker onPick={pick} /> : null}
         {suggestions.length > 0 ? (
           <ul className="consult-debt-suggest">
             {suggestions.map((row) => {
@@ -290,6 +302,9 @@ export default function ConsultDuesDebtPanel({
             </div>
           </div>
 
+          {lastAdjustment && lastAdjustment.memberNumber === String(selected.memberId) && (
+            <p role="status">Ajuste histórico registrado por {formatCurrency(lastAdjustment.amount)}. Saldo de ficha: {formatCurrency(lastAdjustment.after)}.</p>
+          )}
           {snapshot?.error ? (
             <div role="alert" className="consult-debt-note">
               {snapshot.error}
@@ -376,6 +391,16 @@ export default function ConsultDuesDebtPanel({
                 </div>
               </div>
 
+              {manageHistorical && isSupabaseConfigured && debt?.reconciliationHold && (
+                <HistoricalDebtAdjustment key={account.id} account={account} visibleAmount={debt.unallocated}
+                  formatCurrency={formatCurrency} onRefresh={() => setAttempt(n => n + 1)}
+                  onApplied={adjustment => {
+                    setLastAdjustment(adjustment);
+                    onBalanceChanged?.(adjustment);
+                    repos.invalidateMemberSearchCache();
+                    setAttempt(n => n + 1);
+                  }} />
+              )}
               {debt?.reviewPeriods?.length > 0 ? (
                 <p className="consult-debt-note">Períodos en revisión, fuera del total: {debt.reviewPeriods.join(', ')}.</p>
               ) : null}
