@@ -48,7 +48,7 @@ begin
    into history_count,distinct_count,history_capital from jsonb_array_elements(coalesce(h.periods,'[]'))x;
  if history_count=0 or distinct_count<>history_count or abs(history_capital-h.original_capital)>0.009
    or exists(select 1 from jsonb_array_elements(h.periods)x where x->>'evidence' is distinct from 'deudas-mes'
-     or x->>'lineKind' not in ('monthly','partial','accumulated')
+     or coalesce(x->>'lineKind','') not in ('monthly','partial','accumulated')
      or coalesce(x->>'period','') !~ '^[0-9]{4}-(0[1-9]|1[0-2])$' or x->>'period'>to_char(today,'YYYY-MM')
      or coalesce((x->>'capital')::numeric,0)<=0) then return null; end if;
 
@@ -56,7 +56,7 @@ begin
  -- Saldo mayor que LILA = hay otro cargo: no se reconstruye.
  diff:=round(h.original_capital+h.original_surcharge-coalesce(h.credits_applied,0)-m.outstanding_balance,2);
  if diff< -0.009 then return null; end if;
- credit:=round(coalesce(h.credits_applied,0)+round(diff,-2),2);
+ credit:=round(coalesce(h.credits_applied,0)+diff,2);
  dropped_surcharge:=round(m.outstanding_balance+credit-h.original_capital,2);
  if dropped_surcharge< -0.009 then return null; end if;
 
@@ -120,8 +120,9 @@ begin
    if position(needle in definition)=0 then raise exception 'Revisar la cotización antes de instalar la reconstrucción LILA.'; end if;
    execute replace(definition,needle,needle||$body$
  -- reinstatement_lila_rebuild_v1
- if app_private.reinstatement_lila_rebuild_quote(m.id) is not null then
-   return app_private.reinstatement_lila_rebuild_quote(m.id);
- end if;$body$);
+ declare rebuilt jsonb := app_private.reinstatement_lila_rebuild_quote(m.id);
+ begin
+   if rebuilt is not null then return rebuilt; end if;
+ end;$body$);
  end if;
 end $integrate$;

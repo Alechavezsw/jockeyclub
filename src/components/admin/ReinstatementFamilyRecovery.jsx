@@ -102,7 +102,7 @@ export default function ReinstatementFamilyRecovery({ member, household, promote
       <label className="family-reinstatement-choice"><input type="checkbox" checked={promote}
         disabled={household.some(person => person.staged)} onChange={e => { onPromote(e.target.checked); setSelected(null); setError(''); }} />
         Pasar a Socio Familiar (Titular) al confirmar</label>}
-    <SuggestedMembers member={member} exclude={exclude}
+    <SuggestedMembers key={member.id} member={member} exclude={exclude}
       onReview={row => { setMode(''); select(row.id, null, `${SUGGESTION_REASON[row.method] || 'Sugerido por la baja familiar'} (revisado al reincorporar)`); }} />
     <div className="family-recovery-actions">
       <button type="button" className="btn btn-secondary btn-sm" onClick={findHistory}>Buscar grupo anterior</button>

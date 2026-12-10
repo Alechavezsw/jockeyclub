@@ -466,23 +466,23 @@ describe('reconstrucción de los meses de LILA al reincorporar (criterio del 106
   it('descuenta una sola vez el saldo a favor de LILA y deja fuentes y meses por el saldo exacto', async () => {
     const rows = lilaRows([['2025-09', 41000], ['2025-10', 50000], ['2025-11', 50000], ['2026-05', 60000], ['2026-06', 186000, 'accumulated']]);
     const capital = total(rows);
-    const member = await seed(1200, capital + 9000 - 35000, { meta: { bajaFecha: '2026-06-18' } });
+    const member = await seed(1200, capital + 9000 - 35037.46, { meta: { bajaFecha: '2026-06-18' } });
     await history(member, rows, { capital, surcharge: 9000, flags: ['accumulated', 'missing_baja', 'partial_payment'], klass: 'B' });
     const before = await books(member);
     const preview = await rpc('preparar_reincorporacion_familiar', member);
     expect(preview.update).toMatchObject({ available: true, capitalTotal: 350000, surchargeTotal: 0, unallocatedBalance: 0,
-      creditsPreserved: 35000, balanceAfter: 315000 });
+      creditsPreserved: 35037.46, balanceAfter: 314962.54 });
     expect(rowsOf(preview).map(row => [row.period, row.status, row.total])).toEqual([
       ['2025-09', 'full', 70000], ['2025-10', 'full', 70000], ['2025-11', 'full', 70000], ['2026-05', 'full', 70000], ['2026-06', 'full', 70000]]);
     expect(rowsOf(preview).at(-1)).toMatchObject({ originalSurcharge: 9000, surcharge: 0 });
     assertQuote(preview);
     expect(await books(member)).toEqual(before);
     const result = await rpc('confirmar_reincorporacion_familiar', confirmation(preview));
-    expect(result.balanceAfter).toBe(315000);
+    expect(result.balanceAfter).toBe(314962.54);
     const open = (await query("select to_char(due_on,'YYYY-MM') period,capital_open::float open from member_dues_periods where member_id=$1 order by due_on", [member])).rows;
-    expect(open).toEqual([{ period: '2025-09', open: 35000 }, ...['2025-10', '2025-11', '2026-05', '2026-06'].map(period => ({ period, open: 70000 }))]);
-    expect((await query('select sum(pending)::float pending from fee_ledger_lines where member_number=$1', [numberOf(1200)])).rows[0].pending).toBe(315000);
-    expect((await query('select public.member_dues_balance($1)::float b', [member])).rows[0].b).toBe(315000);
+    expect(open).toEqual([{ period: '2025-09', open: 34962.54 }, ...['2025-10', '2025-11', '2026-05', '2026-06'].map(period => ({ period, open: 70000 }))]);
+    expect((await query('select sum(pending)::float pending from fee_ledger_lines where member_number=$1', [numberOf(1200)])).rows[0].pending).toBe(314962.54);
+    expect((await query('select public.member_dues_balance($1)::float b', [member])).rows[0].b).toBe(314962.54);
   });
 
   it('no cobra los meses posteriores a la baja, conserva el remanente parcial y suma el recargo desde octubre', async () => {
