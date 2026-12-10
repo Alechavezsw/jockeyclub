@@ -38,7 +38,8 @@ export function coloniaPlanIsPromo(planKey) {
 export function coloniaReceiptMonthLabel(planKey, when = new Date()) {
   if (planKey === 'temporada' || planKey === 'hermano_4') return 'Temporada 2026/2027';
   if (planKey === 'promo_2' || planKey === 'promo_3') return 'Colonia 2026/2027';
-  const date = when instanceof Date ? when : new Date(when);
+  let date = when instanceof Date ? when : new Date(when);
+  if(date.getFullYear()===2026 && date.getMonth()===10) date=new Date(2026,11,1);
   const month = MONTHS[date.getMonth()] || '';
   const titled = month ? month.charAt(0).toUpperCase() + month.slice(1) : '—';
   return `${titled} de ${date.getFullYear()}`;
@@ -197,7 +198,9 @@ export function buildColoniaPaidReceiptFromEnrollment({
     method: chosen.method || 'efectivo', paymentStatus:'confirmed', when:date,
   });
   const lines = [];
-  let remaining = total;
+  // El recibo de un anticipo documentado no cambia cuando se liquida el mes futuro.
+  const advance=Math.min(total,Math.max(0,moneyArs(chosen.meta?.coloniaAdvanceCorrection?.amount)));
+  let remaining = moneyArs(total-advance);
   for (let i=0;i<after.length;i++) {
     const row = after[i];
     const applied = Math.min(remaining, Math.max(0,moneyArs(row.paid - before[i].paid)));
@@ -208,6 +211,7 @@ export function buildColoniaPaidReceiptFromEnrollment({
     remaining=moneyArs(remaining-applied);
   }
   if (remaining>0) lines.push({concept:'Pago Colonia', detail:'Imputación histórica no identificada', alumno:pupilName(student), mes:'Sin período identificado', amount:remaining});
+  if(advance>0) lines.push({concept:'Anticipo Colonia',detail:'Saldo a favor para próximas cuotas (rectificación de noviembre)',alumno:pupilName(student),mes:'Próxima mensualidad',amount:advance});
   const pos=chosen.meta?.pos || chosen.meta?.card || chosen.meta?.cardFinancing || {};
   const financing=moneyArs(pos.financingAmount);
   return {...base, lines, total, month:[...new Set(lines.map(l=>l.mes))].join(', '),

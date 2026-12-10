@@ -22,7 +22,8 @@ export function coloniaPaidOnIso(paidOn = new Date()) {
 /** Mes de la cuota que se está pagando. Antes del inicio de temporada, el primer mes. */
 export function coloniaCuotaMonthKey(paidOn, season) {
   const key = coloniaPaidOnIso(paidOn).slice(0, 7);
-  const start = String(season?.activitiesStartOn || season?.activities_start_on || '').slice(0, 7);
+  const activityStart = String(season?.activitiesStartOn || season?.activities_start_on || '').slice(0, 7);
+  const start = season?.code==='2026-2027' || activityStart==='2026-11' ? '2026-12' : activityStart;
   if (/^\d{4}-\d{2}$/.test(start) && key < start) return start;
   return key;
 }
