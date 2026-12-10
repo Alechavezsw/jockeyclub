@@ -3,11 +3,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import FamilyReinstatementWizard from './FamilyReinstatementWizard';
 import { repos } from '../../data/bootstrap';
+import { downloadReinstatementUpdatePdf } from '../../domain/accounting/exportReinstatementUpdatePdf';
 import { downloadPaymentReceiptPdf } from '../../domain/members/exportPaymentReceiptPdf';
 
 vi.mock('../../data/bootstrap', () => ({ repos: {
   prepareFamilyReinstatement: vi.fn(), confirmFamilyReinstatement: vi.fn(),
+  listFamilyAuditCases: vi.fn(), resolveFamilyAuditCase: vi.fn(),
 } }));
+vi.mock('../../domain/accounting/exportReinstatementUpdatePdf', async importOriginal => ({
+  ...await importOriginal(), downloadReinstatementUpdatePdf: vi.fn(),
+}));
 vi.mock('../../domain/members/exportPaymentReceiptPdf', () => ({ downloadPaymentReceiptPdf: vi.fn() }));
 
 const ids = ['90000000-0000-4000-8000-000000090001', '90000000-0000-4000-8000-000000090002',
@@ -95,6 +100,37 @@ function cash() {
 function review() { fireEvent.click(screen.getByRole('button', { name: 'Revisar y confirmar' })); }
 
 describe('trámite familiar con cierre atómico', () => {
+  it('descarga la propuesta revisada sin confirmar una operación', async () => {
+    const update = makeUpdate();
+    repos.prepareFamilyReinstatement.mockResolvedValue(makePreview({ update }));
+    await start();
+    fireEvent.click(screen.getByRole('button', { name: 'Descargar actualización en PDF' }));
+    await waitFor(() => expect(downloadReinstatementUpdatePdf).toHaveBeenCalledWith({
+      member: makePreview().member, update, balance: 100000, applied: false,
+    }));
+    expect(repos.confirmFamilyReinstatement).not.toHaveBeenCalled();
+  });
+
+  it('recupera un vínculo documentado y vuelve al grupo sin reincorporarlo automáticamente', async () => {
+    const source = makeCategoryPreview();
+    const [holder, child] = source.household;
+    repos.prepareFamilyReinstatement.mockResolvedValueOnce({ ...source, household: [holder] })
+      .mockResolvedValueOnce({ ...source, household: [holder, child], snapshot: 'nuevo' });
+    const row = { id: child.id, member_number: child.memberNumber, full_name: child.name, version: 'v1',
+      candidate: holder.memberNumber, lila: holder.memberNumber, signals: ['lila'] };
+    repos.listFamilyAuditCases.mockResolvedValue({ rows: [row], page: 1, total: 1 });
+    repos.resolveFamilyAuditCase.mockResolvedValue({});
+    await start({ onReviewFamily: vi.fn() }); family();
+    expect(screen.getByRole('link', { name: 'Vincular una ficha existente' }).getAttribute('href')).toContain('/90001?recuperarGrupo=1');
+    fireEvent.click(screen.getByRole('button', { name: 'Buscar grupo anterior' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Revisar vínculo' }));
+    fireEvent.change(screen.getByRole('textbox', { name: /Motivo para vincular/ }), { target: { value: 'Grupo verificado en LILA' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar vínculo familiar' }));
+    expect((await screen.findByRole('checkbox', { name: /Familiar de prueba 1/ })).checked).toBe(false);
+    expect(repos.resolveFamilyAuditCase).toHaveBeenCalledWith(row, 'corregir', 'Grupo verificado en LILA');
+    expect(repos.confirmFamilyReinstatement).not.toHaveBeenCalled();
+  });
+
   it('muestra el saldo íntegro al elegir la autorización administrativa y envía solo esa operación', async () => {
     repos.prepareFamilyReinstatement.mockResolvedValue(makePreview({ canReinstateWithOpenDebt: true }));
     await start(); family(); discountStep(); settlement();

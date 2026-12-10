@@ -1328,6 +1328,13 @@ export async function listHouseholdByPrincipal(principalNumber) {
   }
 }
 
+export async function hasHouseholdDependents(memberNumber) {
+  const rows = await unwrap(sb().from('members').select('id')
+    .eq('meta->>familyPrincipalNumber', memberNumber).neq('member_number', memberNumber).limit(1),
+  'No se pudo verificar si la ficha tiene integrantes a cargo.');
+  return rows.length > 0;
+}
+
 export function listFamilyAuditCases({ status, search, page }) {
   return unwrap(sb().rpc('auditar_familias', {
     p_estado: status, p_buscar: search, p_pagina: page,

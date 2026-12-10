@@ -1,8 +1,10 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { CheckCircle2, FileDown, RefreshCw } from 'lucide-react';
 import { repos } from '../../data/bootstrap';
 import { formatISODateLongAR, todayISODateAR } from '../../lib/arDate';
 import { downloadPaymentReceiptPdf } from '../../domain/members/exportPaymentReceiptPdf';
+import { downloadReinstatementUpdatePdf, UPDATE_STATUS, updatePeriodLabel, updateTotals } from '../../domain/accounting/exportReinstatementUpdatePdf';
+import ReinstatementFamilyRecovery from './ReinstatementFamilyRecovery';
 import './FamilyReinstatementWizard.css';
 
 const ARS = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -10,8 +12,6 @@ const moneyLabel = value => ARS.format(Number(value) || 0);
 const round = value => Math.round((Number(value) || 0) * 100) / 100;
 const METHODS = { efectivo: 'Efectivo', transferencia: 'Transferencia', pos: 'Tarjeta / POS', mercadopago: 'Mercado Pago' };
 const PLAN_STATUS = { active: 'vigente', paid: 'saldado', revoked: 'revocado' };
-const UPDATE_STATUS = { full: 'Mes completo', partial: 'Remanente de un pago parcial', settled: 'Saldado · no se reabre' };
-const MONTH = new Intl.DateTimeFormat('es-AR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const STEPS = [
   ['update', 'Actualización de deuda'], ['family', 'Grupo familiar'], ['discount', 'Descuento'],
   ['settlement', 'Pago o plan'], ['review', 'Revisión final'],
@@ -134,25 +134,46 @@ function accountPreview(data, requestedId) {
   return data;
 }
 
-function DebtUpdateBreakdown({ update }) {
+function UpdateDownload({ preview, applied = false }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function download() {
+    setBusy(true); setError('');
+    try {
+      await downloadReinstatementUpdatePdf({ member: preview.member, balance: preview.balance, update: preview.update, applied });
+    } catch (err) {
+      setError(err?.message || 'No se pudo descargar la actualización. Podés reintentar.');
+    } finally { setBusy(false); }
+  }
+  return <>
+    <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={download}>
+      <FileDown size={15} aria-hidden="true" />{busy ? 'Preparando PDF…' : 'Descargar actualización en PDF'}
+    </button>
+    {error && <p role="alert" className="family-reinstatement-error">{error}</p>}
+  </>;
+}
+
+function DebtUpdateBreakdown({ preview }) {
+  const { update } = preview;
   const monthly = update.rows.filter(row => row.status !== 'unallocated');
   const unallocated = update.rows.filter(row => row.status === 'unallocated');
-  return <>
-    {monthly.length > 0 && <div className="family-reinstatement-scroll"><table className="family-reinstatement-table">
+  return <div className="family-update">
+    <UpdateDownload preview={preview} />
+    {monthly.length > 0 && <div className="family-update-block"><table className="family-reinstatement-table">
       <caption>Propuesta de actualización por mes</caption>
       <thead><tr><th scope="col">Período</th><th scope="col" className="is-num">Pendiente anterior</th>
         <th scope="col" className="is-num">Capital propuesto</th><th scope="col" className="is-num">Recargo propuesto</th>
         <th scope="col" className="is-num">Total propuesto</th><th scope="col">Detalle</th></tr></thead>
       <tbody>{monthly.map((row, index) => <tr key={`${row.period}-${index}`}>
-        <th scope="row">{MONTH.format(new Date(`${row.period}-15T12:00:00Z`))}</th>
-        <td className="is-num">{moneyLabel(row.originalTotal)}<p className="family-reinstatement-note">
+        <th scope="row">{updatePeriodLabel(row.period)}</th>
+        <td className="is-num"><span className="family-update-label" aria-hidden="true" data-label="Pendiente anterior" />{moneyLabel(row.originalTotal)}<p className="family-reinstatement-note">
           Capital: {moneyLabel(row.originalCapital)}<br />Recargo: {moneyLabel(row.originalSurcharge)}
-        </p></td><td className="is-num">{moneyLabel(row.capital)}</td>
-        <td className="is-num">{moneyLabel(row.surcharge)}</td><td className="is-num">{moneyLabel(row.total)}</td>
-        <td>{UPDATE_STATUS[row.status]}{row.reason && <p className="family-reinstatement-note">{row.reason}</p>}</td>
+        </p></td><td className="is-num"><span className="family-update-label" aria-hidden="true" data-label="Capital propuesto" />{moneyLabel(row.capital)}</td>
+        <td className="is-num"><span className="family-update-label" aria-hidden="true" data-label="Recargo propuesto" />{moneyLabel(row.surcharge)}</td><td className="is-num"><span className="family-update-label" aria-hidden="true" data-label="Total propuesto" />{moneyLabel(row.total)}</td>
+        <td className="family-update-detail">{UPDATE_STATUS[row.status]}{row.reason && <p className="family-reinstatement-note">{row.reason}</p>}</td>
       </tr>)}</tbody>
     </table></div>}
-    {unallocated.length > 0 && <div className="family-reinstatement-scroll"><table className="family-reinstatement-table">
+    {unallocated.length > 0 && <div className="family-update-block"><table className="family-reinstatement-table">
       <caption>Saldo histórico sin período</caption>
       <thead><tr><th scope="col">Concepto</th><th scope="col" className="is-num">Pendiente anterior</th>
         <th scope="col" className="is-num">Pendiente conservado</th></tr></thead>
@@ -160,19 +181,14 @@ function DebtUpdateBreakdown({ update }) {
         {row.reason && <p className="family-reinstatement-note">{row.reason}</p>}
         {row.originalSurcharge > 0 && <p className="family-reinstatement-note">Capital registrado: {moneyLabel(row.originalCapital)}.
           {' '}Recargo histórico registrado: {moneyLabel(row.originalSurcharge)}.</p>}</th>
-        <td className="is-num">{moneyLabel(row.originalTotal)}</td><td className="is-num">{moneyLabel(row.total)}</td>
+        <td className="is-num"><span className="family-update-label" aria-hidden="true" data-label="Pendiente anterior" />{moneyLabel(row.originalTotal)}</td><td className="is-num"><span className="family-update-label" aria-hidden="true" data-label="Pendiente conservado" />{moneyLabel(row.total)}</td>
       </tr>)}</tbody>
     </table></div>}
     <dl className="family-reinstatement-totals">
-      <dt>Capital de los meses documentados</dt><dd>{moneyLabel(update.capitalTotal)}</dd>
-      <dt>Recargos de los meses documentados</dt><dd>{moneyLabel(update.surchargeTotal)}</dd>
-      <dt>Saldo sin período conservado</dt><dd>{moneyLabel(update.unallocatedBalance)}</dd>
-      {update.creditsPreserved > 0 && <><dt>Crédito ya reflejado en el saldo</dt><dd>{moneyLabel(update.creditsPreserved)}</dd></>}
-      <dt>Total actualizado</dt><dd>{moneyLabel(update.balanceAfter)}</dd>
-      <dt>Cambio respecto del saldo actual</dt><dd>{moneyLabel(update.adjustment)}</dd>
+      {updateTotals(update).map(([label, value]) => <Fragment key={label}><dt>{label}</dt><dd>{moneyLabel(value)}</dd></Fragment>)}
     </dl>
     {update.creditsPreserved > 0 && <p className="family-reinstatement-note">El total actualizado conserva el crédito ya registrado; no se descuenta nuevamente al pagar.</p>}
-  </>;
+  </div>;
 }
 
 /** El grupo vuelve al padrón únicamente cuando el servidor confirma la operación completa. */
@@ -206,7 +222,7 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
       ...patch, ...(invalidatePayment ? { verified: false } : {}) }));
   }
 
-  async function refresh({ afterChange = false } = {}) {
+  async function refresh({ afterChange = false, family = false } = {}) {
     if (!member?.id || inFlight.current) return;
     inFlight.current = true;
     const requestEpoch = ++epoch.current;
@@ -220,11 +236,19 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
       const requested = data.household.find(person => person.id === member.id);
       const selected = [principal.id];
       if (requested && requested.id !== principal.id && canReturn(requested)) selected.push(requested.id);
+      const sameAccount = family && data.member.id === preview?.member.id && data.balance === preview?.balance
+        && JSON.stringify(data.update) === JSON.stringify(preview.update);
+      const stayOnFamily = sameAccount && !data.needsFamilyReview && !data.blockers?.length;
+      if (stayOnFamily) {
+        for (const person of data.household) {
+          if (canReturn(person) && form.householdIds.includes(person.id) && !selected.includes(person.id)) selected.push(person.id);
+        }
+      }
       setPreview(data);
-      setForm({ ...freshForm(), householdIds: selected, updateDebt: data.update?.available === true && !data.activationOnly,
+      setForm({ ...freshForm(), householdIds: selected, updateDebt: data.update?.available === true && !data.activationOnly && (!stayOnFamily || form.updateDebt),
         resolution: data.activationOnly ? 'keep' : 'pay' });
-      setStep('update');
-      setNotice(afterChange ? 'La cuenta o el grupo cambió. Consultamos la información actual: revisá nuevamente los pasos antes de confirmar.' : '');
+      setStep(stayOnFamily ? 'family' : 'update');
+      setNotice(stayOnFamily ? 'Grupo actualizado. Elegí los integrantes que se reincorporan.' : afterChange || family ? 'La cuenta o el grupo cambió. Consultamos la información actual: revisá nuevamente los pasos antes de confirmar.' : '');
     } catch (err) {
       if (requestEpoch === epoch.current) {
         setStep('start');
@@ -374,7 +398,7 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
       {activationOnly && !needsFamilyReview ? <p className="family-reinstatement-note">El titular ya está activo. Se conserva su cuenta y se revisa el regreso de los integrantes seleccionados.</p>
         : canUpdate ? <>
           <p className="family-reinstatement-note">En este trámite, cada mes completo comprobado pasa a $70.000. Octubre y noviembre de 2026 quedan en $77.000. Diciembre de 2026 queda en $70.000 hasta el día 10 inclusive y en $77.000 desde el 11. Los meses parciales conservan su remanente y los saldados siguen en cero.</p>
-          <DebtUpdateBreakdown update={preview.update} />
+          <DebtUpdateBreakdown preview={preview} />
           <label className="family-reinstatement-choice"><input type="checkbox" checked={form.updateDebt}
             onChange={event => edit({ updateDebt: event.target.checked }, true)} disabled={busyNow} />
             <span>Aplicar actualización de deuda documentada</span></label>
@@ -383,7 +407,8 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
             : 'La propuesta no está seleccionada. El trámite continúa con el saldo actual de la cuenta.'}</p>
           {preview.update.reason && <p className="family-reinstatement-note">{preview.update.reason}</p>}
         </> : <>
-          {preview.update && updateRowsValid(preview.update, preview.balance) && <DebtUpdateBreakdown update={preview.update} />}
+          {preview.update && (updateRowsValid(preview.update, preview.balance) ? <DebtUpdateBreakdown preview={preview} />
+            : <UpdateDownload preview={{ ...preview, update: { available: false, reason: preview.update.reason || 'Pendiente de conciliación.' } }} />)}
           <p className="family-reinstatement-note">{preview.update?.reason || 'No hay una actualización documentada para aplicar. Se conserva el saldo actual.'}</p>
         </>}
       <p className="family-reinstatement-note">Los saldos históricos sin respaldo mensual quedan identificados para conciliación.</p>
@@ -403,7 +428,7 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
       <h5>Elegí quiénes se reincorporan</h5>
       <p>La cuota social del grupo corresponde a la cuenta del titular. Elegí los integrantes habilitados para reincorporar.</p>
       {household.some(person => person.eligible && person.categoryCorrection) && <p className="family-reinstatement-note">
-        Las categorías indicadas se corrigen al confirmar este trámite. Si hay deuda, primero debe quedar pagada o incluida en un plan.
+        Las categorías indicadas se corrigen al confirmar este trámite.
       </p>}
       <fieldset className="family-reinstatement-household" disabled={busyNow}><legend>Integrantes del grupo</legend>
         {household.map(person => {
@@ -424,6 +449,8 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
           </label>;
         })}
       </fieldset>
+      {onReviewFamily && <ReinstatementFamilyRecovery member={preview.member} household={household}
+        onRefresh={() => refresh({ family: true })} />}
       {!selectionValid && <p className="family-reinstatement-note">Revisá la selección: debe incluir el titular y al menos una ficha apta para reincorporar.</p>}
       <div className="family-reinstatement-actions"><button type="button" className="btn btn-secondary" onClick={() => go('update')} disabled={busyNow}>Atrás</button>
         <button type="button" className="btn btn-emerald" onClick={() => go('discount')} disabled={busyNow || !selectionValid}>Continuar al descuento</button></div>
@@ -516,7 +543,7 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
         {person.categoryCorrection && <p className="family-reinstatement-note">{categoryCorrectionText(person.categoryCorrection)} {person.categoryCorrection.reason}</p>}
       </li>)}</ul>
       {administrative && <p>Regularización administrativa. La deuda queda pendiente a cargo del titular.</p>}
-      {review.payload.updateDebt && <DebtUpdateBreakdown update={preview.update} />}
+      {review.payload.updateDebt && <DebtUpdateBreakdown preview={preview} />}
       <dl className="family-reinstatement-totals">
         <dt>Saldo actual de la cuenta</dt><dd>{moneyLabel(review.payload.expectedBalance)}</dd>
         <dt>Actualización de deuda</dt><dd>{review.payload.updateDebt ? moneyLabel(preview.update.adjustment) : 'Sin actualización'}</dd>
@@ -561,6 +588,8 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
           <tbody>{(result.plan.installments || []).map((installment, index) => <tr key={installment.id || index}><td>{installment.number || index + 1}</td>
             <td>{formatISODateLongAR(installment.dueOn)}</td><td className="is-num">{moneyLabel(installment.amount)}</td><td className="is-num">{moneyLabel(installment.pending)}</td></tr>)}</tbody></table></div>
       </>}
+      {result.debtUpdate && review?.payload.updateDebt && updateRowsValid(result.debtUpdate, preview.balance) &&
+        <UpdateDownload preview={{ ...preview, update: result.debtUpdate }} applied />}
       {receiptError && <p className="family-reinstatement-error" role="alert">{receiptError}</p>}
       {result.payment && <button type="button" className="btn btn-secondary" onClick={downloadReceipt} disabled={receiptBusy}>
         <FileDown size={15} aria-hidden="true" />{receiptBusy ? 'Preparando recibo…' : 'Descargar recibo'}
