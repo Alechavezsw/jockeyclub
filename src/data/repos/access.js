@@ -335,13 +335,14 @@ export async function getGuestPassById(passId) {
  * el secreto no viaja al navegador del portero. Ver la migración verify_member_credential.
  */
 export async function verifyMemberCredential(memberNumber, token) {
-  const { data, error } = await sb().rpc('verify_member_credential', {
+  const { data, error, status } = await sb().rpc('verify_member_credential', {
     p_member_number: String(memberNumber),
     p_token: String(token),
   });
   if (error) {
     const failure = new Error(error.message || 'No se pudo verificar la credencial');
     failure.code = error.code;
+    failure.status = status;
     throw failure;
   }
   return { found: Boolean(data?.found), valid: Boolean(data?.valid) };

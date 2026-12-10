@@ -111,7 +111,36 @@ function playBeep(success) {
  * Página de acceso / molinete — responsive (móvil, tablet y escritorio).
  * Lee el QR de la tarjeta virtual del socio.
  */
-export default function AccessControlView({
+export default function AccessControlView(props) {
+  const auth = useOptionalAuth();
+  const checkSession = auth?.checkGateSession;
+  const operatorId = auth?.user?.id;
+  useEffect(() => { if (operatorId) void checkSession?.(); }, [operatorId, checkSession]);
+
+  const issue = auth?.gateSessionIssue;
+  if (issue) {
+    const checking = issue === 'checking';
+    const loginNeeded = issue === 'login' || issue === 'changed';
+    return (
+      <section className="access-gate">
+        <div className="access-panel" role="status">
+          <h2>Lecturas en pausa</h2>
+          <p>{checking ? 'Verificando la sesión de Portería…' : loginNeeded
+            ? 'Volvé a iniciar sesión con tu cuenta de Portería y repetí la lectura.'
+            : 'No se pudo comprobar la sesión de Portería. Revisá la conexión y volvé a intentar.'}</p>
+          {!checking && <button type="button" className="btn btn-primary"
+            onClick={() => { if (loginNeeded) void auth.logout(); else void checkSession(); }}>
+            {loginNeeded ? 'Volver a iniciar sesión' : 'Reintentar conexión'}
+          </button>}
+        </div>
+      </section>
+    );
+  }
+  return <GateReader key={operatorId} {...props} checkSession={checkSession} />;
+}
+
+function GateReader({
+  checkSession,
   members = [],
   entryLogs = [],
   setEntryLogs,
@@ -121,6 +150,11 @@ export default function AccessControlView({
   reservations = [],
   operatorName = '',
 }) {
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
   const navigate = useNavigate();
   const auth = useOptionalAuth();
   const porterOnly = auth?.role === 'gate_operator';
@@ -171,6 +205,26 @@ export default function AccessControlView({
     setCameraError('');
   }, []);
 
+  const canRead = useCallback(async () => {
+    const ready = checkSession ? await checkSession() : true;
+    return ready && active.current;
+  }, [checkSession]);
+
+  // Si el servidor rechaza el token durante una lectura, el socio se vuelve a leer
+  // desde cero después de la recuperación. No se repite un ingreso automáticamente.
+  const renewAfterUnauthorized = useCallback(async () => {
+    if (!active.current) return;
+    stopCamera();
+    setResult({ status: 'denied', tone: 'warn', title: 'VERIFICANDO SESIÓN',
+      detail: 'Esperá antes de repetir la lectura.' });
+    const ready = await checkSession?.(true);
+    if (ready && active.current) {
+      lastPayloadRef.current = { raw: '', at: 0 };
+      setResult({ status: 'denied', tone: 'warn', title: 'SESIÓN RECUPERADA',
+        detail: 'Volvé a leer la credencial para comprobar el ingreso.' });
+    }
+  }, [checkSession, stopCamera]);
+
   const coloniaGuestNumbers = useMemo(() => {
     const numbers = new Set();
     for (const row of members) {
@@ -182,6 +236,7 @@ export default function AccessControlView({
   }, [members]);
 
   const recordLog = useCallback(fields => {
+    if (!active.current) return;
     const log = buildAccessLogEntry(fields);
     setEntryLogs(prev => [log, ...(prev || [])]);
   }, [setEntryLogs]);
@@ -210,15 +265,18 @@ export default function AccessControlView({
   }, [recordLog, beginCooldown, operatorName]);
 
   const admitMember = useCallback(async (seed, { via = 'manual' } = {}) => {
-    if (!seed) return;
+    if (!seed || !active.current || (via === 'manual' && !await canRead())) return;
     let snapshot;
     try {
       snapshot = await hydrateGateMember(seed, members);
-    } catch {
+    } catch (error) {
+      if (!active.current) return;
+      if (error?.status === 401) { await renewAfterUnauthorized(); return; }
       showUnverified(seed.name || 'Socio', 'No se pudo consultar el estado actual del socio o de su titular. Reintentá la lectura.',
         'Ficha o titular sin verificar', seed.memberId);
       return;
     }
+    if (!active.current) return;
     const { member, gateMembers } = snapshot;
     if (!member) {
       showUnverified(seed.name || 'Socio', 'La ficha ya no está disponible. Verificá la identidad en Administración.',
@@ -260,6 +318,7 @@ export default function AccessControlView({
         coloniaNote = 'Asistencia de Colonia pendiente de verificar por DNI.';
       }
     }
+    if (!active.current) return;
     const notes = isSuspended
       ? (member.status === 'suspended' ? 'Cuenta suspendida' : 'Socio no operativo')
       : entry.blocked
@@ -304,7 +363,7 @@ export default function AccessControlView({
     setManualCode('');
     setManualHint('');
     beginCooldown(warning ? COOLDOWN_MS + 1200 : COOLDOWN_MS);
-  }, [formatCurrency, recordLog, beginCooldown, clubDay, poolCfg, members, entryLogs, operatorName, coloniaGuestNumbers, showUnverified]);
+  }, [formatCurrency, recordLog, beginCooldown, clubDay, poolCfg, members, entryLogs, operatorName, coloniaGuestNumbers, showUnverified, canRead, renewAfterUnauthorized]);
 
   const processPayload = useCallback(async (raw, { allowUnsignedNumber = false } = {}) => {
     const text = String(raw || '');
@@ -313,6 +372,7 @@ export default function AccessControlView({
     if (lastPayloadRef.current.raw === text && nowMs - lastPayloadRef.current.at < COOLDOWN_MS) return;
     lastPayloadRef.current = { raw: text, at: nowMs };
 
+    if (!await canRead()) return;
     const guestParsed = parseGuestPassPayload(text);
     if (guestParsed) {
       let pass;
@@ -326,11 +386,14 @@ export default function AccessControlView({
           host = current.member;
           gateMembers = current.gateMembers;
         }
-      } catch {
+      } catch (error) {
+        if (!active.current) return;
+        if (error?.status === 401) { await renewAfterUnauthorized(); return; }
         showUnverified('Invitado', 'No se pudo verificar el pase o la cuenta de su anfitrión. Reintentá la lectura.',
           'Pase o anfitrión sin verificar', guestParsed.hostMemberId);
         return;
       }
+      if (!active.current) return;
       const hostEntry = host ? clubEntryGate(host, { today: day, settings: poolCfg, members: gateMembers }) : null;
       const hostBlocked = Boolean(hostEntry?.blocked);
       const valid = Boolean(isOperationalMember(host) && !hostBlocked);
@@ -408,6 +471,8 @@ export default function AccessControlView({
     if (parsed.signed) {
       // El servidor dice si la firma es la de este socio (y se acuerda un turno). Nunca se baja la firma.
       const check = await verifier.verify(memberId, parsed.token, { member });
+      if (!active.current) return;
+      if (check.status === 'unauthenticated') { await renewAfterUnauthorized(); return; }
       if (check.status === 'unreachable') {
         showUnverified(
           'Sin verificar',
@@ -467,17 +532,20 @@ export default function AccessControlView({
       // El carnet físico puede traer el DNI, no el número.
       try {
         member = await getMemberByNumber(memberId);
-      } catch {
+      } catch (error) {
+        if (error?.status === 401) { await renewAfterUnauthorized(); return; }
         lookupFailed = true;
       }
       if (!member) {
         try {
           member = await getMemberByDocument(memberId);
-        } catch {
+        } catch (error) {
+          if (error?.status === 401) { await renewAfterUnauthorized(); return; }
           lookupFailed = true;
         }
       }
     }
+    if (!active.current) return;
     if (!member) {
       // Firma OK en caché pero sin ficha offline: no es “no empadronado”, es sin verificar.
       if (lookupFailed || (parsed.signed && signatureOk)) {
@@ -511,7 +579,7 @@ export default function AccessControlView({
     }
 
     void admitMember(member, { via: parsed.scanKind === 'barcode' ? 'barcode' : 'qr' });
-  }, [members, guestPasses, recordLog, beginCooldown, admitMember, showUnverified, verifier, poolCfg, operatorName]);
+  }, [members, guestPasses, recordLog, beginCooldown, admitMember, showUnverified, verifier, poolCfg, operatorName, canRead, renewAfterUnauthorized]);
 
   // El lector llama siempre a la versión más nueva sin reiniciar la cámara cada vez que cambia algo.
   const processRef = useRef(processPayload);
@@ -734,7 +802,7 @@ export default function AccessControlView({
         <section className="access-panel">
           <form
             className="access-manual"
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
               const raw = manualCode.trim();
               if (!raw) return;
@@ -760,6 +828,7 @@ export default function AccessControlView({
                 return;
               }
               if (/[a-záéíóúüñ]/i.test(raw)) {
+                if (!await canRead()) return;
                 setResult({
                   status: 'denied',
                   title: 'Socio no encontrado',

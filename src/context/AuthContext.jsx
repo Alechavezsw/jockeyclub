@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { allowLocalDemoAuth, isSupabaseConfigured, supabase } from '../lib/supabase';
 import { ROLE_LABELS, canAccessAdmin, primaryRoleFromList } from '../domain/auth/roles';
 import { PROFILE_SESSION_COLUMNS, profileSessionFields } from '../domain/auth/profileSession';
+import { readGateSession } from '../domain/auth/gateSession';
 import { clearMemberDeviceCache } from '../domain/auth/sessionCache';
 import {
   SESSION_DESK,
@@ -131,7 +132,25 @@ export function AuthProvider({ children }) {
   const logoutIntentRef = useRef(false);
   const sessionUserIdRef = useRef(null);
   const gateSessionRef = useRef(false);
-  const gateRecoveringRef = useRef(false);
+  const gateCheckRef = useRef(null);
+  const [gateSessionIssue, setGateSessionIssue] = useState('');
+
+  const checkGateSession = useCallback((refresh = false) => {
+    if (!isSupabaseConfigured) return Promise.resolve(true);
+    const id = sessionUserIdRef.current;
+    if (!id || logoutIntentRef.current) return Promise.resolve(false);
+    const pending = gateCheckRef.current;
+    if (pending?.id === id && (!refresh || pending.refresh)) return pending.promise;
+    const check = { id, refresh };
+    gateCheckRef.current = check;
+    check.promise = readGateSession(supabase.auth, id, refresh).then(status => {
+      if (gateCheckRef.current !== check || sessionUserIdRef.current !== id || logoutIntentRef.current) return false;
+      gateCheckRef.current = null;
+      setGateSessionIssue(status === 'ready' ? '' : status);
+      return status === 'ready';
+    });
+    return check.promise;
+  }, []);
 
   const applyMappedUser = useCallback((mapped) => {
     if (!mapped) {
@@ -142,6 +161,10 @@ export function AuthProvider({ children }) {
     if (sessionUserIdRef.current && sessionUserIdRef.current !== mapped.id && typeof window !== 'undefined') {
       clearMemberDeviceCache(window.localStorage);
     }
+    if (sessionUserIdRef.current !== mapped.id) {
+      gateCheckRef.current = null;
+      setGateSessionIssue('');
+    }
     sessionUserIdRef.current = mapped.id;
     gateSessionRef.current = isGateOperator(mapped);
     const nextDesk = resolveSessionDesk(mapped, loadSessionDesk());
@@ -151,6 +174,8 @@ export function AuthProvider({ children }) {
   }, []);
 
   const clearLocalAuth = useCallback(() => {
+    gateCheckRef.current = null;
+    setGateSessionIssue('');
     gateSessionRef.current = false;
     setAuthUser(null);
     setUser(null);
@@ -210,31 +235,28 @@ export function AuthProvider({ children }) {
           clearLocalAuth();
           return;
         }
-        setTimeout(() => {
-          if (gateSessionRef.current && gateRecoveringRef.current) return;
-          gateRecoveringRef.current = gateSessionRef.current;
-          void (async () => {
-            let ok = await recoverSession();
-            if (!mounted) return;
-            while (!ok && gateSessionRef.current && !logoutIntentRef.current && mounted) {
-              await sleep(15000);
-              if (!mounted || logoutIntentRef.current) return;
-              ok = await recoverSession();
-            }
-            gateRecoveringRef.current = false;
-            if (!mounted) return;
-            if (shouldDropSession({
-              gate: gateSessionRef.current,
-              logoutIntent: logoutIntentRef.current,
-              recovered: ok,
-            })) {
-              clearLocalAuth();
-            }
-          })();
+        if (gateSessionRef.current) {
+          if (gateCheckRef.current?.refresh) return;
+          gateCheckRef.current = null;
+          setGateSessionIssue('checking');
+          // El SDK mantiene su lock dentro de este callback.
+          setTimeout(() => { if (mounted && gateSessionRef.current) void checkGateSession(true); }, 0);
+          return;
+        }
+        setTimeout(async () => {
+          if (!mounted) return;
+          const ok = await recoverSession();
+          if (mounted && shouldDropSession({
+            gate: gateSessionRef.current, recovered: ok, logoutIntent: logoutIntentRef.current,
+          })) clearLocalAuth();
         }, 0);
         return;
       }
 
+      if (session?.access_token && session.user?.id === sessionUserIdRef.current &&
+        (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED')) {
+        setGateSessionIssue('');
+      }
       if (event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
         if (session?.user) setAuthUser(session.user);
         return;
@@ -252,7 +274,8 @@ export function AuthProvider({ children }) {
     // Pestaña de nuevo visible: revalidar antes de que un refresh fallido dispare login.
     const onVisible = () => {
       if (document.visibilityState !== 'visible' || !mounted) return;
-      void recoverSession();
+      if (gateSessionRef.current) void checkGateSession();
+      else void recoverSession();
     };
     document.addEventListener('visibilitychange', onVisible);
 
@@ -261,7 +284,7 @@ export function AuthProvider({ children }) {
       document.removeEventListener('visibilitychange', onVisible);
       sub?.subscription?.unsubscribe?.();
     };
-  }, [clearLocalAuth]);
+  }, [clearLocalAuth, checkGateSession]);
 
   // Perfil en efecto aparte (libera el lock de auth antes de pegarle a PostgREST)
   useEffect(() => {
@@ -303,17 +326,14 @@ export function AuthProvider({ children }) {
   // Portería queda el turno entero. Se renueva el token antes de que venza con la pantalla quieta.
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase || !isGateOperator(user)) return undefined;
-    const refresh = () => { void supabase.auth.refreshSession(); };
-    const timer = window.setInterval(refresh, GATE_SESSION_REFRESH_MS);
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') refresh();
-    };
-    document.addEventListener('visibilitychange', onVisible);
+    const timer = window.setInterval(() => { void checkGateSession(true); }, GATE_SESSION_REFRESH_MS);
+    const onOnline = () => { void checkGateSession(); };
+    window.addEventListener('online', onOnline);
     return () => {
       window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', onOnline);
     };
-  }, [user]);
+  }, [user, checkGateSession]);
 
   const login = useCallback(async ({ email, password }) => {
     setAuthError('');
@@ -446,13 +466,15 @@ export function AuthProvider({ children }) {
       roleLabel: effectiveRole ? ROLE_LABELS[effectiveRole] || effectiveRole : null,
       canAccessAdmin: opsOnThisDesk,
       isSupabase: isSupabaseConfigured,
+      checkGateSession,
+      gateSessionIssue,
       login,
       logout,
       enterDesk,
       switchDesk,
       setAuthError,
     }),
-    [user, loading, authError, desk, needsDeskChoice, effectiveRole, opsOnThisDesk, login, logout, enterDesk, switchDesk]
+    [user, loading, authError, desk, needsDeskChoice, effectiveRole, opsOnThisDesk, login, logout, enterDesk, switchDesk, checkGateSession, gateSessionIssue]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
