@@ -804,7 +804,7 @@ export function duesCollectionDate(paidAt, today = new Date()) {
   if (todayISODateAR(when) > todayISODateAR(today)) {
     throw new Error('La fecha de pago no puede ser futura.');
   }
-  return dayOnly && raw === todayISODateAR(today) ? today : when;
+  return when;
 }
 
 /**
@@ -1834,7 +1834,7 @@ export function recordDuesCollection(member, {
     ...paid.payment,
     ...(paidAt != null && /^\d{4}-\d{2}-\d{2}$/.test(String(paidAt)) ? {
       paidAt: todayISODateAR(today),
-      time: todayISODateAR(today) < todayISODateAR(recordedAt) ? '' : paid.payment.time,
+      time: todayISODateAR(today) < todayISODateAR(recordedAt) ? '' : nowTimeAR(recordedAt),
     } : {}),
     createdAt: recordedAt.toISOString(),
     paidAtReason: String(paidAtReason || '').trim() || undefined,
@@ -2206,7 +2206,7 @@ export function recordTennisAbonoCollection(member, {
     ...paid.payment,
     ...(paidAt != null && /^\d{4}-\d{2}-\d{2}$/.test(String(paidAt)) ? {
       paidAt: todayISODateAR(today),
-      time: todayISODateAR(today) < todayISODateAR(recordedAt) ? '' : paid.payment.time,
+      time: todayISODateAR(today) < todayISODateAR(recordedAt) ? '' : nowTimeAR(recordedAt),
     } : {}),
     createdAt: recordedAt.toISOString(),
     paidAtReason: String(paidAtReason || '').trim() || undefined,

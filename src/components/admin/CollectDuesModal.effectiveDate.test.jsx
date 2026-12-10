@@ -53,7 +53,10 @@ describe('Fecha efectiva y entrega del comprobante', () => {
       paidAt: '2026-12-10', deliverReceipt: true,
     });
     const result = await onConfirm.mock.results[0].value;
-    expect(result.payment.date).toBe('2026-12-10');
+    expect(result.payment).toMatchObject({
+      date: '2026-12-10', paidAt: '2026-12-10', time: '23:30',
+      createdAt: '2026-12-11T02:30:00.000Z', amount: 40000, surcharge: 0,
+    });
   });
 
   it('exige motivo y conserva fecha, financiación y opt-out en el pago mixto', async () => {
