@@ -31,7 +31,7 @@ export async function downloadReinstatementUpdatePdf({ member, balance, update, 
   ]);
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   const day = todayISODateAR(asOf);
-  const status = applied ? 'Actualización aplicada' : update.available ? 'Propuesta de actualización' : 'Propuesta pendiente de revisión';
+  const status = applied ? 'Actualización aplicada' : update.available ? 'Propuesta de actualización · no acredita pago' : 'Propuesta pendiente de revisión · no acredita pago';
   const heading = {
     title: 'Actualización de deuda', subtitle: `Nº ${member.memberNumber} · ${member.name}`,
     metaLine: `${status} · Emitido el ${formatISODateLongAR(day)}`, logoDataUrl,
@@ -47,7 +47,12 @@ export async function downloadReinstatementUpdatePdf({ member, balance, update, 
     return money.format(n);
   };
   const detailed = Array.isArray(update.rows) && update.rows.length > 0;
-  const totals = detailed ? [['Saldo antes de la actualización', balance], ...updateTotals(update)] : [['Saldo actual', balance]];
+  const totals = detailed ? [['Saldo antes de la actualización', Number(balance)], ...updateTotals(update)] : [['Saldo actual', Number(balance)]];
+  const manualRows = (update.rows || []).filter(row => row.source === 'manual');
+  if (manualRows.length) {
+    const addedTotal=manualRows.reduce((sum,row)=>sum+row.total,0);
+    totals.splice(1,0,[`Cuotas agregadas (${manualRows.length}) · subtotal incluido en el total`,addedTotal]);
+  }
   autoTable(doc, { ...table, startY: 50, head: [['Resumen', 'Importe']],
     body: totals.map(([label, n]) => [label, amount(n)]), columnStyles: { 1: { halign: 'right' } } });
   const rows = (update.rows || []).map(row => {

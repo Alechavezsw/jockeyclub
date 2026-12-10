@@ -83,3 +83,13 @@
 .family-recovery-person { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; padding: .6rem 0; }
 .family-recovery-suggestions .family-recovery-person > div { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
 .family-recovery-suggestions .family-recovery-person p { margin: .2rem 0 0; }
+
+.family-manual-months { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.45rem; margin:.6rem 0 .85rem; }
+.family-manual-month { min-height:44px; display:flex; align-items:center; gap:.45rem; padding:.5rem; border:1px solid var(--border-glass); border-radius:8px; cursor:pointer; font-size:.84rem; overflow-wrap:anywhere; }
+.family-manual-month input { flex-shrink:0; accent-color:#096755; }
+.family-manual-month.is-selected { border-color:#09705d; background:rgba(9,112,93,.11); font-weight:600; }
+.family-manual-month.is-disabled { opacity:.55; cursor:not-allowed; }
+.family-manual-month small { display:block; font-size:.68rem; color:var(--text-secondary); }
+.family-manual-included { padding:.65rem .75rem; margin:.6rem 0; background:var(--bg-primary); border-radius:8px; }
+.family-manual-included small { color:var(--text-secondary); }
+@media(max-width:420px) { .family-manual-months {grid-template-columns:repeat(2,minmax(0,1fr));} }

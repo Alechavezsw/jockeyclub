@@ -817,27 +817,47 @@ describe('integrantes sugeridos al reincorporar', () => {
   });
 });
 
-it('agrega una cuota de $40.000 al borrador y usa su cotización en el plan', async () => {
+
+it('agrega varios meses con un clic y descarga el PDF de la propuesta antes de cobrar', async () => {
   const base=makePreview({balance:100000,update:makeUpdate()});
   repos.prepareFamilyReinstatement.mockResolvedValue(base);
-  const additional={period:'2026-09',capital:40000,included:0,reason:'Cuota pendiente documentada'};
-  const update=makeUpdate({balanceAfter:194000,adjustment:94000,capitalTotal:180000,periods:['2026-09','2026-10','2026-11'],
-    manualAdditions:[additional],manualQuoteHash:'manual-quote',rows:[
-      {period:'2026-09',dueOn:'2026-09-10',status:'full',source:'manual',originalCapital:0,originalSurcharge:0,originalTotal:0,
-        capital:40000,surcharge:0,total:40000,adjustment:40000,reason:additional.reason},...makeUpdate().rows]});
+  const reasonText='Meses impagos seleccionados por Administración para reincorporación.';
+  const additions=['2026-08','2026-09'].map(period=>({period,capital:40000,included:0,reason:reasonText}));
+  const update=makeUpdate({balanceAfter:234000,adjustment:134000,capitalTotal:220000,periods:['2026-08','2026-09','2026-10','2026-11'],
+    manualAdditions:additions,manualQuoteHash:'manual-quote',rows:[
+      ...additions.map(row=>({period:row.period,dueOn:row.period+'-10',status:'full',source:'manual',originalCapital:0,originalSurcharge:0,originalTotal:0,
+        capital:40000,surcharge:0,total:40000,adjustment:40000,reason:reasonText})),...makeUpdate().rows]});
   repos.quoteReinstatementAddedMonths.mockResolvedValue({...base,update});
   await start();
-  fireEvent.change(screen.getByLabelText('Mes de la cuota'),{target:{value:'2026-09'}});
+  expect(screen.getByRole('checkbox',{name:'Octubre de 2026'}).disabled).toBe(true);
   fireEvent.change(screen.getByLabelText('Valor de cuota'),{target:{value:'40000'}});
-  fireEvent.change(screen.getByLabelText('Respaldo de la cuota agregada'),{target:{value:additional.reason}});
-  fireEvent.click(screen.getByRole('button',{name:'Agregar cuota'}));
-  await screen.findByText('Cuota agregada');
-  expect(repos.quoteReinstatementAddedMonths).toHaveBeenCalledWith(member.id,[additional]);
+  fireEvent.click(screen.getByRole('checkbox',{name:'Agosto de 2026'}));
+  fireEvent.click(screen.getByRole('checkbox',{name:'Septiembre de 2026'}));
+  expect(screen.getByRole('button',{name:'Descargar actualización en PDF'}).disabled).toBe(true);
+  expect(screen.getByRole('button',{name:'Reincorporar grupo familiar'}).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button',{name:'Agregar 2 cuotas'}));
+  await waitFor(()=>expect(screen.getAllByText('Cuota agregada')).toHaveLength(2));
+  expect(repos.quoteReinstatementAddedMonths).toHaveBeenCalledExactlyOnceWith(member.id,additions);
+  fireEvent.click(screen.getByRole('button',{name:'Descargar actualización en PDF'}));
+  await waitFor(()=>expect(downloadReinstatementUpdatePdf).toHaveBeenCalledWith({member:base.member,balance:base.balance,update,applied:false}));
   expect(repos.confirmFamilyReinstatement).not.toHaveBeenCalled();
   family(); discountStep(); settlement(); reason(); cash(); review();
   fireEvent.click(screen.getByRole('button',{name:'Cobrar y reincorporar grupo'}));
   await screen.findByText('Grupo reincorporado');
   expect(repos.confirmFamilyReinstatement).toHaveBeenCalledWith(expect.objectContaining({
-    updateDebt:true,manualAdditions:[additional],manualQuoteHash:'manual-quote',payment:expect.objectContaining({amount:194000}),
+    updateDebt:true,manualAdditions:additions,manualQuoteHash:'manual-quote',payment:expect.objectContaining({amount:234000}),
   }));
+});
+
+it('mantiene la selección al fallar el servidor y permite reintentar sin completar texto obligatorio',async()=>{
+  const base=makePreview({balance:100000,update:makeUpdate()});
+  repos.prepareFamilyReinstatement.mockResolvedValue(base);
+  repos.quoteReinstatementAddedMonths.mockRejectedValueOnce(new Error('El mes elegido ya está pagado.'));
+  await start();
+  fireEvent.click(screen.getByRole('checkbox',{name:'Julio de 2026'}));
+  fireEvent.click(screen.getByRole('button',{name:'Agregar 1 cuota'}));
+  expect((await screen.findByRole('alert')).textContent).toContain('ya está pagado');
+  expect(screen.getByRole('checkbox',{name:'Julio de 2026'}).checked).toBe(true);
+  expect(screen.getByRole('button',{name:'Agregar 1 cuota'}).disabled).toBe(false);
+  expect(repos.confirmFamilyReinstatement).not.toHaveBeenCalled();
 });
