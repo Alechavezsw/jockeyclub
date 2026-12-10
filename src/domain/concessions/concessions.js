@@ -502,6 +502,15 @@ export function renewConcession(concession, { months = 12, today = new Date(), m
   };
 }
 
+function newPaymentId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  // Respaldo uuid v4 para entornos sin crypto.randomUUID.
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = Math.floor(Math.random() * 16);
+    return (c === 'x' ? r : ((r % 4) + 8)).toString(16);
+  });
+}
+
 export function createCanonPayment({
   concessionId,
   amount,
@@ -520,7 +529,8 @@ export function createCanonPayment({
   const when = recordedAt || now.toISOString();
 
   return {
-    id: `cp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    // uuid real: es el id del pago en la base y el origen de su asiento (source_id es uuid).
+    id: newPaymentId(),
     concessionId,
     amount: Number(amount) || 0,
     period: String(period),

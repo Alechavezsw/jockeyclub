@@ -236,6 +236,16 @@ describe('canon debt', () => {
     expect(entry.lines.some((l) => l.accountId === 'coa-1.1.01' && l.debit === 150000)).toBe(true);
     expect(entry.lines.some((l) => l.accountId === 'coa-4.1.04' && l.credit === 150000)).toBe(true);
   });
+
+  it('el pago lleva un uuid real, que es también el origen de su asiento', () => {
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    const conc = DEFAULT_CONCESSIONS[0];
+    const a = createCanonPayment({ concessionId: conc.id, amount: 1225000, period: '2026-12', method: 'mercadopago' });
+    const b = createCanonPayment({ concessionId: conc.id, amount: 1225000, period: '2026-12', method: 'mercadopago' });
+    expect(a.id).toMatch(uuid);
+    expect(b.id).not.toBe(a.id);
+    expect(buildCanonJournalEntry(a, conc, DEFAULT_CHART_OF_ACCOUNTS).sourceId).toBe(a.id);
+  });
 });
 
 describe('calendar and csv', () => {
