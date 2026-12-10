@@ -596,7 +596,15 @@ export default function ColoniaTab({
   const fichaDue = Math.max(0, (Number(accountSummary.balanceDue) || 0) - (Number(accountSummary.pendingConfirmation) || 0));
   const fichaInscriptionDue = Math.max(0, Number(fichaScopes.inscriptionOpen) || 0);
   const fichaPlanDue = Math.max(0, Number(fichaScopes.planOpen) || 0);
+  const fichaOpenCuotas = useMemo(
+    () => (fichaScopes.rows || []).filter((row) => String(row.concept || '') === 'colonia_cuota' && Number(row.open) > 0.009),
+    [fichaScopes],
+  );
   const fichaLateInterest = openDue.late ? openDue.interest : 0;
+  // Un solo mes sin interés pendiente. Si hay mora, el cobro va por mes/plan o todo (con interés).
+  const fichaSingleMonthDue = fichaOpenCuotas.length > 1 && fichaLateInterest <= 0
+    ? Math.max(0, Number(fichaOpenCuotas[0]?.open) || 0)
+    : 0;
   const fichaPayable = fichaDue + fichaLateInterest;
   const fichaReview = useMemo(
     () => coloniaPaymentsToComplete(payments, selectedEnrollment ? [selectedEnrollment] : []),
@@ -2898,6 +2906,11 @@ export default function ColoniaTab({
                           {`Cobrar inscripción · ${money(fichaInscriptionDue)}`}
                         </button>
                       ) : null}
+                      {fichaSingleMonthDue > 0 ? (
+                        <button type="button" className="btn btn-sm" disabled={busy || Boolean(accountError)} onClick={() => collectScope(fichaSingleMonthDue, 'plan')}>
+                          {`Cobrar 1 mes · ${money(fichaSingleMonthDue)}`}
+                        </button>
+                      ) : null}
                       {fichaPlanDue > 0 ? (
                         <button type="button" className="btn btn-sm" disabled={busy || Boolean(accountError)} onClick={() => collectScope(fichaPlanDue + fichaLateInterest, 'plan')}>
                           {`Cobrar mes/plan · ${money(fichaPlanDue + fichaLateInterest)}`}
@@ -3085,6 +3098,16 @@ export default function ColoniaTab({
                           onClick={() => collectScope(fichaInscriptionDue, 'inscripcion')}
                         >
                           {`Cobrar inscripción · ${money(fichaInscriptionDue)}`}
+                        </button>
+                      ) : null}
+                      {fichaSingleMonthDue > 0 ? (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={busy || Boolean(accountError)}
+                          onClick={() => collectScope(fichaSingleMonthDue, 'plan')}
+                        >
+                          {`Cobrar 1 mes · ${money(fichaSingleMonthDue)}`}
                         </button>
                       ) : null}
                       {fichaPlanDue > 0 ? (
