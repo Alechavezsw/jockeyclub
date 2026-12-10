@@ -941,3 +941,34 @@ describe('Pago POS de Colonia', () => {
     expect(parts.reduce((sum, row) => sum + row.baseAmount, 0)).toBe(200000);
   });
 });
+
+describe('Colonia: comprobante por operación y destino real',()=>{
+  const enrollment={id:'e',plan_key:'cuota',student:{full_name:'Alumno',member_kind:'socio'}};
+  const charges=[
+    {id:'i',enrollment_id:'e',concept:'colonia_inscripcion',amount:50000,created_at:'2026-11-26'},
+    {id:'n',enrollment_id:'e',concept:'colonia_cuota',amount:150000,created_at:'2026-11-26'},
+    {id:'d',enrollment_id:'e',concept:'colonia_cuota',amount:150000,created_at:'2026-12-10',note:'Cuota 2026-12'},
+  ];
+  const payments=[
+    {id:'a',enrollment_id:'e',status:'confirmed',amount:50000,method:'transferencia',created_at:'2026-11-26T15:00:00Z'},
+    {id:'b',enrollment_id:'e',status:'confirmed',amount:150000,method:'efectivo',created_at:'2026-12-10T14:16:09Z',meta:{appliesTo:['colonia_cuota']}},
+    {id:'c',enrollment_id:'e',status:'confirmed',amount:150000,method:'transferencia',created_at:'2026-12-10T15:58:23Z',external_reference:'REF-PRUEBA'},
+  ];
+  it('el último comprobante no suma los otros pagos ni cambia su medio',()=>{
+    const receipt=buildColoniaPaidReceiptFromEnrollment({enrollment,charges,payments});
+    expect(receipt.total).toBe(150000);
+    expect(receipt.methodKey).toBe('transferencia');
+    expect(receipt.reference).toBe('REF-PRUEBA');
+    expect(receipt.lines.map(l=>[l.amount,l.mes])).toEqual([[150000,'Diciembre de 2026']]);
+    expect(buildColoniaPaidReceiptFromEnrollment({enrollment,charges,payments,paymentId:'b'})).toMatchObject({total:150000,methodKey:'efectivo'});
+    expect(buildColoniaPaidReceiptFromEnrollment({enrollment,charges,payments,paymentId:'a'}).total).toBe(50000);
+  });
+  it('no inventa importes cuando el detalle de los cargos falta',()=>{
+    expect(buildColoniaPaidReceiptFromEnrollment({enrollment,charges:[],payments,paymentId:'c'})).toMatchObject({total:150000,lines:[{concept:'Pago Colonia',amount:150000}]});
+  });
+  it('un pago con destino cuota no salda una inscripción pendiente',()=>{
+    const rows=buildColoniaMonthRows({enrollments:[enrollment],charges,payments:[payments[1]],monthKey:'2026-11',
+      season:{activities_start_on:'2026-11-30',activities_end_on:'2027-02-28'},today:new Date('2026-12-10T12:00:00-03:00')});
+    expect(rows[0].summary).toMatchObject({totalCollected:150000,balanceDue:50000});
+  });
+});

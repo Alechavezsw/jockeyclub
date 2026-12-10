@@ -357,7 +357,25 @@ export function buildColoniaMonthRows({
       let owed = 0;
       let status = 'pago';
       let nextAmount = 0;
-      if (!monthly) {
+      let pendingHere = 0;
+      const actual = allocateColoniaPayments({charges:ownCharges,payments:ownPayments});
+      const reserved = allocateColoniaPayments({charges:ownCharges,payments:ownPayments,includePending:true});
+      const dated = actual.length > 0 && actual.every(row=>/^\d{4}-\d{2}$/.test(row.month));
+      const actualHere = dated ? actual.filter(row=>row.month===monthKey) : [];
+      if (dated && actualHere.length) {
+        collected = moneyArs(actualHere.reduce((sum,row)=>sum+row.paid,0));
+        owed = moneyArs(actualHere.reduce((sum,row)=>sum+row.open,0));
+        pendingHere = moneyArs(Math.max(0, reserved.filter(row=>row.month===monthKey).reduce((sum,row)=>sum+row.paid,0)-collected));
+        status = owed > 0 ? (pendingHere >= owed ? 'pendiente' : 'falta') : (pendingHere > 0 || (waiting > 0 && monthKey===currentKey) ? 'pendiente' : 'pago');
+      } else if (dated && monthly) {
+        if (!keys.includes(monthKey) || monthKey < actual.map(row=>row.month).sort()[0]) return [];
+        if (dueParts.monthTariff > 0) {
+          if (monthKey > currentKey) { status='proximo'; nextAmount=dueParts.monthTariff; }
+          else { status='falta'; owed=dueParts.monthTariff; }
+        }
+      } else if (dated) {
+        return [];
+      } else if (!monthly) {
         const anchor = monthKeyFromDate(ownCharges[0]?.created_at || ownCharges[0]?.createdAt) || keys[0];
         if (anchor !== monthKey) return [];
         const contracted = ownCharges.length
@@ -402,7 +420,7 @@ export function buildColoniaMonthRows({
         summary: {
           totalContracted: moneyArs(collected + owed),
           totalCollected: collected,
-          pendingConfirmation: 0,
+          pendingConfirmation: pendingHere,
           balanceDue: owed,
           isSettled: owed <= 0,
         },
