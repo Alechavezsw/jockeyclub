@@ -283,8 +283,8 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
   const manualRate = Number(manualCapital || manualDefault);
   const availableIncluded = round((preview?.update?.rows || []).filter(row => row.status === 'unallocated')
     .reduce((sum,row) => sum + Number(row.originalCapital || 0),0));
-  // La cotización y el selector comparten la fecha del club y la baja del titular,
-  // incluso al entrar desde un integrante. Nunca se habilita un mes de baja.
+  // La baja limita la reconstrucción automática, no los meses expresamente
+  // seleccionados por Administración para el acuerdo de reincorporación.
   const quoteToday = preview?.manualMonthLimits?.today || todayISODateAR();
   const currentMonth = quoteToday.slice(0,7);
   const baja = preview?.manualMonthLimits?.baja
@@ -293,9 +293,9 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
   function monthUnavailable(period) {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period) || period<'1901-01' || period>currentMonth) return 'Futuro';
     if (existingPeriods.has(period)) return 'Registrado';
-    if (baja && period+'-10'>baja && period!==currentMonth) return 'En baja';
     return '';
   }
+  const isAfterBaja = period => Boolean(baja && period+'-10'>baja && period!==currentMonth);
   const selectedMonths = [...new Set(manualPeriods)].filter(period=>!monthUnavailable(period)).sort();
   const yearPeriods = MONTH_NAMES.map((_,index)=>periodKey(manualYear,index)).filter(period=>!monthUnavailable(period));
   const maxIncluded = round(Math.min(availableIncluded,selectedMonths.length*manualRate));
@@ -324,7 +324,9 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
     return [...manualAdditions,...selectedMonths.map(period=>{
       const included=round(Math.min(manualRate,remaining));
       remaining=round(remaining-included);
-      return { period, capital:manualRate, included, reason:manualReason.trim() || MANUAL_REASON };
+      return { period, capital:manualRate, included,
+        reason:manualReason.trim() || MANUAL_REASON,
+        ...(isAfterBaja(period) ? {afterBaja:true} : {}) };
     })];
   }
   function addSelectedMonths() {
@@ -546,7 +548,7 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
                 <option value="70000">Familiar · $70.000</option><option value="40000">Individual · $40.000</option>
               </select></label>
           </div>
-          <p className="family-reinstatement-note">Marcá los meses impagos que faltan. Los registrados, futuros y los meses intermedios de baja no se seleccionan.{baja && ` Baja: ${formatISODateLongAR(baja)}. Podés agregar el mes de regreso si corresponde.`}</p>
+          <p className="family-reinstatement-note">Marcá los meses que querés incluir en la reincorporación. Los registrados y futuros no se agregan dos veces.{baja && ` Baja: ${formatISODateLongAR(baja)}. También podés marcar meses posteriores por acuerdo administrativo.`}</p>
           <div className="family-manual-months" role="group" aria-label="Meses de la cuota">
             {MONTH_NAMES.map((name,index)=>{
               const period=periodKey(manualYear,index);
@@ -555,7 +557,7 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
               return <label key={period} className={`family-manual-month${manualPeriods.includes(period)?' is-selected':''}${disabled?' is-disabled':''}`}>
                 <input type="checkbox" checked={manualPeriods.includes(period) && !disabled} disabled={disabled}
                   onChange={()=>toggleMonth(period)} aria-label={`${name} de ${manualYear}`} />
-                <span>{name}{unavailable && <small>{unavailable}</small>}</span>
+                <span>{name}{unavailable ? <small>{unavailable}</small> : isAfterBaja(period) ? <small>Por acuerdo</small> : null}</span>
               </label>;
             })}
           </div>
@@ -592,7 +594,7 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
               {manualReason.trim() && manualReason.trim().length<8 && <p className="family-reinstatement-note">Usá al menos 8 caracteres, o dejá la nota vacía.</p>}
             </details>
           </>}
-          <p className="family-reinstatement-note">Al agregar, confirmás que los meses elegidos están pendientes. Todavía no se modifica la cuenta.</p>
+          <p className="family-reinstatement-note">Al agregar, confirmás los meses elegidos para el acuerdo. Los meses durante la baja no se generan automáticamente. Todavía no se modifica la cuenta.</p>
           <button type="button" className="btn btn-emerald" disabled={!canAddManual || busyNow} onClick={addSelectedMonths}>
             {busy==='manual' ? 'Verificando…' : `Agregar ${selectedMonths.length||''} ${selectedMonths.length===1?'cuota':'cuotas'}`.replace(/  /g,' ')}</button>
           {manualAdditions.length>0 && <ul className="family-reinstatement-review-people">{manualAdditions.map(row=>

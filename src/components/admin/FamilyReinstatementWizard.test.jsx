@@ -862,7 +862,8 @@ it('mantiene la selección al fallar el servidor y permite reintentar sin comple
   expect(repos.confirmFamilyReinstatement).not.toHaveBeenCalled();
 });
 
-it('reproduce la baja de julio: no selecciona agosto-noviembre, permite diciembre y recalcula sin perder la selección', async()=>{
+
+it('permite marcar agosto a noviembre a pesar de una baja de julio y descarga la propuesta de $784.000',async()=>{
   const note='Meses impagos seleccionados por Administración para reincorporación.';
   const periods=['01','02','03','04','05','06','07'].map(m=>'2026-'+m);
   const original=[50000,50000,50000,50000,100000,60000,74000];
@@ -872,19 +873,28 @@ it('reproduce la baja de julio: no selecciona agosto-noviembre, permite diciembr
   const base=makePreview({balance:434000,manualMonthLimits:{today:'2026-12-10',baja:'2026-07-17'},
     update:makeUpdate({rows,periods,balanceAfter:490000,adjustment:56000,capitalTotal:490000,surchargeTotal:0})});
   repos.prepareFamilyReinstatement.mockResolvedValue(base);
-  const additions=[{period:'2026-12',capital:70000,included:0,reason:note}];
-  const update={...base.update,rows:[...rows,{period:'2026-12',dueOn:'2026-12-10',status:'full',source:'manual',
-    originalCapital:0,originalSurcharge:0,originalTotal:0,capital:70000,surcharge:0,total:70000,adjustment:70000,reason:note}],
-    periods:[...periods,'2026-12'],balanceAfter:560000,adjustment:126000,capitalTotal:560000,manualAdditions:additions,manualQuoteHash:'verified'};
+  const additions=['08','09','10','11'].map(m=>({period:'2026-'+m,capital:70000,included:0,reason:note,afterBaja:true}));
+  const addedRows=additions.map(a=>{
+    const surcharge=a.period>='2026-10'?7000:0;
+    return {period:a.period,dueOn:a.period+'-10',status:'full',source:'manual',
+      originalCapital:0,originalSurcharge:0,originalTotal:0,capital:70000,surcharge,
+      total:70000+surcharge,adjustment:70000+surcharge,reason:'Cuota por acuerdo de reincorporación'};
+  });
+  const update={...base.update,rows:[...rows,...addedRows],periods:[...periods,...additions.map(a=>a.period)],
+    balanceAfter:784000,adjustment:350000,capitalTotal:770000,surchargeTotal:14000,
+    manualAdditions:additions,manualQuoteHash:'verified'};
   repos.quoteReinstatementAddedMonths.mockResolvedValue({...base,update});
   await start();
-  for(const month of ['Agosto','Septiembre','Octubre','Noviembre']) expect(screen.getByRole('checkbox',{name:month+' de 2026'}).disabled).toBe(true);
-  fireEvent.click(screen.getByRole('button',{name:'Marcar disponibles del año'}));
-  expect(screen.getByRole('checkbox',{name:'Diciembre de 2026'}).checked).toBe(true);
+  expect(screen.getByRole('checkbox',{name:'Julio de 2026'}).disabled).toBe(true);
+  for(const month of ['Agosto','Septiembre','Octubre','Noviembre']) {
+    const checkbox=screen.getByRole('checkbox',{name:month+' de 2026'});
+    expect(checkbox.disabled).toBe(false);
+    fireEvent.click(checkbox);
+    expect(checkbox.checked).toBe(true);
+  }
   fireEvent.click(screen.getByRole('button',{name:'Recalcular actualización'}));
-  await screen.findByText('Cuota agregada');
+  await waitFor(()=>expect(screen.getAllByText('Cuota agregada')).toHaveLength(4));
   expect(repos.quoteReinstatementAddedMonths).toHaveBeenCalledExactlyOnceWith(member.id,additions);
-  // Recalcular de nuevo conserva diciembre, no vuelve al cálculo base.
   fireEvent.click(screen.getByRole('button',{name:'Recalcular actualización'}));
   await waitFor(()=>expect(repos.quoteReinstatementAddedMonths).toHaveBeenCalledTimes(2));
   expect(repos.quoteReinstatementAddedMonths.mock.calls[1]).toEqual([member.id,additions]);
