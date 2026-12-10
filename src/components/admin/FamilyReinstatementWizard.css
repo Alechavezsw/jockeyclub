@@ -45,3 +45,39 @@
   .family-reinstatement-totals { gap: .5rem; padding: .7rem; }
   .family-reinstatement-steps li { font-size: .72rem; }
 }
+
+.family-update { min-width: 0; container: debt-update / inline-size; }
+.family-update-block { margin: .85rem 0; border: 1px solid var(--border-glass); border-radius: 8px; }
+.family-update-label { display: none; }
+.family-update-label::before { content: attr(data-label); }
+.family-update .family-reinstatement-table { table-layout: fixed; overflow-wrap: anywhere; }
+.family-update .family-reinstatement-table .is-num { white-space: normal; }
+.family-update .family-reinstatement-table .family-reinstatement-note { margin: .25rem 0 0; }
+
+@container debt-update (max-width: 58rem) {
+  .family-update-block { border: 0; }
+  .family-update .family-reinstatement-table,
+  .family-update .family-reinstatement-table caption,
+  .family-update .family-reinstatement-table tbody { display: block; width: 100%; }
+  .family-update .family-reinstatement-table caption { padding: .4rem 0; }
+  .family-update .family-reinstatement-table thead {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+  .family-update .family-reinstatement-table tbody tr {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem 1rem;
+    margin: .45rem 0 .75rem; padding: .8rem; border: 1px solid var(--border-glass); border-radius: 8px;
+  }
+  .family-update .family-reinstatement-table tbody th,
+  .family-update .family-reinstatement-table tbody td { display: block; min-width: 0; padding: 0; border: 0; text-align: left; }
+  .family-update .family-reinstatement-table tbody th,
+  .family-update-detail { grid-column: 1 / -1; }
+  .family-update .family-reinstatement-table tbody th { padding-bottom: .45rem; border-bottom: 1px solid var(--border-glass); }
+  .family-update-label { display: block; font-size: .76rem; color: var(--text-secondary); margin-bottom: .12rem; }
+}
+@container debt-update (max-width: 21rem) {
+  .family-update .family-reinstatement-table tbody tr { grid-template-columns: minmax(0, 1fr); }
+}
+
+.family-recovery-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.family-recovery-actions .btn { max-width: 100%; white-space: normal; }
+.family-recovery-person { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; padding: .6rem 0; }

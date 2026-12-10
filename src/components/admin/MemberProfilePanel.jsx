@@ -1,3 +1,5 @@
+import { isOperationalMember } from '../../domain/members/operationalVisibility';
+import { isHistoricalDuplicateMember } from '../../domain/members/memberDuplicates';
 import PendingFamilyEnrollment from './PendingFamilyEnrollment';
 import { usePoolGateHolder } from '../../hooks/usePoolGateHolder';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -663,9 +665,10 @@ export default function MemberProfilePanel({
     return () => { cancelled = true; };
   }, [member?.id, householdEpoch]);
 
+  const recoverySearch = titularidad?.recovery === true;
   const titularidadQuery = titularidad?.query || '';
   useEffect(() => {
-    if (!titularidad || titularidad.step === 'menu') {
+    if (!titularidad?.step || titularidad.step === 'menu') {
       setTitularidadHits([]);
       setTitularidadSearch(false);
       return undefined;
@@ -673,7 +676,8 @@ export default function MemberProfilePanel({
     const raw = String(titularidadQuery || '').trim();
     const digits = raw.replace(/\D/g, '');
     const enough = raw.length >= 2 || digits.length >= 2;
-    if (!enough || !isSupabaseConfigured || typeof repos.searchMembersDirectory !== 'function') {
+    const search = recoverySearch ? repos.searchMembersHistorical : repos.searchMembersDirectory;
+    if (!enough || !isSupabaseConfigured || typeof search !== 'function') {
       setTitularidadHits([]);
       setTitularidadSearch(false);
       return undefined;
@@ -681,12 +685,15 @@ export default function MemberProfilePanel({
     let cancelled = false;
     const timer = window.setTimeout(() => {
       setTitularidadSearch(true);
-      repos.searchMembersDirectory(raw, { limit: 8 })
+      search(raw, { limit: 8 })
         .then((rows) => {
           if (!cancelled) setTitularidadHits(rows || []);
         })
-        .catch(() => {
-          if (!cancelled) setTitularidadHits([]);
+        .catch((err) => {
+          if (!cancelled) {
+            setTitularidadHits([]);
+            if (recoverySearch) setTitularidadMsg(err?.message || 'No se pudo consultar el padrón.');
+          }
         })
         .finally(() => {
           if (!cancelled) setTitularidadSearch(false);
@@ -696,7 +703,7 @@ export default function MemberProfilePanel({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [titularidad, titularidadQuery]);
+  }, [titularidad?.step, titularidadQuery, recoverySearch]);
 
   const familyGroup = useMemo(() => {
     const titular = householdExtras.find((row) => memberNumberOf(row) === householdPrincipal)
@@ -917,6 +924,18 @@ export default function MemberProfilePanel({
     }, { replace: true });
   }, [profileMemberId, canEditFamily, searchParams, openAddFamily, setSearchParams]);
 
+  useEffect(() => {
+    if (!profileMemberId || !canChangeTitularidad || searchParams.get('recuperarGrupo') !== '1') return;
+    setSection('familia');
+    setTitularidadMsg('');
+    setTitularidad({ step: 'sumar', recovery: true, query: '', host: null, reason: '' });
+    setSearchParams(prev => {
+      const next = new URLSearchParams(prev);
+      next.delete('recuperarGrupo');
+      return next;
+    }, { replace: true });
+  }, [profileMemberId, canChangeTitularidad, searchParams, setSearchParams]);
+
   const traceFamilyMove = async (person, next) => {
     const entry = next?.meta?.familyGroupCorrection;
     if (!entry) return;
@@ -999,13 +1018,31 @@ export default function MemberProfilePanel({
         if ((familyRows || []).some((row) => memberNumberOf(row) === number)) {
           throw new Error('Esa persona ya está en este grupo.');
         }
+        if (titularidad.recovery) {
+          if (isHistoricalDuplicateMember(target) || /fallec|defunci|difunt/i.test([target.bajaMotivo, target.meta?.bajaMotivo, target.meta?.bajaKind].join(' '))) {
+            throw new Error('La ficha es histórica o registra fallecimiento. Revisá su identidad antes de vincularla.');
+          }
+          if (isOperationalMember(target) && !isOperationalMember(member)) {
+            throw new Error('Esta persona está activa. Primero reincorporá al titular para conservar el acceso del integrante.');
+          }
+          const prior = familyPrincipalOf(target);
+          if (householdPrincipal !== profileMemberId || (prior && prior !== number)) {
+            throw new Error('La ficha pertenece a otro titular. Revisá el vínculo en la sección Familia.');
+          }
+          if (await repos.hasHouseholdDependents(number)) {
+            throw new Error('Esta persona tiene integrantes a cargo. Revisá su grupo antes de vincularla.');
+          }
+        }
         const next = correctedFamilyLink(target, {
           principalNumber: householdPrincipal,
           groupName: shownGroupName || `Grupo ${householdPrincipal}`,
           reason,
           actorName,
         });
-        await updateMember(next);
+        const saved = await updateMember(next);
+        if (titularidad.recovery && (!saved || familyPrincipalOf(saved) !== householdPrincipal)) {
+          throw new Error('La base no confirmó el vínculo. Consultá nuevamente la ficha.');
+        }
         await traceFamilyMove(target, next);
       }
       setTitularidad(null);
@@ -3695,7 +3732,7 @@ export default function MemberProfilePanel({
             padding: '1.25rem',
           }}
         >
-          <h4 id="titularidad-title" className="serif-font" style={{ marginTop: 0 }}>Cambio de titularidad</h4>
+          <h4 id="titularidad-title" className="serif-font" style={{ marginTop: 0 }}>{titularidad.recovery ? 'Vincular integrante al grupo' : 'Cambio de titularidad'}</h4>
           {titularidad.step === 'menu' ? (
             <div style={{ display: 'grid', gap: '0.45rem' }}>
               <p style={{ marginTop: 0, color: 'var(--text-secondary)', fontSize: '0.88rem' }}>
@@ -3734,7 +3771,8 @@ export default function MemberProfilePanel({
               }}
             >
               <p style={{ marginTop: 0, color: 'var(--text-secondary)', fontSize: '0.88rem' }}>
-                {titularidad.step === 'numero'
+                {titularidad.recovery ? `Buscá la ficha activa o inactiva que corresponde al grupo de ${member.name} (Nº ${profileMemberId}). Dejale un motivo al vínculo y volvé al trámite para actualizar los integrantes.`
+                  : titularidad.step === 'numero'
                   ? 'El grupo pasa a este número en toda la app: cuota, alquiler y portal. El saldo de cada ficha no se mueve.'
                   : 'Esa persona sale de su grupo y entra en este, en toda la app. El saldo no se mueve.'}
               </p>
@@ -3743,7 +3781,11 @@ export default function MemberProfilePanel({
                 <input
                   className="form-input"
                   value={titularidad.query}
-                  onChange={(ev) => setTitularidad((curr) => (curr ? { ...curr, query: ev.target.value, host: null } : curr))}
+                  onChange={(ev) => {
+                    setTitularidadMsg('');
+                    setTitularidadHits([]);
+                    setTitularidad((curr) => (curr ? { ...curr, query: ev.target.value, host: null } : curr));
+                  }}
                   placeholder="Número o apellido"
                   autoComplete="off"
                   disabled={titularidadBusy}
@@ -3761,7 +3803,7 @@ export default function MemberProfilePanel({
               ) : null}
               {!titularidad.host && titularidadHits.length ? (
                 <ul style={{ listStyle: 'none', margin: '0 0 0.75rem', padding: 0, display: 'grid', gap: '0.35rem', maxHeight: 180, overflow: 'auto' }}>
-                  {titularidadHits.map((hit) => {
+                  {titularidadHits.filter(hit => !titularidad.recovery || memberNumberOf(hit) !== profileMemberId).map((hit) => {
                     const hitNumber = memberNumberOf(hit);
                     return (
                       <li key={hit.id || hitNumber}>
@@ -3772,7 +3814,7 @@ export default function MemberProfilePanel({
                           disabled={titularidadBusy}
                           onClick={() => setTitularidad((curr) => (curr ? { ...curr, query: hitNumber, host: hit } : curr))}
                         >
-                          <span>{hit.name || 'Socio'}</span>
+                          <span>{hit.name || 'Socio'}{titularidad.recovery && hit.status === 'inactive' ? ' · Inactivo' : ''}</span>
                           <b>Nº {hitNumber}</b>
                         </button>
                       </li>
@@ -3796,7 +3838,7 @@ export default function MemberProfilePanel({
                   type="button"
                   className="btn btn-secondary"
                   disabled={titularidadBusy}
-                  onClick={() => setTitularidad((curr) => (curr ? { ...curr, step: 'menu', query: '', host: null, reason: '' } : curr))}
+                  onClick={() => titularidad.recovery ? setTitularidad(null) : openTitularidad()}
                 >
                   Volver
                 </button>
