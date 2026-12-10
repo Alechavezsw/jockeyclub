@@ -13,7 +13,6 @@ import {
   periodStatusLabel,
 } from '../accounting/feeLedgerIntegrity.js';
 import {
-  appMonthlyDebtForMember,
   memberDuesStandingSummary,
 } from '../accounting/appMonthlyDebts.js';
 import {
@@ -174,11 +173,12 @@ export function buildHistoricalReconciliation(member, {
 export function buildOperationalDuesStanding(member, {
   today = new Date(),
   entries = [],
+  documentedOnly = false,
   ledgerLines = [],
   payments = null,
   imputations = null,
 } = {}) {
-  const summary = memberDuesStandingSummary(member, { today, entries });
+  const summary = memberDuesStandingSummary(member, { today, entries, documentedOnly });
   const historical = buildHistoricalReconciliation(member, {
     ledgerLines,
     payments,
@@ -256,13 +256,10 @@ export function buildOperationalDuesStanding(member, {
   }
 
   // Obligación abierta sin respaldo de cobro, o saldo positivo de ficha.
-  const debt = summary.debt || appMonthlyDebtForMember(member, { today, entries });
-  const debtCapital = money((Number(debt?.capital) || 0) + (Number(debt?.unallocated) || 0));
-  const capitalExigible = money(
-    debtCapital > EPS
-      ? debtCapital
-      : (Number(summary.capital) || stored || openCap || 0),
-  );
+  const debt = summary.debt;
+  const capitalExigible = debt
+    ? money(debt.capital + (debt.reconciliationHold ? 0 : debt.unallocated))
+    : money(Number(summary.capital) || stored || openCap || 0);
   const interestExigible = money(Number(debt?.interest) || Number(summary.interest) || 0);
   const totalExigible = money(
     Number(debt?.totalDebt) > EPS

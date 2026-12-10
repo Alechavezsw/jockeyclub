@@ -2280,6 +2280,7 @@ function choicesFromStoredOpenPeriods(member, paidOn, paidSet, scopeOpts = {}) {
   const regBudgets = new Map();
   const stored = [];
   for (const row of raw) {
+    if (row?.voidedAt || row?.voided_at) continue;
     const dueOn = String(row?.dueOn || row?.due_on || '').slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dueOn)) continue;
     if (dueOn <= '1900-01-10' && !isJoinFeeDueOn(dueOn)) continue;
@@ -2324,6 +2325,8 @@ function choicesFromStoredOpenPeriods(member, paidOn, paidSet, scopeOpts = {}) {
       monthKey: dueOn.slice(0, 7),
       label: periodChoiceLabel(dueOn),
       capital,
+      ...(scopeOpts.documentedOnly && (paymentCapitalAlreadyInOpenPeriod(row) > 0.01
+        || accumulatedPaymentCapitalTowardDueOn(member, dueOn) > 0.01) ? { partial: true } : {}),
       lateBase,
       surcharge,
       payable: money(capital + surcharge),
@@ -2331,6 +2334,7 @@ function choicesFromStoredOpenPeriods(member, paidOn, paidSet, scopeOpts = {}) {
       chargeScope: scope,
     });
   }
+  if (scopeOpts.documentedOnly) return stored;
   // Había períodos abiertos pero todos cubiertos: [] definitivo (no caer a nextDue viejo).
   if (!stored.length) return [];
   stored.sort((a, b) => a.dueOn.localeCompare(b.dueOn));
@@ -2592,7 +2596,7 @@ export function lilaCorteDebtChoices(member) {
   }];
 }
 
-export function collectionPeriodChoices(member, today = new Date(), { chargeScope = 'all' } = {}) {
+export function collectionPeriodChoices(member, today = new Date(), { chargeScope = 'all', documentedOnly = false } = {}) {
   member = ordinaryDuesMember(member);
   const withPlan = (rows) => applyMemberPaymentPlan(member, rows).map(row => (
     row.chargeScope !== 'abono_tenis' && member?.reinstatementCoveredMonths?.includes(String(row.dueOn).slice(0, 7))
@@ -2604,7 +2608,7 @@ export function collectionPeriodChoices(member, today = new Date(), { chargeScop
   const corte = lilaCorteDebtChoices(member);
   if (corte && (chargeScope === 'all' || chargeScope === 'social')) return withPlan(corte);
   const paidOn = startOfDay(today);
-  let rows = baseCollectionPeriodChoices(member, today, { chargeScope });
+  let rows = baseCollectionPeriodChoices(member, today, { chargeScope, documentedOnly });
   if (
     member
     && !isDuesExemptMember(member)
@@ -2619,10 +2623,10 @@ export function collectionPeriodChoices(member, today = new Date(), { chargeScop
   return withPlan(applyFrozenDuesPeriods(member, rows, paidOn));
 }
 
-function baseCollectionPeriodChoices(member, today = new Date(), { chargeScope = 'all' } = {}) {
+function baseCollectionPeriodChoices(member, today = new Date(), { chargeScope = 'all', documentedOnly = false } = {}) {
   if (!member || isDuesExemptMember(member) || isFamilyDependent(member)) return [];
   const paidOn = startOfDay(today);
-  const scopeOpts = { chargeScope };
+  const scopeOpts = { chargeScope, documentedOnly };
   const paidSet = memberCoveredDueOns(member, scopeOpts);
   const operationalOwed = socialDuesStoredBalance(member);
   const scope = normalizeDuesChargeScope(chargeScope);
@@ -2652,6 +2656,7 @@ function baseCollectionPeriodChoices(member, today = new Date(), { chargeScope =
   // [] = períodos hidratados y nada exigible (p. ej. remanente con clear admin).
   // null = sin snapshot → se puede reconstruir desde saldo/nextDue.
   if (storedChoices) return rewriteJoinFeeRows(member, storedChoices);
+  if (documentedOnly) return [];
 
   // Deuda operativa $0: no inventar cuotas históricas desde un nextDueDate desactualizado.
   // Tampoco ofrecer un vencimiento pasado como «upcoming» a tarifa llena.

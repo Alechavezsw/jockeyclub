@@ -88,7 +88,7 @@ export async function downloadDuesDebtPdf({ member, debt, asOf = new Date() }) {
   const unallocated = money(debt?.unallocated);
   const total = money(debt?.totalDebt ?? (capital + interest + unallocated));
 
-  if (!debt || total <= 0.009) {
+  if (!debt || (total <= 0.009 && !debt.reconciliationHold && !debt.reviewPeriods?.length)) {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(12);
     doc.setTextColor(...BRAND.green);
@@ -128,7 +128,7 @@ export async function downloadDuesDebtPdf({ member, debt, asOf = new Date() }) {
     doc.setTextColor(25, 25, 25);
 
     if (!months.length) {
-      doc.text('Sin períodos imputados: el saldo queda sin desglose mes a mes.', 14, y);
+      doc.text('Sin cuotas pendientes con período identificado.', 14, y);
       y += 7;
     } else {
       for (const row of months) {
@@ -145,7 +145,9 @@ export async function downloadDuesDebtPdf({ member, debt, asOf = new Date() }) {
         const cap = money(row.capital);
         const int = money(row.interest);
         const sub = money(cap + int);
-        doc.text(String(row.periodLabel || row.periodKey || '—'), colPeriod, y);
+        const period = row.periodLabel || row.periodKey || '—';
+        const status = row.partial ? ' · pago parcial' : '';
+        doc.text(period + status, colPeriod, y);
         doc.text(formatMoney(cap), colCapital, y, { align: 'right' });
         doc.text(formatMoney(int), colInterest, y, { align: 'right' });
         doc.setFont('helvetica', 'bold');
@@ -155,6 +157,23 @@ export async function downloadDuesDebtPdf({ member, debt, asOf = new Date() }) {
       }
     }
 
+    if (debt.reviewPeriods?.length) {
+      const lines = doc.splitTextToSize('Períodos en revisión, fuera del total: ' + debt.reviewPeriods.join(', '), pageW - 28);
+      for (const line of lines) {
+        if (y > 270) {
+          drawReportFooter(doc);
+          doc.addPage();
+          y = 20;
+        }
+        doc.text(line, 14, y);
+        y += 5;
+      }
+    }
+    if (y + 75 > 280) {
+      drawReportFooter(doc);
+      doc.addPage();
+      y = drawReportHeader(doc, { title: 'Consulta de deuda · Totales', subtitle: name, metaLine: asOfLabel, logoDataUrl }) + 4;
+    }
     y += 3;
     doc.setDrawColor(...BRAND.gold);
     doc.setLineWidth(0.4);
@@ -174,7 +193,7 @@ export async function downloadDuesDebtPdf({ member, debt, asOf = new Date() }) {
       ['Capital de cuota social', capital],
       ['Intereses / recargo 10 %', interest],
     ];
-    if (unallocated > 0.009) totals.push(['Saldo sin imputar', unallocated]);
+    if (unallocated > 0.009 && !debt.reconciliationHold) totals.push(['Saldo sin imputar', unallocated]);
     for (const [label, amount] of totals) {
       doc.text(label, 14, y);
       doc.text(formatMoney(amount), colSub, y, { align: 'right' });
@@ -190,9 +209,17 @@ export async function downloadDuesDebtPdf({ member, debt, asOf = new Date() }) {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(12);
     doc.setTextColor(...BRAND.gold);
-    doc.text('Total adeudado', 18, y + 2.5);
+    doc.text('Total exigible de cuota social', 18, y + 2.5);
     doc.text(formatMoney(total), colSub, y + 2.5, { align: 'right' });
     y += 14;
+    if (debt.reconciliationHold) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(10);
+      doc.setTextColor(30, 30, 30);
+      doc.text('Saldo pendiente de conciliación (fuera del total)', 14, y);
+      doc.text(formatMoney(unallocated), colSub, y, { align: 'right' });
+      y += 8;
+    }
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);

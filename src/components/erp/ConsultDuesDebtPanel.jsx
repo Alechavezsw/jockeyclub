@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Download, Search, AlertTriangle, Loader2 } from 'lucide-react';
-import {
-  duesStandingDisplayAmount,
-} from '../../domain/accounting/appMonthlyDebts';
+import { accessinHistoryForMember } from '../../domain/accounting/accessinMemberHistory';
+import { ordinaryDuesMember } from '../../domain/members/familyReinstatementPlan';
+import { todayISODateAR } from '../../lib/arDate';
 import { downloadDuesDebtPdf } from '../../domain/accounting/exportDuesDebtPdf';
 import {
   memberMatchesDirectoryQuery,
@@ -13,11 +13,6 @@ import { isDuesExemptMember } from '../../domain/members/dues';
 import {
   buildOperationalDuesStanding,
 } from '../../domain/members/operationalDuesStanding';
-import {
-  PERIOD_STATUS,
-  periodLedgerStatus,
-  periodStatusLabel,
-} from '../../domain/accounting/feeLedgerIntegrity';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import * as repos from '../../data/repos';
 
@@ -48,21 +43,9 @@ export default function ConsultDuesDebtPanel({
   const [remoteBusy, setRemoteBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [ledgerLines, setLedgerLines] = useState([]);
-  const [agreementReady, setAgreementReady] = useState(false);
-  const [frozenAgreement, setFrozenAgreement] = useState(null);
-  const agreementMemberId = selected?.id || '';
-  const [trackedMemberId, setTrackedMemberId] = useState(agreementMemberId);
-  if (trackedMemberId !== agreementMemberId) {
-    setTrackedMemberId(agreementMemberId);
-    setFrozenAgreement(null);
-    setAgreementReady(
-      !agreementMemberId
-      || !isSupabaseConfigured
-      || typeof repos.listFrozenDuesAgreement !== 'function',
-    );
-  }
-
+  const [result, setResult] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  const snapshot = result?.selected === selected && result?.attempt === attempt ? result : null;
   useEffect(() => {
     if (typeof repos.invalidateMemberSearchCache === 'function') {
       repos.invalidateMemberSearchCache();
@@ -70,57 +53,42 @@ export default function ConsultDuesDebtPanel({
   }, []);
 
   useEffect(() => {
-    if (!selected?.id || !isSupabaseConfigured || typeof repos.listFrozenDuesAgreement !== 'function') {
-      setFrozenAgreement(null);
-      setAgreementReady(true);
-      return undefined;
-    }
+    if (!selected || !isSupabaseConfigured) return undefined;
     let cancelled = false;
-    setAgreementReady(false);
-    repos.listFrozenDuesAgreement(selected.id)
-      .then((row) => {
-        if (!cancelled) setFrozenAgreement(row);
-      })
-      .catch(() => {
-        if (!cancelled) setFrozenAgreement(null);
-      })
-      .finally(() => {
-        if (!cancelled) setAgreementReady(true);
-      });
+    async function loadAccount() {
+      const number = memberNumberOf(selected);
+      const full = selected.id
+        ? await repos.getMember(selected.id, { withPayments: true })
+        : await repos.getMemberByNumber(number, { withPayments: true });
+      if (!full?.id) throw new Error('No se encontró la ficha del socio.');
+      const [feeLedgerLines, settledSocialDueOns, duesPeriodAdjustments, frozenDuesAgreement,
+        duesPaymentPlan, familyReinstatementPlan] = await Promise.all([
+        repos.listFeeLedgerLinesByMemberNumber(memberNumberOf(full)),
+        repos.listSettledSocialDueOns(full.id),
+        repos.listDuesPeriodAdjustments(full.id),
+        repos.listFrozenDuesAgreement(full.id),
+        repos.listMemberPaymentPlan(full.id),
+        repos.getFamilyReinstatementPlan(full.id),
+      ]);
+      return {
+        ...full, feeLedgerLines, settledSocialDueOns, duesPeriodAdjustments,
+        frozenDuesAgreement, duesPaymentPlan, familyReinstatementPlan,
+      };
+    }
+    loadAccount().then(member => {
+      if (!cancelled) setResult({ selected, attempt, member });
+    }).catch(err => {
+      if (!cancelled) setResult({ selected, attempt, error: err?.message || 'No se pudo consultar la cuenta.' });
+    });
     return () => { cancelled = true; };
-  }, [selected?.id]);
+  }, [selected, attempt]);
 
   useEffect(() => {
-    if (!selected || !isSupabaseConfigured || typeof repos.listFeeLedgerLinesByMemberNumber !== 'function') {
-      setLedgerLines([]);
-      return undefined;
-    }
-    let cancelled = false;
-    const nro = memberNumberOf(selected) || selected.memberId;
-    repos.listFeeLedgerLinesByMemberNumber(nro)
-      .then((rows) => {
-        if (!cancelled) setLedgerLines(rows || []);
-      })
-      .catch(() => {
-        if (!cancelled) setLedgerLines([]);
-      });
-    return () => { cancelled = true; };
-  }, [selected?.memberId, selected?.id]);
-
-  useEffect(() => {
-    if (selected) {
-      setRemoteHits([]);
-      setRemoteBusy(false);
-      return undefined;
-    }
+    if (selected) return undefined;
     const needle = query.trim();
     const digits = needle.replace(/\D/g, '');
     const enough = needle.length >= 2 || digits.length >= 3;
-    if (!enough || !isSupabaseConfigured) {
-      setRemoteHits([]);
-      setRemoteBusy(false);
-      return undefined;
-    }
+    if (!enough || !isSupabaseConfigured) return undefined;
     let cancelled = false;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
@@ -161,37 +129,23 @@ export default function ConsultDuesDebtPanel({
       .slice(0, 14);
   }, [members, query, remoteHits, selected]);
 
+  const account = isSupabaseConfigured ? snapshot?.member : selected;
+  const asOf = todayISODateAR();
   const standing = useMemo(() => {
-    if (!selected || !agreementReady) return null;
-    const nro = memberNumberOf(selected);
+    if (!account) return null;
+    const nro = memberNumberOf(account);
     const entries = (accountEntries || []).filter((row) => {
       const id = String(row?.memberNumber || row?.memberId || '');
-      return id && (id === String(nro) || id === String(selected.memberId));
+      return id && (id === String(nro) || id === String(account.memberId));
     });
-    const member = frozenAgreement
-      ? { ...selected, frozenDuesAgreement: frozenAgreement }
-      : selected;
+    const member = ordinaryDuesMember({ ...account, accessinHistory: accessinHistoryForMember(account) });
     return buildOperationalDuesStanding(member, {
-      today: new Date(),
+      today: new Date(asOf + 'T12:00:00'),
       entries,
-      ledgerLines,
-      payments: selected.paymentHistory || [],
+      documentedOnly: true,
     });
-  }, [selected, accountEntries, ledgerLines, agreementReady, frozenAgreement]);
-  const debt = standing?.debt || null;
-
-  const ledgerByYm = useMemo(() => {
-    const map = new Map();
-    for (const line of ledgerLines || []) {
-      const raw = String(line?.date || line?.lineDate || line?.periodYm || '').trim();
-      const ym = /^\d{4}-\d{2}$/.test(raw)
-        ? raw
-        : (/^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 7) : '');
-      if (ym && !map.has(ym)) map.set(ym, line);
-    }
-    return map;
-  }, [ledgerLines]);
-
+  }, [account, accountEntries, asOf]);
+  const debt = standing?.debt;
   const pick = (row) => {
     const fromPadron = (members || []).find((m) => String(m.memberId) === String(row.memberId));
     // Preferir la fila con saldo si el padrón en memoria vino vacío/desfasado.
@@ -200,6 +154,9 @@ export default function ConsultDuesDebtPanel({
     const full = fromPadron && localBal >= remoteBal
       ? { ...row, ...fromPadron }
       : { ...(fromPadron || {}), ...row };
+    setResult(null);
+    setRemoteHits([]);
+    setRemoteBusy(false);
     setSelected(full);
     setQuery(`${padNro(memberNumberOf(full) || full.memberId)} · ${full.name || ''}`.trim());
     setError('');
@@ -212,30 +169,11 @@ export default function ConsultDuesDebtPanel({
   };
 
   const download = async () => {
-    if (!selected) {
-      setError('Buscá y elegí un socio.');
-      return;
-    }
+    if (!account || !standing) return;
     setBusy(true);
     setError('');
     try {
-      const bal = Number(selected.outstandingBalance) || 0;
-      const pdfDebt = (standing && !standing.clear && standing.debt)
-        || (bal > 0.009 && !isDuesExemptMember(selected)
-          ? {
-            memberNumber: memberNumberOf(selected),
-            memberName: selected.name,
-            dni: selected.documentNumber || selected.dni || '',
-            socialFee: selected.tier || '',
-            standing: 'Con saldo',
-            capital: bal,
-            interest: 0,
-            unallocated: bal,
-            totalDebt: bal,
-            months: [],
-          }
-          : null);
-      await downloadDuesDebtPdf({ member: selected, debt: pdfDebt, asOf: new Date() });
+      await downloadDuesDebtPdf({ member: account, debt, asOf: new Date(asOf + 'T12:00:00') });
     } catch (err) {
       setError(err?.message || 'No se pudo generar el PDF.');
     } finally {
@@ -245,21 +183,12 @@ export default function ConsultDuesDebtPanel({
 
   const months = debt?.months || [];
   const debtTotal = Number(standing?.totalExigible) || 0;
-  const balance = Number(selected?.outstandingBalance) || 0;
-  const exempt = selected ? isDuesExemptMember(selected) : false;
-  // Solo después de elegir socio. Sin selección no se inventa «Al día».
-  const hasDebt = Boolean(selected) && !exempt && debtTotal > 0.009;
-  const clear = Boolean(selected) && !exempt && !hasDebt && Boolean(standing?.clear);
-  const historical = standing?.historical || null;
+  const exempt = account && isDuesExemptMember(account);
+  const hasDebt = debtTotal > 0.009;
+  const clear = standing?.clear;
+  const historical = standing?.historical;
   const reviewMonths = historical?.periods || [];
-  const sealLabel = !selected
-    ? null
-    : (exempt
-      ? 'Exento'
-      : (standing?.seal || (hasDebt ? 'Con deuda' : 'Al día')));
-  const displayCapital = clear ? 0 : (Number(standing?.capitalExigible) || (debt ? Number(debt.capital) || 0 : balance));
-  const displayInterest = clear ? 0 : (Number(standing?.interestExigible) || (debt ? Number(debt.interest) || 0 : 0));
-  const displayTotal = clear ? 0 : (debtTotal > 0.009 ? debtTotal : Math.max(0, balance));
+  const sealLabel = standing?.seal;
 
   return (
     <div className="fade-in cuotas-panel consult-dues-debt-panel">
@@ -300,6 +229,8 @@ export default function ConsultDuesDebtPanel({
           className="form-input"
           value={query}
           onChange={(e) => {
+            setRemoteHits([]);
+            setRemoteBusy(false);
             setQuery(e.target.value);
             setSelected(null);
             setError('');
@@ -311,13 +242,12 @@ export default function ConsultDuesDebtPanel({
           <ul className="consult-debt-suggest">
             {suggestions.map((row) => {
               const nro = padNro(memberNumberOf(row) || row.memberId);
-              const hitStanding = buildOperationalDuesStanding(row);
               return (
                 <li key={row.memberId || nro}>
                   <button type="button" onClick={() => pick(row)}>
                     <strong>{nro}</strong>
                     <span>{row.name}</span>
-                    <em>{duesStandingDisplayAmount(hitStanding, formatCurrency)}</em>
+                    <em>{row.outstandingBalance != null ? 'Saldo de ficha ' + formatCurrency(row.outstandingBalance) : null}</em>
                   </button>
                 </li>
               );
@@ -351,7 +281,7 @@ export default function ConsultDuesDebtPanel({
               <button
                 type="button"
                 className="btn btn-primary consult-debt-action-btn"
-                disabled={busy || !agreementReady}
+                disabled={busy || !standing}
                 onClick={() => { void download(); }}
               >
                 <Download size={15} aria-hidden />
@@ -360,7 +290,14 @@ export default function ConsultDuesDebtPanel({
             </div>
           </div>
 
-          {exempt ? (
+          {snapshot?.error ? (
+            <div role="alert" className="consult-debt-note">
+              {snapshot.error}
+              <button type="button" className="btn btn-secondary" onClick={() => setAttempt(n => n + 1)}>Reintentar</button>
+            </div>
+          ) : !standing ? (
+            <p role="status" className="consult-debt-hint">Consultando cuotas y pagos…</p>
+          ) : exempt ? (
             <p className="consult-debt-empty">
               Vitalicio, fundador o comisión: no genera deuda de cuota social.
             </p>
@@ -400,7 +337,7 @@ export default function ConsultDuesDebtPanel({
                     </thead>
                     <tbody>
                       {reviewMonths.map((row) => (
-                        <tr key={row.periodYm || row.lineId}>
+                        <tr key={row.lineId || row.periodYm}>
                           <td>{row.periodYm}</td>
                           <td className="tabular-nums">{formatCurrency(row.pending)}</td>
                           <td>{row.statusLabel || row.label}</td>
@@ -421,24 +358,27 @@ export default function ConsultDuesDebtPanel({
               <div className="consult-debt-kpis">
                 <div>
                   <span>Capital</span>
-                  <strong>{formatCurrency(displayCapital)}</strong>
+                  <strong>{formatCurrency(standing.capitalExigible)}</strong>
                 </div>
                 <div>
                   <span>Intereses</span>
-                  <strong>{formatCurrency(displayInterest)}</strong>
+                  <strong>{formatCurrency(standing.interestExigible)}</strong>
                 </div>
                 {debt && Number(debt.unallocated) > 0.009 ? (
                   <div>
-                    <span>Sin imputar</span>
+                    <span>Saldo pendiente de conciliación · fuera del total</span>
                     <strong>{formatCurrency(debt.unallocated)}</strong>
                   </div>
                 ) : null}
                 <div className="is-total">
-                  <span>Total</span>
-                  <strong>{formatCurrency(displayTotal)}</strong>
+                  <span>Total exigible</span>
+                  <strong>{formatCurrency(debtTotal)}</strong>
                 </div>
               </div>
 
+              {debt?.reviewPeriods?.length > 0 ? (
+                <p className="consult-debt-note">Períodos en revisión, fuera del total: {debt.reviewPeriods.join(', ')}.</p>
+              ) : null}
               <div className="table-responsive">
                 <table className="admin-table">
                   <thead>
@@ -454,27 +394,18 @@ export default function ConsultDuesDebtPanel({
                     {months.length === 0 ? (
                       <tr>
                         <td colSpan={5} style={{ color: 'var(--text-muted)' }}>
-                          {balance > 0.009
-                            ? `Saldo de ficha ${formatCurrency(balance)} sin desglose mes a mes.`
-                            : 'Sin desglose mes a mes: el saldo queda sin imputar.'}
+                          Sin cuotas pendientes con período identificado.
                         </td>
                       </tr>
                     ) : months.map((row) => {
                       const sub = (Number(row.capital) || 0) + (Number(row.interest) || 0);
-                      const ym = String(row.periodKey || row.dueOn || '').slice(0, 7)
-                        || String(row.periodLabel || '').match(/(\d{4})-(\d{2})/)?.[0]
-                        || '';
-                      const line = ym ? ledgerByYm.get(ym) : null;
-                      const status = line
-                        ? periodLedgerStatus(selected, line, { payments: selected.paymentHistory || [] })
-                        : PERIOD_STATUS.PENDIENTE;
                       return (
                         <tr key={row.periodKey || row.periodLabel}>
                           <td>{row.periodLabel}</td>
                           <td className="tabular-nums">{formatCurrency(row.capital)}</td>
                           <td className="tabular-nums">{formatCurrency(row.interest)}</td>
                           <td className="tabular-nums" style={{ fontWeight: 700 }}>{formatCurrency(sub)}</td>
-                          <td>{periodStatusLabel(status)}</td>
+                          <td>{row.partial ? 'Pago parcial' : 'Pendiente'}</td>
                         </tr>
                       );
                     })}
