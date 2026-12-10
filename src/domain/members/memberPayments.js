@@ -637,6 +637,7 @@ export function assertMixedPosMoraAllocation(splits = [], {
 
   let capSum = 0;
   let surSum = 0;
+  let totalSum = 0;
   for (const row of list) {
     if (row.capitalAmount == null || row.surchargeAmount == null) {
       const err = new Error(
@@ -647,19 +648,24 @@ export function assertMixedPosMoraAllocation(splits = [], {
     }
     const rowCap = money(row.capitalAmount);
     const rowSur = money(row.surchargeAmount);
-    if (Math.abs(rowCap + rowSur - money(row.amount)) > 0.009) {
+    const rowAmt = money(row.amount);
+    if (Math.abs(rowCap + rowSur - rowAmt) > 0.009) {
       const err = new Error(
-        `En el tramo ${row.method}, capital (${rowCap}) + mora (${rowSur}) debe igualar el importe (${money(row.amount)}).`,
+        `En el tramo ${row.method}, capital (${rowCap}) + mora (${rowSur}) debe igualar el importe (${rowAmt}).`,
       );
       err.code = 'POS_MIXED_MORA_ALLOCATION_MISMATCH';
       throw err;
     }
     capSum = money(capSum + rowCap);
     surSum = money(surSum + rowSur);
+    totalSum = money(totalSum + rowAmt);
   }
-  if (Math.abs(capSum - cap) > 0.009 || Math.abs(surSum - sur) > 0.009) {
+  const effectiveCap = totalSum > money(cap + sur) + 0.009
+    ? money(Math.max(0, totalSum - sur))
+    : cap;
+  if (Math.abs(capSum - effectiveCap) > 0.009 || Math.abs(surSum - sur) > 0.009) {
     const err = new Error(
-      `La asignación capital/mora de los tramos no cierra con la liquidación (capital ${capSum}/${cap}, mora ${surSum}/${sur}).`,
+      `La asignación capital/mora de los tramos no cierra con la liquidación (capital ${capSum}/${effectiveCap}, mora ${surSum}/${sur}).`,
     );
     err.code = 'POS_MIXED_MORA_ALLOCATION_TOTAL';
     throw err;

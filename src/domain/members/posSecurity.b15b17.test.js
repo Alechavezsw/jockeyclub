@@ -146,6 +146,14 @@ describe('B16 financiación en mixtos con mora', () => {
     });
   });
 
+  it('suggestMixCapitalSurchargeAllocation + assertMixedPosMoraAllocation cierran con excedente a cuenta', () => {
+    const rows = suggestMixCapitalSurchargeAllocation([
+      { key: 'a', method: 'efectivo', amount: 32000 },
+      { key: 'b', method: 'tarjeta', amount: 300000 },
+    ], { capital: 120000, surcharge: 8000 });
+    expect(() => assertMixedPosMoraAllocation(rows, { capital: 120000, surcharge: 8000 })).not.toThrow();
+  });
+
   it('si se financiara mal sobre 57k el cupón no cerraría con 10% hacia 62k', () => {
     expect(() => authorizePosCardFinancing({
       financingBase: 57000,
