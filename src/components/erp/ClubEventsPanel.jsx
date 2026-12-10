@@ -195,6 +195,7 @@ export default function ClubEventsPanel({
   sellZoneSeats,
   voidZoneSale,
   saveEventZones,
+  paymentPlans = [],
 }) {
   const [selectedEventId, setSelectedEventId] = useState(clubEvents[0]?.id || '');
   const [query, setQuery] = useState('');
@@ -568,6 +569,7 @@ export default function ClubEventsPanel({
             sellZoneSeats={sellZoneSeats}
             voidZoneSale={voidZoneSale}
             saveEventZones={saveEventZones}
+            paymentPlans={paymentPlans}
           />
         </>
       ) : (

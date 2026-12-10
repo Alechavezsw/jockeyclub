@@ -1979,6 +1979,7 @@ export default function AdminView({
           sellZoneSeats={erp.sellZoneSeats}
           voidZoneSale={erp.voidZoneSale}
           saveEventZones={erp.saveEventZones}
+          paymentPlans={paymentPlans}
         />
       </WarmPane>
 

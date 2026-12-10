@@ -18,6 +18,10 @@ const unnamedGuestsSql = readFileSync(
   join(root, 'supabase/migrations/20261210170118_fiestas_entradas_y_comprobante.sql'),
   'utf8',
 );
+const tendersSql = readFileSync(
+  join(root, 'supabase/migrations/20261210181853_fiestas_medios_de_cobro.sql'),
+  'utf8',
+);
 
 const STAFF = '00000000-0000-4000-8000-0000000000aa';
 const CASHIER = '00000000-0000-4000-8000-0000000000bb';
@@ -55,7 +59,12 @@ create table public.chart_of_accounts (id uuid primary key default gen_random_uu
   is_active boolean default true, is_postable boolean default true);
 insert into public.chart_of_accounts (code, name) values
   ('1.1.01','Caja General'),('1.1.03','Banco Macro'),('1.1.08','Mercado Pago'),('1.1.09','Tarjetas a cobrar'),
-  ('4.1.03','Eventos y Fiestas');
+  ('4.1.03','Eventos y Fiestas'),('4.1.05','Financiación POS');
+-- Planes del POS: 'club' simula un plan donde el club se queda con 10% de financiación.
+create or replace function public.authorize_pos_card_financing(p_payload jsonb) returns jsonb language sql stable as $$
+  select case when p_payload->>'paymentPlanId' = 'club'
+    then jsonb_build_object('mode','club_keeps','financingAmount', round((p_payload->>'financingBase')::numeric * 0.1, 2),'planLabel','3 cuotas club')
+    else jsonb_build_object('mode','client_pays','financingAmount',0,'planLabel','1 pago') end $$;
 create table public.fiscal_periods (id uuid primary key default gen_random_uuid(), starts_on date, ends_on date, is_closed boolean default false);
 insert into public.fiscal_periods (starts_on, ends_on) values ('2026-01-01','2026-12-31');
 create table public.journal_entries (
@@ -139,9 +148,18 @@ async function zoneId(code) {
   return rows[0].id;
 }
 
-function sell({ zone, titular = TITULAR, attendees, method = 'efectivo', total, request = randomUUID(), actor = STAFF, event = EVENT }) {
-  return as(actor, `select public.vender_lugares_fiesta($1,$2,$3,$4,$5::jsonb,$6,$7) r`,
-    [request, event, zone, titular, JSON.stringify(attendees), method, total]).then((res) => res.rows[0].r);
+/** Un solo medio por el total, como el mostrador; o la lista de medios tal cual. */
+function tendersFor(method, total) {
+  if (!(total > 0)) return [];
+  if (method === 'mercadopago') return [{ method: 'transferencia', amount: total, bankId: 'mercadopago' }];
+  if (method === 'transferencia' || method === 'debito') return [{ method, amount: total, bankId: 'macro' }];
+  return [{ method, amount: total }];
+}
+
+function sell({ zone, titular = TITULAR, attendees, method = 'efectivo', tenders, total, request = randomUUID(), actor = STAFF, event = EVENT }) {
+  return as(actor, `select public.vender_lugares_fiesta($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7) r`,
+    [request, event, zone, titular, JSON.stringify(attendees), JSON.stringify(tenders || tendersFor(method, total)), total])
+    .then((res) => res.rows[0].r);
 }
 
 describe('fiestas: venta de lugares por zona', () => {
@@ -154,6 +172,7 @@ describe('fiestas: venta de lugares por zona', () => {
     await q(schemaSql);
     await q(migrationSql);
     await q(unnamedGuestsSql);
+    await q(tendersSql);
     await q(`insert into public.cash_registers (account_id) select id from public.chart_of_accounts where code='1.1.01'`);
     await q(`insert into public.cash_sessions (cash_register_id, status) select id, 'open' from public.cash_registers`);
   }, 180_000);
@@ -337,6 +356,47 @@ describe('fiestas: venta de lugares por zona', () => {
     await q(`update public.club_events set starts_at = '2026-12-20 21:00-03', ends_at = null where id = $1`, [EVENT]);
 
     await expect(check(`JCF1.${c.id}.${c.ticket_code}`, randomUUID())).rejects.toThrow(/Sin permiso/);
+  });
+
+  it('cobra con los medios de mostrador: mixto, POS con plan y banco elegido', async () => {
+    const { rows: current } = await q('select code, name, color, capacity, price::float8 as price from public.club_event_zones where event_id=$1 order by code', [EVENT]);
+    await as(STAFF, 'select * from public.guardar_zonas_fiesta($1,$2::jsonb)', [EVENT, JSON.stringify([
+      ...current, { code: 5, name: 'Zona 5', color: '#b8892b', capacity: 20, price: 1000 },
+    ])]);
+    const z5 = await zoneId(5);
+    const four = Array.from({ length: 4 }, () => ({ kind: 'invitado' }));
+    const reg = await sell({
+      zone: z5, total: 4000, attendees: four,
+      tenders: [
+        { method: 'efectivo', amount: 1500 },
+        { method: 'tarjeta', amount: 1500, planId: 'club', cardFinancing: { mode: 'club_keeps', financingAmount: 150 } },
+        { method: 'transferencia', amount: 1000, bankId: 'macro' },
+      ],
+    });
+    expect(reg.payment_method).toBe('mixto');
+    expect(reg.payment_splits.map((t) => [t.method, t.amount])).toEqual([['efectivo', 1500], ['tarjeta', 1500], ['transferencia', 1000]]);
+    expect(reg.payment_splits[1].paymentPlanLabel).toBe('3 cuotas club');
+    const lines = await q(`select a.code, l.debit::float8 d, l.credit::float8 c from public.journal_lines l
+      join public.chart_of_accounts a on a.id=l.account_id where l.journal_entry_id=$1 order by l.line_order`, [reg.journal_entry_id]);
+    expect(lines.rows.map((l) => [l.code, l.d, l.c])).toEqual([
+      ['1.1.01', 1500, 0], ['1.1.09', 1650, 0], ['1.1.03', 1000, 0], ['4.1.03', 0, 4000], ['4.1.05', 0, 150],
+    ]);
+    const cash = await q('select amount::float8 a from public.cash_movements where journal_entry_id=$1', [reg.journal_entry_id]);
+    expect(cash.rows).toEqual([{ a: 1500 }]);
+
+    // Al anular se devuelve en caja sólo la parte en efectivo.
+    const voided = await as(STAFF, 'select public.anular_lugares_fiesta($1,$2) r', [reg.id, 'Prueba mixto']).then((r) => r.rows[0].r);
+    const back = await q('select movement_type, amount::float8 a from public.cash_movements where journal_entry_id=$1', [voided.reversal_entry_id]);
+    expect(back.rows).toEqual([{ movement_type: 'expense', a: 1500 }]);
+
+    await expect(sell({ zone: z5, total: 1000, attendees: [{ kind: 'invitado' }], tenders: [{ method: 'mercadopago', amount: 1000 }] }))
+      .rejects.toThrow(/medio de pago y la cuenta/);
+    await expect(sell({ zone: z5, total: 1000, attendees: [{ kind: 'invitado' }], tenders: [{ method: 'transferencia', amount: 1000, bankId: 'otro' }] }))
+      .rejects.toThrow(/medio de pago y la cuenta/);
+    await expect(sell({ zone: z5, total: 2000, attendees: [{ kind: 'invitado' }, { kind: 'invitado' }], tenders: [{ method: 'efectivo', amount: 1500 }] }))
+      .rejects.toThrow(/no suman el total/);
+    await expect(sell({ zone: z5, total: 1000, attendees: [{ kind: 'invitado' }], tenders: [] }))
+      .rejects.toThrow(/Indicá los medios de pago/);
   });
 
   it('un socio no puede insertar directo una venta con zona', async () => {
