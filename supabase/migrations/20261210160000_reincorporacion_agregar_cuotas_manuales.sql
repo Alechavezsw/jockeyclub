@@ -41,6 +41,7 @@ begin
    if ym=any(seen)
      or exists(select 1 from jsonb_array_elements(coalesce(q->'rows','[]')) x where x->>'period'=ym)
      or exists(select 1 from public.member_dues_periods d where d.member_id=m.id and to_char(d.due_on,'YYYY-MM')=ym)
+     or exists(select 1 from public.dues_period_adjustments d where d.member_id=m.id and d.voided_at is null and to_char(d.due_on,'YYYY-MM')=ym)
      or exists(select 1 from public.fee_ledger_lines l where l.member_number=m.member_number and to_char(l.line_date,'YYYY-MM')=ym
        and app_private.reinstatement_update_ledger_kind(l) is not null)
      or exists(select 1 from app_private.reinstatement_update_months u where u.member_id=m.id and u.period=ym)

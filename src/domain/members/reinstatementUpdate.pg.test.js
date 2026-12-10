@@ -167,6 +167,7 @@ beforeAll(async () => {
   const lilaMigration = read('../../../supabase/migrations/20261210120000_reincorporacion_meses_lila_criterio_10617.sql');
   await query(lilaMigration);
   await query(lilaMigration);
+  await query('create table public.dues_period_adjustments(member_id uuid,due_on date,action text,voided_at timestamptz)');
   const manualMigration=read('../../../supabase/migrations/20261210160000_reincorporacion_agregar_cuotas_manuales.sql');
   await query(manualMigration);
   await query(manualMigration);
@@ -570,6 +571,12 @@ describe('Cuotas agregadas en actualización de reincorporación', () => {
     await expect(quote(member,[{...additions[0],period:'2027-01'}])).rejects.toThrow(/mes transcurrido/);
     await expect(quote(member,[{...additions[0],period:'2026-08',capital:50000}])).rejects.toThrow(/40.000 o/);
     await expect(quote(member,[{...additions[0],period:'2026-08'},{...additions[0],period:'2026-08'}])).rejects.toThrow(/ya tiene registro/);
+  });
+  it('no revive un mes eliminado por Administración aun sin obligación previa',async()=>{
+    const member=await seed(805,0);
+    await query("insert into public.dues_period_adjustments(member_id,due_on,action) values($1,'2026-09-10','remove')",[member]);
+    await expect(quote(member,[additions[0]])).rejects.toThrow(/ya tiene registro/);
+    expect(await books(member)).toMatchObject({balance:0,payments:0,update_runs:0});
   });
   it('rechaza una cotización alterada sin tocar la ficha',async()=>{
     const member=await seed(804,0);

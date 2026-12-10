@@ -278,6 +278,7 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
     && !(preview?.update?.rows || []).some(row => row.period === manualPeriod);
   const manualIncludedValue = amountInput(manualIncluded);
   const canAddManual = manualMonthValid && [40000,70000].includes(manualRate)
+    && (availableIncluded<=0 || manualIncluded.trim()!=='')
     && Number.isFinite(manualIncludedValue) && manualIncludedValue <= Math.min(manualRate,availableIncluded)
     && manualReason.trim().length >= 8;
   async function quoteManual(additions) {
@@ -472,7 +473,7 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
             {availableIncluded>0 && <label className="form-group"><span className="form-label">Importe ya incluido en la cuenta ($)</span>
               <input className="form-input" type="number" min="0" max={Math.min(manualRate,availableIncluded)} step="0.01"
                 value={manualIncluded} onChange={event=>setManualIncluded(event.target.value)} placeholder="0" />
-              <small>Indicá lo que ya estaba incluido para no cobrarlo dos veces.</small></label>}
+              <small>Indicá lo que ya estaba incluido para no cobrarlo dos veces, o escribí 0 si es una deuda nueva.</small></label>}
           </div>
           <label className="form-group"><span className="form-label">Respaldo de la cuota agregada</span>
             <input className="form-input" minLength={8} maxLength={1000} value={manualReason}
