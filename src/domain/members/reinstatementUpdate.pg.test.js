@@ -171,6 +171,9 @@ beforeAll(async () => {
   const manualMigration=read('../../../supabase/migrations/20261210160000_reincorporacion_agregar_cuotas_manuales.sql');
   await query(manualMigration);
   await query(manualMigration);
+  const limitsMigration=read('../../../supabase/migrations/20261210170000_reincorporacion_limites_meses_cotizacion.sql');
+  await query(limitsMigration);
+  await query(limitsMigration);
 }, 180000);
 
 beforeEach(async () => {
@@ -585,4 +588,20 @@ describe('Cuotas agregadas en actualización de reincorporación', () => {
     await expect(rpc('confirmar_reincorporacion_familiar',{...manualConfirm(preview),manualQuoteHash:'otro'})).rejects.toThrow(/cotización.*cambió/);
     expect(await books(member)).toEqual(before);
   });
+});
+
+it('entrega los límites reales de baja y cotiza el mes de regreso sin escribir la cuenta',async()=>{
+  const member=await seed(806,60000,{meta:{bajaFecha:'2026-07-17'}});
+  await month(member,'2026-07');
+  await query("select set_config('test.today','2026-12-10',true)");
+  const base=await rpc('preparar_reincorporacion_familiar',member);
+  expect(base.manualMonthLimits).toEqual({today:'2026-12-10',baja:'2026-07-17'});
+  const before=await books(member);
+  const selected=[{period:'2026-12',capital:70000,included:0,reason:'Mes de regreso verificado'}];
+  const quoted=(await isolated('select public.cotizar_cuotas_reincorporacion($1,$2) result',[member,JSON.stringify(selected)])).rows[0].result;
+  expect(quoted.manualMonthLimits).toEqual(base.manualMonthLimits);
+  expect(quoted.update.balanceAfter).toBe(140000);
+  assertQuote(quoted);
+  await expect(isolated('select public.cotizar_cuotas_reincorporacion($1,$2) result',[member,JSON.stringify([{...selected[0],period:'2026-08'}])])).rejects.toThrow(/posterior a la baja/);
+  expect(await books(member)).toEqual(before);
 });
