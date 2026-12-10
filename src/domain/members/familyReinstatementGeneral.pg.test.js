@@ -153,6 +153,7 @@ beforeAll(async () => {
       {"id":"grupo_familiar_fundador","name":"GRUPO FAMILIAR FUNDADOR","monthlyDues":0,"isActive":true},
       {"id":"turf","name":"TURF","monthlyDues":0,"isActive":true},
       {"id":"abono_tenis","name":"ABONO TENIS","monthlyDues":12000,"isActive":true}]');
+    create table public.member_adherents(id uuid primary key, member_id uuid references public.members);
     create table public.profiles(id uuid primary key,full_name text);
     create table public.lila_grupo_familiar(member_number text primary key,principal_number text,corte date default '2026-11-03');
     create function app_private.social_recovery_tracked(meta jsonb) returns boolean language sql stable as $$select meta ?| array['socialBillingExcluded','socialBillingResumeFrom']$$;
@@ -187,6 +188,7 @@ beforeAll(async () => {
   const administrative = read('../../../supabase/migrations/20261209230552_reincorporacion_administrativa_con_deuda.sql');
   await query(administrative);
   await query(administrative);
+  await query(read('../../../supabase/migrations/20261210001819_reincorporacion_familia_en_un_tramite.sql'));
 }, 180000);
 
 beforeEach(async () => {
@@ -197,6 +199,79 @@ afterEach(async () => { if (client) await query('rollback'); });
 afterAll(async () => { client?.release(); if (db) await stopEmbeddedPostgres(db); }, 180000);
 
 describe('reincorporación general de grupos familiares', () => {
+  it.each([false, true])('prepara el grupo sin escrituras, revierte un cierre fallido y reintenta una sola vez (histórico %s)', async historical => {
+    const holder = await seed(710, { balance: 60000, categories: historical ? ['SOCIO FAMILIAR'] : ['SOCIO INDIVIDUAL'] });
+    const child = await seed(711, { principal: null, categories: historical ? ['GRUPO FAMILIAR'] : ['SOCIO INDIVIDUAL'] });
+    const promote = !historical;
+    let historyVersion = null;
+    if (historical) {
+      await query('insert into lila_grupo_familiar(member_number,principal_number) values($1,$2)', [number(711), number(710)]);
+      historyVersion = (await query('select version from app_private.family_audit_cases_for(array[$1::uuid])', [child])).rows[0].version;
+    }
+    const before = await members([holder, child]);
+    const preview = await rpc('preparar_reincorporacion_familiar', holder);
+    const check = (await isolated('select public.revisar_integrante_reincorporacion($1,$2,$3,$4) as person',
+      [holder, child, promote, historyVersion])).rows[0].person;
+    expect(check.toTier).toBe('grupo_familiar_familiar');
+    expect(await members([holder, child])).toEqual(before);
+    const payload = { ...confirmation(preview, [holder, child]), familyDraft: { promote, links: [
+      { id: child, version: check.version, historyVersion, reason: 'Vínculo documentado para la prueba' },
+    ] } };
+    const confirm = input => rpc('confirmar_reincorporacion_con_vinculos', input);
+    await expect(confirm({ ...payload, payment: cash(1) })).rejects.toThrow();
+    expect(await members([holder, child])).toEqual(before);
+    expect((await query('select count(*)::int n from member_payments')).rows[0].n).toBe(0);
+    const saved = await confirm(payload);
+    expect(saved.balanceAfter).toBe(0);
+    expect(saved.familyChanges.find(row => row.memberId === child).toPrincipal).toBe(number(710));
+    expect((await query('select status,tier,meta from members where id=$1', [child])).rows[0]).toMatchObject({
+      status: 'active', tier: 'grupo_familiar_familiar', meta: { familyPrincipalNumber: number(710) },
+    });
+    expect((await confirm(payload)).alreadyApplied).toBe(true);
+    expect((await query('select count(*)::int n from member_payments')).rows[0].n).toBe(1);
+    await expect(confirm({ ...payload, reason: 'Otro motivo diferente' })).rejects.toMatchObject({ code: '23505' });
+  });
+
+  it('reincorpora dos integrantes seleccionados con una regularización y conserva íntegra la deuda del titular', async () => {
+    await query("select set_config('test.role','superadmin',true)");
+    const holder = await seed(730,{categories:['SOCIO INDIVIDUAL'],balance:60000});
+    const children = [await seed(731,{principal:null,categories:['SOCIO INDIVIDUAL']}),
+      await seed(732,{principal:null,categories:['SOCIO INDIVIDUAL'],status:'active'})];
+    const preview = await rpc('preparar_reincorporacion_familiar',holder);
+    const links = [];
+    for (const child of children) {
+      const check = (await query('select public.revisar_integrante_reincorporacion($1,$2,true,null) p',[holder,child])).rows[0].p;
+      links.push({id:child,version:check.version,reason:'Solicitud familiar verificada'});
+    }
+    const input = {...confirmation(preview,[holder,...children]), payment:null,resolution:'administrative',familyDraft:{promote:true,links}};
+    const saved = await rpc('confirmar_reincorporacion_con_vinculos',input);
+    expect(saved.familyChanges).toHaveLength(3);
+    expect(saved.balanceAfter).toBe(60000);
+    expect((await query('select count(*)::int n from member_payments')).rows[0].n).toBe(0);
+    expect((await members(children)).every(c => c.status==='active' && c.meta.familyPrincipalNumber===number(730))).toBe(true);
+  });
+
+  it('rechaza otra titularidad, un saldo propio y la selección desactualizada antes de registrar el grupo', async () => {
+    const h = await seed(720, { tier: 'socio_familiar' });
+    let c = await seed(721, { principal: number(722), categories: ['GRUPO FAMILIAR'] });
+    const inspect = () => isolated('select public.revisar_integrante_reincorporacion($1,$2,false,null) as person', [h,c]);
+    await expect(inspect()).rejects.toThrow(/grupo anterior/);
+    await query("update members set meta=meta-'familyPrincipalNumber' where id=$1", [c]);
+    await expect(inspect()).rejects.toThrow(/grupo anterior/);
+    c = await seed(723, { principal: null, categories: ['GRUPO FAMILIAR'] });
+    const preview = await rpc('preparar_reincorporacion_familiar',h);
+    const candidate = (await inspect()).rows[0].person;
+    const payload = { ...confirmation(preview,[h,c]), familyDraft:{ promote:false,
+      links:[{ id:c, version:candidate.version, reason:'Identidad verificada' }] } };
+    await query("update members set full_name='Nombre corregido' where id=$1",[c]);
+    await expect(rpc('confirmar_reincorporacion_con_vinculos',payload)).rejects.toMatchObject({code:'40001'});
+    await month(c,12000);
+    await expect(inspect()).rejects.toThrow(/pendientes/);
+    await query("select set_config('test.role','cashier',true)");
+    await expect(inspect()).rejects.toMatchObject({code:'42501'});
+    await expect(rpc('confirmar_reincorporacion_con_vinculos',payload)).rejects.toMatchObject({code:'42501'});
+  });
+
   it('reactiva con deuda exigible solo bajo autorización administrativa y conserva todas las partidas', async () => {
     const group = await family(600, TYPES[0], { balance: 416000.06 });
     const prepare = () => rpc('preparar_reincorporacion_familiar', group.principal);

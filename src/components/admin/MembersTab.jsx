@@ -1081,7 +1081,6 @@ export default function MembersTab({
   const [reactivationEpoch, setReactivationEpoch] = useState(0);
   const [reactivateOpen, setReactivateOpen] = useState(false);
   const [reactivateMember, setReactivateMember] = useState(null);
-  const [familyAuditFocus, setFamilyAuditFocus] = useState({ number: '', version: 0 });
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
   const [lifecycleError, setLifecycleError] = useState('');
   const [credsTarget, setCredsTarget] = useState(null);
@@ -3504,12 +3503,10 @@ export default function MembersTab({
       ) : null}
 
       {activePanel === 'revision' ? (
-        <details className="household-integrity-panel" open={Boolean(familyAuditFocus.number) || !(isSupabaseConfigured && allowPadronWrite && (user?.role === 'superadmin' || user?.roles?.some?.(r => (typeof r === 'string' ? r : r?.roleKey || r?.key) === 'superadmin'))) || undefined}>
+        <details className="household-integrity-panel" open={!(isSupabaseConfigured && allowPadronWrite && (user?.role === 'superadmin' || user?.roles?.some?.(r => (typeof r === 'string' ? r : r?.roleKey || r?.key) === 'superadmin'))) || undefined}>
           <summary><strong>Otras revisiones del padrón y bajas documentadas</strong></summary>
       {activePanel === 'revision' && isSupabaseConfigured && allowPadronWrite && canChangeHouseholdTitularidad(user) ? (
         <FamilyReinstatementAudit
-          key={familyAuditFocus.version}
-          initialMemberNumber={familyAuditFocus.number}
           reactivationEpoch={reactivationEpoch}
           onReactivate={openReactivate}
           onOpenProfile={onOpenProfile}
@@ -3627,14 +3624,7 @@ export default function MembersTab({
           setReactivateMember(null);
         }}
         onCompleted={handleReinstatementCompleted}
-        onReviewFamily={allowPadronWrite && canChangeHouseholdTitularidad(user) ? target => {
-          const number = String(target?.memberId || target?.memberNumber || '').trim();
-          if (!number) return;
-          setReactivateOpen(false);
-          setReactivateMember(null);
-          setFamilyAuditFocus(previous => ({ number, version: previous.version + 1 }));
-          selectMembersPanel('revision');
-        } : undefined}
+        canReviewFamily={allowPadronWrite && canChangeHouseholdTitularidad(user)}
       />
 
       <MemberLifecycleModal

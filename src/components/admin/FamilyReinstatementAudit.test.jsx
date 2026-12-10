@@ -17,7 +17,7 @@ vi.mock('./FamilyReinstatementWizard', () => ({ default: props => {
   wizard.member = props.member;
   return <section aria-label="Circuito familiar">
     <button type="button" onClick={props.onCancel}>Cancelar</button>
-    {props.onReviewFamily && <button type="button" onClick={() => props.onReviewFamily(props.member)}>Revisar vínculo familiar</button>}
+    {props.canReviewFamily && <p>Revisión familiar en el trámite</p>}
   </section>;
 } }));
 const example = {
@@ -99,12 +99,12 @@ describe('remediación en el padrón', () => {
   });
 });
 
-function AuditDesk({ onCompleted, onReviewFamily }) {
+function AuditDesk({ onCompleted, canReviewFamily }) {
   const [selected,setSelected] = useState(null);
   return <>
     <FamilyReinstatementAudit onReactivate={setSelected} />
     <MemberReactivateModal open={Boolean(selected)} initialMember={selected}
-      members={[]} onClose={() => setSelected(null)} onCompleted={onCompleted} onReviewFamily={onReviewFamily} />
+      members={[]} onClose={() => setSelected(null)} onCompleted={onCompleted} canReviewFamily={canReviewFamily} />
   </>;
 }
 
@@ -135,12 +135,10 @@ describe('entrada de auditoría al trámite habitual', () => {
   });
 
   it('el modal permite devolver la ficha consultada a revisión sin modificar el grupo', async () => {
-    const onReviewFamily = vi.fn();
     const onCompleted = vi.fn();
-    render(<AuditDesk onCompleted={onCompleted} onReviewFamily={onReviewFamily} />);
+    render(<AuditDesk onCompleted={onCompleted} canReviewFamily />);
     fireEvent.click(await screen.findByRole('button', { name: 'Iniciar reincorporación' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Revisar vínculo familiar' }));
-    expect(onReviewFamily).toHaveBeenCalledExactlyOnceWith({ ...fresh, feeLedgerLines: [] });
+    expect(await screen.findByText('Revisión familiar en el trámite')).toBeTruthy();
     expect(repos.resolveFamilyAuditCase).not.toHaveBeenCalled();
     expect(onCompleted).not.toHaveBeenCalled();
   });

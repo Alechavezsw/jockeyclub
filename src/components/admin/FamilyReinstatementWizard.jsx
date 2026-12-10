@@ -4,7 +4,7 @@ import { repos } from '../../data/bootstrap';
 import { formatISODateLongAR, todayISODateAR } from '../../lib/arDate';
 import { downloadPaymentReceiptPdf } from '../../domain/members/exportPaymentReceiptPdf';
 import { downloadReinstatementUpdatePdf, UPDATE_STATUS, updatePeriodLabel, updateTotals } from '../../domain/accounting/exportReinstatementUpdatePdf';
-import ReinstatementFamilyRecovery from './ReinstatementFamilyRecovery';
+import ReinstatementFamilyRecovery, { FamilyMemberSearch } from './ReinstatementFamilyRecovery';
 import './FamilyReinstatementWizard.css';
 
 const ARS = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -18,7 +18,7 @@ const STEPS = [
 ];
 
 function freshForm() {
-  return { updateDebt: false, householdIds: [], discount: '', discountReason: '', resolution: 'pay',
+  return { updateDebt: false, householdIds: [], links: [], promote: false, discount: '', discountReason: '', resolution: 'pay',
     downPayment: '', method: '', verified: false, reference: '',
     count: '3', firstDueOn: todayISODateAR(), dates: {}, planReference: '',
     conditions: 'Sin intereses adicionales. Según los vencimientos acordados.', reason: '' };
@@ -192,8 +192,9 @@ function DebtUpdateBreakdown({ preview }) {
 }
 
 /** El grupo vuelve al padrón únicamente cuando el servidor confirma la operación completa. */
-function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChange, onReviewFamily }) {
+function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChange, canReviewFamily }) {
   const uid = useId();
+  const [accountId, setAccountId] = useState(member.id);
   const [step, setStep] = useState('start');
   const [preview, setPreview] = useState(null);
   const [form, setForm] = useState(freshForm);
@@ -222,36 +223,38 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
       ...patch, ...(invalidatePayment ? { verified: false } : {}) }));
   }
 
-  async function refresh({ afterChange = false, family = false } = {}) {
+  async function refresh({ afterChange = false, targetId = accountId } = {}) {
     if (!member?.id || inFlight.current) return;
     inFlight.current = true;
     const requestEpoch = ++epoch.current;
-    setBusy('prepare'); setError(''); setReview(null); setPreview(null); setResult(null);
+    const changingHolder = Boolean(preview) && targetId !== accountId;
+    setBusy('prepare'); setError(''); setReview(null);
+    if (!changingHolder) setPreview(null);
+    setResult(null);
     attempt.current = null;
     try {
-      const data = accountPreview(await repos.prepareFamilyReinstatement(member.id), member.id);
+      const data = accountPreview(await repos.prepareFamilyReinstatement(targetId), targetId);
       if (requestEpoch !== epoch.current) return;
       const principal = data.household.find(person => person.id === data.member.id);
       if (!principal) throw new Error('La consulta no identifica al titular de la cuenta familiar.');
       const requested = data.household.find(person => person.id === member.id);
       const selected = [principal.id];
       if (requested && requested.id !== principal.id && canReturn(requested)) selected.push(requested.id);
-      const sameAccount = family && data.member.id === preview?.member.id && data.balance === preview?.balance
-        && JSON.stringify(data.update) === JSON.stringify(preview.update);
-      const stayOnFamily = sameAccount && !data.needsFamilyReview && !data.blockers?.length;
-      if (stayOnFamily) {
-        for (const person of data.household) {
-          if (canReturn(person) && form.householdIds.includes(person.id) && !selected.includes(person.id)) selected.push(person.id);
-        }
+      if (targetId !== member.id && (data.member.id !== targetId || data.needsFamilyReview)) {
+        throw new Error('La ficha elegida también es integrante. Elegí la ficha del titular.');
       }
+      setAccountId(targetId);
       setPreview(data);
-      setForm({ ...freshForm(), householdIds: selected, updateDebt: data.update?.available === true && !data.activationOnly && (!stayOnFamily || form.updateDebt),
-        resolution: data.activationOnly ? 'keep' : 'pay' });
-      setStep(stayOnFamily ? 'family' : 'update');
-      setNotice(stayOnFamily ? 'Grupo actualizado. Elegí los integrantes que se reincorporan.' : afterChange || family ? 'La cuenta o el grupo cambió. Consultamos la información actual: revisá nuevamente los pasos antes de confirmar.' : '');
+      if (afterChange || changingHolder || data.snapshot !== preview?.snapshot) {
+        setForm({ ...freshForm(), householdIds: selected, updateDebt: data.update?.available === true && !data.activationOnly,
+          resolution: data.activationOnly ? 'keep' : 'pay' });
+      }
+      setStep('update');
+      setNotice(afterChange ? 'La cuenta o el grupo cambió. Consultamos la información actual: revisá nuevamente los pasos antes de confirmar.'
+        : targetId !== member.id ? `Revisá la cuenta del titular y sumá a ${member.name} desde Grupo familiar.` : '');
     } catch (err) {
       if (requestEpoch === epoch.current) {
-        setStep('start');
+        setStep(changingHolder ? 'update' : 'start');
         setError(err?.message || 'No se pudo consultar la cuenta familiar.');
       }
     } finally {
@@ -276,16 +279,18 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
   const paymentAmount = preservesBalance ? 0 : isPlan ? downPayment : debt;
   const remainder = isPlan ? round(debt - downPayment) : 0;
   const schedule = scheduleFor(remainder, form.count, form.firstDueOn, form.dates);
-  const household = preview?.household || [];
+  const household = [...(preview?.household || []), ...form.links];
   const principalId = preview?.member?.id;
   const selectedPeople = household.filter(person => form.householdIds.includes(person.id));
   const selectionValid = Boolean(principalId && form.householdIds.includes(principalId)
+    && (accountId === member.id || form.householdIds.includes(member.id))
     && selectedPeople.length === form.householdIds.length
     && selectedPeople.every(person => person.id === principalId
       ? (activationOnly || canReturn(person))
-      : canReturn(person))
+      : person.staged || canReturn(person))
     && (!activationOnly || selectedPeople.some(person => canReturn(person))));
   const blockers = Array.isArray(preview?.blockers) ? preview.blockers.filter(Boolean) : [];
+  const visibleBlockers = needsFamilyReview ? blockers.filter(message => !message.includes('Revisión vínculos')) : blockers;
   const hasExistingPlan = preview?.plan?.status === 'active';
   const paymentValid = paymentAmount === 0 || (Number.isFinite(paymentAmount) && paymentAmount > 0
     && Object.hasOwn(METHODS, form.method) && (form.method === 'mercadopago' || form.verified)
@@ -310,6 +315,8 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
     const payload = {
       memberId: principalId, requestId: attempt.current, snapshot: preview.snapshot,
       expectedBalance: Number(preview.balance), householdIds: [...form.householdIds],
+      ...(form.promote || form.links.length ? { familyDraft: { promote: form.promote,
+        links: form.links.map(({ id, reason, version, historyVersion }) => ({ id, reason, version, historyVersion })) } } : {}),
       updateDebt: canUpdate && form.updateDebt,
       discount: { amount: discount, reason: discount > 0 ? form.discountReason.trim() : '' },
       resolution: administrative ? 'administrative' : isPlan ? 'plan' : 'pay',
@@ -393,6 +400,8 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
 
     {preview && step === 'update' && <>
       <h5>Actualización de deuda</h5>
+      {accountId !== member.id && <button type="button" className="btn btn-secondary btn-sm" disabled={busyNow}
+        onClick={() => refresh({ targetId: member.id })}>Cambiar titular elegido</button>}
       <p>{needsFamilyReview ? 'Ficha a revisar' : 'Cuenta del titular'}: <strong>{preview.member.name} · Nº {preview.member.memberNumber}</strong></p>
       <dl className="family-reinstatement-totals"><dt>Saldo actual</dt><dd>{moneyLabel(preview.balance)}</dd></dl>
       {activationOnly && !needsFamilyReview ? <p className="family-reinstatement-note">El titular ya está activo. Se conserva su cuenta y se revisa el regreso de los integrantes seleccionados.</p>
@@ -412,13 +421,12 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
           <p className="family-reinstatement-note">{preview.update?.reason || 'No hay una actualización documentada para aplicar. Se conserva el saldo actual.'}</p>
         </>}
       <p className="family-reinstatement-note">Los saldos históricos sin respaldo mensual quedan identificados para conciliación.</p>
-      {blockers.length > 0 && <div className="family-reinstatement-error" role="alert"><strong>Antes de continuar</strong><ul>{blockers.map((blocker, index) => <li key={index}>{blocker}</li>)}</ul></div>}
+      {visibleBlockers.length > 0 && <div className="family-reinstatement-error" role="alert"><strong>Antes de continuar</strong><ul>{visibleBlockers.map((blocker, index) => <li key={index}>{blocker}</li>)}</ul></div>}
       {needsFamilyReview && <div className="family-reinstatement-note" role="note" aria-label="Revisión del vínculo familiar">
         <strong>Primero identificá al titular del grupo</strong>
-        <p>El vínculo familiar de esta ficha necesita revisión. En Socios → Revisión vínculos, revisá el titular documentado y confirmá el vínculo. Después iniciá nuevamente la reincorporación con la cuenta del titular.</p>
-        <p>La revisión del vínculo conserva el saldo y el estado de la ficha.</p>
-        {onReviewFamily && <button type="button" className="btn btn-secondary" disabled={busyNow}
-          onClick={() => onReviewFamily(member)}>Revisar vínculo familiar</button>}
+        {canReviewFamily ? <FamilyMemberSearch label="Buscar titular por número, nombre o DNI"
+          exclude={[member.id]} onPick={person => refresh({ targetId: person.id })} /> :
+          <p>Administración puede identificar al titular en este trámite.</p>}
       </div>}
       <div className="family-reinstatement-actions"><button type="button" className="btn btn-secondary" onClick={() => refresh()} disabled={busyNow}>Recalcular actualización</button>
         <button type="button" className="btn btn-emerald" onClick={() => go('family')} disabled={busyNow || needsFamilyReview || blockers.length > 0}>Reincorporar grupo familiar</button></div>
@@ -434,23 +442,30 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
         {household.map(person => {
           const principal = person.id === principalId;
           const active = isOperational(person);
-          const disabled = principal || !canReturn(person);
-          return <label key={person.id} className={`family-reinstatement-person${disabled ? ' is-fixed' : ''}`}>
+          const disabled = principal || person.staged || !canReturn(person);
+          return <Fragment key={person.id}><label className={`family-reinstatement-person${disabled ? ' is-fixed' : ''}`}>
             <input type="checkbox" checked={form.householdIds.includes(person.id)} disabled={disabled}
               onChange={event => edit({ householdIds: event.target.checked
                 ? [...form.householdIds, person.id] : form.householdIds.filter(id => id !== person.id) })} />
             <span><strong>{person.name} · Nº {person.memberNumber}</strong>
               <small>{principal ? 'Titular de la cuenta' : 'Integrante'} · {person.pendingBaja && person.reactivatable
                 ? 'Baja programada a cancelar' : active ? 'Ya está activo' : person.eligible ? 'Disponible para reincorporar' : 'Requiere revisión'}</small>
+              {person.staged && <small>Vínculo pendiente · {person.toLabel} · {person.reason}</small>}
               {!person.eligible && person.reason && <small>{person.reason}</small>}
               {person.eligible && person.categoryCorrection && <><small>{categoryCorrectionText(person.categoryCorrection)}</small>
                 <small>{person.categoryCorrection.reason}</small></>}
-              <small>Saldo propio: {moneyLabel(person.balance)}</small></span>
-          </label>;
+              <small>Saldo propio: {moneyLabel(person.balance)}</small></span></label>
+            {person.staged && <button type="button" className="btn btn-secondary btn-sm" onClick={e => {
+              e.preventDefault();
+              edit({ links: form.links.filter(link => link.id !== person.id), householdIds: form.householdIds.filter(id => id !== person.id) });
+            }}>Quitar del trámite</button>}
+          </Fragment>;
         })}
       </fieldset>
-      {onReviewFamily && <ReinstatementFamilyRecovery member={preview.member} household={household}
-        onRefresh={() => refresh({ family: true })} />}
+      {canReviewFamily && <ReinstatementFamilyRecovery member={preview.member} household={household}
+        promote={form.promote} onPromote={promote => edit({ promote })}
+        initialNumber={accountId !== member.id ? member.memberId : ''}
+        onAdd={person => edit({ links: [...form.links, { ...person, staged: true }], householdIds: [...form.householdIds, person.id] })} />}
       {!selectionValid && <p className="family-reinstatement-note">Revisá la selección: debe incluir el titular y al menos una ficha apta para reincorporar.</p>}
       <div className="family-reinstatement-actions"><button type="button" className="btn btn-secondary" onClick={() => go('update')} disabled={busyNow}>Atrás</button>
         <button type="button" className="btn btn-emerald" onClick={() => go('discount')} disabled={busyNow || !selectionValid}>Continuar al descuento</button></div>
@@ -542,6 +557,8 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
           ? ' · cancela la baja programada' : isOperational(person) ? ' · conserva su estado activo' : ' · vuelve al padrón'}
         {person.categoryCorrection && <p className="family-reinstatement-note">{categoryCorrectionText(person.categoryCorrection)} {person.categoryCorrection.reason}</p>}
       </li>)}</ul>
+      {review.payload.familyDraft?.promote && <p>{preview.member.name} pasará a Socio Familiar (Titular).</p>}
+      {review.people.filter(person => person.staged).map(person => <p key={person.id}>Se vinculará a {person.name} como {person.toLabel}. Motivo: {person.reason}</p>)}
       {administrative && <p>Regularización administrativa. La deuda queda pendiente a cargo del titular.</p>}
       {review.payload.updateDebt && <DebtUpdateBreakdown preview={preview} />}
       <dl className="family-reinstatement-totals">
@@ -576,6 +593,7 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
         <dt>Saldo actual</dt><dd>{moneyLabel(result.balanceAfter)}</dd>
         {result.payment && <><dt>Pago registrado</dt><dd>{moneyLabel(result.payment.amount)}</dd><dt>Recibo</dt><dd>{result.payment.receiptNumber || result.payment.id}</dd></>}
       </dl>
+      {result.familyChanges?.length > 0 && <p>Se confirmaron los cambios de grupo y categoría incluidos en este trámite.</p>}
       {confirmedCorrections.length > 0 && <>
         <h5>Categorías familiares confirmadas</h5>
         <ul className="family-reinstatement-review-people">{confirmedCorrections.map(correction =>
