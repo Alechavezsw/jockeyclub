@@ -1643,10 +1643,7 @@ export default function ColoniaTab({
 
   async function collectEnrollmentPayment() {
     setMsg('');
-    if (!formOk) {
-      setMsg(formErrors.map((error) => error.message).join(' ') || 'Revisá el formulario.');
-      return;
-    }
+    if (!formOk) return;
     if (!seasonId) {
       setMsg('Seleccioná una temporada publicada en la base.');
       return;
@@ -2648,11 +2645,6 @@ export default function ColoniaTab({
                   </span>
                   <strong>{money(enrollmentCollectAmount)}</strong>
                 </div>
-                {formErrors.length ? (
-                  <ul className="colonia-total-why" role="alert">
-                    {formErrors.map((error) => <li key={error.code}>{error.message}</li>)}
-                  </ul>
-                ) : null}
                 <button
                   type="button"
                   className="btn"
