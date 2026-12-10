@@ -29,3 +29,12 @@
   .shift-sales .shift-category { padding-inline: .65rem; }
   .shift-unit-input input { font-size: 1rem; }
 }
+
+.shift-format-hint { margin: 0; font-size: .83rem; color: var(--text-secondary); line-height:1.4; }
+.shift-unit-input input[aria-invalid="true"] { border-color: #dc5757; box-shadow: inset 0 0 0 1px #dc5757; }
+
+.shift-field-subtotal { color: var(--text-secondary); font-size:.78rem; font-variant-numeric:tabular-nums; }
+.shift-quantity-review { border:1px solid #b77924; border-radius:10px; padding:.8rem; display:grid; gap:.65rem; }
+.shift-quantity-review p { margin:.2rem 0 .5rem; }
+.shift-quantity-review label { display:flex; gap:.5rem; align-items:flex-start; font-size:.9rem; }
+.shift-quantity-review label input { flex-shrink:0; margin-top:.18rem; }
