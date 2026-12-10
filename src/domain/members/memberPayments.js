@@ -329,6 +329,12 @@ export function duesVoucherAmount(row, imputedAmount = null) {
  * Arma meta de financiación POS con autoridad de servidor (plan del catálogo).
  * No confía en cardFinancing del navegador.
  */
+function optionalNumber(value) {
+  if (value == null || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
 export function resolveCardFinancingForPos({
   socialAmount,
   financingBase = null,
@@ -455,6 +461,14 @@ export function normalizePaymentSplits(raw = [], {
         paymentPlanId,
         paymentPlanLabel,
         paymentPlanSnapshot: cardFinancing?.paymentPlanSnapshot || row.paymentPlanSnapshot || null,
+        // La RPC POS autoriza cada tramo con estos campos: sin ellos calcula el cupón
+        // sin la financiación que cargó la caja y rechaza el comprobante.
+        financingPercent: isCardPosDuesMethod(method)
+          ? (cardFinancing?.percent ?? optionalNumber(row.financingPercent))
+          : null,
+        financingFixed: isCardPosDuesMethod(method)
+          ? (cardFinancing?.fixedAmount ?? optionalNumber(row.financingFixed))
+          : null,
         voucherAmount,
         cardFinancing,
         receiptName,
