@@ -167,6 +167,10 @@ beforeAll(async () => {
   const lilaMigration = read('../../../supabase/migrations/20261210120000_reincorporacion_meses_lila_criterio_10617.sql');
   await query(lilaMigration);
   await query(lilaMigration);
+  await query('create table public.dues_period_adjustments(member_id uuid,due_on date,action text,voided_at timestamptz)');
+  const manualMigration=read('../../../supabase/migrations/20261210160000_reincorporacion_agregar_cuotas_manuales.sql');
+  await query(manualMigration);
+  await query(manualMigration);
 }, 180000);
 
 beforeEach(async () => {
@@ -519,5 +523,66 @@ describe('reconstrucción de los meses de LILA al reincorporar (criterio del 106
     const member = await seed(1500, 150000);
     await history(member, rows, { capital: 120000, klass: 'B' });
     expect((await query('select app_private.reinstatement_lila_rebuild_quote($1) q', [member])).rows[0].q).toBeNull();
+  });
+});
+
+describe('Cuotas agregadas en actualización de reincorporación', () => {
+  const additions = [
+    {period:'2026-09',capital:70000,included:0,reason:'Antecedente mensual verificado'},
+    {period:'2026-10',capital:40000,included:0,reason:'Antecedente mensual verificado'},
+  ];
+  async function quote(member, rows=additions) {
+    return (await isolated('select public.cotizar_cuotas_reincorporacion($1,$2) result',[member,JSON.stringify(rows)])).rows[0].result;
+  }
+  function manualConfirm(preview, opts) {
+    return {...confirmation(preview,opts),manualAdditions:preview.update.manualAdditions,manualQuoteHash:preview.update.manualQuoteHash};
+  }
+  it('cotiza 70.000 y 40.000 (+4.000 de mora) sin escribir, confirma un solo pago y reintenta sin duplicar', async () => {
+    const member=await seed(801,0);
+    const before=await books(member);
+    const preview=await quote(member);
+    assertQuote(preview);
+    expect(preview.update.balanceAfter).toBe(114000);
+    expect(preview.update.rows.map(r=>[r.period,r.capital,r.surcharge])).toEqual([['2026-09',70000,0],['2026-10',40000,4000]]);
+    expect(await books(member)).toEqual(before);
+    const payload=manualConfirm(preview,{payment:true});
+    const result=await rpc('confirmar_reincorporacion_familiar',payload);
+    expect(result.operational).toBe(true);
+    expect(result.payment.amount).toBe(114000);
+    expect((await rpc('confirmar_reincorporacion_familiar',payload)).alreadyApplied).toBe(true);
+    expect(await books(member)).toMatchObject({payments:1,update_runs:1,update_months:2});
+  });
+  it('imputa $40.000 que ya estaban incluidos y formaliza un plan por $44.000, sin doble deuda', async () => {
+    const member=await seed(802,40000);
+    const preview=await quote(member,[{...additions[1],included:40000}]);
+    assertQuote(preview);
+    expect(preview.update.balanceAfter).toBe(44000);
+    expect(preview.update.adjustment).toBe(4000);
+    expect(preview.update.unallocatedBalance).toBe(0);
+    const result=await rpc('confirmar_reincorporacion_familiar',manualConfirm(preview));
+    expect(result.plan.originalAmount).toBe(44000);
+    expect(await books(member)).toMatchObject({balance:44000,payments:0,update_months:1});
+  });
+  it('rechaza duplicados, cuotas registradas, fechas futuras, tarifa arbitraria y meses de baja', async () => {
+    const member=await seed(803,60000,{meta:{bajaFecha:'2026-09-15'}});
+    await month(member,'2026-09');
+    await expect(quote(member,[additions[0]])).rejects.toThrow(/ya tiene registro/);
+    await expect(quote(member,[additions[1]])).rejects.toThrow(/posterior a la baja/);
+    await expect(quote(member,[{...additions[0],period:'2027-01'}])).rejects.toThrow(/mes transcurrido/);
+    await expect(quote(member,[{...additions[0],period:'2026-08',capital:50000}])).rejects.toThrow(/40.000 o/);
+    await expect(quote(member,[{...additions[0],period:'2026-08'},{...additions[0],period:'2026-08'}])).rejects.toThrow(/ya tiene registro/);
+  });
+  it('no revive un mes eliminado por Administración aun sin obligación previa',async()=>{
+    const member=await seed(805,0);
+    await query("insert into public.dues_period_adjustments(member_id,due_on,action) values($1,'2026-09-10','remove')",[member]);
+    await expect(quote(member,[additions[0]])).rejects.toThrow(/ya tiene registro/);
+    expect(await books(member)).toMatchObject({balance:0,payments:0,update_runs:0});
+  });
+  it('rechaza una cotización alterada sin tocar la ficha',async()=>{
+    const member=await seed(804,0);
+    const preview=await quote(member);
+    const before=await books(member);
+    await expect(rpc('confirmar_reincorporacion_familiar',{...manualConfirm(preview),manualQuoteHash:'otro'})).rejects.toThrow(/cotización.*cambió/);
+    expect(await books(member)).toEqual(before);
   });
 });

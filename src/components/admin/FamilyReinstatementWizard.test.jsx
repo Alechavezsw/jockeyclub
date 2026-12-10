@@ -7,7 +7,7 @@ import { downloadReinstatementUpdatePdf } from '../../domain/accounting/exportRe
 import { downloadPaymentReceiptPdf } from '../../domain/members/exportPaymentReceiptPdf';
 
 vi.mock('../../data/bootstrap', () => ({ repos: {
-  prepareFamilyReinstatement: vi.fn(), confirmFamilyReinstatement: vi.fn(),
+  prepareFamilyReinstatement: vi.fn(), confirmFamilyReinstatement: vi.fn(), quoteReinstatementAddedMonths: vi.fn(),
   listFamilyAuditCases: vi.fn(), resolveFamilyAuditCase: vi.fn(), searchMembersHistorical: vi.fn(), reviewReinstatementMember: vi.fn(),
   suggestReinstatementMembers: vi.fn(),
 } }));
@@ -815,4 +815,29 @@ describe('integrantes sugeridos al reincorporar', () => {
     expect(within(group).queryByText('Confirmado')).toBeNull();
     expect(repos.confirmFamilyReinstatement).not.toHaveBeenCalled();
   });
+});
+
+it('agrega una cuota de $40.000 al borrador y usa su cotización en el plan', async () => {
+  const base=makePreview({balance:100000,update:makeUpdate()});
+  repos.prepareFamilyReinstatement.mockResolvedValue(base);
+  const additional={period:'2026-09',capital:40000,included:0,reason:'Cuota pendiente documentada'};
+  const update=makeUpdate({balanceAfter:194000,adjustment:94000,capitalTotal:180000,periods:['2026-09','2026-10','2026-11'],
+    manualAdditions:[additional],manualQuoteHash:'manual-quote',rows:[
+      {period:'2026-09',dueOn:'2026-09-10',status:'full',source:'manual',originalCapital:0,originalSurcharge:0,originalTotal:0,
+        capital:40000,surcharge:0,total:40000,adjustment:40000,reason:additional.reason},...makeUpdate().rows]});
+  repos.quoteReinstatementAddedMonths.mockResolvedValue({...base,update});
+  await start();
+  fireEvent.change(screen.getByLabelText('Mes de la cuota'),{target:{value:'2026-09'}});
+  fireEvent.change(screen.getByLabelText('Valor de cuota'),{target:{value:'40000'}});
+  fireEvent.change(screen.getByLabelText('Respaldo de la cuota agregada'),{target:{value:additional.reason}});
+  fireEvent.click(screen.getByRole('button',{name:'Agregar cuota'}));
+  await screen.findByText('Cuota agregada');
+  expect(repos.quoteReinstatementAddedMonths).toHaveBeenCalledWith(member.id,[additional]);
+  expect(repos.confirmFamilyReinstatement).not.toHaveBeenCalled();
+  family(); discountStep(); settlement(); reason(); cash(); review();
+  fireEvent.click(screen.getByRole('button',{name:'Cobrar y reincorporar grupo'}));
+  await screen.findByText('Grupo reincorporado');
+  expect(repos.confirmFamilyReinstatement).toHaveBeenCalledWith(expect.objectContaining({
+    updateDebt:true,manualAdditions:[additional],manualQuoteHash:'manual-quote',payment:expect.objectContaining({amount:194000}),
+  }));
 });

@@ -170,7 +170,7 @@ function DebtUpdateBreakdown({ preview }) {
           Capital: {moneyLabel(row.originalCapital)}<br />Recargo: {moneyLabel(row.originalSurcharge)}
         </p></td><td className="is-num"><span className="family-update-label" aria-hidden="true" data-label="Capital propuesto" />{moneyLabel(row.capital)}</td>
         <td className="is-num"><span className="family-update-label" aria-hidden="true" data-label="Recargo propuesto" />{moneyLabel(row.surcharge)}</td><td className="is-num"><span className="family-update-label" aria-hidden="true" data-label="Total propuesto" />{moneyLabel(row.total)}</td>
-        <td className="family-update-detail">{UPDATE_STATUS[row.status]}{row.reason && <p className="family-reinstatement-note">{row.reason}</p>}</td>
+        <td className="family-update-detail">{row.source === 'manual' ? 'Cuota agregada' : UPDATE_STATUS[row.status]}{row.reason && <p className="family-reinstatement-note">{row.reason}</p>}</td>
       </tr>)}</tbody>
     </table></div>}
     {unallocated.length > 0 && <div className="family-update-block"><table className="family-reinstatement-table">
@@ -205,6 +205,10 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
   const [result, setResult] = useState(null);
   const [receiptBusy, setReceiptBusy] = useState(false);
   const [receiptError, setReceiptError] = useState('');
+  const [manualPeriod, setManualPeriod] = useState('');
+  const [manualCapital, setManualCapital] = useState('');
+  const [manualIncluded, setManualIncluded] = useState('');
+  const [manualReason, setManualReason] = useState('');
   const attempt = useRef(null);
   const epoch = useRef(0);
   const inFlight = useRef(false);
@@ -245,7 +249,8 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
       }
       setAccountId(targetId);
       setPreview(data);
-      if (afterChange || changingHolder || data.snapshot !== preview?.snapshot) {
+      if (afterChange || changingHolder || data.snapshot !== preview?.snapshot || preview?.update?.manualAdditions?.length) {
+        setManualPeriod(''); setManualCapital(''); setManualIncluded(''); setManualReason('');
         setForm({ ...freshForm(), householdIds: selected, updateDebt: data.update?.available === true && !data.activationOnly,
           resolution: data.activationOnly ? 'keep' : 'pay' });
       }
@@ -259,6 +264,38 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
       }
     } finally {
       if (requestEpoch === epoch.current) { inFlight.current = false; setBusy(''); }
+    }
+  }
+
+  const manualAdditions = preview?.update?.manualAdditions || [];
+  const manualDefault = preview?.member?.categoryCorrection?.toTier === 'socio_familiar'
+    || preview?.member?.tier === 'socio_familiar' ? 70000 : 40000;
+  const manualRate = Number(manualCapital || manualDefault);
+  const availableIncluded = round((preview?.update?.rows || []).filter(row => row.status === 'unallocated')
+    .reduce((sum,row) => sum + Number(row.originalCapital || 0),0));
+  const manualMonthValid = /^\d{4}-(0[1-9]|1[0-2])$/.test(manualPeriod)
+    && manualPeriod <= todayISODateAR().slice(0,7)
+    && !(preview?.update?.rows || []).some(row => row.period === manualPeriod);
+  const manualIncludedValue = amountInput(manualIncluded);
+  const canAddManual = manualMonthValid && [40000,70000].includes(manualRate)
+    && (availableIncluded<=0 || manualIncluded.trim()!=='')
+    && Number.isFinite(manualIncludedValue) && manualIncludedValue <= Math.min(manualRate,availableIncluded)
+    && manualReason.trim().length >= 8;
+  async function quoteManual(additions) {
+    if (inFlight.current || !preview) return;
+    inFlight.current=true; const requestEpoch=++epoch.current;
+    setBusy('manual'); setError('');
+    try {
+      const data=accountPreview(await repos.quoteReinstatementAddedMonths(accountId,additions),accountId);
+      if (requestEpoch!==epoch.current) return;
+      if (data.snapshot!==preview.snapshot) throw new Error('La cuenta cambió. Recalculá la actualización antes de continuar.');
+      setPreview(data);
+      edit({ updateDebt: additions.length>0 || data.update?.available===true }, true);
+      setManualPeriod(''); setManualIncluded(''); setManualReason('');
+    } catch(err) {
+      if (requestEpoch===epoch.current) setError(err?.message || 'No se pudo agregar la cuota. Revisá el período.');
+    } finally {
+      if (requestEpoch===epoch.current) { inFlight.current=false; setBusy(''); }
     }
   }
 
@@ -302,7 +339,7 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
   const planValid = !isPlan || (!hasExistingPlan && Number.isFinite(downPayment) && downPayment >= 0 && downPayment < debt
     && scheduleValid && form.planReference.trim().length >= 8 && form.conditions.trim().length >= 8);
   const administrativeAllowed = preview?.canReinstateWithOpenDebt === true && !activationOnly
-    && !hasExistingPlan && Number(preview.balance) > 0;
+    && !hasExistingPlan && !manualAdditions.length && Number(preview.balance) > 0;
   const resolutionValid = administrative ? administrativeAllowed && !form.updateDebt && discount === 0 : activationOnly ? keepingAccount : debt <= 0 || form.resolution === 'pay' || (form.resolution === 'plan' && debt > 0);
   const canReview = Boolean(preview && !needsFamilyReview && !blockers.length && selectionValid && discountValid && resolutionValid
     && paymentValid && planValid && form.reason.trim().length >= 8);
@@ -318,6 +355,7 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
       ...(form.promote || form.links.length ? { familyDraft: { promote: form.promote,
         links: form.links.map(({ id, reason, version, historyVersion }) => ({ id, reason, version, historyVersion })) } } : {}),
       updateDebt: canUpdate && form.updateDebt,
+      ...(manualAdditions.length ? { manualAdditions, manualQuoteHash: preview.update.manualQuoteHash } : {}),
       discount: { amount: discount, reason: discount > 0 ? form.discountReason.trim() : '' },
       resolution: administrative ? 'administrative' : isPlan ? 'plan' : 'pay',
       payment: paymentAmount > 0 ? {
@@ -406,10 +444,10 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
       <dl className="family-reinstatement-totals"><dt>Saldo actual</dt><dd>{moneyLabel(preview.balance)}</dd></dl>
       {activationOnly && !needsFamilyReview ? <p className="family-reinstatement-note">El titular ya está activo. Se conserva su cuenta y se revisa el regreso de los integrantes seleccionados.</p>
         : canUpdate ? <>
-          <p className="family-reinstatement-note">En este trámite, cada mes completo comprobado pasa a $70.000. Octubre y noviembre de 2026 quedan en $77.000. Diciembre de 2026 queda en $70.000 hasta el día 10 inclusive y en $77.000 desde el 11. Los meses parciales conservan su remanente y los saldados siguen en cero.</p>
+          <p className="family-reinstatement-note">Los meses comprobados se actualizan según la regla vigente. Las cuotas adicionales permiten elegir $70.000 o $40.000. Desde octubre de 2026, el mes vencido lleva el 10 %; los meses parciales conservan su remanente y los saldados siguen en cero.</p>
           <DebtUpdateBreakdown preview={preview} />
           <label className="family-reinstatement-choice"><input type="checkbox" checked={form.updateDebt}
-            onChange={event => edit({ updateDebt: event.target.checked }, true)} disabled={busyNow} />
+            onChange={event => edit({ updateDebt: event.target.checked }, true)} disabled={busyNow || manualAdditions.length>0} />
             <span>Aplicar actualización de deuda documentada</span></label>
           <p className="family-reinstatement-note">{form.updateDebt
             ? 'La propuesta seleccionada se aplica al confirmar el trámite completo. Consultar o recalcular no modifica la cuenta.'
@@ -420,7 +458,35 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
             : <UpdateDownload preview={{ ...preview, update: { available: false, reason: preview.update.reason || 'Pendiente de conciliación.' } }} />)}
           <p className="family-reinstatement-note">{preview.update?.reason || 'No hay una actualización documentada para aplicar. Se conserva el saldo actual.'}</p>
         </>}
-      <p className="family-reinstatement-note">Los saldos históricos sin respaldo mensual quedan identificados para conciliación.</p>
+      {!activationOnly && !needsFamilyReview && !visibleBlockers.length
+        && ['socio_individual','socio_familiar'].includes(preview.member.tier) && <>
+        <fieldset className="family-reinstatement-payment" disabled={busyNow}>
+          <legend>Agregar cuota pendiente</legend>
+          <div className="family-reinstatement-fields">
+            <label className="form-group"><span className="form-label">Mes de la cuota</span>
+              <input className="form-input" type="month" value={manualPeriod} max={todayISODateAR().slice(0,7)}
+                onChange={event=>setManualPeriod(event.target.value)} /></label>
+            <label className="form-group"><span className="form-label">Valor de cuota</span>
+              <select className="form-input" value={manualCapital || String(manualDefault)} onChange={event=>setManualCapital(event.target.value)}>
+                <option value="70000">Familiar · $70.000</option><option value="40000">Individual · $40.000</option>
+              </select></label>
+            {availableIncluded>0 && <label className="form-group"><span className="form-label">Importe ya incluido en la cuenta ($)</span>
+              <input className="form-input" type="number" min="0" max={Math.min(manualRate,availableIncluded)} step="0.01"
+                value={manualIncluded} onChange={event=>setManualIncluded(event.target.value)} placeholder="0" />
+              <small>Indicá lo que ya estaba incluido para no cobrarlo dos veces, o escribí 0 si es una deuda nueva.</small></label>}
+          </div>
+          <label className="form-group"><span className="form-label">Respaldo de la cuota agregada</span>
+            <input className="form-input" minLength={8} maxLength={1000} value={manualReason}
+              onChange={event=>setManualReason(event.target.value)} placeholder="Motivo o antecedente del mes impago" /></label>
+          <button type="button" className="btn btn-emerald" disabled={!canAddManual || busyNow}
+            onClick={()=>quoteManual([...manualAdditions,{period:manualPeriod,capital:manualRate,included:manualIncludedValue,reason:manualReason.trim()}])}>
+            {busy==='manual' ? 'Verificando…' : 'Agregar cuota'}</button>
+          {manualAdditions.length>0 && <ul className="family-reinstatement-review-people">{manualAdditions.map(row=>
+            <li key={row.period}>{updatePeriodLabel(row.period)} · {moneyLabel(row.capital)}
+              {' '}<button type="button" className="btn btn-secondary btn-sm" disabled={busyNow}
+                onClick={()=>quoteManual(manualAdditions.filter(item=>item.period!==row.period))}>Quitar {updatePeriodLabel(row.period)}</button></li>)}</ul>}
+          <p className="family-reinstatement-note">El servidor verifica que el mes no esté pago, duplicado o fuera del período de actividad. Agregar o quitar sólo modifica la propuesta.</p>
+        </fieldset></>}
       {visibleBlockers.length > 0 && <div className="family-reinstatement-error" role="alert"><strong>Antes de continuar</strong><ul>{visibleBlockers.map((blocker, index) => <li key={index}>{blocker}</li>)}</ul></div>}
       {needsFamilyReview && <div className="family-reinstatement-note" role="note" aria-label="Revisión del vínculo familiar">
         <strong>Primero identificá al titular del grupo</strong>
