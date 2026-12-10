@@ -463,6 +463,7 @@ function FamilyReinstatementSession({ member, onCompleted, onCancel, onBusyChang
         })}
       </fieldset>
       {canReviewFamily && <ReinstatementFamilyRecovery member={preview.member} household={household}
+        checking={busyNow} onCheckingChange={checking => setBusy(checking ? 'family' : '')}
         promote={form.promote} onPromote={promote => edit({ promote })}
         initialNumber={accountId !== member.id ? member.memberId : ''}
         onAdd={person => edit({ links: [...form.links, { ...person, staged: true }], householdIds: [...form.householdIds, person.id] })} />}

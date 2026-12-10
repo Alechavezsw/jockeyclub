@@ -36,9 +36,11 @@ const SUGGESTION_REASON = {
   padron_lila_agosto: 'Figuraba en este grupo en el padrón de LILA de agosto',
 };
 
-function SuggestedMembers({ member, exclude, onReview }) {
+function SuggestedMembers({ member, household, promote, onAdd, onCheckingChange }) {
   const [rows, setRows] = useState(null);
   const [error, setError] = useState('');
+  const [checkingId, setCheckingId] = useState(null);
+  const [rejected, setRejected] = useState(null);
   useEffect(() => {
     let alive = true;
     if (typeof repos.suggestReinstatementMembers !== 'function') return undefined;
@@ -47,20 +49,43 @@ function SuggestedMembers({ member, exclude, onReview }) {
       .catch(err => { if (alive) setError(err?.message || 'No se pudieron consultar los integrantes sugeridos.'); });
     return () => { alive = false; };
   }, [member.id]);
-  const visible = rows?.filter(row => !exclude.includes(row.id)) || [];
+  async function confirm(row) {
+    if (checkingId || household.some(person => person.id === row.id)) return;
+    setCheckingId(row.id);
+    setRejected(null);
+    onCheckingChange(true);
+    try {
+      const person = await repos.reviewReinstatementMember(member.id, row.id, promote, null);
+      const evidence = SUGGESTION_REASON[row.method] || 'Sugerencia de LILA por baja familiar';
+      onAdd({ ...person, reason: `${evidence} (confirmado en el trámite)` });
+    } catch (err) {
+      setRejected({ id: row.id, message: err?.message || 'No se pudo confirmar este integrante.' });
+    } finally {
+      setCheckingId(null);
+      onCheckingChange(false);
+    }
+  }
+
+  const visible = rows?.filter(row => !household.some(person => person.id === row.id && !person.staged)) || [];
   if (error) return <p className="family-reinstatement-error" role="alert">{error}</p>;
   if (!visible.length) return null;
   return <div className="family-recovery-suggestions" role="group" aria-label="Integrantes sugeridos">
-    <p><strong>Integrantes sugeridos</strong> · LILA disolvió el grupo con la baja. Revisá cada ficha antes de sumarla.</p>
+    <p><strong>Integrantes sugeridos</strong> · Confirmá a quienes correspondan a este grupo.</p>
     {visible.map(row => <div key={row.id} className="family-recovery-person">
-      <strong>{row.name} · Nº {row.memberNumber}</strong>
-      <p>{SUGGESTION_REASON[row.method] || 'Sugerido por la baja familiar'}{row.bajaFecha ? ` · baja ${row.bajaFecha.split('-').reverse().join('/')}` : ''}</p>
-      <button type="button" className="btn btn-secondary btn-sm" onClick={() => onReview(row)}>Revisar sugerido</button>
+      <div>
+        <strong>{row.name} · Nº {row.memberNumber}</strong>
+        <p>{SUGGESTION_REASON[row.method] || 'Sugerido por la baja familiar'}{row.bajaFecha ? ` · baja ${row.bajaFecha.split('-').reverse().join('/')}` : ''}</p>
+        {rejected?.id === row.id && <p role="alert" className="family-reinstatement-error">{rejected.message}</p>}
+      </div>
+      {household.some(person => person.id === row.id && person.staged)
+        ? <span role="status" aria-label={`${row.name} confirmado en el trámite`}>Confirmado</span>
+        : <button type="button" className="btn btn-emerald btn-sm" aria-label={`Confirmar a ${row.name} · Nº ${row.memberNumber}`}
+          disabled={checkingId !== null} onClick={() => confirm(row)}>{checkingId === row.id ? 'Confirmando…' : 'Confirmar'}</button>}
     </div>)}
   </div>;
 }
 
-export default function ReinstatementFamilyRecovery({ member, household, promote, onPromote, onAdd, initialNumber }) {
+export default function ReinstatementFamilyRecovery({ member, household, promote, onPromote, onAdd, initialNumber, checking, onCheckingChange }) {
   const [mode, setMode] = useState(initialNumber ? 'search' : '');
   const [rows, setRows] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -88,22 +113,22 @@ export default function ReinstatementFamilyRecovery({ member, household, promote
     finally { setBusy(false); }
   }
 
-  async function select(id, version = null, suggestedReason = '') {
+  async function select(id, version = null) {
     setBusy(true); setError(''); setSelected(null); setReason('');
-    try { setSelected(await repos.reviewReinstatementMember(member.id, id, promote, version)); setReason(suggestedReason); }
+    try { setSelected(await repos.reviewReinstatementMember(member.id, id, promote, version)); }
     catch (err) { setError(err?.message || 'No se pudo revisar esta ficha.'); }
     finally { setBusy(false); }
   }
 
   const remaining = rows?.filter(row => !exclude.includes(row.id));
-  return <fieldset className="family-reinstatement-household" disabled={busy}>
+  return <fieldset className="family-reinstatement-household" disabled={busy || checking}>
     <legend>Recuperar grupo familiar</legend>
     {member.tier === 'socio_individual' && !member.categoryCorrection &&
       <label className="family-reinstatement-choice"><input type="checkbox" checked={promote}
         disabled={household.some(person => person.staged)} onChange={e => { onPromote(e.target.checked); setSelected(null); setError(''); }} />
         Pasar a Socio Familiar (Titular) al confirmar</label>}
-    <SuggestedMembers key={member.id} member={member} exclude={exclude}
-      onReview={row => { setMode(''); select(row.id, null, `${SUGGESTION_REASON[row.method] || 'Sugerido por la baja familiar'} (revisado al reincorporar)`); }} />
+    <SuggestedMembers key={member.id} member={member} household={household} promote={promote} onCheckingChange={onCheckingChange}
+      onAdd={person => { setSelected(null); setError(''); onAdd(person); }} />
     <div className="family-recovery-actions">
       <button type="button" className="btn btn-secondary btn-sm" onClick={findHistory}>Buscar grupo anterior</button>
       <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setMode('search'); setSelected(null); setError(''); }}>Vincular una ficha existente</button>
