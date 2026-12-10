@@ -174,6 +174,9 @@ beforeAll(async () => {
   const limitsMigration=read('../../../supabase/migrations/20261210170000_reincorporacion_limites_meses_cotizacion.sql');
   await query(limitsMigration);
   await query(limitsMigration);
+  const agreementMonthsMigration=read('../../../supabase/migrations/20261210180000_reincorporacion_meses_baja_por_acuerdo.sql');
+  await query(agreementMonthsMigration);
+  await query(agreementMonthsMigration);
 }, 180000);
 
 beforeEach(async () => {
@@ -604,4 +607,46 @@ it('entrega los límites reales de baja y cotiza el mes de regreso sin escribir 
   assertQuote(quoted);
   await expect(isolated('select public.cotizar_cuotas_reincorporacion($1,$2) result',[member,JSON.stringify([{...selected[0],period:'2026-08'}])])).rejects.toThrow(/posterior a la baja/);
   expect(await books(member)).toEqual(before);
+});
+
+it.each([[70000,784000],[40000,658000]])('admite agosto-noviembre a %i por acuerdo después de la baja de julio y confirma sin duplicar',async(rate,total)=>{
+  const member=await seed(rate===70000?807:808,434000,{tier:'socio_individual',meta:{bajaFecha:'2026-07-17'}});
+  const historical=['01','02','03','04','05','06','07'].map((m,i)=>({
+    ...historicalMonth('2026-'+m,[50000,50000,50000,50000,100000,60000,60000][i]),
+    lineKind:m==='05'?'accumulated':'monthly',blocked:true,complete:false,evidence:'deudas-mes',
+  }));
+  await history(member,historical,{capital:420000,surcharge:14000,flags:['accumulated','contradictory_category'],klass:'B'});
+  await query("select set_config('test.today','2026-12-10',true)");
+  const base=await rpc('preparar_reincorporacion_familiar',member);
+  expect(base.update.balanceAfter).toBe(490000);
+  expect(base.update.periods).toHaveLength(7);
+  const before=await books(member);
+  const additions=['08','09','10','11'].map(m=>({period:'2026-'+m,capital:rate,included:0,
+    reason:'Meses acordados por Administración',afterBaja:true}));
+  const quote=async selected=>(await isolated('select public.cotizar_cuotas_reincorporacion($1,$2) result',[member,JSON.stringify(selected)])).rows[0].result;
+  // El acuerdo debe ser explícito; no basta el solo hecho de estar inactivo.
+  await expect(quote([{...additions[0],afterBaja:false}])).rejects.toThrow(/posterior a la baja/);
+  await expect(quote([{...additions[0],period:'2027-01'}])).rejects.toThrow(/mes transcurrido/);
+  await expect(quote([...additions,additions[0]])).rejects.toThrow(/ya tiene registro/);
+  const preview=await quote(additions);
+  assertQuote(preview);
+  expect(preview.update.balanceAfter).toBe(total);
+  expect(preview.update.manualAdditions).toEqual(additions);
+  expect(preview.update.rows.filter(r=>r.source==='manual').map(r=>[r.period,r.total])).toEqual(
+    additions.map(a=>[a.period,a.capital+(a.period>='2026-10'?a.capital*.10:0)]));
+  expect(await books(member)).toEqual(before);
+  const payload={...confirmation(preview,{payment:rate===70000}),manualAdditions:preview.update.manualAdditions,
+    manualQuoteHash:preview.update.manualQuoteHash};
+  const result=await rpc('confirmar_reincorporacion_familiar',payload);
+  expect(result.operational).toBe(true);
+  if(rate===70000) {
+    expect(result.payment.amount).toBe(total);
+    expect(await books(member)).toMatchObject({balance:0,payments:1,update_runs:1,update_months:11});
+  } else {
+    expect(result.plan.originalAmount).toBe(total);
+    expect(await books(member)).toMatchObject({balance:total,payments:0,update_runs:1,update_months:11});
+  }
+  const after=await books(member);
+  expect((await rpc('confirmar_reincorporacion_familiar',payload)).alreadyApplied).toBe(true);
+  expect(await books(member)).toEqual(after);
 });
