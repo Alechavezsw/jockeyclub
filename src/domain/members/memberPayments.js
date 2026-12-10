@@ -21,7 +21,7 @@ import {
   socialDuesStoredBalance,
   tennisBalanceForReview,
 } from './dues';
-import { billingAccountMember, isFamilyDependent } from './households';
+import { billingAccountMember, isFamilyDependent, memberNumberOf } from './households';
 import { referenceMonthlyDues } from './paymentHistory';
 import { createAccountEntry } from '../accounting/accountEntries';
 import { applyDuesPartsDelta } from '../accounting/currentAccountBalances';
@@ -1612,18 +1612,40 @@ export function recordDuesCollection(member, {
   duesPeriodAdjustments = null,
   duesPaymentPlan = null,
   familyReinstatementPlan = null,
+  /**
+   * Libros con los que la caja armó los meses del recibo (auxiliar, meses saldados,
+   * acuerdo congelado). Sin ellos el padrón cotiza otros meses y rechaza los elegidos.
+   */
+  feeLedgerLines = null,
+  settledSocialDueOns = null,
+  frozenDuesAgreement = null,
 } = {}) {
   if (!member) throw new Error('Socio no encontrado.');
   const billing = billingAccountMember(member, members);
   const formalPlan = familyReinstatementPlan || billing?.familyReinstatementPlan;
   const hasCurrentPlanBalance = formalPlan?.memberId === billing?.id && formalPlan?.status === 'active'
     && formalPlan.accountBalance != null && Number.isFinite(Number(formalPlan.accountBalance));
+  // Los libros del modal son del socio que abrió el cobro. Solo valen si ese socio es
+  // la cuenta que paga y cada línea del auxiliar es de su número.
+  const billingNumber = memberNumberOf(billing);
+  const booksBelongToBilling = Boolean(billing) && memberNumberOf(member) === billingNumber
+    && (!Array.isArray(feeLedgerLines) || feeLedgerLines.every((row) => (
+      !row?.memberNumber || String(row.memberNumber).replace(/\D/g, '') === billingNumber
+    )));
+  const books = booksBelongToBilling
+    ? {
+      ...(Array.isArray(feeLedgerLines) && feeLedgerLines.length ? { feeLedgerLines } : {}),
+      ...(Array.isArray(settledSocialDueOns) ? { settledSocialDueOns } : {}),
+      ...(frozenDuesAgreement ? { frozenDuesAgreement } : {}),
+    }
+    : {};
   const account = billing
     ? {
       ...billing,
       ...(Array.isArray(duesPeriodAdjustments) ? { duesPeriodAdjustments } : {}),
       ...(duesPaymentPlan ? { duesPaymentPlan } : {}),
       ...(familyReinstatementPlan ? { familyReinstatementPlan } : {}),
+      ...books,
       ...(hasCurrentPlanBalance ? { outstandingBalance: Number(formalPlan.accountBalance) } : {}),
     }
     : billing;
