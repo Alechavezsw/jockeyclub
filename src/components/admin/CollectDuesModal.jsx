@@ -1080,8 +1080,11 @@ export default function CollectDuesModal({
         discount: discountOver ? 0 : discountValue,
         creditApplied: split.creditApplied || 0,
       });
+      const mixCapitalTarget = cash > money(posAmounts.financingBase + posAmounts.surchargeAmount) + 0.009
+        ? money(Math.max(0, cash - posAmounts.surchargeAmount))
+        : posAmounts.financingBase;
       const suggested = suggestMixCapitalSurchargeAllocation(filled, {
-        capital: posAmounts.financingBase,
+        capital: mixCapitalTarget,
         surcharge: posAmounts.surchargeAmount,
       });
       const byKey = new Map(suggested.map((row) => [row.key, row]));
@@ -1376,6 +1379,9 @@ export default function CollectDuesModal({
             discount: concession.discount,
             creditApplied: split.creditApplied || 0,
           });
+          const mixCapitalTarget = cash > money(posAmounts.financingBase + posAmounts.surchargeAmount) + 0.009
+            ? money(Math.max(0, cash - posAmounts.surchargeAmount))
+            : posAmounts.financingBase;
           assertMixedPosMoraAllocation(
             filled.map((row) => ({
               method: row.method,
@@ -1383,7 +1389,7 @@ export default function CollectDuesModal({
               capitalAmount: mixLineCapital(row),
               surchargeAmount: mixLineSurcharge(row),
             })),
-            { capital: posAmounts.financingBase, surcharge: posAmounts.surchargeAmount },
+            { capital: mixCapitalTarget, surcharge: posAmounts.surchargeAmount },
           );
         } catch (allocErr) {
           setError(allocErr?.message || 'Completá capital y mora de cada tramo del mixto.');
@@ -2404,7 +2410,16 @@ export default function CollectDuesModal({
                           min="0"
                           step="0.01"
                           value={line.capitalAmount}
-                          onChange={(e) => patchMixLine(line.key, { capitalAmount: e.target.value })}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            const num = Number(raw);
+                            const lineAmt = money(line.amount);
+                            const patch = { capitalAmount: raw };
+                            if (raw !== '' && Number.isFinite(num) && num >= 0 && lineAmt > 0 && num <= lineAmt + 0.009) {
+                              patch.surchargeAmount = String(money(Math.max(0, lineAmt - num)));
+                            }
+                            patchMixLine(line.key, patch);
+                          }}
                         />
                       </label>
                       <label className="form-group" style={{ margin: 0 }}>
@@ -2415,7 +2430,16 @@ export default function CollectDuesModal({
                           min="0"
                           step="0.01"
                           value={line.surchargeAmount}
-                          onChange={(e) => patchMixLine(line.key, { surchargeAmount: e.target.value })}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            const num = Number(raw);
+                            const lineAmt = money(line.amount);
+                            const patch = { surchargeAmount: raw };
+                            if (raw !== '' && Number.isFinite(num) && num >= 0 && lineAmt > 0 && num <= lineAmt + 0.009) {
+                              patch.capitalAmount = String(money(Math.max(0, lineAmt - num)));
+                            }
+                            patchMixLine(line.key, patch);
+                          }}
                         />
                       </label>
                     </div>

@@ -1693,12 +1693,18 @@ export function recordDuesCollection(member, {
       discount: concession.discount,
       creditApplied: combinesConcepts ? socialPartPreview.creditApplied : mixedPreview.creditApplied,
     }) : null;
-    mixed = validatePaymentSplits(paymentSplits, previewCash > 0 ? previewCash : amount, {
+    const expectedMixedTotal = previewCash > 0 ? previewCash : amount;
+    const mixedSurcharge = mixedPosAmounts?.surchargeAmount ?? mixedPreview.surcharge;
+    const baseMixedCapital = mixedPosAmounts?.financingBase ?? mixedPreview.quota;
+    const mixedCapital = expectedMixedTotal > money(baseMixedCapital + mixedSurcharge) + 0.009
+      ? money(Math.max(0, expectedMixedTotal - mixedSurcharge))
+      : baseMixedCapital;
+    mixed = validatePaymentSplits(paymentSplits, expectedMixedTotal, {
       treasuryMatch,
       plans: paymentPlans || [],
       operatorRole,
-      capital: mixedPosAmounts?.financingBase ?? mixedPreview.quota,
-      surcharge: mixedPosAmounts?.surchargeAmount ?? mixedPreview.surcharge,
+      capital: mixedCapital,
+      surcharge: mixedSurcharge,
     });
   }
 
