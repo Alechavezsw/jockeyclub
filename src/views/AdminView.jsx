@@ -1976,6 +1976,9 @@ export default function AdminView({
           addClubEvent={erp.addClubEvent}
           registerMemberToEvent={erp.registerMemberToEvent}
           revokeEventRegistration={erp.revokeEventRegistration}
+          sellZoneSeats={erp.sellZoneSeats}
+          voidZoneSale={erp.voidZoneSale}
+          saveEventZones={erp.saveEventZones}
         />
       </WarmPane>
 

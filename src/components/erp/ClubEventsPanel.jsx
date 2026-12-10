@@ -15,6 +15,8 @@ import {
   EVENT_CATEGORY_LABELS,
   DEFAULT_EVENT_SETTINGS,
 } from '../../domain/events/clubEvents';
+import { FIESTA_ZONE_PRESET, eventHasZones, presetZones, validateZonesDraft } from '../../domain/events/fiestaZones';
+import FiestaZonesBoard from './FiestaZonesBoard';
 
 const CATEGORY_TONE = {
   fiesta: 'var(--primary-gold)',
@@ -190,6 +192,9 @@ export default function ClubEventsPanel({
   addClubEvent,
   registerMemberToEvent,
   revokeEventRegistration,
+  sellZoneSeats,
+  voidZoneSale,
+  saveEventZones,
 }) {
   const [selectedEventId, setSelectedEventId] = useState(clubEvents[0]?.id || '');
   const [query, setQuery] = useState('');
@@ -209,7 +214,10 @@ export default function ClubEventsPanel({
     startsAt: new Date(Date.now() + 86400000 * 7).toISOString().slice(0, 16),
     capacity: '100',
     ticketPrice: '0',
+    byZones: true,
+    zones: presetZones(),
   });
+  const [bulk, setBulk] = useState({ capacity: '', price: '' });
 
   const selectedEvent = useMemo(
     () => clubEvents.find((e) => e.id === selectedEventId) || clubEvents[0] || null,
@@ -226,6 +234,7 @@ export default function ClubEventsPanel({
     [clubEvents, eventRegistrations]
   );
   const stats = dash.ops;
+  const zoned = eventHasZones(selectedEvent);
   const selectedRow = useMemo(
     () => dash.byEvent.find((row) => row.id === selectedEvent?.id) || null,
     [dash.byEvent, selectedEvent]
@@ -368,377 +377,646 @@ export default function ClubEventsPanel({
       {flash ? <p className="member-action-flash" role="status">{flash}</p> : null}
       {error ? <p className="conc-error" role="alert">{error}</p> : null}
 
-      <div className="pool-layout">
-        <section className="glass-card pool-panel">
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-            <h3><PartyPopper size={16} /> Evento</h3>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowCreate((v) => !v)}>
-              <Plus size={14} /> {showCreate ? 'Cerrar alta' : 'Nuevo evento'}
-            </button>
-          </div>
-
-          {showCreate ? (
-            <form
-              className="events-create"
-              onSubmit={(e) => {
-                e.preventDefault();
-                addClubEvent({
-                  ...form,
-                  startsAt: new Date(form.startsAt).toISOString(),
-                });
-                setForm((f) => ({ ...f, title: '', description: '' }));
-                setShowCreate(false);
-                showFlash('Evento creado');
-              }}
-            >
-              <div className="form-group" style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
-                <label className="form-label">Título</label>
-                <input className="form-input" required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
-              </div>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Categoría</label>
-                <select className="form-input" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
-                  <option value="fiesta">Fiesta</option>
-                  <option value="deportes">Deportes</option>
-                  <option value="institucional">Institucional</option>
-                  <option value="hipica">Hípica</option>
-                </select>
-              </div>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Inicio</label>
-                <input type="datetime-local" className="form-input" required value={form.startsAt} onChange={(e) => setForm({ ...form, startsAt: e.target.value })} />
-              </div>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Cupo</label>
-                <input type="number" min="1" className="form-input" value={form.capacity} onChange={(e) => setForm({ ...form, capacity: e.target.value })} />
-              </div>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Precio entrada</label>
-                <input type="number" min="0" className="form-input" value={form.ticketPrice} onChange={(e) => setForm({ ...form, ticketPrice: e.target.value })} />
-              </div>
-              <div className="form-group" style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
-                <label className="form-label">Descripción</label>
-                <textarea className="form-input" rows={2} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
-              </div>
-              <button type="submit" className="btn btn-primary btn-sm">Crear evento</button>
-            </form>
-          ) : null}
-
-          <label className="form-group" style={{ display: 'block', marginTop: '0.85rem', marginBottom: 0 }}>
-            <span className="form-label">Evento activo</span>
-            <select
-              className="form-input"
-              value={selectedEvent?.id || ''}
-              onChange={(e) => {
-                setSelectedEventId(e.target.value);
-                setError('');
-              }}
-            >
-              {clubEvents.map((ev) => {
-                const used = countRegistrations(eventRegistrations, ev.id);
-                return (
-                  <option key={ev.id} value={ev.id}>
-                    {ev.title} · {used}{ev.capacity ? `/${ev.capacity}` : ''} · {ev.ticketPrice > 0 ? formatCurrency(ev.ticketPrice) : 'Libre'}
-                  </option>
-                );
-              })}
-            </select>
-          </label>
-
-          {selectedEvent ? (
-            <div className="events-selected-meter">
-              <p className="ops-muted" style={{ margin: 0 }}>
-                {new Date(selectedEvent.startsAt).toLocaleString('es-AR')}
-                {selectedEvent.location ? ` · ${selectedEvent.location}` : ''}
-                {' · '}
-                Entrada {ticket > 0 ? formatCurrency(ticket) : 'libre'}
-              </p>
-              {selectedRow ? (
-                <div
-                  className="events-occ-track events-occ-track--inline"
-                  role="meter"
-                  aria-label="Cupo del evento seleccionado"
-                  aria-valuemin={0}
-                  aria-valuemax={selectedRow.capacity || selectedRow.used || 0}
-                  aria-valuenow={selectedRow.used}
-                >
-                  <span
-                    className="events-occ-fill"
-                    style={{
-                      width: `${selectedRow.occupancyPct != null
-                        ? Math.max(selectedRow.occupancyPct, selectedRow.used > 0 ? 6 : 0)
-                        : Math.min(100, selectedRow.used * 8)}%`,
-                      background: CATEGORY_TONE[selectedRow.category] || 'var(--primary-gold)',
-                    }}
-                  />
-                </div>
-              ) : null}
-            </div>
-          ) : null}
-
-          <h3 style={{ marginTop: '1.15rem' }}><Search size={16} /> Buscar socio</h3>
-          <div className="members-search-field" style={{ marginTop: '0.65rem' }}>
-            <Search size={18} className="members-search-icon" aria-hidden="true" />
-            <input
-              className="members-search-input"
-              placeholder="Nombre, Nº de socio o DNI…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              autoComplete="off"
-            />
-            {query ? (
-              <button type="button" className="members-search-clear" onClick={() => setQuery('')} aria-label="Limpiar">
-                <X size={14} />
+      {zoned ? (
+        <>
+          <section className="glass-card pool-panel fiesta-event-bar">
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <h3><PartyPopper size={16} /> Evento</h3>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowCreate((v) => !v)}>
+                <Plus size={14} /> {showCreate ? 'Cerrar alta' : 'Nuevo evento'}
               </button>
-            ) : null}
-          </div>
-
-          {searchHits.length > 0 && (
-            <ul className="pool-search-hits">
-              {searchHits.map((m) => (
-                <li key={m.memberId}>
-                  <button
-                    type="button"
-                    className={selectedId === m.memberId ? 'is-active' : ''}
-                    onClick={() => {
-                      setSelectedId(m.memberId);
-                      setQuery(m.name);
-                      setError('');
-                    }}
-                  >
-                    <strong>{m.name}</strong>
-                    <span>Nº {m.memberId} · {m.status === 'active' ? 'Activo' : m.status}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-
-          {selected && selectedEvent ? (
-            <div className="pool-selected">
-              <header>
-                <div>
-                  <h4 className="serif-font">{selected.name}</h4>
-                  <p>Nº {selected.memberId}</p>
-                </div>
-                {eval_.alreadyIn ? (
-                  <span className="pool-badge pool-badge--ok"><CheckCircle2 size={14} /> Inscripto</span>
-                ) : (
-                  <span className="pool-badge"><UserCheck size={14} /> Seleccionado</span>
-                )}
-              </header>
-
-              <div className="pool-checklist">
-                <div className={`pool-check ${selected.status === 'active' ? 'is-ok' : 'is-bad'}`}>
-                  <strong>Estado del socio</strong>
-                  <span>{selected.status === 'active' ? 'Cuenta habilitada' : `Estado: ${selected.status}`}</span>
-                </div>
-                <div className={`pool-check ${eval_.alreadyIn ? 'is-ok' : ''}`}>
-                  <strong>Entrada</strong>
-                  <span>{ticket > 0 ? formatCurrency(ticket) : 'Sin cargo'} · por persona</span>
-                </div>
-                <div className="pool-check">
-                  <strong>Cupos del evento</strong>
-                  <span>
-                    {eval_.used}
-                    {eval_.capacity != null ? ` / ${eval_.capacity}` : ' (sin tope)'}
-                  </span>
-                </div>
-              </div>
-
-              {!eval_.alreadyIn ? (
-                <div className="pool-pay">
-                  <p className="ops-muted" style={{ margin: '0 0 0.55rem' }}>
-                    Al habilitar se registra la inscripción y, si hay precio, el cobro contable.
-                  </p>
-                  {ticket > 0 ? (
-                    <div className="pool-pay-methods">
-                      <button
-                        type="button"
-                        className={`pool-method ${payMethod === 'efectivo' ? 'is-active' : ''}`}
-                        onClick={() => setPayMethod('efectivo')}
-                      >
-                        <Banknote size={16} /> Efectivo
-                      </button>
-                      <button
-                        type="button"
-                        className={`pool-method ${payMethod === 'mercadopago' ? 'is-active' : ''}`}
-                        onClick={() => setPayMethod('mercadopago')}
-                      >
-                        <QrCode size={16} /> Mercado Pago
-                      </button>
-                    </div>
-                  ) : null}
-                  {ticket > 0 && payMethod === 'mercadopago' ? (
-                    <div className="pool-qr-box">
-                      <QRCodeSVG value={mpPayload || 'jockey-event'} size={148} level="M" includeMargin />
-                      <p>QR de entrada · {formatCurrency(ticket)}</p>
-                    </div>
-                  ) : null}
-                  {eval_.blockers.length > 0 ? (
-                    <ul className="pool-blockers">
-                      {eval_.blockers.map((b) => (
-                        <li key={b}><AlertTriangle size={13} /> {b}</li>
-                      ))}
-                    </ul>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={busy || !eval_.canEnable}
-                    onClick={handleEnableMember}
-                    style={{ width: '100%', marginTop: '0.65rem' }}
-                  >
-                    <UserCheck size={16} />
-                    {ticket > 0
-                      ? `Inscribir · ${formatCurrency(ticket)}`
-                      : 'Inscribir (sin cargo)'}
-                  </button>
-                </div>
-              ) : (
-                <div className="pool-guests">
-                  <h4><UserPlus size={15} /> Invitados del socio</h4>
-                  <p className="ops-muted">
-                    Hasta {DEFAULT_EVENT_SETTINGS.maxGuestsPerMember} · {ticket > 0 ? formatCurrency(ticket) : 'sin cargo'} c/u
-                  </p>
-                  {hostGuests.length > 0 ? (
-                    <ul className="pool-guest-list">
-                      {hostGuests.map((g) => (
-                        <li key={g.id}>
-                          <span>{g.guestName}</span>
-                          <span>{formatCurrency(g.amountPaid || 0)} · {g.paymentMethod || '—'}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="ops-muted">Sin invitados aún.</p>
-                  )}
-                  <div className="form-group" style={{ marginTop: '0.65rem', marginBottom: 0 }}>
-                    <label className="form-label">Nombre del invitado</label>
-                    <input
-                      className="form-input"
-                      value={guestName}
-                      onChange={(e) => setGuestName(e.target.value)}
-                      placeholder="Apellido y nombre"
-                    />
-                  </div>
-                  {ticket > 0 ? (
-                    <div className="pool-pay-methods" style={{ marginTop: '0.55rem' }}>
-                      <button
-                        type="button"
-                        className={`pool-method ${guestMethod === 'efectivo' ? 'is-active' : ''}`}
-                        onClick={() => setGuestMethod('efectivo')}
-                      >
-                        <Banknote size={16} /> Efectivo
-                      </button>
-                      <button
-                        type="button"
-                        className={`pool-method ${guestMethod === 'mercadopago' ? 'is-active' : ''}`}
-                        onClick={() => setGuestMethod('mercadopago')}
-                      >
-                        <QrCode size={16} /> Mercado Pago
-                      </button>
-                    </div>
-                  ) : null}
-                  {ticket > 0 && guestMethod === 'mercadopago' && guestName.trim() ? (
-                    <div className="pool-qr-box">
-                      <QRCodeSVG value={guestMpPayload || 'jockey-event-guest'} size={132} level="M" includeMargin />
-                      <p>QR invitado · {formatCurrency(ticket)}</p>
-                    </div>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={busy || !guestName.trim() || hostGuests.length >= DEFAULT_EVENT_SETTINGS.maxGuestsPerMember}
-                    onClick={handleEnableGuest}
-                    style={{ width: '100%', marginTop: '0.65rem' }}
-                  >
-                    <UserPlus size={16} />
-                    {ticket > 0
-                      ? `Sumar invitado · ${formatCurrency(ticket)}`
-                      : 'Sumar invitado'}
-                  </button>
-                </div>
-              )}
             </div>
-          ) : (
-            <p className="ops-muted" style={{ marginTop: '1rem' }}>
-              Elegí un evento y buscá un socio del padrón para inscribir.
-            </p>
-          )}
-        </section>
 
-        <aside className="pool-side">
-          <section className="glass-card pool-panel">
-            <h3>Inscriptos del evento</h3>
-            {dayList.length === 0 ? (
-              <p className="ops-muted" style={{ marginTop: '0.65rem' }}>Todavía no hay inscripciones.</p>
-            ) : (
-              <ul className="pool-day-list">
-                {dayList.map((a) => (
-                  <li key={a.id}>
-                    <div>
-                      <strong>{a.kind === 'guest' ? a.guestName : (a.memberName || a.memberId)}</strong>
-                      <span>
-                        {a.kind === 'guest' ? `Invitado de ${a.memberName || a.memberId}` : 'Socio'}
-                        {' · '}
-                        {formatCurrency(a.amountPaid || 0)}
-                        {a.paymentMethod ? ` · ${a.paymentMethod === 'mercadopago' ? 'MP' : 'Efectivo'}` : ''}
-                      </span>
-                    </div>
-                    {typeof revokeEventRegistration === 'function' ? (
+            {showCreate ? (
+              <form
+                className="events-create"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setError('');
+                  const withZones = form.category === 'fiesta' && form.byZones;
+                  if (withZones) {
+                    const errors = validateZonesDraft(form.zones);
+                    if (errors.length) { setError(errors[0]); return; }
+                  }
+                  try {
+                    const created = await addClubEvent({
+                      ...form,
+                      zones: withZones ? form.zones : null,
+                      startsAt: new Date(form.startsAt).toISOString(),
+                    });
+                    if (created?.id) setSelectedEventId(created.id);
+                    setForm((f) => ({ ...f, title: '', description: '', zones: presetZones() }));
+                    setShowCreate(false);
+                    showFlash(withZones ? 'Evento creado con sus zonas' : 'Evento creado');
+                  } catch (err) {
+                    setError(err?.message || 'No se pudo crear el evento.');
+                  }
+                }}
+              >
+                <div className="form-group" style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
+                  <label className="form-label">Título</label>
+                  <input className="form-input" required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+                </div>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Categoría</label>
+                  <select className="form-input" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
+                    <option value="fiesta">Fiesta</option>
+                    <option value="deportes">Deportes</option>
+                    <option value="institucional">Institucional</option>
+                    <option value="hipica">Hípica</option>
+                  </select>
+                </div>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Inicio</label>
+                  <input type="datetime-local" className="form-input" required value={form.startsAt} onChange={(e) => setForm({ ...form, startsAt: e.target.value })} />
+                </div>
+                {form.category === 'fiesta' ? (
+                  <label className="fiesta-toggle" style={{ gridColumn: '1 / -1' }}>
+                    <input type="checkbox" checked={form.byZones} onChange={(e) => setForm({ ...form, byZones: e.target.checked })} />
+                    <span>
+                      <strong>Venta por zonas</strong>
+                      Mapa de mesas alrededor de la pileta: cada zona con su color, sus lugares y su precio.
+                    </span>
+                  </label>
+                ) : null}
+                {form.category === 'fiesta' && form.byZones ? (
+                  <div className="fiesta-create-zones" style={{ gridColumn: '1 / -1' }}>
+                    <div className="fiesta-bulk">
+                      <span>Para todas:</span>
+                      <input className="form-input" type="number" min="1" placeholder="Lugares" value={bulk.capacity} onChange={(e) => setBulk({ ...bulk, capacity: e.target.value })} aria-label="Lugares para todas las zonas" />
+                      <input className="form-input" type="number" min="0" placeholder="Precio por lugar" value={bulk.price} onChange={(e) => setBulk({ ...bulk, price: e.target.value })} aria-label="Precio por lugar para todas las zonas" />
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
-                        title="Revocar"
-                        onClick={() => revokeEventRegistration(a.id)}
+                        onClick={() => setForm({
+                          ...form,
+                          zones: form.zones.map((z) => ({
+                            ...z,
+                            capacity: bulk.capacity !== '' ? bulk.capacity : z.capacity,
+                            price: bulk.price !== '' ? bulk.price : z.price,
+                          })),
+                        })}
                       >
-                        <Trash2 size={13} />
+                        Aplicar
                       </button>
-                    ) : null}
+                    </div>
+                    <ul>
+                      {form.zones.map((z, i) => (
+                        <li key={z.code}>
+                          <span className="fiesta-dot" style={{ background: z.color }} aria-hidden="true" />
+                          <strong>{z.name}</strong>
+                          <small>{FIESTA_ZONE_PRESET.find((preset) => preset.code === z.code)?.colorName}</small>
+                          <input
+                            className="form-input"
+                            type="number"
+                            min="1"
+                            placeholder="Lugares"
+                            value={z.capacity}
+                            onChange={(e) => setForm({ ...form, zones: form.zones.map((row, idx) => (idx === i ? { ...row, capacity: e.target.value } : row)) })}
+                            aria-label={`Lugares de ${z.name}`}
+                          />
+                          <input
+                            className="form-input"
+                            type="number"
+                            min="0"
+                            placeholder="Precio"
+                            value={z.price}
+                            onChange={(e) => setForm({ ...form, zones: form.zones.map((row, idx) => (idx === i ? { ...row, price: e.target.value } : row)) })}
+                            aria-label={`Precio por lugar de ${z.name}`}
+                          />
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : (
+                  <>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">Cupo</label>
+                      <input type="number" min="1" className="form-input" value={form.capacity} onChange={(e) => setForm({ ...form, capacity: e.target.value })} />
+                    </div>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">Precio entrada</label>
+                      <input type="number" min="0" className="form-input" value={form.ticketPrice} onChange={(e) => setForm({ ...form, ticketPrice: e.target.value })} />
+                    </div>
+                  </>
+                )}
+                <div className="form-group" style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
+                  <label className="form-label">Descripción</label>
+                  <textarea className="form-input" rows={2} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+                </div>
+                <button type="submit" className="btn btn-primary btn-sm">Crear evento</button>
+              </form>
+            ) : null}
+
+            <label className="form-group" style={{ display: 'block', marginTop: '0.85rem', marginBottom: 0 }}>
+              <span className="form-label">Evento activo</span>
+              <select
+                className="form-input"
+                value={selectedEvent?.id || ''}
+                onChange={(e) => {
+                  setSelectedEventId(e.target.value);
+                  setError('');
+                }}
+              >
+                {clubEvents.map((ev) => {
+                  const used = countRegistrations(eventRegistrations, ev.id);
+                  return (
+                    <option key={ev.id} value={ev.id}>
+                      {ev.title} · {used}{ev.capacity ? `/${ev.capacity}` : ''} · {ev.ticketPrice > 0 ? formatCurrency(ev.ticketPrice) : 'Libre'}
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
+
+            {selectedEvent ? (
+              <div className="events-selected-meter">
+                <p className="ops-muted" style={{ margin: 0 }}>
+                  {new Date(selectedEvent.startsAt).toLocaleString('es-AR')}
+                  {selectedEvent.location ? ` · ${selectedEvent.location}` : ''}
+                  {' · '}
+                  Entrada {ticket > 0 ? formatCurrency(ticket) : 'libre'}
+                </p>
+                {selectedRow ? (
+                  <div
+                    className="events-occ-track events-occ-track--inline"
+                    role="meter"
+                    aria-label="Cupo del evento seleccionado"
+                    aria-valuemin={0}
+                    aria-valuemax={selectedRow.capacity || selectedRow.used || 0}
+                    aria-valuenow={selectedRow.used}
+                  >
+                    <span
+                      className="events-occ-fill"
+                      style={{
+                        width: `${selectedRow.occupancyPct != null
+                          ? Math.max(selectedRow.occupancyPct, selectedRow.used > 0 ? 6 : 0)
+                          : Math.min(100, selectedRow.used * 8)}%`,
+                        background: CATEGORY_TONE[selectedRow.category] || 'var(--primary-gold)',
+                      }}
+                    />
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+          </section>
+          <FiestaZonesBoard
+            event={selectedEvent}
+            registrations={eventRegistrations}
+            members={members}
+            sellZoneSeats={sellZoneSeats}
+            voidZoneSale={voidZoneSale}
+            saveEventZones={saveEventZones}
+          />
+        </>
+      ) : (
+        <div className="pool-layout">
+          <section className="glass-card pool-panel">
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <h3><PartyPopper size={16} /> Evento</h3>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowCreate((v) => !v)}>
+                <Plus size={14} /> {showCreate ? 'Cerrar alta' : 'Nuevo evento'}
+              </button>
+            </div>
+
+            {showCreate ? (
+              <form
+                className="events-create"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setError('');
+                  const withZones = form.category === 'fiesta' && form.byZones;
+                  if (withZones) {
+                    const errors = validateZonesDraft(form.zones);
+                    if (errors.length) { setError(errors[0]); return; }
+                  }
+                  try {
+                    const created = await addClubEvent({
+                      ...form,
+                      zones: withZones ? form.zones : null,
+                      startsAt: new Date(form.startsAt).toISOString(),
+                    });
+                    if (created?.id) setSelectedEventId(created.id);
+                    setForm((f) => ({ ...f, title: '', description: '', zones: presetZones() }));
+                    setShowCreate(false);
+                    showFlash(withZones ? 'Evento creado con sus zonas' : 'Evento creado');
+                  } catch (err) {
+                    setError(err?.message || 'No se pudo crear el evento.');
+                  }
+                }}
+              >
+                <div className="form-group" style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
+                  <label className="form-label">Título</label>
+                  <input className="form-input" required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+                </div>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Categoría</label>
+                  <select className="form-input" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
+                    <option value="fiesta">Fiesta</option>
+                    <option value="deportes">Deportes</option>
+                    <option value="institucional">Institucional</option>
+                    <option value="hipica">Hípica</option>
+                  </select>
+                </div>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Inicio</label>
+                  <input type="datetime-local" className="form-input" required value={form.startsAt} onChange={(e) => setForm({ ...form, startsAt: e.target.value })} />
+                </div>
+                {form.category === 'fiesta' ? (
+                  <label className="fiesta-toggle" style={{ gridColumn: '1 / -1' }}>
+                    <input type="checkbox" checked={form.byZones} onChange={(e) => setForm({ ...form, byZones: e.target.checked })} />
+                    <span>
+                      <strong>Venta por zonas</strong>
+                      Mapa de mesas alrededor de la pileta: cada zona con su color, sus lugares y su precio.
+                    </span>
+                  </label>
+                ) : null}
+                {form.category === 'fiesta' && form.byZones ? (
+                  <div className="fiesta-create-zones" style={{ gridColumn: '1 / -1' }}>
+                    <div className="fiesta-bulk">
+                      <span>Para todas:</span>
+                      <input className="form-input" type="number" min="1" placeholder="Lugares" value={bulk.capacity} onChange={(e) => setBulk({ ...bulk, capacity: e.target.value })} aria-label="Lugares para todas las zonas" />
+                      <input className="form-input" type="number" min="0" placeholder="Precio por lugar" value={bulk.price} onChange={(e) => setBulk({ ...bulk, price: e.target.value })} aria-label="Precio por lugar para todas las zonas" />
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => setForm({
+                          ...form,
+                          zones: form.zones.map((z) => ({
+                            ...z,
+                            capacity: bulk.capacity !== '' ? bulk.capacity : z.capacity,
+                            price: bulk.price !== '' ? bulk.price : z.price,
+                          })),
+                        })}
+                      >
+                        Aplicar
+                      </button>
+                    </div>
+                    <ul>
+                      {form.zones.map((z, i) => (
+                        <li key={z.code}>
+                          <span className="fiesta-dot" style={{ background: z.color }} aria-hidden="true" />
+                          <strong>{z.name}</strong>
+                          <small>{FIESTA_ZONE_PRESET.find((preset) => preset.code === z.code)?.colorName}</small>
+                          <input
+                            className="form-input"
+                            type="number"
+                            min="1"
+                            placeholder="Lugares"
+                            value={z.capacity}
+                            onChange={(e) => setForm({ ...form, zones: form.zones.map((row, idx) => (idx === i ? { ...row, capacity: e.target.value } : row)) })}
+                            aria-label={`Lugares de ${z.name}`}
+                          />
+                          <input
+                            className="form-input"
+                            type="number"
+                            min="0"
+                            placeholder="Precio"
+                            value={z.price}
+                            onChange={(e) => setForm({ ...form, zones: form.zones.map((row, idx) => (idx === i ? { ...row, price: e.target.value } : row)) })}
+                            aria-label={`Precio por lugar de ${z.name}`}
+                          />
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : (
+                  <>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">Cupo</label>
+                      <input type="number" min="1" className="form-input" value={form.capacity} onChange={(e) => setForm({ ...form, capacity: e.target.value })} />
+                    </div>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">Precio entrada</label>
+                      <input type="number" min="0" className="form-input" value={form.ticketPrice} onChange={(e) => setForm({ ...form, ticketPrice: e.target.value })} />
+                    </div>
+                  </>
+                )}
+                <div className="form-group" style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
+                  <label className="form-label">Descripción</label>
+                  <textarea className="form-input" rows={2} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+                </div>
+                <button type="submit" className="btn btn-primary btn-sm">Crear evento</button>
+              </form>
+            ) : null}
+
+            <label className="form-group" style={{ display: 'block', marginTop: '0.85rem', marginBottom: 0 }}>
+              <span className="form-label">Evento activo</span>
+              <select
+                className="form-input"
+                value={selectedEvent?.id || ''}
+                onChange={(e) => {
+                  setSelectedEventId(e.target.value);
+                  setError('');
+                }}
+              >
+                {clubEvents.map((ev) => {
+                  const used = countRegistrations(eventRegistrations, ev.id);
+                  return (
+                    <option key={ev.id} value={ev.id}>
+                      {ev.title} · {used}{ev.capacity ? `/${ev.capacity}` : ''} · {ev.ticketPrice > 0 ? formatCurrency(ev.ticketPrice) : 'Libre'}
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
+
+            {selectedEvent ? (
+              <div className="events-selected-meter">
+                <p className="ops-muted" style={{ margin: 0 }}>
+                  {new Date(selectedEvent.startsAt).toLocaleString('es-AR')}
+                  {selectedEvent.location ? ` · ${selectedEvent.location}` : ''}
+                  {' · '}
+                  Entrada {ticket > 0 ? formatCurrency(ticket) : 'libre'}
+                </p>
+                {selectedRow ? (
+                  <div
+                    className="events-occ-track events-occ-track--inline"
+                    role="meter"
+                    aria-label="Cupo del evento seleccionado"
+                    aria-valuemin={0}
+                    aria-valuemax={selectedRow.capacity || selectedRow.used || 0}
+                    aria-valuenow={selectedRow.used}
+                  >
+                    <span
+                      className="events-occ-fill"
+                      style={{
+                        width: `${selectedRow.occupancyPct != null
+                          ? Math.max(selectedRow.occupancyPct, selectedRow.used > 0 ? 6 : 0)
+                          : Math.min(100, selectedRow.used * 8)}%`,
+                        background: CATEGORY_TONE[selectedRow.category] || 'var(--primary-gold)',
+                      }}
+                    />
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            <h3 style={{ marginTop: '1.15rem' }}><Search size={16} /> Buscar socio</h3>
+            <div className="members-search-field" style={{ marginTop: '0.65rem' }}>
+              <Search size={18} className="members-search-icon" aria-hidden="true" />
+              <input
+                className="members-search-input"
+                placeholder="Nombre, Nº de socio o DNI…"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                autoComplete="off"
+              />
+              {query ? (
+                <button type="button" className="members-search-clear" onClick={() => setQuery('')} aria-label="Limpiar">
+                  <X size={14} />
+                </button>
+              ) : null}
+            </div>
+
+            {searchHits.length > 0 && (
+              <ul className="pool-search-hits">
+                {searchHits.map((m) => (
+                  <li key={m.memberId}>
+                    <button
+                      type="button"
+                      className={selectedId === m.memberId ? 'is-active' : ''}
+                      onClick={() => {
+                        setSelectedId(m.memberId);
+                        setQuery(m.name);
+                        setError('');
+                      }}
+                    >
+                      <strong>{m.name}</strong>
+                      <span>Nº {m.memberId} · {m.status === 'active' ? 'Activo' : m.status}</span>
+                    </button>
                   </li>
                 ))}
               </ul>
             )}
-          </section>
 
-          <section className="glass-card pool-panel">
-            <h3>Agenda</h3>
-            <ul className="events-agenda">
-              {clubEvents.slice(0, 6).map((ev) => {
-                const row = dash.byEvent.find((item) => item.id === ev.id);
-                const used = row?.used ?? countRegistrations(eventRegistrations, ev.id);
-                const pct = row?.occupancyPct ?? 0;
-                return (
-                  <li key={ev.id}>
+            {selected && selectedEvent ? (
+              <div className="pool-selected">
+                <header>
+                  <div>
+                    <h4 className="serif-font">{selected.name}</h4>
+                    <p>Nº {selected.memberId}</p>
+                  </div>
+                  {eval_.alreadyIn ? (
+                    <span className="pool-badge pool-badge--ok"><CheckCircle2 size={14} /> Inscripto</span>
+                  ) : (
+                    <span className="pool-badge"><UserCheck size={14} /> Seleccionado</span>
+                  )}
+                </header>
+
+                <div className="pool-checklist">
+                  <div className={`pool-check ${selected.status === 'active' ? 'is-ok' : 'is-bad'}`}>
+                    <strong>Estado del socio</strong>
+                    <span>{selected.status === 'active' ? 'Cuenta habilitada' : `Estado: ${selected.status}`}</span>
+                  </div>
+                  <div className={`pool-check ${eval_.alreadyIn ? 'is-ok' : ''}`}>
+                    <strong>Entrada</strong>
+                    <span>{ticket > 0 ? formatCurrency(ticket) : 'Sin cargo'} · por persona</span>
+                  </div>
+                  <div className="pool-check">
+                    <strong>Cupos del evento</strong>
+                    <span>
+                      {eval_.used}
+                      {eval_.capacity != null ? ` / ${eval_.capacity}` : ' (sin tope)'}
+                    </span>
+                  </div>
+                </div>
+
+                {!eval_.alreadyIn ? (
+                  <div className="pool-pay">
+                    <p className="ops-muted" style={{ margin: '0 0 0.55rem' }}>
+                      Al habilitar se registra la inscripción y, si hay precio, el cobro contable.
+                    </p>
+                    {ticket > 0 ? (
+                      <div className="pool-pay-methods">
+                        <button
+                          type="button"
+                          className={`pool-method ${payMethod === 'efectivo' ? 'is-active' : ''}`}
+                          onClick={() => setPayMethod('efectivo')}
+                        >
+                          <Banknote size={16} /> Efectivo
+                        </button>
+                        <button
+                          type="button"
+                          className={`pool-method ${payMethod === 'mercadopago' ? 'is-active' : ''}`}
+                          onClick={() => setPayMethod('mercadopago')}
+                        >
+                          <QrCode size={16} /> Mercado Pago
+                        </button>
+                      </div>
+                    ) : null}
+                    {ticket > 0 && payMethod === 'mercadopago' ? (
+                      <div className="pool-qr-box">
+                        <QRCodeSVG value={mpPayload || 'jockey-event'} size={148} level="M" includeMargin />
+                        <p>QR de entrada · {formatCurrency(ticket)}</p>
+                      </div>
+                    ) : null}
+                    {eval_.blockers.length > 0 ? (
+                      <ul className="pool-blockers">
+                        {eval_.blockers.map((b) => (
+                          <li key={b}><AlertTriangle size={13} /> {b}</li>
+                        ))}
+                      </ul>
+                    ) : null}
                     <button
                       type="button"
-                      className={selectedEvent?.id === ev.id ? 'is-active' : ''}
-                      onClick={() => setSelectedEventId(ev.id)}
+                      className="btn btn-primary"
+                      disabled={busy || !eval_.canEnable}
+                      onClick={handleEnableMember}
+                      style={{ width: '100%', marginTop: '0.65rem' }}
                     >
-                      <strong>{ev.title}</strong>
-                      <span>
-                        {new Date(ev.startsAt).toLocaleDateString('es-AR')} · {used}
-                        {ev.capacity ? `/${ev.capacity}` : ''}
-                        {row?.occupancyPct != null ? ` · ${row.occupancyPct}%` : ''}
-                      </span>
-                      <span className="events-occ-track events-occ-track--agenda" aria-hidden="true">
-                        <span
-                          className="events-occ-fill"
-                          style={{
-                            width: `${ev.capacity ? Math.max(pct, used > 0 ? 6 : 0) : Math.min(100, used * 8)}%`,
-                            background: CATEGORY_TONE[ev.category] || 'var(--primary-gold)',
-                          }}
-                        />
-                      </span>
+                      <UserCheck size={16} />
+                      {ticket > 0
+                        ? `Inscribir · ${formatCurrency(ticket)}`
+                        : 'Inscribir (sin cargo)'}
                     </button>
-                  </li>
-                );
-              })}
-            </ul>
+                  </div>
+                ) : (
+                  <div className="pool-guests">
+                    <h4><UserPlus size={15} /> Invitados del socio</h4>
+                    <p className="ops-muted">
+                      Hasta {DEFAULT_EVENT_SETTINGS.maxGuestsPerMember} · {ticket > 0 ? formatCurrency(ticket) : 'sin cargo'} c/u
+                    </p>
+                    {hostGuests.length > 0 ? (
+                      <ul className="pool-guest-list">
+                        {hostGuests.map((g) => (
+                          <li key={g.id}>
+                            <span>{g.guestName}</span>
+                            <span>{formatCurrency(g.amountPaid || 0)} · {g.paymentMethod || '—'}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="ops-muted">Sin invitados aún.</p>
+                    )}
+                    <div className="form-group" style={{ marginTop: '0.65rem', marginBottom: 0 }}>
+                      <label className="form-label">Nombre del invitado</label>
+                      <input
+                        className="form-input"
+                        value={guestName}
+                        onChange={(e) => setGuestName(e.target.value)}
+                        placeholder="Apellido y nombre"
+                      />
+                    </div>
+                    {ticket > 0 ? (
+                      <div className="pool-pay-methods" style={{ marginTop: '0.55rem' }}>
+                        <button
+                          type="button"
+                          className={`pool-method ${guestMethod === 'efectivo' ? 'is-active' : ''}`}
+                          onClick={() => setGuestMethod('efectivo')}
+                        >
+                          <Banknote size={16} /> Efectivo
+                        </button>
+                        <button
+                          type="button"
+                          className={`pool-method ${guestMethod === 'mercadopago' ? 'is-active' : ''}`}
+                          onClick={() => setGuestMethod('mercadopago')}
+                        >
+                          <QrCode size={16} /> Mercado Pago
+                        </button>
+                      </div>
+                    ) : null}
+                    {ticket > 0 && guestMethod === 'mercadopago' && guestName.trim() ? (
+                      <div className="pool-qr-box">
+                        <QRCodeSVG value={guestMpPayload || 'jockey-event-guest'} size={132} level="M" includeMargin />
+                        <p>QR invitado · {formatCurrency(ticket)}</p>
+                      </div>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={busy || !guestName.trim() || hostGuests.length >= DEFAULT_EVENT_SETTINGS.maxGuestsPerMember}
+                      onClick={handleEnableGuest}
+                      style={{ width: '100%', marginTop: '0.65rem' }}
+                    >
+                      <UserPlus size={16} />
+                      {ticket > 0
+                        ? `Sumar invitado · ${formatCurrency(ticket)}`
+                        : 'Sumar invitado'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <p className="ops-muted" style={{ marginTop: '1rem' }}>
+                Elegí un evento y buscá un socio del padrón para inscribir.
+              </p>
+            )}
           </section>
-        </aside>
-      </div>
+
+          <aside className="pool-side">
+            <section className="glass-card pool-panel">
+              <h3>Inscriptos del evento</h3>
+              {dayList.length === 0 ? (
+                <p className="ops-muted" style={{ marginTop: '0.65rem' }}>Todavía no hay inscripciones.</p>
+              ) : (
+                <ul className="pool-day-list">
+                  {dayList.map((a) => (
+                    <li key={a.id}>
+                      <div>
+                        <strong>{a.kind === 'guest' ? a.guestName : (a.memberName || a.memberId)}</strong>
+                        <span>
+                          {a.kind === 'guest' ? `Invitado de ${a.memberName || a.memberId}` : 'Socio'}
+                          {' · '}
+                          {formatCurrency(a.amountPaid || 0)}
+                          {a.paymentMethod ? ` · ${a.paymentMethod === 'mercadopago' ? 'MP' : 'Efectivo'}` : ''}
+                        </span>
+                      </div>
+                      {typeof revokeEventRegistration === 'function' ? (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          title="Revocar"
+                          onClick={() => revokeEventRegistration(a.id)}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            <section className="glass-card pool-panel">
+              <h3>Agenda</h3>
+              <ul className="events-agenda">
+                {clubEvents.slice(0, 6).map((ev) => {
+                  const row = dash.byEvent.find((item) => item.id === ev.id);
+                  const used = row?.used ?? countRegistrations(eventRegistrations, ev.id);
+                  const pct = row?.occupancyPct ?? 0;
+                  return (
+                    <li key={ev.id}>
+                      <button
+                        type="button"
+                        className={selectedEvent?.id === ev.id ? 'is-active' : ''}
+                        onClick={() => setSelectedEventId(ev.id)}
+                      >
+                        <strong>{ev.title}</strong>
+                        <span>
+                          {new Date(ev.startsAt).toLocaleDateString('es-AR')} · {used}
+                          {ev.capacity ? `/${ev.capacity}` : ''}
+                          {row?.occupancyPct != null ? ` · ${row.occupancyPct}%` : ''}
+                        </span>
+                        <span className="events-occ-track events-occ-track--agenda" aria-hidden="true">
+                          <span
+                            className="events-occ-fill"
+                            style={{
+                              width: `${ev.capacity ? Math.max(pct, used > 0 ? 6 : 0) : Math.min(100, used * 8)}%`,
+                              background: CATEGORY_TONE[ev.category] || 'var(--primary-gold)',
+                            }}
+                          />
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          </aside>
+        </div>
+      )}
     </div>
   );
 }

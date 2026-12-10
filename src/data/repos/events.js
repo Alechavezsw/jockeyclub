@@ -4,7 +4,7 @@ import { isUuid, sb } from './shared.js';
 
 // ---- Events / Alerts ----
 export async function listClubEvents() {
-  const rows = await unwrap(sb().from('club_events').select('*').order('starts_at', { ascending: false }));
+  const rows = await unwrap(sb().from('club_events').select('*, club_event_zones(*)').order('starts_at', { ascending: false }));
   return (rows || []).map(M.clubEventFromRow);
 }
 
@@ -22,7 +22,7 @@ export async function upsertClubEvent(ev) {
     status: ev.status || 'draft',
     cover_image_url: ev.coverImageUrl || null,
   };
-  if (ev.id && String(ev.id).includes('-')) {
+  if (isUuid(ev.id)) {
     const saved = await unwrap(sb().from('club_events').update(row).eq('id', ev.id).select().single());
     return M.clubEventFromRow(saved);
   }
@@ -32,15 +32,41 @@ export async function upsertClubEvent(ev) {
 
 export async function listEventRegistrations() {
   const rows = await unwrap(sb().from('event_registrations').select('*'));
-  return (rows || []).map((r) => ({
-    id: r.id,
-    eventId: r.event_id,
-    memberId: r.member_id,
-    guestName: r.guest_name,
-    guestsCount: r.guests_count,
-    amountPaid: Number(r.amount_paid) || 0,
-    paymentStatus: r.payment_status,
-  }));
+  return (rows || []).map(M.eventRegistrationFromRow);
+}
+
+export async function saveFiestaZones(eventId, zones) {
+  const rows = await unwrap(
+    sb().rpc('guardar_zonas_fiesta', { p_event: eventId, p_zones: zones }),
+    'No se pudieron guardar las zonas',
+  );
+  return (rows || []).map(M.clubEventZoneFromRow);
+}
+
+export async function sellFiestaSeats({ requestId, eventId, zoneId, titularId, attendees, paymentMethod, total }) {
+  const row = await unwrap(
+    sb().rpc('vender_lugares_fiesta', {
+      p_request_id: requestId,
+      p_event: eventId,
+      p_zone: zoneId,
+      p_titular: titularId,
+      p_attendees: attendees.map((p) => (p.kind === 'socio'
+        ? { kind: 'socio', memberId: p.memberId }
+        : { kind: 'invitado', name: p.name })),
+      p_payment_method: paymentMethod,
+      p_total: total,
+    }),
+    'No se pudo registrar la venta',
+  );
+  return M.eventRegistrationFromRow(row);
+}
+
+export async function voidFiestaSale(registrationId, reason) {
+  const row = await unwrap(
+    sb().rpc('anular_lugares_fiesta', { p_registration: registrationId, p_reason: reason }),
+    'No se pudo anular la venta',
+  );
+  return M.eventRegistrationFromRow(row);
 }
 
 export async function listAlerts({ limit } = {}) {

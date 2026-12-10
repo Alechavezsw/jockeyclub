@@ -977,6 +977,44 @@ export function clubEventFromRow(row) {
     ticketPrice: Number(row.ticket_price) || 0,
     status: row.status,
     coverImageUrl: row.cover_image_url,
+    incomeAccountId: row.income_account_id || null,
+    zones: (row.club_event_zones || []).map(clubEventZoneFromRow).sort((a, b) => a.code - b.code),
+  };
+}
+
+export function clubEventZoneFromRow(row) {
+  return {
+    id: row.id,
+    eventId: row.event_id,
+    code: Number(row.code),
+    name: row.name,
+    color: row.color,
+    capacity: Number(row.capacity) || 0,
+    price: Number(row.price) || 0,
+  };
+}
+
+export function eventRegistrationFromRow(r) {
+  if (!r) return null;
+  return {
+    id: r.id,
+    eventId: r.event_id,
+    memberId: r.member_id,
+    zoneId: r.zone_id || null,
+    attendees: Array.isArray(r.attendees) ? r.attendees : [],
+    kind: r.guest_name ? 'guest' : 'member',
+    guestName: r.guest_name,
+    guestsCount: r.guests_count,
+    amountPaid: Number(r.amount_paid) || 0,
+    paymentStatus: r.payment_status,
+    paymentMethod: r.payment_method || null,
+    status: r.status || 'active',
+    registeredAt: r.registered_at,
+    revokedAt: r.revoked_at || null,
+    revokeReason: r.revoke_reason || null,
+    journalEntryId: r.journal_entry_id || null,
+    notes: r.notes || '',
+    alreadyApplied: Boolean(r.alreadyApplied),
   };
 }
 
