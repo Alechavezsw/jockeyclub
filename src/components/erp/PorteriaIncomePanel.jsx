@@ -11,7 +11,7 @@ import {
   PORTERIA_TABLE_PAGE_SIZE,
 } from '../../domain/accounting/otherIncomes';
 import { poolGuestQuote } from '../../domain/pool/poolAccess';
-import { SHIFT_CATEGORIES, SHIFT_METHODS, shiftBreakdown } from '../../domain/accounting/porterShift';
+import { SHIFT_CATEGORIES, SHIFT_METHODS, shiftBreakdown, parseShiftValue, formatShiftValue } from '../../domain/accounting/porterShift';
 import { downloadPorteriaIncomeReceiptPdf } from '../../domain/accounting/exportPorteriaIncomeReceiptPdf';
 import { repos } from '../../data/bootstrap';
 import { formatInstantAR, todayAR } from '../../lib/arDate';
@@ -110,8 +110,21 @@ export default function PorteriaIncomePanel({
     return () => { cancelled = true; };
   }, [rendererId, rendererName, rendererIsPorter]);
 
-  let shift;
-  try { shift = shiftBreakdown(values, poolSettings); } catch { shift = null; }
+  let shift, amountError = '';
+  try { shift = shiftBreakdown(values, poolSettings); }
+  catch (err) { shift = null; amountError = err.message; }
+
+  function changeValue(category, method, input) {
+    setValues(prev => ({ ...prev, [category]: { ...prev[category], [method]: input } }));
+    setError('');
+    setOk('');
+  }
+
+  function normalizeValue(category, method, input, quantity) {
+    if (!input.trim()) return;
+    try { changeValue(category, method, formatShiftValue(parseShiftValue(input, { quantity }))); }
+    catch { /* Dejar el texto y mostrar la validación, nunca convertirlo a cero. */ }
+  }
   const selectedPorter = porters.find((row) => row.id === porterId) || null;
   const whoReceives = String(receiverName || rendererName || '').trim();
 
@@ -136,6 +149,10 @@ export default function PorteriaIncomePanel({
     const name = String(selectedPorter?.fullName || '').trim();
     if (!selectedPorter || !name) {
       setError('Elegí el portero que rinde.');
+      return;
+    }
+    if (amountError) {
+      setError(amountError);
       return;
     }
     if (!shift?.amount) {
@@ -221,6 +238,9 @@ export default function PorteriaIncomePanel({
           <input className="form-input" required value={bookNumber} onChange={e => setBookNumber(e.target.value)} /></label>
         </div>
         {whoReceives && <p className="shift-receiver">Recibe en Administración · {whoReceives}</p>}
+        <p id="porter-amount-format" className="shift-format-hint">
+          Importes: 150000 o 150.000,50. Punto para miles, coma para centavos.
+        </p>
         <div className="shift-sales">
         {Object.entries(SHIFT_CATEGORIES).filter(([key]) => key !== 'other' || showOther).map(([key, label]) => {
           const guest = key === 'guestWithout' || key === 'guestWith';
@@ -230,12 +250,14 @@ export default function PorteriaIncomePanel({
             <div className="shift-methods">{Object.entries(SHIFT_METHODS).map(([method, title]) => (
               <label key={method} className="gate-income-field"><span>{title}</span>
                 <span className="shift-unit-input">
-                <input className="form-input" type="number" min="0" step={guest ? 1 : 0.01}
-                  inputMode={guest ? 'numeric' : 'decimal'} aria-label={label + ' · ' + title} placeholder="0"
-                  value={values[key]?.[method] ?? ''} onChange={e => {
-                    const input = e.target.value;
-                    setValues(prev => ({ ...prev, [key]: { ...prev[key], [method]: input } }));
-                  }} />
+                <input className="form-input" type="text"
+                  inputMode={guest ? 'numeric' : 'decimal'} autoComplete="off"
+                  aria-label={label + ' · ' + title}
+                  aria-describedby={guest ? undefined : 'porter-amount-format'}
+                  aria-invalid={(() => { try { parseShiftValue(values[key]?.[method],{quantity:guest}); return false; } catch { return true; } })()}
+                  placeholder="0" value={values[key]?.[method] ?? ''}
+                  onChange={e => changeValue(key,method,e.target.value)}
+                  onBlur={e => normalizeValue(key,method,e.target.value,guest)} />
                 <span aria-hidden="true">{guest ? 'entradas' : 'pesos'}</span>
                 </span>
               </label>
@@ -250,10 +272,10 @@ export default function PorteriaIncomePanel({
           {Object.entries(SHIFT_METHODS).map(([key, label]) => <div key={key}>{key === 'efectivo' ? 'Efectivo a recibir' : label}<strong>{shift ? formatCurrency(shift.totals[key]) : '—'}</strong></div>)}
           <div>Total del turno<strong>{shift ? formatCurrency(shift.amount) : '—'}</strong></div>
         </div>
-        {error ? <p className="gate-income-error" role="alert">{error}</p> : null}
+        {amountError || error ? <p className="gate-income-error" role="alert">{amountError || error}</p> : null}
         {ok ? <p className="gate-income-ok" role="status">{ok}</p> : null}
 
-        <button type="submit" className="btn btn-primary" disabled={busy}>
+        <button type="submit" className="btn btn-primary" disabled={busy || Boolean(amountError)}>
           {busy ? 'Registrando…' : 'Registrar rendición'}
         </button>
         </fieldset>
