@@ -10,6 +10,7 @@ import {
   paymentStatus,
 } from "../_shared/mpSettlement.js";
 import { settleSubscriptionCharge } from "../_shared/mpSubscriptionCharge.js";
+import { reconcileSubscriptions } from "../_shared/mpSubscriptionReconcile.js";
 import { settleMpReceipt } from "../_shared/mpReceiptJob.js";
 import { deliverMpReceipt, mpReceiptDeliverableEmail, mpReceiptMoney } from "../_shared/mpReceiptDelivery.ts";
 
@@ -299,6 +300,10 @@ async function repairPendingIntents(admin: Admin, token: string, body: Record<st
     ? body.merchantOrderIds.map((id) => String(id || "").trim()).filter(Boolean)
     : [];
 
+  const preapprovalIds = Array.isArray(body.preapprovalIds)
+    ? body.preapprovalIds.map((id) => String(id || "").trim()).filter(Boolean)
+    : [];
+
   const qrOrderIds = Array.isArray(body.qrOrderIds)
     ? body.qrOrderIds.map((id) => String(id || "").trim()).filter(Boolean) : [];
   for (const id of qrOrderIds) {
@@ -323,7 +328,7 @@ async function repairPendingIntents(admin: Admin, token: string, body: Record<st
     }
   }
 
-  if (!paymentIds.length && !merchantOrderIds.length && !qrOrderIds.length) {
+  if (!paymentIds.length && !merchantOrderIds.length && !qrOrderIds.length && !preapprovalIds.length && body.subscriptions !== true) {
     const { data: pending } = await admin
       .from("mp_intents")
       .select("id, kind, amount, status, applied_at, preference_id, created_at, meta")
@@ -332,6 +337,8 @@ async function repairPendingIntents(admin: Admin, token: string, body: Record<st
       .order("created_at", { ascending: false })
       .limit(40);
     for (const intent of pending || []) {
+      // Las adhesiones no tienen pago propio: las reconcilia reconcileSubscriptions.
+      if (String(intent.kind || "").toLowerCase() === "subscription") continue;
       try {
         if (intent.meta?.channel === "onsite" && /^ord/i.test(String(intent.preference_id || ""))) {
           results.push({intentId:intent.id,...await applyQrOrder(admin,token,String(intent.preference_id),String(intent.id))});
@@ -367,6 +374,28 @@ async function repairPendingIntents(admin: Admin, token: string, body: Record<st
         });
       }
     }
+  }
+
+  // Sin ids, el repair también barre las adhesiones al débito; con ids, solo si se piden.
+  const sweep = !paymentIds.length && !merchantOrderIds.length && !qrOrderIds.length;
+  if (sweep || preapprovalIds.length || body.subscriptions === true) {
+    const subscriptions = await reconcileSubscriptions({
+      admin,
+      mpGet: (path: string) => mpGet(path, token),
+      preapprovalIds,
+      settleCharge: (remoteId: string, pay: Record<string, unknown>) => settleSubscriptionCharge({
+        admin,
+        remoteId,
+        pay,
+        applyCheckoutPayment: (intentId, providerId, status, paidAmount, currency) => (
+          applyCheckoutPayment(admin, intentId, providerId, status, paidAmount, currency)
+        ),
+        notifyDebitFailed: (subscription, info) => (
+          notifyDebitFailed(admin, subscription, info)
+        ),
+      }),
+    });
+    for (const row of subscriptions) results.push({ subscription: true, ...row });
   }
 
   return { ok: true, kind: "repair", count: results.length, results };
