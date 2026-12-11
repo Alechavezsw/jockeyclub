@@ -7,6 +7,7 @@ import {
   isMemberBillingActive,
   memberCoveredDueOns,
   memberJoinMonthKey,
+  tennisEnrollmentChargeIssuedForPeriod,
 } from '../members/dues';
 import { attachHouseholdToMembers, isTitularMember } from '../members/households';
 import { isSocialBillingExcluded } from '../members/socialBillingExclusion';
@@ -173,9 +174,7 @@ export function prepareFeePeriodDraft(list = [], periodId, members = [], today =
   const discountRules = resolveDiscountRules(meta?.discountRules);
   const memberUpdates = buildFeePeriodCharges(members, period, when, discountRules);
   const packLines = feePackLinesFromMembers(billed, periodDate, when);
-  const packTotal = memberUpdates.length
-    ? memberUpdates.reduce((sum, row) => sum + (Number(row.addAmount) || 0), 0)
-    : packLines.reduce((sum, row) => sum + (Number(row.total) || 0), 0);
+  const packTotal = memberUpdates.reduce((sum, row) => sum + (Number(row.addAmount) || 0), 0);
   const surcharges = resolvePackSurcharges(period, period.pack);
   const nextPeriod = {
     ...period,
@@ -456,7 +455,7 @@ export function buildFeePeriodCharges(members = [], period, today = new Date(), 
       || prepaidMeta.has(dueOn)
       || adminFull
       || (/^\d{4}-\d{2}$/.test(coveredThrough) && periodKey <= coveredThrough);
-    return duesChargeSlicesForMember(member, periodDate, { rules })
+    return duesChargeSlicesForMember(member, periodDate, { rules, excludeIssuedTennisEnrollment: true })
       // Excluir solo la cuota social nueva; conservar los adicionales.
       .filter((slice) => !isSocialBillingExcluded(member, periodKey) || isAddOnDuesTierId(slice.tierId))
       .filter((slice) => !commissionHome || isAddOnDuesTierId(slice.tierId))
@@ -495,9 +494,7 @@ export function refreshFeePeriodWithDiscounts(period, members = [], meta = {}, t
   const billed = attachHouseholdToMembers(members);
   const periodDate = feePeriodChargeDay(period);
   const packLines = feePackLinesFromMembers(billed, periodDate, today);
-  const packTotal = nextCharges.length
-    ? nextCharges.reduce((sum, row) => sum + (Number(row.addAmount) || 0), 0)
-    : packLines.reduce((sum, row) => sum + (Number(row.total) || 0), 0);
+  const packTotal = nextCharges.reduce((sum, row) => sum + (Number(row.addAmount) || 0), 0);
 
   const prevTotal = Number(period.amount) || Number(period.pack?.total) || 0;
   const sameCharges = JSON.stringify(prevCharges) === JSON.stringify(nextCharges);
@@ -583,9 +580,7 @@ export function liquidateFeePeriod(list = [], periodId, members = [], today = ne
   const charges = buildFeePeriodCharges(members, period, today, discountRules);
   const packLines = feePackLinesFromMembers(billed, periodDate, today);
   // Total = suma de cargos (ya con bonificaciones), no holders × tarifa bruta.
-  const packTotal = charges.length
-    ? charges.reduce((sum, row) => sum + (Number(row.addAmount) || 0), 0)
-    : packLines.reduce((sum, row) => sum + (Number(row.total) || 0), 0);
+  const packTotal = charges.reduce((sum, row) => sum + (Number(row.addAmount) || 0), 0);
   const by = String(meta?.by || '').trim() || null;
   const byId = meta?.byId ? String(meta.byId) : null;
 
@@ -593,7 +588,7 @@ export function liquidateFeePeriod(list = [], periodId, members = [], today = ne
   const nextPeriod = {
     ...period,
     status: 'pending',
-    amount: packTotal || Number(period.amount) || 0,
+    amount: packTotal,
     generatedAt: iso,
     availableAt,
     accessinId: period.accessinId || Number(String(Date.now()).slice(-4)),
@@ -608,7 +603,7 @@ export function liquidateFeePeriod(list = [], periodId, members = [], today = ne
       history: [...history, {
         type: 'generated',
         at: new Date().toISOString(),
-        amount: packTotal || Number(period.amount) || 0,
+        amount: packTotal,
         availableAt,
         status: 'pending',
         ...(by ? { by } : {}),
@@ -784,6 +779,7 @@ export function feePackLinesFromMembers(members = [], periodDate = new Date(), t
       .filter(Boolean);
     [...new Set(ids)]
       .filter((id) => !isSocialBillingExcluded(member, todayAR(periodDate).slice(0, 7)) || isAddOnDuesTierId(id))
+      .filter((id) => id !== 'abono_tenis' || !tennisEnrollmentChargeIssuedForPeriod(member, periodDate))
       .forEach(add);
   }
   return [...buckets.values()]

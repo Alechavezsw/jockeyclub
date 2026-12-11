@@ -17,6 +17,14 @@ transacción. No registra un pago. Repetir la solicitud, abrir dos pantallas o
 intentar agregar un abono ya registrado no vuelve a generar el cargo. Los períodos
 pagados o cubiertos administrativamente se conservan.
 
+Cuando el alta emite el primer cargo, guarda el período y la prueba
+`tennisEnrollment.createdCharge = true`. La liquidación de ese mismo mes excluye
+solo ese abono ya emitido, incluida la actualización de borradores. La cuota
+social conserva su cálculo y el mes siguiente vuelve a liquidar tenis normalmente.
+Un cálculo de cargos vacío tiene total cero; no recupera importes anteriores.
+Si una liquidación pendiente ya contiene un abono positivo de ese socio y mes,
+el alta pide procesarla o corregirla antes de crear otro cargo. No cambia su pack.
+
 ## Titulares e integrantes
 
 Las altas nuevas tienen `meta.tennisBillingOwner = "member"`: el abono se liquida
@@ -52,7 +60,8 @@ botón de pago, el alta, la selección de cuenta, el refresco y los errores de l
 La prueba de liquidación compara la función mensual real con la liquidación manual.
 
 Orden de publicación: aplicar
-`20261211150318_tenis_portal_y_altas.sql`, publicar `auto-fee-liquidation` con el
+`20261211150318_tenis_portal_y_altas.sql` y
+`20261211154149_tenis_alta_marca_cargo_inicial.sql`, publicar `auto-fee-liquidation` con el
 procedimiento oficial de Edge Functions y publicar la interfaz del mismo cambio.
 La función de alta no se debe habilitar en la interfaz mientras el liquidador
 mensual no reconozca el titular deportivo personal.

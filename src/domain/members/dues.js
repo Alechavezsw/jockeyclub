@@ -149,6 +149,16 @@ export function billsTennisOnOwnAccount(member) {
   return (member?.tennisBillingOwner ?? member?.meta?.tennisBillingOwner) === 'member';
 }
 
+/** El alta ya emitió el abono de este mes; no volver a liquidarlo. */
+export function tennisEnrollmentChargeIssuedForPeriod(member, on) {
+  const enrollment = Object.hasOwn(member || {}, 'tennisEnrollment')
+    ? member.tennisEnrollment : member?.meta?.tennisEnrollment;
+  const period = String(enrollment?.period || '');
+  const requested = on instanceof Date ? todayAR(on).slice(0, 7) : String(on || '').slice(0, 7);
+  return enrollment?.createdCharge === true
+    && /^\d{4}-(0[1-9]|1[0-2])$/.test(period) && period === requested;
+}
+
 /**
  * Monto mensual del abono tenis de esta ficha ($ 12.000 en lift / oct).
  * No incluye el tenis de otros del hogar (cada fila del padrón tenis es una persona).
@@ -1608,16 +1618,21 @@ export function duesChargeSlicesForMember(member, on = new Date(), options = {})
   const addOnsOnly = dependent || isDuesExemptMember(member);
   if (addOnsOnly && scope === 'social') return [];
   const slices = new Map();
+  const addSlice = (person, id) => {
+    if (options.excludeIssuedTennisEnrollment && isTennisAbonoTierId(id)
+      && tennisEnrollmentChargeIssuedForPeriod(person, on)) return;
+    pushChargeSlice(slices, person, id, on, rules);
+  };
   const effectiveScope = addOnsOnly ? 'addon' : scope;
   if (effectiveScope !== 'addon') {
     for (const id of billedTierIds(member)) {
       if (effectiveScope === 'social' && isAddOnDuesTierId(id)) continue;
-      pushChargeSlice(slices, member, id, on, rules);
+      addSlice(member, id);
     }
   } else {
     for (const id of billedTierIds(member)) {
       if (!isAddOnDuesTierId(id)) continue;
-      pushChargeSlice(slices, member, id, on, rules);
+      addSlice(member, id);
     }
   }
   if (!dependent && effectiveScope !== 'social') {
@@ -1626,7 +1641,7 @@ export function duesChargeSlicesForMember(member, on = new Date(), options = {})
       const person = asDiscountPerson(row, member);
       for (const id of billedTierIds(person)) {
         if (!isAddOnDuesTierId(id)) continue;
-        pushChargeSlice(slices, person, id, on, rules);
+        addSlice(person, id);
       }
     }
   }

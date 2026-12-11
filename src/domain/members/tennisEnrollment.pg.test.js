@@ -8,6 +8,7 @@ import { startEmbeddedPostgres, stopEmbeddedPostgres } from '../../test/embedded
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const migration = name => read(`../../../supabase/migrations/${name}.sql`);
 const enrollmentSql = migration('20261211150318_tenis_portal_y_altas');
+const enrollmentChargeSql = migration('20261211154149_tenis_alta_marca_cargo_inicial');
 const admin = { id: randomUUID(), capabilities: ['members.read', 'members.write'] };
 const reader = { id: randomUUID(), capabilities: ['members.read'] };
 const cashier = { id: randomUUID(), capabilities: ['members.read', 'payments.write'] };
@@ -97,6 +98,8 @@ beforeAll(async () => {
       add date_label text default '', add description text default '', add source text default 'manual';
     alter table public.audit_logs add actor_id uuid, add created_at timestamptz default now();
     create table public.app_settings(key text primary key,value jsonb not null);
+    create table public.fee_period_closures(id text primary key,year integer not null,month integer not null,
+      status text not null,pack jsonb,unique(year,month));
     create table public.fee_ledger_accounts(id text primary key,name text,balance numeric default 0,
       is_active boolean default true,updated_at timestamptz default now());
     insert into public.fee_ledger_accounts(id,name) values('fca-social','Social'),('fca-abono_tenis','Abonos de tenis');
@@ -132,6 +135,7 @@ beforeAll(async () => {
   await query(`create trigger test_member_balance before insert or update on public.members
     for each row execute function public.keep_member_dues_balance()`);
   await query(enrollmentSql);
+  await query(enrollmentChargeSql);
 }, 120000);
 afterAll(async () => { if (db) await stopEmbeddedPostgres(db); }, 60000);
 
@@ -232,7 +236,8 @@ describe('Alta de tenis: libro propio, permisos e idempotencia', () => {
     expect(result.member).not.toHaveProperty('credential_token');
     expect(result.member.meta).toMatchObject({ familyPrincipalNumber: 'PRINCIPAL-TEST', familyGroupName: 'Familia de prueba',
       creditBalance: 5000, paidMonths: ['2026-11'], administrativeDecision: { reference: 'TEST-ONLY', approved: true },
-      cuotaCategories: ['SOCIO INDIVIDUAL', 'ABONO TENIS'], tennisBillingOwner: 'member' });
+      cuotaCategories: ['SOCIO INDIVIDUAL', 'ABONO TENIS'], tennisBillingOwner: 'member',
+      tennisEnrollment: { period: '2026-12', createdCharge: true } });
     expect(result.member.disciplines).toEqual(['Hockey', 'Tenis']);
     expect(after.member.outstanding_balance).toBe(before.member.outstanding_balance + 12000);
     expect(after.member.next_due_date).toBe(before.member.next_due_date);
@@ -275,6 +280,7 @@ describe('Alta de tenis: libro propio, permisos e idempotencia', () => {
     expect(after.entries).toHaveLength(1);
     expect(after.periods).toEqual([{ member_id: own.id, due_on: '2026-12-10', capital: 12000, capital_open: 12000, late_base: 0 }]);
     expect(after.member.meta.cuotaCategories.filter(category => category === 'ABONO TENIS')).toHaveLength(1);
+    expect(after.member.meta.tennisEnrollment).toMatchObject({ period: '2026-12', createdCharge: true });
     expect(after.member.disciplines).toEqual(['Tenis']);
   });
 
@@ -289,7 +295,7 @@ describe('Alta de tenis: libro propio, permisos e idempotencia', () => {
     await query('update public.member_dues_periods set capital_open=0 where member_id=$1', [own.id]);
     const replay = await enroll(own, { key });
     expect(replay).toMatchObject({ idempotent: true, createdCharge: false, amount: 0, pendingAmount: 0,
-      member: { outstanding_balance: 0 } });
+      member: { outstanding_balance: 0, meta: { tennisEnrollment: { period: '2026-12', createdCharge: true } } } });
     expect(replay.feeLedgerLines[0].pending).toBe(0);
     expect((await state(own.id)).audits).toBe(1);
     const otherBefore = await state(other.id);
@@ -303,6 +309,7 @@ describe('Alta de tenis: libro propio, permisos e idempotencia', () => {
     const result = await enroll(own);
     const after = await state(own.id);
     expect(result).toMatchObject({ alreadyEnrolled: true, createdCharge: false, amount: 0, pendingAmount: 0 });
+    expect(result.member.meta.tennisEnrollment).toMatchObject({ period: '2026-12', createdCharge: false });
     expect(after.entries).toEqual(before.entries);
     expect(after.periods).toEqual(before.periods);
     expect(after.lines).toEqual(before.lines);
@@ -325,7 +332,86 @@ describe('Alta de tenis: libro propio, permisos e idempotencia', () => {
     const own = await member({ social: 0, withPeriod: false, meta: { cuotaCategories: ['ABONO TENIS'] } });
     const result = await enroll(own);
     expect(result).toMatchObject({ alreadyEnrolled: true, createdCharge: false, amount: 0, pendingAmount: 0, feeLedgerLines: [] });
+    expect(result.member.meta.tennisEnrollment).toMatchObject({ period: '2026-12', createdCharge: false });
     expect(await state(own.id)).toMatchObject({ entries: [], periods: [], lines: [], member: { outstanding_balance: 0 } });
+  });
+
+  it('un alta anterior sin nuevo cargo conserva su período y no marca el mes actual como liquidado', async () => {
+    const previous = { period: '2026-11', createdCharge: true, idempotencyKey: 'previous-enrollment',
+      at: '2026-11-05T12:00:00-03:00', by: admin.id };
+    const own = await member({ social: 0, withPeriod: false, meta: {
+      cuotaCategories: ['ABONO TENIS'], tennisEnrollment: previous,
+    } });
+    const result = await enroll(own);
+    expect(result).toMatchObject({ createdCharge: false, amount: 0, alreadyEnrolled: true });
+    expect(result.member.meta.tennisEnrollment).toEqual(previous);
+    expect(await state(own.id)).toMatchObject({ entries: [], periods: [], lines: [] });
+  });
+
+  it('una re-alta con cargo nuevo marca ese período y conserva la marca anterior en auditoría', async () => {
+    const previous = { period: '2026-11', createdCharge: true, idempotencyKey: 'previous-enrollment' };
+    const own = await member({ social: 0, withPeriod: false, meta: { tennisEnrollment: previous } });
+    const result = await enroll(own);
+    expect(result).toMatchObject({ createdCharge: true, amount: 12000,
+      member: { meta: { tennisEnrollment: { period: '2026-12', createdCharge: true } } } });
+    const audit = (await query("select payload#>'{before,meta,tennisEnrollment}' as previous from public.audit_logs where entity_id=$1 and action='tennis.enroll'", [own.id])).rows[0];
+    expect(audit.previous).toEqual(previous);
+    expect((await state(own.id)).entries).toHaveLength(1);
+  });
+
+  it('rechaza el abono propio ya incluido en una liquidación pendiente sin dejar cambios parciales', async () => {
+    const own = await member();
+    const before = await state(own.id);
+    const pack = { charges: [{ memberId: own.member_number, tierId: 'abono_tenis', addAmount: 12000 }] };
+    const periodId = `pending:${randomUUID()}`;
+    await query('insert into public.fee_period_closures(id,year,month,status,pack) values($1,2026,12,\'pending\',$2)', [periodId, pack]);
+    const balance = (await query("select balance from public.fee_ledger_accounts where id='fca-abono_tenis'")).rows[0].balance;
+    try {
+      await expect(enroll(own)).rejects.toThrow(/ya está incluido en una liquidación pendiente/);
+      expect(await state(own.id)).toEqual(before);
+      expect((await query('select pack from public.fee_period_closures where id=$1', [periodId])).rows[0].pack).toEqual(pack);
+      expect((await query("select balance from public.fee_ledger_accounts where id='fca-abono_tenis'")).rows[0].balance).toBe(balance);
+    } finally {
+      await query('delete from public.fee_period_closures where id=$1', [periodId]);
+    }
+  });
+
+  it.each([
+    ['otra cuenta', { memberId: 'OTRA-CUENTA' }],
+    ['cuota social', { tierId: 'socio_individual' }],
+    ['otro mes', {}, { month: 11 }],
+    ['otro año', {}, { year: 2027 }],
+    ['importe cero', { addAmount: 0 }],
+    ['importe negativo', { addAmount: -12000 }],
+    ['borrador', {}, { status: 'draft' }],
+    ['procesada', {}, { status: 'processed' }],
+  ])('no bloquea el alta por un paquete que corresponde a %s', async (_label, changes, periodChanges = {}) => {
+    const own = await member();
+    const period = { year: 2026, month: 12, status: 'pending', ...periodChanges };
+    const pack = { charges: [{ memberId: own.member_number, tierId: 'abono_tenis', addAmount: 12000, ...changes }] };
+    const periodId = `pending:${randomUUID()}`;
+    await query('insert into public.fee_period_closures(id,year,month,status,pack) values($1,$2,$3,$4,$5)',
+      [periodId, period.year, period.month, period.status, pack]);
+    try {
+      expect(await enroll(own)).toMatchObject({ createdCharge: true, amount: 12000,
+        member: { meta: { tennisEnrollment: { period: '2026-12', createdCharge: true } } } });
+      expect((await query('select pack from public.fee_period_closures where id=$1', [periodId])).rows[0].pack).toEqual(pack);
+    } finally {
+      await query('delete from public.fee_period_closures where id=$1', [periodId]);
+    }
+  });
+
+  it('un reingreso sin cargo nuevo conserva su categoría aunque el paquete mensual esté pendiente', async () => {
+    const own = await member({ social: 0, withPeriod: false, meta: { cuotaCategories: ['ABONO TENIS'] } });
+    const periodId = `pending:${randomUUID()}`;
+    await query('insert into public.fee_period_closures(id,year,month,status,pack) values($1,2026,12,\'pending\',$2)',
+      [periodId, { charges: [{ memberId: own.member_number, tierId: 'abono_tenis', addAmount: 12000 }] }]);
+    try {
+      expect(await enroll(own)).toMatchObject({ createdCharge: false, amount: 0, alreadyEnrolled: true });
+      expect(await state(own.id)).toMatchObject({ lines: [], entries: [], periods: [] });
+    } finally {
+      await query('delete from public.fee_period_closures where id=$1', [periodId]);
+    }
   });
 
   it.each([
@@ -489,6 +575,7 @@ describe('Alta y cobro de tenis en la ficha del integrante', () => {
     await query(migration('20261210123000_excluir_saldo_historico_de_caja'));
     // Aplicar el parche nuevo después de reconstruir la versión de main.
     await query(enrollmentSql);
+    await query(enrollmentChargeSql);
     await query(`create trigger tennis_test_payment_posts after insert on public.member_payments
       for each row execute function public.member_payment_posts_dues();
       revoke all on function public.registrar_cobro(uuid,numeric,jsonb,text) from public,anon;

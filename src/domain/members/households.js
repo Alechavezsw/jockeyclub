@@ -90,6 +90,7 @@ const LIST_ACCOUNT_FIELDS = [
   'socialBillingExcluded',
   'socialBillingResumeFrom',
   'tennisBillingOwner',
+  'tennisEnrollment',
   'frozenDuesAgreement',
   'creditBalance',
   'duesTariffRemainders',
@@ -584,6 +585,8 @@ export function householdMemberAsAdherent(member, relationship) {
     cuotaCategories: member.cuotaCategories || (member.tier ? [member.tier] : []),
     ...((member.tennisBillingOwner ?? member.meta?.tennisBillingOwner) === 'member'
       ? { tennisBillingOwner: 'member' } : {}),
+    tennisEnrollment: Object.hasOwn(member, 'tennisEnrollment')
+      ? member.tennisEnrollment : member.meta?.tennisEnrollment,
     status: member.status || 'active',
     outstandingBalance: Number(member.outstandingBalance) || 0,
     disciplines: member.disciplines || [],
