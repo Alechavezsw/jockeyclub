@@ -83,6 +83,8 @@ type MemberLite = {
   cuotaCategories: unknown;
   familyPrincipalNumber: string | null;
   familyGroupName: string;
+  tennisBillingOwner?: string;
+  tennisEnrollment?: { period?: unknown; createdCharge?: unknown } | null;
   bajaFecha: string;
   duesFreeThrough: string;
   socialBillingExcluded?: boolean;
@@ -97,6 +99,8 @@ type MemberLite = {
     status?: string;
     cuotaCategories?: unknown;
     familyGroupName?: string;
+    tennisBillingOwner?: string;
+    tennisEnrollment?: MemberLite["tennisEnrollment"];
   }>;
 };
 
@@ -289,12 +293,21 @@ function tierDisplayName(id: string) {
   return TIER_NAMES[key] || String(id || "—").replace(/_/g, " ").toUpperCase();
 }
 
+function tennisEnrollmentChargeIssuedForPeriod(member: Pick<MemberLite, "tennisEnrollment">, onIso: string) {
+  const enrollment = member.tennisEnrollment;
+  const period = String(enrollment?.period || "");
+  return enrollment?.createdCharge === true
+    && /^\d{4}-(0[1-9]|1[0-2])$/.test(period) && period === onIso.slice(0, 7);
+}
+
 function chargeSlicesForMember(member: MemberLite, onIso: string, rules: DiscountRule[]) {
-  if (isFamilyDependent(member)) return [] as Array<{ tierId: string; category: string; amount: number }>;
-  const exempt = isDuesExemptMember(member);
+  const dependent = isFamilyDependent(member);
+  if (dependent && member.tennisBillingOwner !== "member") return [] as Array<{ tierId: string; category: string; amount: number }>;
+  const exempt = dependent || isDuesExemptMember(member);
   const slices = new Map<string, { tierId: string; category: string; amount: number }>();
   const push = (person: MemberLite | MemberLite["adherents"][0], id: string) => {
     if (isAmetInterestTierId(id)) return;
+    if (id === "abono_tenis" && tennisEnrollmentChargeIssuedForPeriod(person, onIso)) return;
     const resume = member.socialBillingResumeFrom;
     const socialExcluded = member.socialBillingExcluded === true || Boolean(resume && (!/^\d{4}-(0[1-9]|1[0-2])$/.test(resume) || onIso.slice(0, 7) < resume));
     if ((exempt || socialExcluded) && !DUES_ADD_ON_TIER_IDS.has(id)) return;
@@ -318,8 +331,8 @@ function chargeSlicesForMember(member: MemberLite, onIso: string, rules: Discoun
   };
 
   for (const id of billedTierIds(member)) push(member, id);
-  for (const row of member.adherents || []) {
-    if (!row || row.status === "inactive") continue;
+  for (const row of dependent ? [] : member.adherents || []) {
+    if (!row || row.status === "inactive" || row.tennisBillingOwner === "member") continue;
     const person = {
       ...row,
       memberId: row.memberId || member.memberId,
@@ -352,7 +365,8 @@ function buildCharges(
   const onIso = `${year}-${pad2(month)}-10`;
   const charges: Charge[] = [];
   for (const member of members) {
-    if (!member || !isMemberBillingActive(member, todayIso) || isFamilyDependent(member)) continue;
+    if (!member || !isMemberBillingActive(member, todayIso)
+      || (isFamilyDependent(member) && member.tennisBillingOwner !== "member")) continue;
     const freeThrough = String(member.duesFreeThrough || "").slice(0, 7);
     const periodKey = `${year}-${pad2(month)}`;
     if (/^\d{4}-\d{2}$/.test(freeThrough) && periodKey <= freeThrough) continue;
@@ -439,6 +453,8 @@ function attachHousehold(members: MemberLite[]) {
       status: h.status,
       cuotaCategories: h.cuotaCategories,
       familyGroupName: h.familyGroupName,
+      tennisBillingOwner: h.tennisBillingOwner,
+      tennisEnrollment: h.tennisEnrollment,
     }));
     return { ...m, adherents: [...(m.adherents || []), ...extras] };
   });
@@ -468,6 +484,8 @@ async function loadMembers(admin: SupabaseClient): Promise<MemberLite[]> {
           ? String(meta.familyPrincipalNumber)
           : null,
         familyGroupName: String(meta.familyGroupName || ""),
+        tennisBillingOwner: meta.tennisBillingOwner === "member" ? "member" : undefined,
+        tennisEnrollment: meta.tennisEnrollment as MemberLite["tennisEnrollment"],
         bajaFecha: String(meta.bajaFecha || "").slice(0, 10),
         duesFreeThrough: String(meta.duesFreeThrough || "").slice(0, 7),
         socialBillingExcluded: meta.socialBillingExcluded === true,
@@ -504,6 +522,8 @@ async function loadMembers(admin: SupabaseClient): Promise<MemberLite[]> {
         status: String(row.status || "active"),
         cuotaCategories: meta.cuotaCategories ?? (row.tier ? [row.tier] : undefined),
         familyGroupName: parent.familyGroupName,
+        tennisBillingOwner: meta.tennisBillingOwner === "member" ? "member" : undefined,
+        tennisEnrollment: meta.tennisEnrollment as MemberLite["tennisEnrollment"],
       });
     }
     if (rows.length < pageSize) break;
