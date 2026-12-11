@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeft, Eye, FileDown, LifeBuoy, List, Lock, Plus, Printer, Search, Trash2, Users, X,
+  ArrowLeft, Eye, FileDown, LifeBuoy, List, Lock, Pencil, Plus, Printer, Search, Users, X,
 } from 'lucide-react';
 import CuotasDeskToolbar, { CuotasTool } from './CuotasDeskToolbar';
 import { exportAccountPaymentPdf } from '../../domain/accounting/exportAccountPaymentPdf';
@@ -13,12 +13,9 @@ import {
   resolveFamilyForDisplay,
 } from '../../domain/members/households';
 import {
-  ACCOUNT_ENTRY_TYPES,
   accountSummaryMeta,
   buildAccessinAccountEntries,
   buildPaymentBoleto,
-  applyAccountEntryToMember,
-  createAccountEntry,
   entriesFromGroupLines,
   entriesFromSupportLines,
   familyBalanceForMember,
@@ -41,7 +38,7 @@ import { listGroupAccountLedger, listMemberAccountSupport } from '../../data/rep
 import { isSupabaseConfigured } from '../../lib/supabase';
 import SnapshotGate from '../SnapshotGate';
 import CurrentAccountCutNote from './CurrentAccountCutNote';
-import { todayAR } from '../../lib/arDate';
+import { useMemberDataRevision } from '../../hooks/useMemberDataRevision';
 
 
 const SNAPSHOTS = [...MEMBER_BALANCES_SNAPSHOTS, 'accessinMonthlyDebts'];
@@ -80,8 +77,7 @@ export default function MemberBalancesPanel(props) {
 function MemberBalancesContent({
   members = [],
   accountEntries = [],
-  onUpsertEntry,
-  onDeleteEntry,
+  onCorrectMember,
   onBack,
   onGoView,
   consultOnly = false,
@@ -89,26 +85,24 @@ function MemberBalancesContent({
   onGoImportDebts,
   onGoImputeEvents,
 }) {
-  const [view, setView] = useState('list'); // list | summary | payment | boleto | entry
+  const [view, setView] = useState('list'); // list | summary | payment | boleto
   const [searchQuery, setSearchQuery] = useState('');
   const [page, setPage] = useState(0);
-  const [selectedMember, setSelectedMember] = useState(null);
+  const [memberSelection, setSelectedMember] = useState(null);
+  const selectedMember = useMemo(() => {
+    if (!memberSelection) return null;
+    return members.find((row) => memberSelection.id
+      ? row.id === memberSelection.id
+      : memberNumberOf(row) === memberNumberOf(memberSelection)) || memberSelection;
+  }, [members, memberSelection]);
+  const memberRevision = useMemberDataRevision(selectedMember);
+  const canCorrect = !consultOnly && typeof onCorrectMember === 'function';
   const [selectedEntry, setSelectedEntry] = useState(null);
   const [monthsBack, setMonthsBack] = useState(4);
   const [summaryMode, setSummaryMode] = useState('member'); // member | family | support
   const [ledger, setLedger] = useState({ status: 'idle', titular: '', account: null });
   const [support, setSupport] = useState({ status: 'idle', titular: '', account: null });
   const [boleto, setBoleto] = useState(null);
-  const [entryForm, setEntryForm] = useState({
-    type: 'pago',
-    target: 'socio',
-    memberNumber: '',
-    memberName: '',
-    value: '',
-    date: todayAR(),
-    description: '',
-  });
-  const [entryQuery, setEntryQuery] = useState('');
   const [error, setError] = useState('');
   const [exportBusy, setExportBusy] = useState('');
 
@@ -119,16 +113,6 @@ function MemberBalancesContent({
     else if (next === 'import_collections') onGoImportCollections?.();
     else if (next === 'impute_events') onGoImputeEvents?.();
   };
-
-  const entrySuggestions = useMemo(() => {
-    const q = entryQuery.trim();
-    if (q.length < 2) return [];
-    const selected = entryForm.memberNumber
-      ? `${entryForm.memberNumber} — ${entryForm.memberName}`.trim()
-      : '';
-    if (selected && q === selected) return [];
-    return filterMembersForBalances(members, { query: q, status: 'all' }).slice(0, 12);
-  }, [members, entryQuery, entryForm.memberNumber, entryForm.memberName]);
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim();
@@ -168,7 +152,7 @@ function MemberBalancesContent({
         if (!cancel) setLedger({ status: 'missing', titular: ledgerTitular, account: null });
       });
     return () => { cancel = true; };
-  }, [view, ledgerTitular]);
+  }, [view, ledgerTitular, memberRevision]);
 
   useEffect(() => {
     if (view !== 'summary' || summaryMode !== 'support' || !ledgerTitular || !isSupabaseConfigured) return undefined;
@@ -182,7 +166,7 @@ function MemberBalancesContent({
         if (!cancel) setSupport({ status: 'missing', titular: ledgerTitular, account: null });
       });
     return () => { cancel = true; };
-  }, [view, summaryMode, ledgerTitular]);
+  }, [view, summaryMode, ledgerTitular, memberRevision]);
 
   const ledgerReady = ledger.status === 'ready' && ledger.titular === ledgerTitular && ledger.account;
   const ledgerLoading = ledger.status === 'loading' && ledger.titular === ledgerTitular;
@@ -290,146 +274,6 @@ function MemberBalancesContent({
       setView(selectedMember ? 'summary' : 'list');
     }
   };
-
-  const pickEntryMember = (member) => {
-    const nro = memberNumberOf(member);
-    setEntryForm((f) => ({ ...f, memberNumber: nro, memberName: member?.name || '' }));
-    setEntryQuery(nro ? `${nro} — ${member?.name || ''}`.trim() : '');
-  };
-
-  const openEntry = (member = null) => {
-    setError('');
-    const nro = member ? memberNumberOf(member) : '';
-    setEntryForm({
-      type: 'pago',
-      target: 'socio',
-      memberNumber: nro,
-      memberName: member?.name || '',
-      value: '',
-      date: todayAR(),
-      description: '',
-    });
-    setEntryQuery(member ? `${nro} — ${member.name || ''}`.trim() : '');
-    setView('entry');
-  };
-
-  const submitEntry = (e) => {
-    e.preventDefault();
-    setError('');
-    try {
-      if (entryForm.target === 'socio' && !entryForm.memberNumber) {
-        throw new Error('Seleccioná un socio.');
-      }
-      const hit = (members || []).find((m) => memberNumberOf(m) === String(entryForm.memberNumber).replace(/\D/g, ''));
-      const payload = createAccountEntry({
-        ...entryForm,
-        memberName: entryForm.memberName || hit?.name || '',
-        memberNumber: entryForm.memberNumber,
-      });
-      onUpsertEntry?.(payload);
-      if (hit) {
-        setSelectedMember(applyAccountEntryToMember(hit, payload));
-        setView('summary');
-      } else {
-        setView('list');
-      }
-    } catch (err) {
-      setError(err.message || 'No se pudo crear la entrada.');
-    }
-  };
-
-  if (view === 'entry') {
-    return (
-      <div className="fade-in cuotas-panel">
-        <div className="modal-overlay" style={{ position: 'relative', background: 'transparent', inset: 'auto' }}>
-          <div className="modal-card" style={{ maxWidth: 560, margin: '0 auto' }}>
-            <div className="modal-header">
-              <h3>Crear nueva entrada</h3>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setView(selectedMember ? 'summary' : 'list')}>×</button>
-            </div>
-            <form className="modal-body disc-form" onSubmit={submitEntry}>
-              <div className="disc-field">
-                <label className="disc-field-label">Tipo</label>
-                <select className="form-input" value={entryForm.type} onChange={(e) => setEntryForm((f) => ({ ...f, type: e.target.value }))}>
-                  {ACCOUNT_ENTRY_TYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
-                </select>
-              </div>
-              <div className="disc-field">
-                <label className="disc-field-label">Crear pago para</label>
-                <select className="form-input" value={entryForm.target} onChange={(e) => setEntryForm((f) => ({ ...f, target: e.target.value }))}>
-                  <option value="socio">Socio</option>
-                  <option value="grupo">Grupo familiar</option>
-                </select>
-              </div>
-              <div className="disc-field">
-                <label className="disc-field-label" htmlFor="member-entry-search">Socio</label>
-                <div className="member-entry-pick">
-                  <div className="member-entry-pick-field">
-                    <Search size={16} aria-hidden className="member-entry-pick-icon" />
-                    <input
-                      id="member-entry-search"
-                      className="form-input"
-                      type="search"
-                      value={entryQuery}
-                      onChange={(e) => {
-                        const q = e.target.value;
-                        setEntryQuery(q);
-                        setEntryForm((f) => ({ ...f, memberNumber: '', memberName: '' }));
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && entrySuggestions[0]) {
-                          e.preventDefault();
-                          pickEntryMember(entrySuggestions[0]);
-                        }
-                      }}
-                      placeholder="Nombre, DNI o Nº de socio"
-                      autoComplete="off"
-                      required={!entryForm.memberNumber}
-                    />
-                  </div>
-                  {entrySuggestions.length > 0 ? (
-                    <ul className="member-entry-suggest" role="listbox">
-                      {entrySuggestions.map((m) => (
-                        <li key={m.memberId || memberNumberOf(m)}>
-                          <button
-                            type="button"
-                            role="option"
-                            onClick={() => pickEntryMember(m)}
-                          >
-                            <strong>{m.name}</strong>
-                            <span>Nº {memberNumberOf(m) || m.memberId}{m.documentNumber ? ` · DNI ${m.documentNumber}` : ''}</span>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : entryQuery.trim().length >= 2 && !entryForm.memberNumber ? (
-                    <p className="member-entry-empty">No se encontraron socios</p>
-                  ) : null}
-                </div>
-              </div>
-              <div className="disc-field">
-                <label className="disc-field-label">Fecha</label>
-                <input type="date" className="form-input" value={entryForm.date} onChange={(e) => setEntryForm((f) => ({ ...f, date: e.target.value }))} />
-              </div>
-              <div className="disc-field">
-                <label className="disc-field-label">Valor</label>
-                <input type="number" min="0" step="0.01" className="form-input" value={entryForm.value} onChange={(e) => setEntryForm((f) => ({ ...f, value: e.target.value }))} required />
-              </div>
-              <div className="disc-field">
-                <label className="disc-field-label">Descripción</label>
-                <input className="form-input" value={entryForm.description} onChange={(e) => setEntryForm((f) => ({ ...f, description: e.target.value }))} />
-              </div>
-              {error ? <p className="ig-error">{error}</p> : null}
-              <div className="ig-form-actions">
-                <button type="button" className="btn btn-secondary" onClick={() => setView(selectedMember ? 'summary' : 'list')}>Cancelar</button>
-                <button type="submit" className="btn btn-tan">Continuar</button>
-              </div>
-            </form>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   if (view === 'boleto' && boleto) {
     return (
@@ -598,6 +442,14 @@ function MemberBalancesContent({
             Volver
           </button>
           <div className="cuotas-actions">
+            {canCorrect && !isFamilyDependent(selectedMember) ? (
+              <CuotasTool
+                icon={Pencil}
+                label="Corregir deuda"
+                hint="Revisar saldo y períodos"
+                onClick={() => onCorrectMember(selectedMember)}
+              />
+            ) : null}
             <CuotasTool
               icon={Lock}
               label="Boleto de pago"
@@ -768,18 +620,7 @@ function MemberBalancesContent({
                                   <Eye size={13} />
                                 </button>
                               ) : null}
-                              {row.source === 'manual' ? (
-                                <button
-                                  type="button"
-                                  className="cash-lila-icon-btn is-del"
-                                  title="Eliminar"
-                                  onClick={() => {
-                                    if (window.confirm('¿Eliminar esta entrada?')) onDeleteEntry?.(row.id);
-                                  }}
-                                >
-                                  <Trash2 size={13} />
-                                </button>
-                              ) : null}
+
                             </div>
                           </td>
                         )}
@@ -959,6 +800,17 @@ function MemberBalancesContent({
                   <td>{memberStatusLabel(m)}</td>
                   <td>
                     <div className="cash-lila-row-actions">
+                      {canCorrect && !dependent ? (
+                        <button
+                          type="button"
+                          className="cash-lila-icon-btn is-edit"
+                          title="Corregir deuda"
+                          aria-label={`Corregir deuda de ${m.name}`}
+                          onClick={() => onCorrectMember(m)}
+                        >
+                          <Pencil size={13} />
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         className="cash-lila-icon-btn is-edit"

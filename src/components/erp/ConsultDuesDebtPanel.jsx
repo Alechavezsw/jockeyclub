@@ -8,6 +8,7 @@ import {
   memberMatchesDirectoryQuery,
   memberNumberOf,
   rankMemberSearchHit,
+  isFamilyDependent,
 } from '../../domain/members/households';
 import { isDuesExemptMember } from '../../domain/members/dues';
 import {
@@ -20,6 +21,9 @@ import HistoricalDebtAdjustment from './HistoricalDebtAdjustment';
 import HistoricalDebtPicker from './HistoricalDebtPicker';
 import * as repos from '../../data/repos';
 import { useMemberDataRevision } from '../../hooks/useMemberDataRevision';
+import { useOptionalAuth } from '../../context/AuthContext';
+import { canManageFrozenDuesAgreement } from '../../domain/auth/roles';
+import MemberDuesCorrectionModal from '../admin/MemberDuesCorrectionModal';
 
 function formatMoney(n) {
   return new Intl.NumberFormat('es-AR', {
@@ -44,6 +48,8 @@ export default function ConsultDuesDebtPanel({
   onBalanceChanged,
   formatCurrency = formatMoney,
 }) {
+  const auth = useOptionalAuth();
+  const canCorrectDebt = isSupabaseConfigured && canManageFrozenDuesAgreement(auth);
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState(null);
   const [remoteHits, setRemoteHits] = useState([]);
@@ -53,6 +59,7 @@ export default function ConsultDuesDebtPanel({
   const [lastAdjustment, setLastAdjustment] = useState(null);
   const [result, setResult] = useState(null);
   const [attempt, setAttempt] = useState(0);
+  const [correctionMember, setCorrectionMember] = useState(null);
   const memberRevision = useMemberDataRevision(selected);
   const selectedUpdatedAt = (members || []).find(row => row.id && row.id === selected?.id)?.updatedAt
     || selected?.updatedAt;
@@ -69,6 +76,16 @@ export default function ConsultDuesDebtPanel({
     let cancelled = false;
     async function loadAccount() {
       const number = memberNumberOf(selected);
+      if ('getMemberFinancialSnapshot' in repos && typeof repos.getMemberFinancialSnapshot === 'function') {
+        const id = selected.id || (await repos.getMemberByNumber(number))?.id;
+        if (!id) throw new Error('No se encontró la ficha del socio.');
+        const full = await repos.getMemberFinancialSnapshot(id);
+        if (!full?.id) throw new Error('No se pudo leer la cuenta actual del socio.');
+        if ((full.feeLedgerLines || []).some(line => line.pending > 0 && feeLedgerLineIsUnassignedAdjustment(line))) {
+          await requireSnapshots(['accessinDetailedCurrentAccounts']);
+        }
+        return full;
+      }
       const full = selected.id
         ? await repos.getMember(selected.id, { withPayments: true })
         : await repos.getMemberByNumber(number, { withPayments: true });
@@ -292,6 +309,11 @@ export default function ConsultDuesDebtPanel({
               </p>
             </div>
             <div className="consult-debt-actions">
+              {canCorrectDebt && account && !exempt && !isFamilyDependent(account) ? (
+                <button type="button" className="btn btn-secondary consult-debt-action-btn" onClick={() => setCorrectionMember(account)}>
+                  Corregir deuda
+                </button>
+              ) : null}
               <button type="button" className="btn btn-secondary consult-debt-action-btn" onClick={clearPick}>
                 Cambiar socio
               </button>
@@ -455,6 +477,16 @@ export default function ConsultDuesDebtPanel({
       ) : (
         <p className="consult-debt-hint">Escribí el número o el nombre del socio para ver la deuda.</p>
       )}
+      {correctionMember ? <MemberDuesCorrectionModal member={correctionMember} formatCurrency={formatCurrency}
+        onClose={() => setCorrectionMember(null)} onApplied={async result => {
+          const fresh = 'getMemberFinancialSnapshot' in repos && typeof repos.getMemberFinancialSnapshot === 'function'
+            ? await repos.getMemberFinancialSnapshot(correctionMember.id) : result.state?.member;
+          if (!fresh?.id) throw new Error('No se pudo actualizar la cuenta corregida.');
+          onBalanceChanged?.({ memberId: fresh.id, memberNumber: String(memberNumberOf(fresh)),
+            before: correctionMember.outstandingBalance, after: fresh.outstandingBalance, member: fresh });
+          setLastAdjustment(null); setSelected(fresh); setCorrectionMember(null);
+          setAttempt(value => value + 1);
+        }} /> : null}
     </div>
   );
 }

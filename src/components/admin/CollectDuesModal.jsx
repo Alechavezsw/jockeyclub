@@ -2,9 +2,10 @@ import { memberTennisMpCheckout } from '../../domain/payments/portalCombinedChec
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMemberDataRevision } from '../../hooks/useMemberDataRevision';
 import { useOptionalAuth } from '../../context/AuthContext';
-import { canBackdateDuesPayment } from '../../domain/auth/roles';
+import { canBackdateDuesPayment, canManageFrozenDuesAgreement } from '../../domain/auth/roles';
 import { X, Banknote, Landmark, QrCode, CreditCard, Upload, Copy, Check, Split, WalletCards, Wallet, ChevronDown } from 'lucide-react';
 import ModalDialog from '../ModalDialog';
+import MemberDuesCorrectionModal from './MemberDuesCorrectionModal';
 import MercadoPagoCheckout from '../MercadoPagoCheckout';
 import {
   CLUB_BANK_ACCOUNTS,
@@ -398,6 +399,7 @@ export default function CollectDuesModal({
 }) {
   const auth = useOptionalAuth();
   const canDropMonth = ['admin', 'superadmin'].includes(String(auth?.role || '').toLowerCase());
+  const canCorrectDebt = isSupabaseConfigured && canManageFrozenDuesAgreement(auth);
   const canBackdate = canBackdateDuesPayment(auth);
   const [paidOn, setPaidOn] = useState(() => todayISODateAR());
   const [paidAtReason, setPaidAtReason] = useState('');
@@ -420,6 +422,7 @@ export default function CollectDuesModal({
   const [agreementError, setAgreementError] = useState('');
   const [refreshAttempt, setRefreshAttempt] = useState(0);
   const [periodAdjustments, setPeriodAdjustments] = useState(null);
+  const [correctionDraft, setCorrectionDraft] = useState(null);
   const [includeSocial, setIncludeSocial] = useState(!forcedTennis);
   const [includeTennis, setIncludeTennis] = useState(forcedTennis);
   const [seededAttachment, setSeededAttachment] = useState(() => (
@@ -449,6 +452,17 @@ export default function CollectDuesModal({
         }
         const selected = full || member;
         let account = billingAccountMember(selected, members) || selected;
+        if (account.id && 'getMemberFinancialSnapshot' in repos && typeof repos.getMemberFinancialSnapshot === 'function') {
+          const snapshot = await repos.getMemberFinancialSnapshot(account.id);
+          if (!snapshot?.id) throw new Error('No se pudo leer la cuenta actual del socio.');
+          if (!cancelled) {
+            setAgreementError('');
+            setPeriodAdjustments(snapshot.duesPeriodAdjustments || []);
+            setLiveMember(account.id === selected.id ? snapshot : selected);
+            setLiveAccount(snapshot);
+          }
+          return;
+        }
         if (account.id && account.id !== selected.id && typeof repos.getMember === 'function') {
           account = await repos.getMember(account.id, { withPayments: true });
           if (!account) throw new Error('No se encontró la ficha del titular.');
@@ -1703,6 +1717,26 @@ export default function CollectDuesModal({
 
   if (!member && !liveMember) return null;
 
+  if (correctionDraft) return <MemberDuesCorrectionModal member={accountRaw}
+    formatCurrency={formatCurrency} initialChanges={correctionDraft}
+    onClose={() => setCorrectionDraft(null)} onApplied={async result => {
+      if ('getMemberFinancialSnapshot' in repos && typeof repos.getMemberFinancialSnapshot === 'function') {
+        const fresh = await repos.getMemberFinancialSnapshot(accountDbId);
+        if (!fresh?.id) throw new Error('No se pudo actualizar la cuenta corregida.');
+        setLiveAccount(fresh);
+        if (liveMember?.id === fresh.id) setLiveMember(fresh);
+        setPeriodAdjustments(fresh.duesPeriodAdjustments || []);
+        onPeriodAdjustments?.(fresh.duesPeriodAdjustments || []);
+      } else if (result.state?.member) {
+        setLiveAccount(result.state.member);
+        setPeriodAdjustments(result.state.member.duesPeriodAdjustments || []);
+        onPeriodAdjustments?.(result.state.member.duesPeriodAdjustments || []);
+      }
+      setHydrating(true);
+      setRefreshAttempt(value => value + 1);
+      setCorrectionDraft(null);
+    }} />;
+
   return (
     <ModalDialog
       onClose={onClose}
@@ -1752,6 +1786,12 @@ export default function CollectDuesModal({
               <p style={{ margin: '0.35rem 0 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
                 El pago de {liveMember?.name || member?.name} entra en la cuenta del titular.
               </p>
+            ) : null}
+            {canCorrectDebt && !previewAlta && !tennisOnly && !duesExempt && accountDbId ? (
+              <button type="button" className="btn btn-secondary btn-sm" style={{ marginTop: '0.65rem' }}
+                disabled={hydrating || submitting || Boolean(agreementError)} onClick={() => setCorrectionDraft({})}>
+                Corregir deuda
+              </button>
             ) : null}
           </div>
           <button
@@ -1999,29 +2039,10 @@ export default function CollectDuesModal({
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"
-                          onClick={async (event) => {
+                          onClick={(event) => {
                             event.preventDefault();
                             event.stopPropagation();
-                            const label = row.displayLabel || row.label || 'ese mes';
-                            const reason = window.prompt(`Motivo para borrar ${label} (mínimo 8 caracteres). Queda anotado y sale de toda la app.`);
-                            if (reason == null) return;
-                            if (reason.trim().length < 8) {
-                              window.alert('Falta el motivo (mínimo 8 caracteres).');
-                              return;
-                            }
-                            try {
-                              await repos.ajustarCuotaPeriodo({
-                                memberDbId: accountDbId,
-                                dueOn: String(row.dueOn).slice(0, 10),
-                                action: 'remove',
-                                reason: reason.trim(),
-                              });
-                              const rows = await repos.listDuesPeriodAdjustments(accountDbId);
-                              setPeriodAdjustments(rows || []);
-                              onPeriodAdjustments?.(rows || []);
-                            } catch (err) {
-                              window.alert(err?.message || 'No se pudo borrar el mes.');
-                            }
+                            setCorrectionDraft({ periods: [{ dueOn: String(row.dueOn).slice(0, 10), action: 'remove' }] });
                           }}
                         >
                           Borrar

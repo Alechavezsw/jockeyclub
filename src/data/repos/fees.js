@@ -4,6 +4,7 @@ import { registeredDebitPaymentFromRow } from '../../domain/accounting/registere
 import { feeLedgerLineIsUnassignedAdjustment } from '../../domain/members/duesCollectObligations';
 import { sb, audit } from './shared.js';
 import { feePeriodClosureFromRow, interestGeneratorFromRow, interestRunFromRow } from './ledgers.js';
+import { publishMemberDataChange } from '../memberDataEvents.js';
 
 export async function listInterestGenerators() {
   const rows = await unwrap(
@@ -177,7 +178,7 @@ function feeLedgerAccountFromRow(row) {
   };
 }
 
-function feeLedgerLineFromRow(row) {
+export function feeLedgerLineFromRow(row) {
   if (!row) return null;
   return {
     id: row.id,
@@ -406,6 +407,34 @@ export async function listFeePeriodClosures() {
     sb().from('fee_period_closures').select('*').order('year').order('month'),
   );
   return (rows || []).map(feePeriodClosureFromRow).filter(Boolean);
+}
+
+/** Prepara el cierre guardado; no recibe ni calcula importes libres del cliente. */
+export async function getFeePeriodPromotionPreview(periodId) {
+  if (!periodId) throw new Error('Falta el cierre de cuotas.');
+  const result = await unwrap(
+    sb().rpc('get_fee_period_promotion_preview', { p_period_id: periodId }),
+    'No se pudo revisar la liquidación pendiente',
+  );
+  if (!result?.period || result.periodId !== periodId || (!result.alreadyProcessed && !result.revision)) {
+    throw new Error('La revisión de la liquidación no devolvió una versión válida.');
+  }
+  return { ...result, period: feePeriodClosureFromRow(result.period) };
+}
+
+/** El servidor confirma obligaciones, auxiliar y cierre en la misma transacción. */
+export async function promoteFeePeriodAtomic({ periodId, expectedRevision }) {
+  if (!periodId) throw new Error('Falta el cierre de cuotas.');
+  const result = await unwrap(
+    sb().rpc('promote_fee_period_atomic', { p_period_id: periodId, p_expected_revision: expectedRevision || null }),
+    'No se pudo procesar la liquidación completa',
+  );
+  if (!result?.period || result.period.id !== periodId || result.period.status !== 'processed'
+    || (!result.applied && !result.alreadyProcessed) || !Array.isArray(result.balances) || !Array.isArray(result.accountBalances)) {
+    throw new Error('No se pudo verificar el cierre de la liquidación. Volvé a consultar antes de reintentar.');
+  }
+  publishMemberDataChange('fee_period_closures', { new: { id: periodId } });
+  return { ...result, period: feePeriodClosureFromRow(result.period) };
 }
 
 async function overlayCardSecrets(rows, { table, idColumn }) {

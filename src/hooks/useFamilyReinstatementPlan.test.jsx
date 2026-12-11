@@ -13,6 +13,32 @@ beforeEach(() => repos.getFamilyReinstatementPlan.mockResolvedValue(plan));
 afterEach(() => { cleanup(); vi.resetAllMocks(); });
 
 describe('lectura del convenio', () => {
+  it('conserva el convenio de la misma instantánea que el saldo, sin otra consulta', async () => {
+    const { result, rerender } = renderHook(({ account }) => useFamilyReinstatementPlan(account), {
+      initialProps: { account: { ...member, financialRevision: 'v1', familyReinstatementPlan: plan } },
+    });
+    expect(result.current).toMatchObject({ ready: true, plan });
+    await act(async () => {});
+    expect(repos.getFamilyReinstatementPlan).not.toHaveBeenCalled();
+    rerender({ account: { ...member, financialRevision: 'v2', familyReinstatementPlan: null } });
+    expect(result.current.plan).toBeNull();
+    expect(result.current.ready).toBe(true);
+    expect(repos.getFamilyReinstatementPlan).not.toHaveBeenCalled();
+  });
+
+  it('descarta una consulta anterior si llega una instantánea completa mientras se lee', async () => {
+    let finish;
+    repos.getFamilyReinstatementPlan.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const { result, rerender } = renderHook(({ account }) => useFamilyReinstatementPlan(account), {
+      initialProps: { account: member },
+    });
+    await waitFor(() => expect(finish).toBeTypeOf('function'));
+    rerender({ account: { ...member, financialRevision: 'v1', familyReinstatementPlan: null } });
+    await act(async () => finish(plan));
+    expect(result.current.plan).toBeNull();
+    expect(result.current.ready).toBe(true);
+  });
+
   it('distingue plan inexistente de lectura fallida, bloquea hasta reintentar', async () => {
     repos.getFamilyReinstatementPlan.mockRejectedValueOnce(new Error('Consulta interrumpida'));
     const { result } = renderHook(() => useFamilyReinstatementPlan(member));

@@ -312,6 +312,9 @@ export function feeConceptRowsTotal(rows = []) {
 export function periodDisplayTotal(period, _context = {}) {
   if (!period || period.status === 'cancelled') return null;
   const official = Number(period.amount);
+  if (period.status === 'processed' && period.pack?.promotionId && Number.isFinite(official)) {
+    return Math.round(official * 100) / 100;
+  }
   if (period.status === 'processed' || period.status === 'pending') {
     // La grilla (titulares × valor) es la liquidación. El amount puede quedar
     // de un recuento de padrón distinto, como noviembre: 66.832.000 contra 63.763.000.

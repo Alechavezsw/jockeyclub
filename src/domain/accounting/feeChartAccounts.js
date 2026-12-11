@@ -409,6 +409,9 @@ export function withLiveFeeAccountBalances(accounts = [], members = [], { today 
 
 /** Cuotas de un mes liquidado para una cuenta, con la tarifa de ese mes. */
 export function periodLedgerLines(account, members = [], period) {
+  // El servidor ya confirmó todas las líneas del cierre en una transacción.
+  // Un cierre sin cargos tampoco se reconstruye desde el padrón actual.
+  if (period?.pack?.promotionId) return [];
   const stamp = periodStamp(period);
   if (!account || account.isActive === false || !stamp.key) return [];
   const categories = new Set((account.feeCategories || []).map(categoryKey));

@@ -2127,6 +2127,7 @@ export const FEE_PACK_CONCEPTS = {
 };
 
 export function feePackForPeriod(period) {
+  if (period?.status === 'processed' && period?.pack?.promotionId) return period.pack;
   if (period?.pack?.concepts?.length) return period.pack;
   const id = Number(period?.accessinId);
   if (!id) return null;

@@ -198,13 +198,18 @@ export function feeLedgerLineIsSurcharge(line) {
 /** Ajuste sin mes: no es una cuota y no se reparte solo. */
 export function feeLedgerLineIsUnassignedAdjustment(line) {
   if (feeLedgerLineIsSurcharge(line) || feeLedgerLineIsTennis(line)) return false;
-  const blob = lineBlob(line);
-  const dated = asYm(line?.line_date || line?.lineDate || line?.date);
-  if (/reclasific|contraajuste|sin ingreso/.test(blob)) return false;
-  const unassigned = /connect_admin_reconciliation/.test(blob) && !/imputed/.test(blob);
-  const named = /ajuste administrativo/.test(blob);
-  if (!unassigned && !named) return false;
-  return !dated;
+  // Mismo alcance que app_private.dues_correction_unallocated: la fecha de
+  // carga de una conciliación no convierte ese saldo en una cuota mensual.
+  const source = foldLedgerText(line?.source);
+  const blob = foldLedgerText([
+    line?.type, line?.type_label, line?.typeLabel, line?.description, line?.source,
+  ].filter(Boolean).join(' '));
+  const date = String(line?.line_date || line?.lineDate || line?.date || '').trim();
+  const opening = /^\d{4}-\d{2}-\d{2}/.test(date) && date.slice(0, 10) <= '1900-01-10';
+  const unassignedSource = /connect_admin_reconciliation/.test(source) && !/imputed/.test(source);
+  if (date && !opening && !unassignedSource) return false;
+  if (/tenis|pileta|colonia|reserva|inscrip|recargo|interes|contraajuste|reclasific/.test(blob)) return false;
+  return /saldo|apertura|ajuste administrativo|connect_admin_reconciliation/.test(blob);
 }
 
 /**

@@ -16,3 +16,5 @@ export * from './repos/duesAdjustments.js';
 export * from './repos/frozenDues.js';
 export * from './repos/paymentPlans.js';
 export * from './repos/familyReinstatement.js';
+export * from './repos/duesCorrections.js';
+export * from './repos/memberFinancialSnapshot.js';

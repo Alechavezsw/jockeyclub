@@ -2,13 +2,13 @@ import { loadXlsx } from '../../lib/office.js';
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  ArrowLeft, CalendarRange, ChevronDown, Download, Eye, FileDown, FileSpreadsheet, History, Loader2, Pencil, Play, RotateCcw, ShieldAlert, Sparkles, Trash2, Upload, Users, Wallet, X,
+  ArrowLeft, CalendarRange, Download, Eye, FileDown, FileSpreadsheet, History, Loader2, Pencil, Play, RotateCcw, ShieldAlert, Sparkles, Trash2, Upload, Users, Wallet, X,
 } from 'lucide-react';
 import CollectReceiptActionsBanner from './CollectReceiptActionsBanner';
 import ModalDialog from '../ModalDialog';
 import { useAuth } from '../../context/AuthContext';
-import { canAdjustMemberBalance, canEditFeePackAmounts, canReopenFeePeriod } from '../../domain/auth/roles';
-import { notaAjusteCuota, requestDuesPaymentVoids, sendImportReceiptsBatch } from '../../data/repos';
+import { canAdjustMemberBalance, canEditFeePackAmounts, canManageFrozenDuesAgreement, canReopenFeePeriod } from '../../domain/auth/roles';
+import { requestDuesPaymentVoids, sendImportReceiptsBatch } from '../../data/repos';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { formatCurrency } from '../../domain/accounting/journal';
 import {
@@ -27,7 +27,7 @@ import {
   prepareFeePeriodDraft,
   resolveFeePeriods,
 } from '../../domain/accounting/feeBilling';
-import { todayISODateAR, todayAR } from '../../lib/arDate';
+import { todayAR } from '../../lib/arDate';
 import { persistImportedCollectionPayments } from '../../domain/members/memberPayments';
 import { deliverPaymentReceipt } from '../../domain/payments/deliverPaymentReceipt';
 import { money } from '../../domain/money';
@@ -52,9 +52,6 @@ import {
   revertMemberCollectionPayments,
 } from '../../domain/accounting/memberCollectionImport';
 import {
-  applyEntryToMembers,
-} from '../../domain/accounting/memberBalances';
-import {
   applyEventImputation,
   imputedEventReservations,
   pendingEventReservations,
@@ -69,12 +66,13 @@ import {
   listCuotasInboxPayments,
   withAppPaymentHandled,
 } from '../../domain/members/appPaymentRequests';
-import { billingAccountMember, memberNumberOf } from '../../domain/members/households';
+import { billingAccountMember, isFamilyDependent, memberNumberOf } from '../../domain/members/households';
 import { repos } from '../../data/bootstrap';
 import DuesControlTab from '../admin/DuesControlTab';
 import OverdueDuesStrip from '../admin/OverdueDuesStrip';
 import FeeChartAccountsPanel from './FeeChartAccountsPanel';
 import MemberBalancesPanel from './MemberBalancesPanel';
+import MemberDuesCorrectionModal from '../admin/MemberDuesCorrectionModal';
 import MonthlyDebtsPanel from './MonthlyDebtsPanel';
 import ConsultDuesDebtPanel from './ConsultDuesDebtPanel';
 import DetailedCurrentAccountsPanel from './DetailedCurrentAccountsPanel';
@@ -119,14 +117,12 @@ export default function CuotasPanel({
   onUpsertFeePeriods,
   onPersistFeePeriod,
   onReopenFeePeriod,
-  onApplyBalanceDeltas,
   collectionImports = [],
   onImportCollections,
   onDeleteCollectionImport,
   feeChartAccounts = [],
   onUpsertFeeChartAccount,
   onDeleteFeeChartAccount,
-  onPostFeeLedger,
   memberAccountEntries = [],
   onUpsertMemberAccountEntry,
   onDeleteMemberAccountEntry,
@@ -157,6 +153,8 @@ export default function CuotasPanel({
   const editFeeAmounts = canEditFeePackAmounts(roleSource);
   const reopenPeriods = canReopenFeePeriod(roleSource);
   const [notePeriod, setNotePeriod] = useState(null);
+  const [correction, setCorrection] = useState(null);
+  const canCorrectDues = canManageFrozenDuesAgreement(roleSource);
   const fmt = formatCurrencyProp || formatCurrency;
   const [view, setView] = useState(() => {
     if (balancesOnly) return 'balances';
@@ -785,6 +783,10 @@ export default function CuotasPanel({
   // (solo superadmin/contador con dues.liquidate). Acá queda el flujo manual.
 
   const reopen = async (period, reasonOverride = null) => {
+    if (period?.status === 'processed' && period.pack?.promotionId) {
+      setError('Este cierre tiene cuotas y acuerdos conciliados. Usá Corregir deuda para rectificar la cuenta de cada socio.');
+      return;
+    }
     const reason = reasonOverride || window.prompt(
       `Error grave en ${periodLabel(period)}. Describí qué salió mal. Se anulan las deudas de esa liquidación y el mes vuelve a borrador.`,
     );
@@ -1074,6 +1076,25 @@ export default function CuotasPanel({
     </>
   );
 
+  const correctionModal = correction ? (
+    <MemberDuesCorrectionModal
+      member={correction}
+      formatCurrency={fmt}
+      onClose={() => setCorrection(null)}
+      onApplied={async () => {
+        const fresh = await repos.getMemberFinancialSnapshot(correction.id);
+        if (!fresh) throw new Error('La corrección se guardó, pero no se pudo volver a leer la cuenta.');
+        setMembers?.((current) => (current || []).map((row) => (
+          row.id === fresh.id || memberNumberOf(row) === memberNumberOf(fresh)
+            ? { ...row, ...fresh }
+            : row
+        )), { alreadyPersisted: true });
+        setCorrection(null);
+        setFlash('Corrección de deuda registrada.');
+      }}
+    />
+  ) : null;
+
   if (view === 'accounts') {
     return (
       <FeeChartAccountsPanel
@@ -1089,22 +1110,19 @@ export default function CuotasPanel({
 
   if (view === 'balances') {
     return (
-      <MemberBalancesPanel
-        members={members}
-        accountEntries={memberAccountEntries}
-        onUpsertEntry={(entry) => {
-          onUpsertMemberAccountEntry?.(entry);
-          if (typeof setMembers === 'function') {
-            setMembers((prev) => applyEntryToMembers(prev, entry));
-          }
-        }}
-        onDeleteEntry={onDeleteMemberAccountEntry}
-        onBack={balancesOnly ? undefined : goHome}
-        consultOnly={balancesOnly}
-        onGoView={goDesk}
-        formatCurrency={fmt}
-        tierCatalog={tierCatalog}
-      />
+      <>
+        <MemberBalancesPanel
+          members={members}
+          accountEntries={memberAccountEntries}
+          onCorrectMember={canCorrectDues && !balancesOnly ? setCorrection : undefined}
+          onBack={balancesOnly ? undefined : goHome}
+          consultOnly={balancesOnly}
+          onGoView={goDesk}
+          formatCurrency={fmt}
+          tierCatalog={tierCatalog}
+        />
+        {correctionModal}
+      </>
     );
   }
 
@@ -1612,9 +1630,8 @@ export default function CuotasPanel({
                               );
                               if (!okDelete) return;
                               const voided = new Map();
-                              let voidReason = '';
                               if (canRevert && isSupabaseConfigured) {
-                                voidReason = window.prompt('Motivo para anular estos cobros (mínimo 8 caracteres)') || '';
+                                const voidReason = window.prompt('Motivo para anular estos cobros (mínimo 8 caracteres)') || '';
                                 if (voidReason.trim().length < 8) {
                                   setError('Falta el motivo de la anulación (mínimo 8 caracteres).');
                                   return;
@@ -2081,8 +2098,9 @@ export default function CuotasPanel({
                                       <button
                                         type="button"
                                         className="cash-lila-icon-btn is-del"
-                                        title="Reabrir (solo superadmin)"
+                                        title={p.pack?.promotionId ? 'Usá Corregir deuda para rectificar una cuenta de este cierre' : 'Reabrir (solo superadmin)'}
                                         aria-label="Reabrir liquidación"
+                                        disabled={Boolean(p.pack?.promotionId)}
                                         onClick={() => reopen(p)}
                                       >
                                         <RotateCcw size={14} />
@@ -2092,8 +2110,8 @@ export default function CuotasPanel({
                                       <button
                                         type="button"
                                         className="cash-lila-icon-btn is-edit"
-                                        title="Nota de crédito o débito"
-                                        aria-label="Nota de crédito o débito"
+                                        title="Corregir deuda de un socio"
+                                        aria-label="Corregir deuda de un socio"
                                         onClick={() => setNotePeriod(p)}
                                       >
                                         <Wallet size={14} />
@@ -2287,27 +2305,23 @@ export default function CuotasPanel({
         onConfirm={() => liquidate(liquidateConfirmId)}
       />
 
-      <FeeAdjustmentNoteDialog
+      {correctionModal}
+
+      <FeeCorrectionMemberDialog
         open={Boolean(notePeriod)}
         period={notePeriod}
         busy={busy}
         onClose={() => setNotePeriod(null)}
-        onSubmit={async (input) => {
+        onSelect={async (memberNumber) => {
           setBusy(true);
-          setError('');
           try {
-            const balance = await notaAjusteCuota(input);
-            if (typeof setMembers === 'function') {
-              setMembers((prev) => (prev || []).map((member) => (
-                String(member.memberId) === String(input.memberNumber)
-                  ? { ...member, outstandingBalance: balance }
-                  : member
-              )));
+            const member = await repos.getMemberByNumber(memberNumber);
+            if (!member?.id) throw new Error('No se encontró el socio. Revisá el número.');
+            if (isFamilyDependent(member)) {
+              throw new Error('La cuota familiar se corrige en la cuenta del titular. Seleccioná su número de socio.');
             }
-            setFlash(`Nota de ${input.kind === 'credito' ? 'crédito' : 'débito'} registrada. La liquidación no se modificó.`);
             setNotePeriod(null);
-          } catch (err) {
-            setError(err.message || 'No se pudo registrar la nota.');
+            setCorrection(member);
           } finally {
             setBusy(false);
           }
@@ -2420,6 +2434,14 @@ function formatHistoryAt(iso) {
 function FeePeriodHistoryDialog({ open = false, period, formatCurrency: fmt = formatCurrency, onClose }) {
   if (!open || !period) return null;
   const rows = feePeriodActionHistory(period);
+  const skipped = Array.isArray(period.pack?.promotionSkipped) ? period.pack.promotionSkipped : [];
+  const reasons = {
+    needs_reconciliation: 'Requiere conciliación antes de liquidar',
+    covered: 'Mes ya cubierto', plan_paid: 'Cuota del plan ya pagada', frozen: 'Mes incluido en un acuerdo',
+    existing_obligation: 'Cuota ya registrada', existing_addon: 'Abono ya registrado', included_in_plan: 'Incluido en el importe del plan',
+    inactive: 'Socio inactivo', dues_free: 'Período bonificado', dependent: 'Cuota a cargo del titular',
+    exempt: 'Exento de cuota social', social_excluded: 'Cuota social excluida',
+  };
   return (
     <ModalDialog
       open={open}
@@ -2437,20 +2459,34 @@ function FeePeriodHistoryDialog({ open = false, period, formatCurrency: fmt = fo
         </button>
       </header>
       <div id="cuotas-hist-body" className="cuotas-hist-body">
+        {skipped.length > 0 && (
+          <section aria-label="Cargos omitidos al procesar">
+            <h5>Cargos omitidos al procesar</h5>
+            <p>Estos cargos no se agregaron a la cuenta del socio.</p>
+            <ul>
+              {skipped.map((row, index) => (
+                <li key={`${row.memberNumber}-${row.tierId}-${index}`}>
+                  Socio {row.memberNumber}: {reasons[row.reason] || 'Revisar cuenta'}.
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         {rows.length === 0 ? (
           <p className="cuotas-hist-empty">Sin generación ni reversión registrada aún.</p>
         ) : (
           <ul className="cuotas-hist-list">
             {rows.map((row) => {
               const generated = row.type === 'generated';
+              const processed = row.type === 'processed_atomic';
               return (
                 <li
                   key={`${row.type}-${row.at}`}
-                  className={`cuotas-hist-item ${generated ? 'is-gen' : 'is-rev'}`}
+                  className={`cuotas-hist-item ${generated || processed ? 'is-gen' : 'is-rev'}`}
                 >
                   <div className="cuotas-hist-item-top">
-                    <span className={`cuotas-hist-badge ${generated ? 'is-gen' : 'is-rev'}`}>
-                      {generated ? 'Generada' : 'Revertida'}
+                    <span className={`cuotas-hist-badge ${generated || processed ? 'is-gen' : 'is-rev'}`}>
+                      {processed ? 'Procesada' : generated ? 'Generada' : 'Revertida'}
                     </span>
                     <time dateTime={row.at}>{formatHistoryAt(row.at)}</time>
                   </div>
@@ -2480,90 +2516,60 @@ function FeePeriodHistoryDialog({ open = false, period, formatCurrency: fmt = fo
   );
 }
 
-function FeeAdjustmentNoteDialog({ open, period, busy, onClose, onSubmit }) {
+function FeeCorrectionMemberDialog({ open, period, busy, onClose, onSelect }) {
   const [memberNumber, setMemberNumber] = useState('');
-  const [kind, setKind] = useState('credito');
-  const [amount, setAmount] = useState('');
-  const [reason, setReason] = useState('');
   const [localError, setLocalError] = useState('');
 
   useEffect(() => {
     if (!open) return;
     setMemberNumber('');
-    setKind('credito');
-    setAmount('');
-    setReason('');
     setLocalError('');
   }, [open, period?.id]);
 
   if (!open || !period) return null;
 
-  const submit = (event) => {
+  const submit = async (event) => {
     event.preventDefault();
-    const why = reason.trim();
-    const value = Number(amount);
-    if (!String(memberNumber).trim()) {
+    if (busy) return;
+    const number = memberNumber.trim();
+    if (!number) {
       setLocalError('Indicá el número de socio.');
       return;
     }
-    if (!Number.isFinite(value) || value <= 0) {
-      setLocalError('El importe tiene que ser mayor a cero.');
-      return;
-    }
-    if (why.length < 8) {
-      setLocalError('Falta el motivo de la nota (mínimo 8 caracteres).');
-      return;
-    }
     setLocalError('');
-    onSubmit?.({
-      memberNumber: String(memberNumber).trim(),
-      kind,
-      amount: value,
-      reason: why,
-    });
+    try {
+      await onSelect?.(number);
+    } catch (err) {
+      setLocalError(err.message || 'No se pudo abrir la cuenta.');
+    }
   };
 
   return (
     <ModalDialog
       open={open}
-      onClose={onClose}
-      labelledBy="cuotas-nota-title"
-      describedBy="cuotas-nota-body"
+      onClose={busy ? undefined : onClose}
+      labelledBy="cuotas-correction-title"
+      describedBy="cuotas-correction-body"
       contentClassName="modal-content cuotas-liq-ahora"
     >
       <header className="cuotas-liq-ahora-head">
-        <h4 id="cuotas-nota-title">Nota de crédito o débito</h4>
-        <button type="button" className="cuotas-liq-ahora-close" onClick={onClose} aria-label="Cerrar">
+        <h4 id="cuotas-correction-title">Corregir deuda de un socio</h4>
+        <button type="button" className="cuotas-liq-ahora-close" onClick={onClose} disabled={busy} aria-label="Cerrar">
           <X size={16} />
         </button>
       </header>
-      <form id="cuotas-nota-body" onSubmit={submit} style={{ display: 'grid', gap: '0.75rem' }}>
+      <form id="cuotas-correction-body" onSubmit={submit} style={{ display: 'grid', gap: '0.75rem' }}>
         <p className="cuotas-liq-ahora-copy" style={{ margin: 0 }}>
-          {periodLabel(period)} queda como se liquidó. La nota mueve solo el saldo de ese socio.
+          Seleccioná la cuenta para revisar el saldo y los meses adeudados antes de confirmar una corrección.
         </p>
         <label className="form-label">
           Número de socio
-          <input className="form-input" value={memberNumber} onChange={(e) => setMemberNumber(e.target.value)} required />
-        </label>
-        <label className="form-label">
-          Tipo
-          <select className="form-input" value={kind} onChange={(e) => setKind(e.target.value)}>
-            <option value="credito">Crédito (baja el saldo)</option>
-            <option value="debito">Débito (sube el saldo)</option>
-          </select>
-        </label>
-        <label className="form-label">
-          Importe
-          <input className="form-input" type="number" min="0.01" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} required />
-        </label>
-        <label className="form-label">
-          Motivo
-          <input className="form-input" minLength={8} value={reason} onChange={(e) => setReason(e.target.value)} required />
+          <input className="form-input" value={memberNumber} onChange={(e) => setMemberNumber(e.target.value)} disabled={busy} required />
         </label>
         {localError ? <p role="alert" style={{ color: '#ef4444', margin: 0 }}>{localError}</p> : null}
         <footer className="cuotas-liq-ahora-foot">
           <button type="button" className="btn btn-secondary btn-sm" onClick={onClose} disabled={busy}>Cancelar</button>
-          <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>{busy ? 'Guardando…' : 'Registrar nota'}</button>
+          <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>{busy ? 'Consultando…' : 'Revisar cuenta'}</button>
         </footer>
       </form>
     </ModalDialog>

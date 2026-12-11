@@ -13,11 +13,11 @@ import {
 } from 'lucide-react';
 import MemberColoniaPanel from './MemberColoniaPanel';
 import MemberPaymentPlanSection from './MemberPaymentPlanSection';
+import MemberDuesCorrectionModal from './MemberDuesCorrectionModal';
 import FamilyReinstatementPlanSection from './FamilyReinstatementPlanSection';
 import { useFamilyReinstatementPlan } from '../../hooks/useFamilyReinstatementPlan';
 import { useMemberDataRevision } from '../../hooks/useMemberDataRevision';
 import { ordinaryDuesMember } from '../../domain/members/familyReinstatementPlan';
-import { planImputationsForDueOns } from '../../domain/members/paymentPlan';
 import { coloniaBadgeForHouseholdMember } from '../../domain/colonia/coloniaPortal';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { repos } from '../../data/bootstrap';
@@ -49,7 +49,7 @@ import {
   membershipTenureLabel,
   shouldOfferVitalicio,
 } from '../../domain/members/membership';
-import { canAdjustMemberBalance, canChangeHouseholdTitularidad, canCollectDues, canRemoveDuesSurcharge, canVoidDuesPayment, hasSystemAdminRole } from '../../domain/auth/roles';
+import { canAdjustMemberBalance, canManageFrozenDuesAgreement, canChangeHouseholdTitularidad, canCollectDues, canRemoveDuesSurcharge, canVoidDuesPayment, hasSystemAdminRole } from '../../domain/auth/roles';
 import { profileEmailDisplay } from '../../domain/messaging/clubMailSearch';
 import { useAuth } from '../../context/AuthContext';
 import { formatDateTimeAR, formatInstantAR, todayISODateAR } from '../../lib/arDate';
@@ -497,6 +497,11 @@ function applyRegularidadForm(person, form) {
 const NO_ENROLLMENTS = [];
 
 async function readProfileAccount(member) {
+  if (typeof repos.getMemberFinancialSnapshot === 'function') {
+    const full = await repos.getMemberFinancialSnapshot(member.id);
+    if (!full) throw new Error('No se encontró la ficha del socio.');
+    return full;
+  }
   const number = memberNumberOf(member) || member.memberId;
   const [full, lines, agreement, paymentPlan, adjustments, settledSocialDueOns] = await Promise.all([
     typeof repos.getMember === 'function' ? repos.getMember(member.id, { withPayments: true }) : member,
@@ -572,6 +577,7 @@ export default function MemberProfilePanel({
   const [collectOpen, setCollectOpen] = useState(false);
   const [collectFlash, setCollectFlash] = useState('');
   const [regularizeOpen, setRegularizeOpen] = useState(false);
+  const [correctionOpen, setCorrectionOpen] = useState(false);
   const [regularizeBusy, setRegularizeBusy] = useState(false);
   const [regularizeError, setRegularizeError] = useState('');
   const [regularizeReason, setRegularizeReason] = useState('');
@@ -633,6 +639,7 @@ export default function MemberProfilePanel({
   });
   const canCollect = !selfService && Boolean(setMembers || updateMember);
   const canRegularize = !selfService && isSupabaseConfigured && canAdjustMemberBalance({ roles, role });
+  const canCorrectDebt = !selfService && isSupabaseConfigured && canManageFrozenDuesAgreement({ roles, role });
   const disciplineOptions = useMemo(() => {
     const fromCatalog = getDisciplineOptions(disciplineCatalog);
     return fromCatalog.length ? fromCatalog : DISCIPLINE_OPTIONS;
@@ -680,6 +687,7 @@ export default function MemberProfilePanel({
     setEditForm(null);
     setEditMsg('');
     setCollectOpen(false);
+    setCorrectionOpen(false);
     setCollectFlash('');
     setCardMember(null);
     setFamilyEdit(null);
@@ -1576,19 +1584,12 @@ export default function MemberProfilePanel({
 
   const handleConfirmCollect = async (payload) => {
     if (payload?.alreadyApplied) {
-      if (member.memberId) {
-        repos.getMemberByNumber(member.memberId, { withPayments: true })
-          .then((fresh) => { if (fresh) updateMember?.(fresh); })
-          .catch(() => {});
+      if (isSupabaseConfigured && member.id) {
+        const fresh = await readProfileAccount(member);
+        setMembers?.(previous => (previous || []).map(row => row.id === fresh.id ? { ...row, ...fresh } : row), { alreadyPersisted: true });
+        setDuesBooks(null); setBookRevision(value => value + 1);
       }
-      if (member?.id && typeof repos.settleMemberPaymentPlan === 'function') {
-        const hits = payload.imputations?.length
-          ? payload.imputations
-          : planImputationsForDueOns(payload.duesPaymentPlan, payload.periodDueOns);
-        repos.settleMemberPaymentPlan(member.id, hits)
-          .then(() => setPlanReload((value) => value + 1))
-          .catch(() => {});
-      }
+      setPlanReload((value) => value + 1);
       setCollectOpen(false);
       setSection('movimientos');
       setCollectFlash('Pago de Mercado Pago acreditado en la cuenta.');
@@ -1618,12 +1619,7 @@ export default function MemberProfilePanel({
         deliverReceipt: payload.deliverReceipt,
       });
     }
-    const payment = saved?.payment || result.payment;
-    if (member?.id && isSupabaseConfigured && typeof repos.settleMemberPaymentPlan === 'function') {
-      repos.settleMemberPaymentPlan(member.id, payment?.imputations || [])
-        .then(() => setPlanReload((value) => value + 1))
-        .catch(() => {});
-    }
+    setPlanReload((value) => value + 1);
     setCollectOpen(false);
     setSection('movimientos');
     setCollectFlash(
@@ -1639,9 +1635,10 @@ export default function MemberProfilePanel({
     setRegularizeOpen(true);
     regularizeKeyRef.current = crypto.randomUUID();
     try {
-      const lines = await repos.listFeeLedgerLinesByMemberNumber(member.memberId);
+      const fresh = await readProfileAccount(member);
+      const lines = fresh.feeLedgerLines || [];
       const auxiliary = Math.round(lines.reduce((sum, line) => sum + (Number(line.pending) || 0), 0) * 100) / 100;
-      const principal = Math.round((Number(member.outstandingBalance) || 0) * 100) / 100;
+      const principal = Math.round((Number(fresh.outstandingBalance) || 0) * 100) / 100;
       setRegularizeSnap({ principal, auxiliary });
       setRegularizeAmount(String(principal > 0 ? principal : ''));
     } catch (error) {
@@ -1667,15 +1664,9 @@ export default function MemberProfilePanel({
         reason: regularizeReason,
         idempotencyKey: regularizeKeyRef.current,
       });
-      const [fresh, lines] = await Promise.all([
-        repos.getMemberByNumber(member.memberId),
-        repos.listFeeLedgerLinesByMemberNumber(member.memberId),
-      ]);
-      updateMember?.({
-        ...(fresh || member),
-        outstandingBalance: Number(result.outstanding_balance),
-        feeLedgerLines: lines,
-      });
+      const fresh = await readProfileAccount(member);
+      setMembers?.(previous => (previous || []).map(row => row.id === fresh.id ? { ...row, ...fresh } : row), { alreadyPersisted: true });
+      setDuesBooks(null); setBookRevision(value => value + 1); setPlanReload(value => value + 1);
       setRegularizeOpen(false);
       setCollectFlash(result.already_applied
         ? 'Esa regularización ya estaba registrada.'
@@ -1750,8 +1741,9 @@ export default function MemberProfilePanel({
     setEditMsg('');
     try {
       const fresh = isSupabaseConfigured ? await readProfileAccount(member) : member;
-      const plan = isSupabaseConfigured && typeof repos.getFamilyReinstatementPlan === 'function'
-        ? await repos.getFamilyReinstatementPlan(fresh.id) : familyPlanState.plan;
+      const plan = fresh.financialRevision ? fresh.familyReinstatementPlan
+        : isSupabaseConfigured && typeof repos.getFamilyReinstatementPlan === 'function'
+          ? await repos.getFamilyReinstatementPlan(fresh.id) : familyPlanState.plan;
       await downloadMemberFichaPdf({ ...fresh, familyReinstatementPlan: plan || null }, {
         tierCatalog,
         household: householdReady ? householdExtras : [],
@@ -1933,6 +1925,11 @@ export default function MemberProfilePanel({
               onClick={openRegularize}
             >
               Regularizar
+            </button>
+          ) : null}
+          {canCorrectDebt && !isFamilyDependent(member) && !isDuesExemptMember(member) ? (
+            <button type="button" className="btn btn-secondary btn-sm mp-collect-btn" onClick={() => setCorrectionOpen(true)}>
+              Corregir deuda
             </button>
           ) : null}
           {collectFlash ? <p className="mp-collect-flash">{collectFlash}</p> : null}
@@ -2824,10 +2821,11 @@ export default function MemberProfilePanel({
             formatCurrency={formatCurrency} selfService={selfService}
             canCollect={canCollect && canCollectDues({ roles, role })}
             onPaid={async () => {
-              const fresh = await repos.getMember(member.id, { withPayments: true });
+              const fresh = await readProfileAccount(member);
               if (fresh) {
-                setMembers?.(previous => (previous || []).map(row => row.id === fresh.id ? { ...row, ...fresh } : row));
+                setMembers?.(previous => (previous || []).map(row => row.id === fresh.id ? { ...row, ...fresh } : row), { alreadyPersisted: true });
               }
+              setDuesBooks(null); setBookRevision(value => value + 1);
               setPlanReload(value => value + 1);
             }}
             empty={<MemberPaymentPlanSection
@@ -2838,6 +2836,7 @@ export default function MemberProfilePanel({
               adjustments={duesAdjustments}
               formatCurrency={formatCurrency}
               selfService={selfService}
+              canEdit={canCorrectDebt}
               onCollect={() => setCollectOpen(true)}
               reloadToken={planReload}
             />}
@@ -2991,18 +2990,10 @@ export default function MemberProfilePanel({
                               setCollectFlash(outcome.message);
                               return;
                             }
-                            if (isSupabaseConfigured && member?.id && typeof repos.getMember === 'function') {
-                              const fresh = await repos.getMember(member.id, { withPayments: true }).catch(() => null);
-                              const lines = member.memberId && typeof repos.listFeeLedgerLinesByMemberNumber === 'function'
-                                ? await repos.listFeeLedgerLinesByMemberNumber(member.memberId).catch(() => [])
-                                : [];
-                              if (fresh && typeof updateMember === 'function') {
-                                await updateMember({
-                                  ...fresh,
-                                  feeLedgerLines: lines || [],
-                                  paymentHistory: fresh.paymentHistory || result.member.paymentHistory,
-                                });
-                              }
+                            if (isSupabaseConfigured && member?.id) {
+                              const fresh = await readProfileAccount(member);
+                              setMembers?.(previous => (previous || []).map(row => row.id === fresh.id ? { ...row, ...fresh } : row), { alreadyPersisted: true });
+                              setDuesBooks(null); setBookRevision(value => value + 1); setPlanReload(value => value + 1);
                             }
                             if (typeof onSendMessage === 'function') {
                               try {
@@ -3145,6 +3136,14 @@ export default function MemberProfilePanel({
         )}
       </div>
 
+      {correctionOpen ? <MemberDuesCorrectionModal member={member} formatCurrency={formatCurrency}
+        onClose={() => setCorrectionOpen(false)} onApplied={async () => {
+          const fresh = await readProfileAccount(member);
+          setMembers?.(previous => (previous || []).map(row => row.id === fresh.id ? { ...row, ...fresh } : row), { alreadyPersisted: true });
+          setCorrectionOpen(false); setDuesBooks(null); setBookRevision(value => value + 1);
+          setPlanReload(value => value + 1);
+          setCollectFlash('Corrección guardada y validada para el cobro.');
+        }} /> : null}
       {regularizeOpen ? (
         <ModalDialog
           onClose={() => { if (!regularizeBusy) setRegularizeOpen(false); }}

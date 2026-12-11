@@ -56,6 +56,7 @@ import {
   resolveFeePeriods,
 } from '../domain/accounting/feeBilling';
 import { liquidationFromPeriod } from '../domain/accounting/feePeriodLiquidation';
+import { applyFeePromotionBalances } from '../domain/accounting/feePeriodPromotion';
 import {
   createFeeChartAccount,
   ledgerLinesFromCharges,
@@ -869,12 +870,11 @@ export default function useErpStore({
       if (!incomeAccountId) throw new Error('Falta la cuenta Reservas e Instalaciones en el plan.');
       const needsCash = payMethod === 'efectivo';
       const isCardPos = payMethod === 'tarjeta' || payMethod === 'pos';
-      let debitAccountId = null;
+      let debitAccountId;
       let session = null;
-      let register = null;
       let debitName = 'Caja General';
       if (needsCash) {
-        register = pickGeneralCashRegister(cashRegisters, chartOfAccounts);
+        const register = pickGeneralCashRegister(cashRegisters, chartOfAccounts);
         if (!register) throw new Error('No hay Caja General configurada.');
         debitAccountId = register.accountId;
         session = getOpenSession(cashSessions, register.id);
@@ -1773,7 +1773,7 @@ export default function useErpStore({
     if (!cloud() || !members?.length || !feeChartAccounts?.length || !feePeriods?.length) return;
     if (!state.ids) {
       state.ids = new Set(
-        feePeriods.filter((period) => period.status === 'processed').map((period) => period.id),
+        feePeriods.filter((period) => period.status === 'processed' && !period.pack?.promotionId).map((period) => period.id),
       );
     }
     state.running = true;
@@ -1841,59 +1841,51 @@ export default function useErpStore({
         state.key = pendingKey;
         return null;
       }
-      const accepted = [];
-      for (const period of result.promoted) {
-        if (cloud()) {
-          const saved = await persistFeePeriod(period);
-          if (saved?._alreadyProcessed) continue;
-          accepted.push(saved || period);
-        } else {
-          accepted.push(period);
+      if (cloud()) {
+        const confirmed = [];
+        for (const candidate of result.promoted) {
+          const review = await repos.getFeePeriodPromotionPreview(candidate.id);
+          if (!review.canPromote && !review.alreadyProcessed) continue;
+          const saved = await repos.promoteFeePeriodAtomic({
+            periodId: candidate.id,
+            expectedRevision: review.revision,
+          });
+          confirmed.push(saved.period);
+          setFeePeriods((current) => resolveFeePeriods((current || []).map((row) => (
+            row.id === saved.period.id ? saved.period : row
+          ))));
+          if (typeof setMembers === 'function') {
+            setMembers((current) => applyFeePromotionBalances(current, saved.balances), { alreadyPersisted: true });
+          }
+          const accountBalances = new Map(saved.accountBalances.map(row => [row.id, Number(row.balance)]));
+          setFeeChartAccounts((current) => current.map((account) => accountBalances.has(account.id)
+            ? { ...account, balance: accountBalances.get(account.id) }
+            : account));
         }
-      }
-      setFeePeriods(result.periods.map((row) => {
-        const hit = accepted.find((p) => p.id === row.id);
-        if (!hit) {
-          // Cron/u otro cliente ya la procesó: alineá el estado local.
-          const skipped = result.promoted.find((p) => p.id === row.id);
-          return skipped ? { ...row, status: 'processed', processedAt: row.processedAt || new Date().toISOString() } : row;
-        }
-        const { _alreadyProcessed: _drop, ...clean } = hit;
-        return { ...row, ...clean, status: 'processed' };
-      }));
-      if (!accepted.length) {
         state.key = pendingKey;
-        return { promoted: [], periods: result.periods, deltas: [] };
+        return { promoted: confirmed, deltas: [] };
       }
-      const allCharges = accepted.flatMap((period) => (
-        (period.pack?.charges || []).filter((row) => (Number(row.addAmount) || 0) > 0)
+      // El modo local conserva su simulación. Con servidor no hay escrituras
+      // separadas de cierre, saldo y auxiliar ni sumas optimistas de importes.
+      setFeePeriods(result.periods);
+      const allCharges = result.promoted.flatMap(period => (
+        (period.pack?.charges || []).filter(row => Number(row.addAmount) > 0)
       ));
       const deltas = aggregateFeeChargeDeltas(allCharges);
-      if (deltas.length) {
-        if (cloud()) await repos.applyMemberBalanceDeltas(deltas);
-        if (typeof setMembers === 'function') {
-          setMembers((prev) => applyFeeChargeDeltasToMembers(prev, deltas));
-        }
-        for (const period of accepted) {
-          const periodCharges = (period.pack?.charges || [])
-            .filter((row) => (Number(row.addAmount) || 0) > 0);
-          if (periodCharges.length) {
-            await postFeeLedgerCharges({
-              charges: periodCharges,
-              period,
-              members: members?.length ? members : undefined,
-            });
-          }
-        }
+      if (typeof setMembers === 'function') {
+        setMembers(current => applyFeeChargeDeltasToMembers(current, deltas));
+      }
+      for (const period of result.promoted) {
+        await postFeeLedgerCharges({ charges: period.pack?.charges || [], period, members });
       }
       state.key = pendingKey;
-      return { ...result, promoted: accepted, deltas };
+      return { ...result, deltas };
     } catch {
       return null;
     } finally {
       state.running = false;
     }
-  }, [feePeriods, persistFeePeriod, postFeeLedgerCharges]);
+  }, [feePeriods, postFeeLedgerCharges]);
 
   /**
    * Solo el día 1 (AR): genera la liquidación del mes si sigue en borrador.
@@ -1980,7 +1972,6 @@ export default function useErpStore({
   const ensureCurrentFeePeriodDiscounts = useCallback(async ({
     members = [],
     discounts: discountProp = null,
-    setMembers = null,
     actor = 'Bonificaciones · mes vigente',
   } = {}) => {
     if (!members?.length || !feePeriods?.length) return null;
@@ -2023,10 +2014,10 @@ export default function useErpStore({
     const chargeTotal = charges.reduce((sum, row) => sum + (Number(row.addAmount) || 0), 0);
     const stamped = {
       ...refreshed.period,
-      amount: chargeTotal || refreshed.period.amount,
+      amount: chargeTotal,
       pack: {
         ...(refreshed.period.pack || {}),
-        total: chargeTotal || refreshed.period.pack?.total || refreshed.period.amount,
+        total: chargeTotal,
         charges,
       },
     };
@@ -2035,13 +2026,7 @@ export default function useErpStore({
     setFeePeriods((prev) => resolveFeePeriods(
       (prev || []).map((item) => (item.id === persisted.id ? persisted : item)),
     ));
-    if (refreshed.deltas?.length) {
-      if (cloud()) await repos.applyMemberBalanceDeltas(refreshed.deltas);
-      if (typeof setMembers === 'function') {
-        setMembers((prev) => applyFeeChargeDeltasToMembers(prev, refreshed.deltas));
-      }
-    }
-    return { period: persisted, deltas: refreshed.deltas || [], reason: refreshed.reason };
+    return { period: persisted, deltas: [], reason: refreshed.reason };
   }, [feePeriods, persistFeePeriod, discounts]);
 
   const upsertMemberAccountEntryRecord = useCallback((input) => {

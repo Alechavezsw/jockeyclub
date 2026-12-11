@@ -82,6 +82,21 @@ export function useMemberDuesStanding(member, {syncStanding = true} = {}) {
         const dbId = knownId || await repos.findMemberDbIdByNumber(number);
         if (!alive) return;
         if (!dbId) throw new Error('No se encontró la ficha del socio.');
+        if (typeof repos.getMemberFinancialSnapshot === 'function') {
+          const account = await repos.getMemberFinancialSnapshot(dbId);
+          if (!alive) return;
+          if (!account) throw new Error('No se encontró la ficha del socio.');
+          setRemoteResult({
+            requestKey,
+            member: account,
+            payments: account.paymentHistory,
+            ledgerLines: account.feeLedgerLines,
+            agreement: account.frozenDuesAgreement,
+            adjustments: account.duesPeriodAdjustments,
+            paymentPlan: account.duesPaymentPlan,
+          });
+          return;
+        }
         const [rows, ficha, ledgerLines, agreement, adjustments, settled, paymentPlan] = await Promise.all([
           repos.listMemberPayments(dbId),
           repos.getMember(dbId, { withPayments: false }),
