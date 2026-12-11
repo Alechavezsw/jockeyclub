@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "vite",
     "dev:macro": "node --use-env-proxy scripts/macro-sandbox/dev.mjs",
+    "prebuild": "node scripts/check-connect-lab.mjs",
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",

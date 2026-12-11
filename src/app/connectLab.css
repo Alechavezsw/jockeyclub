@@ -1,0 +1,35 @@
+.connect-lab {
+  --connect-lab-banner-height: 36px;
+}
+
+.connect-lab-banner {
+  position: sticky;
+  top: 0;
+  z-index: 10000;
+  min-height: var(--connect-lab-banner-height);
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 7px 12px;
+  background: #fbbf24;
+  color: #241800;
+  font: 700 12px/22px system-ui, sans-serif;
+  text-align: center;
+}
+
+.connect-lab .nav-bar-shell {
+  top: var(--connect-lab-banner-height);
+}
+
+.connect-lab-error {
+  max-width: 540px;
+  margin: 12vh auto;
+  padding: 24px;
+  text-align: center;
+}
+
+.connect-lab-error p {
+  margin-top: 12px;
+  line-height: 1.6;
+}

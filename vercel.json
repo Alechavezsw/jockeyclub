@@ -2,6 +2,11 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "framework": "vite",
+  "git": {
+    "deploymentEnabled": {
+      "staging/connect-lab": false
+    }
+  },
   "rewrites": [
     { "source": "/powerpoint", "destination": "/powerpoint/index.html" },
     { "source": "/powerpoint/", "destination": "/powerpoint/index.html" },

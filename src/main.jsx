@@ -5,17 +5,20 @@ import './index.css'
 import './styles/mobile.css'
 import './styles/mobile-ui.css'
 import ConnectEntry from './app/ConnectEntry.jsx'
+import ConnectLabBoundary from './app/ConnectLabBoundary.jsx'
 import { AuthProvider } from './context/AuthContext.jsx'
 import ErrorBoundary from './components/ErrorBoundary.jsx'
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <ErrorBoundary>
-      <BrowserRouter>
-        <AuthProvider>
-          <ConnectEntry />
-        </AuthProvider>
-      </BrowserRouter>
+      <ConnectLabBoundary>
+        <BrowserRouter>
+          <AuthProvider>
+            <ConnectEntry />
+          </AuthProvider>
+        </BrowserRouter>
+      </ConnectLabBoundary>
     </ErrorBoundary>
   </StrictMode>,
 )
