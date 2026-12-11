@@ -16,6 +16,7 @@ const moduleSql = stripSeeds(readFileSync(join(root, 'supabase/migrations/202611
 const tariffSql = readFileSync(join(root, 'supabase/migrations/20261130190000_colonia_tariff_integrity.sql'), 'utf8');
 const securitySql = readFileSync(join(root, 'supabase/migrations/20261130220000_colonia_security_integrity.sql'), 'utf8');
 const identitySql = readFileSync(join(root, 'supabase/migrations/20261130233000_colonia_identity_interest.sql'), 'utf8');
+const nonmembersGroupSql = readFileSync(join(root, 'supabase/migrations/20261211134500_colonia_no_socios_sin_grupo_padron.sql'), 'utf8');
 
 let cluster;
 let databaseDir;
@@ -178,12 +179,16 @@ async function seedEnrollment({ plan = 'cuota', family = 'fam:100', suffix = 'a'
 
 describe('seguridad e integridad de Colonia', () => {
   beforeAll(async () => {
-    ({ cluster, databaseDir, pool } = await startEmbeddedPostgres({ label: 'colonia-security' }));
+    ({ cluster, databaseDir, pool } = await startEmbeddedPostgres({
+      label: 'colonia-security',
+      clusterOptions: { postgresFlags: ['-c', 'unix_socket_directories='] },
+    }));
     await query(schemaSql);
     await query(moduleSql);
     await query(tariffSql);
     await query(securitySql);
     await query(identitySql);
+    await query(nonmembersGroupSql);
     await query(`
       insert into public.role_capabilities (capability, role_key) values
         ('colonia.operate', 'admin'),
@@ -706,6 +711,63 @@ describe('seguridad e integridad de Colonia', () => {
       [foreignEnrollment],
     );
     expect(foreignAfter.rows[0].family_key).toBe(`guardian:${foreignGuardian}`);
+  });
+
+  it.each(['inactive', 'baja_efectiva'])('no exige grupo de padrón a no socios con fichas históricas: %s', async (variant) => {
+    const firstId = randomUUID();
+    const secondId = randomUUID();
+    const base = variant === 'inactive' ? '431200' : '431300';
+    const guardianDocument = `${base}90`;
+    await query(
+      `insert into public.members (id,member_number,full_name,document_number,status,outstanding_balance,meta)
+       values ($1,$3,'Histórico uno',$4,$5,120000,$6::jsonb),
+              ($2,$7,'Histórico dos',$8,'inactive',80000,'{"familyPrincipalNumber":"222"}')`,
+      [firstId,secondId,`${base}1`,`${base}01`,variant === 'inactive' ? 'inactive' : 'active',
+        JSON.stringify({ familyPrincipalNumber: '111', ...(variant === 'baja_efectiva' ? { bajaFecha: '2020-01-01' } : {}) }),
+        `${base}2`,`${base}02`],
+    );
+    const result = await asRole('admin',false,randomUUID(),client => client.query(
+      `select public.colonia_enroll_family($1,'cuota',$2::jsonb,$3::jsonb,null) as payload`,
+      [seasonId,JSON.stringify({full_name:'Responsable sólo Colonia',document_number:guardianDocument,phone:'2640000000'}),
+        JSON.stringify([1,2].map(n => ({full_name:`No socio ${variant} ${n}`,document_number:`${base}0${n}`,birth_date:'2018-02-01',member_kind:'no_socio'})))],
+    ));
+    const payload = result.rows[0].payload;
+    expect(payload.family_key).toBe(`tutor:${guardianDocument}`);
+    expect(payload.affects_social_dues).toBe(false);
+    expect(payload.enrollments).toHaveLength(2);
+    expect(payload.enrollments.every(e => e.member_kind === 'no_socio')).toBe(true);
+    const saved = await query(
+      `select s.member_kind,s.member_id,s.member_number,e.family_key,
+        public.colonia_tariff_amount(e.season_id,s.member_kind,'cuota')::int as monthly_tariff,
+        (select sum(c.amount)::int from public.colonia_charges c where c.enrollment_id=e.id and c.concept='colonia_inscripcion') as inscription_amount
+       from public.colonia_enrollments e join public.colonia_students s on s.id=e.student_id
+       where e.id=any($1::uuid[])`,[payload.enrollments.map(e => e.id)],
+    );
+    expect(saved.rows).toHaveLength(2);
+    for (const row of saved.rows) expect(row).toEqual({member_kind:'no_socio',member_id:null,member_number:null,family_key:`tutor:${guardianDocument}`,monthly_tariff:180000,inscription_amount:50000});
+    const historical = await query(`select id,status,outstanding_balance::int as balance,meta from public.members where id=any($1::uuid[])`,[[firstId,secondId]]);
+    expect(historical.rows.find(m => m.id === firstId)).toMatchObject({status:variant === 'inactive' ? 'inactive' : 'active',balance:120000,meta:{familyPrincipalNumber:'111'}});
+    expect(historical.rows.find(m => m.id === secondId)).toMatchObject({status:'inactive',balance:80000,meta:{familyPrincipalNumber:'222'}});
+  });
+
+  it('conserva la validación de hogares para socios aunque el cliente envíe no_socio', async () => {
+    await expect(asRole('admin',false,randomUUID(),client => client.query(
+      `select public.colonia_enroll_family($1,'cuota',
+        '{"full_name":"Tutor ajeno","document_number":"43140090"}',
+        '[{"full_name":"Socio A","document_number":"43140001","birth_date":"2018-01-01","member_number":"100","member_kind":"no_socio"},
+          {"full_name":"Socio B","document_number":"43140002","birth_date":"2018-01-01","member_number":"200","member_kind":"no_socio"}]',null)`,[seasonId],
+    ))).rejects.toThrow(/grupo mixto|mismo grupo familiar/);
+    expect((await query(`select count(*)::int as n from public.colonia_students where document_number in ('43140001','43140002')`)).rows[0].n).toBe(0);
+  });
+
+  it('un no socio histórico sigue necesitando identificar al responsable de Colonia', async () => {
+    await query(`insert into public.members(id,member_number,full_name,document_number,status,meta)
+      values($1,'431500','Histórico sin tutor','43150001','inactive','{"familyPrincipalNumber":"111"}')`,[randomUUID()]);
+    await expect(asRole('admin',false,randomUUID(),client => client.query(
+      `select public.colonia_enroll_family($1,'cuota','{"full_name":"Tutor sin documento"}',
+       '[{"full_name":"Sin tutor","document_number":"43150001","birth_date":"2018-01-01"}]',null)`,[seasonId],
+    ))).rejects.toThrow(/documento del responsable/);
+    expect((await query(`select count(*)::int as n from public.colonia_students where document_number='43150001'`)).rows[0].n).toBe(0);
   });
 
   it('exige el 15 % de la cuota publicada y deja pasar el interés exacto', async () => {

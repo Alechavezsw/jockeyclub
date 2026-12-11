@@ -22,8 +22,8 @@ export function normalizeDni(value) {
   return digits || null;
 }
 
-/** El grupo se cobra junto solo si todos son la misma condición y el mismo hogar. */
-export function coloniaGroupChargeProblem(pupils = []) {
+/** El hogar del padrón se comprueba sólo para socios; los externos tienen responsable de Colonia. */
+export function coloniaGroupChargeProblem(pupils = [], memberKind = null) {
   let sawSocio = false;
   let sawNoSocio = false;
   const homes = new Set();
@@ -33,9 +33,12 @@ export function coloniaGroupChargeProblem(pupils = []) {
     const principal = String(
       pupil.familyPrincipalNumber || pupil.family_principal || '',
     ).replace(/\D/g, '');
-    if (number) {
+    const kind = normalizeMemberKind(pupil.memberKind || pupil.member_kind)
+      || normalizeMemberKind(memberKind)
+      || (number ? 'socio' : 'no_socio');
+    if (kind === 'socio') {
       sawSocio = true;
-      homes.add(principal || number);
+      if (principal || number) homes.add(principal || number);
     } else {
       sawNoSocio = true;
     }

@@ -873,7 +873,7 @@ export default function ColoniaTab({
   }
   const namedTogether = rosterPreview.filter((row) => row.fullName?.trim());
   if (namedTogether.length > 1 && !coloniaSinPromoEach(student.memberKind, planKey)) {
-    const groupProblem = coloniaGroupChargeProblem(namedTogether);
+    const groupProblem = coloniaGroupChargeProblem(namedTogether, student.memberKind);
     if (groupProblem) extraProblems.push({ code: 'group_mix', message: groupProblem });
   }
   if (prices.inscription == null || planAmountFor(prices, student.memberKind, planKey) == null) {
@@ -988,6 +988,7 @@ export default function ColoniaTab({
   }
 
   function switchMemberKind(kind) {
+    setMsg('');
     guardianLockedRef.current = false;
     setStudent({ ...EMPTY_STUDENT, memberKind: kind });
     setExtraStudents([]);
@@ -1622,7 +1623,7 @@ export default function ColoniaTab({
         full_name: pupil.fullName.trim(),
         document_number: pupil.documentNumber || null,
         birth_date: pupil.birthDate,
-        member_number: pupil.memberNumber || null,
+        member_number: student.memberKind === 'socio' ? (pupil.memberNumber || null) : null,
         shirt_size: pupil.shirtSize || null,
         notes: pupil === student ? (student.notes || null) : null,
       })),

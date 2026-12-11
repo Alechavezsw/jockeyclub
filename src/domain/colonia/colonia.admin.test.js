@@ -731,6 +731,31 @@ describe('administración Colonia — inscripción y cobro', () => {
     expect(late.errors.some((error) => error.code === 'outside_enrollment_window')).toBe(true);
   });
 
+  it('no exige hogar del padrón a no socios con números o vínculos antiguos', () => {
+    expect(coloniaGroupChargeProblem([
+      { fullName: 'Ana', memberKind: 'no_socio', memberNumber: '101', familyPrincipalNumber: '100' },
+      { full_name: 'Bruno', member_kind: 'no_socio', member_number: '202', family_principal: '200' },
+    ])).toBe('');
+  });
+
+  it('los hijos adicionales heredan No socio aunque quede una referencia de padrón', () => {
+    expect(coloniaGroupChargeProblem([
+      { fullName: 'Ana', memberKind: 'no_socio' },
+      { fullName: 'Bruno', memberNumber: '202', familyPrincipalNumber: '200' },
+    ], 'no_socio')).toBe('');
+  });
+
+  it('conserva las guardas de hogares socios y de condiciones realmente distintas', () => {
+    expect(coloniaGroupChargeProblem([
+      { fullName: 'Ana', memberKind: 'socio', memberNumber: '101', familyPrincipalNumber: '100' },
+      { fullName: 'Bruno', memberKind: 'socio', memberNumber: '202', familyPrincipalNumber: '200' },
+    ])).toMatch(/mismo grupo familiar/);
+    expect(coloniaGroupChargeProblem([
+      { fullName: 'Ana', memberKind: 'socio', memberNumber: '101', familyPrincipalNumber: '100' },
+      { fullName: 'Bruno', memberKind: 'no_socio', memberNumber: '102', familyPrincipalNumber: '100' },
+    ], 'no_socio')).toMatch(/socio y un no socio/);
+  });
+
   it('tarjeta sin confirmar y transferencia sin referencia no se acreditan', () => {
     expect(validateColoniaPaymentInput({
       method: 'tarjeta',
