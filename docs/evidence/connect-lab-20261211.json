@@ -1,0 +1,166 @@
+{
+  "date": "2026-12-11",
+  "sourceMainSha": "fc693f490bbfa049569e66d6e96a0fd8a0071746",
+  "preview": {
+    "branch": "staging/connect-lab",
+    "sha": "5cd6ab01e7063ec5b989d99802ee7b5457688a86",
+    "deploymentId": "dpl_3ktP8ryktL8cbZnCq8eVe6YJNdSg",
+    "status": "READY",
+    "url": "https://jockeyclub-k3rmxq1os-imedia86-5505s-projects.vercel.app/",
+    "branchAlias": "https://jockeyclub-git-staging-connect-lab-imedia86-5505s-projects.vercel.app/",
+    "compiledConfigurationVerified": true,
+    "realUserLoginVerified": false
+  },
+  "database": {
+    "branch": "connect-pr172-schema-validation",
+    "projectRef": "rkvjhezmkluimwoazpzo",
+    "marker": {
+      "project_ref": "rkvjhezmkluimwoazpzo",
+      "source_main_sha": "fc693f490bbfa049569e66d6e96a0fd8a0071746",
+      "sync_status": "ready_for_sql_ui_tests",
+      "schema_checked_at": "2026-12-11 11:15:40.918024+00",
+      "mode": "sql_ui_synthetic_external_calls_blocked"
+    },
+    "replayStatus": "MIGRATIONS_FAILED",
+    "health": "ACTIVE_HEALTHY",
+    "baselineFunctionsMatched": 103,
+    "baselineFunctionMismatches": 0,
+    "verification": {
+      "members": 16,
+      "profiles": 5,
+      "cron_jobs": 0,
+      "club_today": "2026-12-11",
+      "smoke_fiscal": 0,
+      "smoke_ledger": 0,
+      "tables_total": 145,
+      "balance_total": 1000,
+      "smoke_account": 0,
+      "smoke_members": 0,
+      "vault_entries": 0,
+      "smoke_payments": 0,
+      "family_seed_rows": 0,
+      "external_triggers": 0,
+      "smoke_tariff_plan": 0,
+      "synthetic_members": 16,
+      "new_lab_tables_rls": 145,
+      "anonymous_collect_allowed": false,
+      "anonymous_reinstatement_allowed": false,
+      "anonymous_event_truncate_allowed": false,
+      "production_or_external_functions": 0
+    }
+  },
+  "tests": {
+    "unit": {
+      "passed": 7,
+      "scope": "5 isolation guards + 2 ConnectEntry tests"
+    },
+    "build": "passed",
+    "sqlSmoke": {
+      "passed": true,
+      "rolledBack": true,
+      "reinstatement": {
+        "original": 60000,
+        "quoted": 70000,
+        "surcharge": 0,
+        "previewWrites": false
+      },
+      "mixedPayment": {
+        "capital": 70000,
+        "surcharge": 7000,
+        "total": 77000,
+        "cash": 20000,
+        "card": 57000,
+        "receipts": 1,
+        "journals": 1,
+        "imputations": 1,
+        "idempotentRetry": true
+      },
+      "providerContacted": false,
+      "realMoneyMoved": false
+    }
+  },
+  "productionGap": {
+    "name": "20261210203115_reincorporacion_cuota_uniforme_sin_recargo.sql",
+    "presentInMain": true,
+    "presentInProductionSnapshot": false,
+    "appliedToLabOnly": true
+  },
+  "issues": [
+    {
+      "id": "security_definer_view",
+      "severity": "critical",
+      "category": "security",
+      "affectedCount": 1,
+      "docsUrl": "https://supabase.com/docs/guides/database/database-linter?lint=0010_security_definer_view"
+    },
+    {
+      "id": "anon_security_definer_function_executable",
+      "severity": "warning",
+      "category": "security",
+      "affectedCount": 46,
+      "docsUrl": "https://supabase.com/docs/guides/database/database-linter?lint=0028_anon_security_definer_function_executable"
+    },
+    {
+      "id": "auth_leaked_password_protection",
+      "severity": "warning",
+      "category": "security",
+      "affectedCount": 1,
+      "docsUrl": "https://supabase.com/docs/guides/auth/password-security#password-strength-and-leaked-password-protection"
+    },
+    {
+      "id": "authenticated_security_definer_function_executable",
+      "severity": "warning",
+      "category": "security",
+      "affectedCount": 157,
+      "docsUrl": "https://supabase.com/docs/guides/database/database-linter?lint=0029_authenticated_security_definer_function_executable"
+    },
+    {
+      "id": "extension_in_public",
+      "severity": "warning",
+      "category": "security",
+      "affectedCount": 2,
+      "docsUrl": "https://supabase.com/docs/guides/database/database-linter?lint=0014_extension_in_public"
+    },
+    {
+      "id": "function_search_path_mutable",
+      "severity": "warning",
+      "category": "security",
+      "affectedCount": 36,
+      "docsUrl": "https://supabase.com/docs/guides/database/database-linter?lint=0011_function_search_path_mutable"
+    },
+    {
+      "id": "multiple_permissive_policies",
+      "severity": "warning",
+      "category": "performance",
+      "affectedCount": 128,
+      "docsUrl": "https://supabase.com/docs/guides/database/database-linter?lint=0006_multiple_permissive_policies"
+    }
+  ],
+  "checks": [
+    {
+      "type": "security",
+      "status": "complete"
+    },
+    {
+      "type": "performance",
+      "status": "complete"
+    },
+    {
+      "type": "health",
+      "status": "complete"
+    }
+  ],
+  "externalCallIsolation": {
+    "frontendBlocksAllEdgeFunctions": true,
+    "frontendBlocksOtherOrigins": true,
+    "sqlExternalFunctions": 0,
+    "sqlExternalTriggers": 0,
+    "cronJobs": 0,
+    "vaultEntries": 0,
+    "edgeFunctionDeploymentsReplaced": false
+  },
+  "productionChanges": false,
+  "productionVariablesChanged": 0,
+  "newPreviewVariables": 3,
+  "newSupabaseInstances": 0
+}
