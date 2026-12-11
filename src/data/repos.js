@@ -18,3 +18,4 @@ export * from './repos/paymentPlans.js';
 export * from './repos/familyReinstatement.js';
 export * from './repos/duesCorrections.js';
 export * from './repos/memberFinancialSnapshot.js';
+export * from './repos/tennis.js';
