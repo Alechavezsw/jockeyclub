@@ -34,18 +34,30 @@ export function coloniaInterestStartsOn(season) {
   return `${/^\d{4}$/.test(year) ? year : '2026'}-12`;
 }
 
-/** El 10 entra sin interés. Desde el 11, y solo desde diciembre, la cuota lleva 15 %. */
-export function coloniaCuotaIsLate(monthKey, paidOn, season) {
+/** Un alta posterior al vencimiento no nace en mora: tiene el resto de su primer mes. */
+function coloniaEnrollmentDate(enrolledOn) {
+  if (!enrolledOn) return '';
+  if (enrolledOn instanceof Date || /[T ]\d{2}:/.test(String(enrolledOn))) {
+    const date = new Date(enrolledOn);
+    return Number.isNaN(date.getTime()) ? '' : todayISODateAR(date);
+  }
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(enrolledOn)) ? String(enrolledOn) : '';
+}
+
+/** El 10 entra sin interés. Desde el 11 las cuotas vencidas llevan 15 %. */
+export function coloniaCuotaIsLate(monthKey, paidOn, season, enrolledOn) {
   const key = String(monthKey || '').slice(0, 7);
   if (!/^\d{4}-\d{2}$/.test(key) || key < coloniaInterestStartsOn(season)) return false;
   const iso = coloniaPaidOnIso(paidOn);
   const due = `${key}-${String(COLONIA_CUOTA_DUE_DAY).padStart(2, '0')}`;
+  const enrolled = coloniaEnrollmentDate(enrolledOn);
+  if (enrolled > due && enrolled.slice(0, 7) === key && iso >= enrolled && iso.slice(0, 7) === key) return false;
   return iso > due;
 }
 
-export function coloniaCuotaInterest(capital, monthKey, paidOn, season) {
+export function coloniaCuotaInterest(capital, monthKey, paidOn, season, enrolledOn) {
   const cap = moneyArs(capital);
-  if (!(cap > 0) || !coloniaCuotaIsLate(monthKey, paidOn, season)) return 0;
+  if (!(cap > 0) || !coloniaCuotaIsLate(monthKey, paidOn, season, enrolledOn)) return 0;
   return moneyArs(cap * COLONIA_CUOTA_LATE_RATE);
 }
 
@@ -69,7 +81,7 @@ export function quoteColoniaEnrollmentDue({
   const paidPupils = perPupil && fourthIndex >= 0 && fourthIndex < kids ? kids - 1 : kids;
   const planCapital = perPupil ? moneyArs(planEach * paidPupils) : planEach;
   const monthKey = plan === 'cuota' ? coloniaCuotaMonthKey(paidOn, season) : null;
-  const interest = plan === 'cuota' ? coloniaCuotaInterest(planCapital, monthKey, paidOn, season) : 0;
+  const interest = plan === 'cuota' ? coloniaCuotaInterest(planCapital, monthKey, paidOn, season, coloniaPaidOnIso(paidOn)) : 0;
   const inscription = moneyArs(inscriptionEach * kids);
   return {
     inscription,
@@ -136,6 +148,7 @@ export function quoteColoniaOpenDue({
   paidOn,
   season,
   planKey,
+  enrolledOn,
 } = {}) {
   const rows = allocateColoniaPayments({ charges, payments, includePending: true });
   let inscription = 0, cuota = 0, other = 0, interest = 0;
@@ -146,7 +159,7 @@ export function quoteColoniaOpenDue({
     else if (row.concept === 'colonia_cuota') {
       cuota += row.open;
       monthKey = row.month || currentMonth;
-      if (!planKey || planKey === 'cuota') interest += coloniaCuotaInterest(row.open, monthKey, paidOn, season);
+      if (!planKey || planKey === 'cuota') interest += coloniaCuotaInterest(row.open, monthKey, paidOn, season, enrolledOn);
     } else if (row.concept !== 'colonia_interes') other += row.open;
   }
   const capital = moneyArs(inscription + cuota + other);
