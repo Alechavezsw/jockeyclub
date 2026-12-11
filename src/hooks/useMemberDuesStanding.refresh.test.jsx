@@ -60,9 +60,36 @@ beforeEach(() => {
   repos.syncOwnDuesStanding.mockResolvedValue({ outstanding: 120000, monthsBehind: 3, nextDue: '2026-07-10' });
   setRuntimeTierCatalog([{ id: 'socio_individual', name: 'SOCIO INDIVIDUAL', monthlyDues: 40000, isActive: true }]);
 });
-afterEach(() => { cleanup(); vi.resetAllMocks(); vi.useRealTimers(); setRuntimeTierCatalog(null); });
+afterEach(() => { cleanup(); delete repos.getMemberFinancialSnapshot; vi.resetAllMocks(); vi.useRealTimers(); setRuntimeTierCatalog(null); });
 
 describe('refresco de cuenta en el portal', () => {
+  it('usa la instantánea financiera completa y no mezcla consultas separadas', async () => {
+    repos.getMemberFinancialSnapshot = vi.fn().mockResolvedValue({
+      ...member, outstandingBalance: 0, unpaidCapital: 0, duesOpenPeriods: [],
+      paymentHistory: [], feeLedgerLines: [], duesPeriodAdjustments: [],
+      frozenDuesAgreement: null, duesPaymentPlan: null, settledSocialDueOns: periods,
+      financialRevision: 'after-payment',
+    });
+    const { result } = renderHook(() => useMemberDuesStanding(member, { syncStanding: false }));
+    await waitFor(() => expect(result.current.pending).toBe(false));
+    expect(result.current.member).toMatchObject({ outstandingBalance: 0, duesOpenPeriods: [],
+      financialRevision: 'after-payment', duesPaymentPlan: null, frozenDuesAgreement: null });
+    expect(result.current.summary.outstanding).toBe(0);
+    expect(repos.getMemberFinancialSnapshot).toHaveBeenCalledExactlyOnceWith(member.id);
+    expect(repos.getMember).not.toHaveBeenCalled();
+    expect(repos.listMemberPayments).not.toHaveBeenCalled();
+    expect(repos.listFeeLedgerLinesByMemberNumber).not.toHaveBeenCalled();
+  });
+
+  it('si falla la instantánea no cae en datos parciales que aparenten una cuenta saldada', async () => {
+    repos.getMemberFinancialSnapshot = vi.fn().mockRejectedValue(new Error('No se pudo leer la cuenta completa'));
+    const { result } = renderHook(() => useMemberDuesStanding(member, { syncStanding: false }));
+    await waitFor(() => expect(result.current.error).toBe('No se pudo leer la cuenta completa'));
+    expect(result.current.pending).toBe(true);
+    expect(repos.getMember).not.toHaveBeenCalled();
+    expect(repos.listMemberPayments).not.toHaveBeenCalled();
+  });
+
   it('no pisa la ficha actual con el saldo de una RPC anterior ni reabre meses después del convenio', async () => {
     const oldMember = { ...member, outstandingBalance: 307640 };
     repos.syncOwnDuesStanding.mockResolvedValue({ outstanding: 307640, monthsBehind: 4, nextDue: '2026-06-10' });

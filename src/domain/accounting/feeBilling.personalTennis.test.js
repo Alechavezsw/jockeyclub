@@ -12,12 +12,17 @@ import { attachHouseholdToMembers } from '../members/households';
 const cronSource = stripTypeScriptTypes(readFileSync(
   new URL('../../../supabase/functions/auto-fee-liquidation/index.ts', import.meta.url), 'utf8',
 ).replace(/^import[^\n]*\n/gm, ''));
-const cron = new Function('Deno', `${cronSource}; return { buildCharges, aggregateDeltas, loadMembers };`)(
+const cron = new Function('Deno', `${cronSource}; return { buildCharges, loadMembers };`)(
   { serve() {} },
 );
 
 const PERIOD = { year: 2027, month: 1 };
 const TODAY = new Date('2027-01-01T12:00:00-03:00');
+
+// Compare the actual charge payloads sent to the atomic promotion RPC, not the removed cron aggregator.
+const sortedCharges = rows => [...rows].sort((a, b) =>
+  JSON.stringify([a.memberId, a.dueOn, a.tierId, a.addAmount, a.category])
+    .localeCompare(JSON.stringify([b.memberId, b.dueOn, b.tierId, b.addAmount, b.category])));
 
 function family() {
   return [
@@ -61,8 +66,8 @@ describe('abono personal de un integrante en la liquidación mensual', () => {
     expect(loaded.find(member => member.memberId === '102').tennisBillingOwner).toBe('member');
     expect(loaded.find(member => member.memberId === '100').adherents.find(row => row.memberId === '102').tennisBillingOwner)
       .toBe('member');
-    expect(cron.aggregateDeltas(cron.buildCharges(loaded, 2027, 1, '2027-01-01', [], new Set())))
-      .toEqual(deltas);
+    expect(sortedCharges(cron.buildCharges(loaded, 2027, 1, '2027-01-01', [], new Set())))
+      .toEqual(sortedCharges(charges));
   });
 
   it('la marca personal no genera otra cuota social aunque el integrante conserve una categoría social', async () => {
@@ -85,8 +90,8 @@ describe('abono personal de un integrante en la liquidación mensual', () => {
     expect(deltas).toEqual([
       { memberId: '100', amount: 106000, periods: [{ dueOn: '2027-01-10', capital: 106000, lateBase: 70000, tennisCapital: 36000 }] },
     ]);
-    expect(cron.aggregateDeltas(cron.buildCharges(await cronMembers(members), 2027, 1, '2027-01-01', [], new Set())))
-      .toEqual(deltas);
+    expect(sortedCharges(cron.buildCharges(await cronMembers(members), 2027, 1, '2027-01-01', [], new Set())))
+      .toEqual(sortedCharges(buildFeePeriodCharges(members, PERIOD, TODAY, [])));
   });
 
   it('el importe mensual mostrado tampoco suma al titular el abono personal del integrante', () => {
@@ -146,8 +151,8 @@ describe('el abono emitido por el alta no se vuelve a liquidar', () => {
     expect(aggregateFeeChargeDeltas(current).map(row => [row.memberId, row.amount])).toEqual([
       ['100', 82000], ['102', 12000],
     ]);
-    expect(cron.aggregateDeltas(cron.buildCharges(await cronMembers(members), 2027, 1, '2027-01-01', [], new Set())))
-      .toEqual(aggregateFeeChargeDeltas(current));
+    expect(sortedCharges(cron.buildCharges(await cronMembers(members), 2027, 1, '2027-01-01', [], new Set())))
+      .toEqual(sortedCharges(current));
   });
 
   it('un integrante con alta propia no genera otro abono ni lo traslada al titular', async () => {
@@ -160,8 +165,8 @@ describe('el abono emitido por el alta no se vuelve a liquidar', () => {
     expect(loaded[0].adherents.find(row => row.memberId === '102').tennisEnrollment).toEqual(enrollment);
     expect(attachHouseholdToMembers(members)[0].adherents.find(row => row.memberId === '102').tennisEnrollment)
       .toEqual(enrollment);
-    expect(cron.aggregateDeltas(cron.buildCharges(loaded, 2027, 1, '2027-01-01', [], new Set())))
-      .toEqual(aggregateFeeChargeDeltas(current));
+    expect(sortedCharges(cron.buildCharges(loaded, 2027, 1, '2027-01-01', [], new Set())))
+      .toEqual(sortedCharges(current));
   });
 
   it.each([

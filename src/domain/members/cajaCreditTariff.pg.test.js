@@ -5,6 +5,23 @@ import { startEmbeddedPostgres, stopEmbeddedPostgres } from '../../test/embedded
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), 'utf8');
 const frozenAgreementSql = read('../../../supabase/migrations/20261126120000_frozen_historical_dues_agreement.sql');
+const correctionsSql = read('../../../supabase/migrations/20261211160000_atomic_dues_corrections.sql');
+const promotionSql = read('../../../supabase/migrations/20261211160200_atomic_fee_period_promotion.sql');
+// Estas regresiones ejecutan el motor vigente que comparte Caja con la vista
+// previa de correcciones. El fixture de esta suite no monta el editor completo.
+const quoteEngineSql = [
+  'app_private.caja_social_period_quote_values',
+  'app_private.caja_social_period_quote',
+  'app_private.caja_period_surcharge_values',
+  'public.cobro_period_surcharge_open',
+].map(name => {
+  const start = correctionsSql.indexOf(`create or replace function ${name}(`);
+  if (start < 0) throw new Error(`Falta el motor de cotización ${name}`);
+  return correctionsSql.slice(start, correctionsSql.indexOf('$$;', start) + 3);
+}).join('\n');
+const canonicalPathStart = promotionSql.indexOf('create or replace function app_private.caja_use_canonical_path(');
+if (canonicalPathStart < 0) throw new Error('Falta la selección del circuito canónico de Caja');
+const canonicalPathSql = promotionSql.slice(canonicalPathStart, promotionSql.indexOf('$$;', canonicalPathStart) + 3);
 let cluster; let client; let seq = 0;
 const query = (sql, params) => client.query(sql, params);
 const plan = (id = 'one', mode = 'issuer_keeps') => ({ id, label: id, installments: id === 'one' ? 1 : 12,
@@ -131,6 +148,8 @@ describe('Caja: crédito persistido, tarifa vigente y operación única con func
     expect(await state(old)).toMatchObject({ balance: 72000, payments: 0, journals: 0 });
     await query(read('../../../supabase/migrations/20261209221500_cobro_credito_canonico_tarifa_conjunta.sql'));
     await query(read('../../../supabase/migrations/20261210123000_excluir_saldo_historico_de_caja.sql'));
+    await query(quoteEngineSql);
+    await query(canonicalPathSql);
   });
 
 

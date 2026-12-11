@@ -98,6 +98,11 @@ export async function getFamilyReinstatementPlan(memberId) {
     sb().rpc('consultar_plan_reincorporacion', { p_member_id: memberId }),
     'No se pudo consultar el plan de reincorporación.',
   );
+  return validateFamilyReinstatementPlan(result);
+}
+
+/** Mismo contrato para la consulta individual y la instantánea de la cuenta. */
+export function validateFamilyReinstatementPlan(result) {
   if (result == null) return null;
   if (!isUuid(result.id) || !isUuid(result.memberId) || !Array.isArray(result.installments)) {
     throw new Error('No se pudo verificar el calendario del plan de reincorporación.');

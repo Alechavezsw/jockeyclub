@@ -1,17 +1,7 @@
 import { unwrap } from '../errors';
 import { sb } from './shared.js';
-import { paymentPlanFromRow, settlePaymentPlan } from '../../domain/members/paymentPlan.js';
-
-function toRow(memberDbId, plan) {
-  return {
-    member_id: memberDbId,
-    status: plan.status === 'closed' ? 'closed' : 'active',
-    origin: plan.origin === 'previo' ? 'previo' : 'connect',
-    note: String(plan.note || ''),
-    installments: plan.installments || [],
-    updated_at: new Date().toISOString(),
-  };
-}
+import { paymentPlanFromRow } from '../../domain/members/paymentPlan.js';
+import { applyMemberDuesCorrection, previewMemberDuesCorrection } from './duesCorrections.js';
 
 /** Plan de pagos de la ficha. Null si no hay. */
 export async function listMemberPaymentPlan(memberDbId) {
@@ -27,25 +17,25 @@ export async function listMemberPaymentPlan(memberDbId) {
   return paymentPlanFromRow(row);
 }
 
-/** Guarda el plan de esta ficha. Uno por socio. */
-export async function saveMemberPaymentPlan(memberDbId, plan) {
+/** Compatibilidad: toda escritura de plan atraviesa la rectificación del servidor. */
+export async function saveMemberPaymentPlan(memberDbId, plan, { requestId = globalThis.crypto.randomUUID() } = {}) {
   if (!memberDbId || !plan) throw new Error('Falta el socio o el plan.');
-  const row = await unwrap(
-    sb()
-      .from('member_payment_plans')
-      .upsert(toRow(memberDbId, plan), { onConflict: 'member_id' })
-      .select('*')
-      .single(),
-    'No se pudo guardar el plan de pagos',
-  );
-  return paymentPlanFromRow(row);
+  const changes = {
+    version: 1,
+    reason: String(plan.note || 'Registro autorizado del plan de pagos de la ficha').trim(),
+    periods: [],
+    paymentPlan: { action: plan.status === 'closed' ? 'close' : 'replace', value: plan },
+  };
+  const preview = await previewMemberDuesCorrection({ memberId: memberDbId, changes });
+  if (!preview.canApply) {
+    throw new Error((preview.blockers || []).map(item => typeof item === 'string' ? item : item.message).filter(Boolean).join(' ') || 'El plan necesita una corrección de sus cuotas. Revisalo en Corregir deuda.');
+  }
+  const result = await applyMemberDuesCorrection({ memberId: memberDbId, changes,
+    expectedRevision: preview.revision, requestId });
+  return paymentPlanFromRow(result.state.paymentPlan);
 }
 
-/** Después de un cobro, baja las cuotas que ese pago imputó. */
-export async function settleMemberPaymentPlan(memberDbId, imputations) {
-  const current = await listMemberPaymentPlan(memberDbId);
-  if (!current || current.status !== 'active') return current;
-  const next = settlePaymentPlan(current, imputations);
-  if (!next) return current;
-  return saveMemberPaymentPlan(memberDbId, next);
+/** El cobro ya actualizó el plan en su transacción. Esta compatibilidad solo relee. */
+export async function settleMemberPaymentPlan(memberDbId) {
+  return listMemberPaymentPlan(memberDbId);
 }

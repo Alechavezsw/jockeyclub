@@ -16,7 +16,6 @@ const AR_TZ = "America/Argentina/San_Juan";
 const APP_DUES_FROM = { year: 2026, month: 11 };
 const DUES_DUE_DAY = 10;
 const DUES_AMET_DUE_DAY = 18;
-const DUES_LATE_TIER_IDS = new Set(["socio_familiar", "socio_individual"]);
 const DUES_ADD_ON_TIER_IDS = new Set(["abono_tenis"]);
 const EMPTY_CUOTA_RE = /^(–|—|-|−|\.|s\/d|sd|n\/a|na|sin\s*categor[ií]a)$/i;
 
@@ -389,43 +388,6 @@ function buildCharges(
   return charges;
 }
 
-function aggregateDeltas(charges: Charge[]) {
-  const byId = new Map<string, { memberId: string; amount: number; periods: Map<string, { dueOn: string; capital: number; lateBase: number; tennisCapital: number }> }>();
-  for (const charge of charges) {
-    const memberId = String(charge.memberId || "").trim();
-    const amount = Number(charge.addAmount) || 0;
-    if (!memberId || !(amount > 0)) continue;
-    const row = byId.get(memberId) || { memberId, amount: 0, periods: new Map() };
-    row.amount += amount;
-    const dueOn = String(charge.dueOn || "").slice(0, 10);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(dueOn)) {
-      const tierId = String(charge.tierId || "").trim().toLowerCase();
-      const late = !tierId || DUES_LATE_TIER_IDS.has(tierId) ? amount : 0;
-      const period = row.periods.get(dueOn) || { dueOn, capital: 0, lateBase: 0, tennisCapital: 0 };
-      period.capital += amount;
-      period.lateBase += late;
-      if (tierId === "abono_tenis") period.tennisCapital += amount;
-      row.periods.set(dueOn, period);
-    }
-    byId.set(memberId, row);
-  }
-  return [...byId.values()].map((row) => {
-    const own = charges.filter((charge) => String(charge.memberId || "").trim() === row.memberId);
-    const addOnOnly = own.length > 0 && own.every((charge) => DUES_ADD_ON_TIER_IDS.has(String(charge.tierId || "").toLowerCase()));
-    return {
-      memberId: row.memberId,
-      amount: money(row.amount),
-      ...(addOnOnly ? { addOnOnly: true } : {}),
-      periods: [...row.periods.values()].map((period) => ({
-        dueOn: period.dueOn,
-        capital: money(period.capital),
-        lateBase: money(period.lateBase),
-        ...(!addOnOnly && period.tennisCapital > 0 ? { tennisCapital: money(period.tennisCapital) } : {}),
-      })),
-    };
-  });
-}
-
 function packLinesFromCharges(charges: Charge[]) {
   const byTier = new Map<string, { identifier: string; tierId: string; name: string; holders: number; unit: number; total: number }>();
   for (const charge of charges) {
@@ -724,70 +686,39 @@ async function generateDayOne(admin: SupabaseClient, todayIso: string) {
 async function promoteAvailable(admin: SupabaseClient, todayIso: string) {
   const { data: pending, error } = await admin
     .from("fee_period_closures")
-    .select("id, year, month, status, amount, generated_at, lines, pack, accessin_id")
+    .select("id,pack")
     .eq("status", "pending");
   if (error) throw new Error(error.message);
 
-  const promoted: Array<Record<string, unknown>> = [];
-  const allCharges: Charge[] = [];
-
-  for (const period of pending || []) {
-    const pack = period.pack && typeof period.pack === "object" ? period.pack as Record<string, unknown> : {};
-    const availableAt = String(pack.availableAt || "").slice(0, 10);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(availableAt) || todayIso < availableAt) continue;
-
-    const charges = Array.isArray(pack.charges) ? pack.charges as Charge[] : [];
-    for (const charge of charges) {
-      if ((Number(charge.addAmount) || 0) > 0) allCharges.push(charge);
-    }
-
-    const nextPack = {
-      ...pack,
-      processedAt: todayIso,
-      history: [
-        ...((pack.history as unknown[]) || []),
-        {
-          type: "auto_processed",
-          at: new Date().toISOString(),
-          amount: Number(period.amount) || 0,
-          status: "processed",
-          by: "Cron · 00 h",
-        },
-      ],
-    };
-
-    const { data: saved, error: upErr } = await admin
-      .from("fee_period_closures")
-      .update({
-        status: "processed",
-        pack: nextPack,
-      })
-      .eq("id", period.id)
-      .eq("status", "pending")
-      .select("id, status, amount")
-      .maybeSingle();
-    if (upErr) throw new Error(upErr.message);
-    if (saved) promoted.push(saved);
-  }
-
+  const periodIds: string[] = [];
+  let charges = 0;
   let deltasApplied = 0;
-  if (allCharges.length && promoted.length) {
-    const deltas = aggregateDeltas(allCharges);
-    if (deltas.length) {
-      const { error: deltaErr } = await admin.rpc("apply_member_balance_deltas", {
-        p_deltas: deltas,
-      });
-      if (deltaErr) throw new Error(deltaErr.message);
-      deltasApplied = deltas.length;
+  for (const period of pending || []) {
+    const availableAt = String(period.pack?.availableAt || "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(availableAt) || todayIso < availableAt) continue;
+    const { data: preview, error: previewError } = await admin.rpc("get_fee_period_promotion_preview", {
+      p_period_id: period.id,
+    });
+    if (previewError) throw new Error(previewError.message);
+    if (!preview?.canPromote && !preview?.alreadyProcessed) continue;
+    const { data: result, error: promoteError } = await admin.rpc("promote_fee_period_atomic", {
+      p_period_id: period.id,
+      p_expected_revision: preview.revision || null,
+    });
+    if (promoteError) throw new Error(promoteError.message);
+    if (!result?.period || result.period.id !== period.id || result.period.status !== "processed"
+      || (!result.applied && !result.alreadyProcessed)) {
+      throw new Error("No se pudo verificar la liquidación completa.");
+    }
+    // Un cierre reclamado por otro cliente no aporta cargos a este resultado.
+    if (result.applied) {
+      periodIds.push(result.period.id);
+      const accepted = Array.isArray(result.period.pack?.charges) ? result.period.pack.charges : [];
+      charges += accepted.length;
+      deltasApplied += new Set(accepted.map((charge: { memberId: string }) => charge.memberId)).size;
     }
   }
-
-  return {
-    promoted: promoted.length,
-    periodIds: promoted.map((row) => row.id),
-    charges: allCharges.length,
-    deltasApplied,
-  };
+  return { promoted: periodIds.length, periodIds, charges, deltasApplied };
 }
 
 Deno.serve(async (req) => {

@@ -7,6 +7,8 @@ import { memberCreditBalance } from '../../domain/members/memberPayments';
 import { duesMonthLabel } from '../../domain/members/duesImputations';
 import { applyCreditToPlan, draftPaymentPlan } from '../../domain/members/paymentPlan';
 import { useMemberDataRevision } from '../../hooks/useMemberDataRevision';
+import MemberDuesCorrectionModal from './MemberDuesCorrectionModal';
+import { correctionAmount } from './memberDuesCorrectionDraft';
 
 function blankRow() {
   return {
@@ -26,24 +28,34 @@ export default function MemberPaymentPlanSection({
   adjustments = null,
   formatCurrency,
   selfService = false,
+  canEdit = false,
   onCollect,
   reloadToken = 0,
 }) {
   const memberRevision = useMemberDataRevision(member);
   const [plan, setPlan] = useState(undefined);
+  const [planAccount, setPlanAccount] = useState(null);
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [correctionDraft, setCorrectionDraft] = useState(null);
   const [rows, setRows] = useState(() => [blankRow()]);
   const [origin, setOrigin] = useState('connect');
 
   useEffect(() => {
-    if (!member?.id || !isSupabaseConfigured || typeof repos.listMemberPaymentPlan !== 'function') {
+    if (!member?.id || !isSupabaseConfigured
+      || (typeof repos.getMemberFinancialSnapshot !== 'function' && typeof repos.listMemberPaymentPlan !== 'function')) {
       setPlan(null);
+      setPlanAccount(null);
       return undefined;
     }
     let live = true;
     setPlan(undefined);
-    repos.listMemberPaymentPlan(member.id)
+    const read = typeof repos.getMemberFinancialSnapshot === 'function'
+      ? repos.getMemberFinancialSnapshot(member.id).then(snapshot => {
+        if (!snapshot?.id) throw new Error('No se pudo leer la cuenta actual del socio.');
+        if (live) setPlanAccount(snapshot);
+        return snapshot.duesPaymentPlan;
+      }) : repos.listMemberPaymentPlan(member.id);
+    read
       .then((row) => { if (live) { setPlan(row || null); setError(''); } })
       .catch((err) => {
         if (!live) return;
@@ -62,32 +74,37 @@ export default function MemberPaymentPlanSection({
   }
 
   const priced = {
-    ...member,
-    feeLedgerLines: ledgerLines,
-    frozenDuesAgreement: agreement,
+    ...(planAccount || member),
+    feeLedgerLines: planAccount ? planAccount.feeLedgerLines : ledgerLines,
+    frozenDuesAgreement: planAccount ? planAccount.frozenDuesAgreement : agreement,
     lilaDeudaCorte: corte,
-    duesPeriodAdjustments: adjustments || member.duesPeriodAdjustments || [],
+    duesPeriodAdjustments: planAccount ? planAccount.duesPeriodAdjustments : adjustments || member.duesPeriodAdjustments || [],
   };
   const choices = collectionPeriodChoices(priced, new Date())
     .filter((row) => row.kind !== 'advance' && row.chargeScope !== 'abono_tenis');
   const credit = memberCreditBalance(priced);
   const view = plan ? applyCreditToPlan(plan, credit) : null;
 
-  const save = async () => {
-    const written = rows.flatMap((row) => {
-      const amount = Number(String(row.amount).replace(',', '.'));
-      if (!(amount > 0)) return [];
+  const save = () => {
+    if (!canEdit || selfService) return;
+    const entered = rows.filter(row => row.month || row.amount || row.label);
+    if (!entered.length || entered.some(row => !(correctionAmount(row.amount) > 0)
+      || !/^\d{4}-(0[1-9]|1[0-2])$/.test(row.month))) {
+      setError('Completá el mes y el importe de cada cuota del plan.');
+      return;
+    }
+    const written = entered.map((row) => {
+      const amount = correctionAmount(row.amount);
       const month = String(row.month || '').slice(0, 7);
-      const dueOn = /^\d{4}-\d{2}$/.test(month) ? `${month}-10` : '';
-      if (!dueOn) return [];
-      return [{
+      const dueOn = `${month}-10`;
+      return {
         dueOn,
         label: row.linked
           ? (duesMonthLabel(dueOn) || dueOn)
           : (String(row.label || '').trim() || duesMonthLabel(dueOn) || dueOn),
         amount,
         linkedToDues: Boolean(row.linked),
-      }];
+      };
     });
     const draft = draftPaymentPlan(written, { origin });
     if (!draft) {
@@ -98,17 +115,8 @@ export default function MemberPaymentPlanSection({
       setError('El plan se guarda en Connect.');
       return;
     }
-    setBusy(true);
     setError('');
-    try {
-      const saved = await repos.saveMemberPaymentPlan(member.id, draft);
-      setPlan(saved);
-      setRows([blankRow()]);
-    } catch (err) {
-      setError(err?.message || 'No se pudo guardar el plan.');
-    } finally {
-      setBusy(false);
-    }
+    setCorrectionDraft({ paymentPlan: { action: 'replace', value: draft } });
   };
 
   return (
@@ -116,7 +124,7 @@ export default function MemberPaymentPlanSection({
       <p className="mp-balance-hint" style={{ marginBottom: '0.75rem' }}>
         La tarifa de cada cuota se carga a mano. Si está vinculada a una cuota social, el cobro usa ese importe y no la tarifa del catálogo. Si no está vinculada, no mueve la cuota social.
       </p>
-      {!selfService ? (
+      {!selfService && canEdit ? (
         <div style={{ display: 'grid', gap: '0.45rem', marginBottom: '0.75rem' }}>
           {rows.map((row) => (
             <div key={row.key} style={{ display: 'grid', gridTemplateColumns: '9rem 8rem 1fr auto', gap: '0.4rem', alignItems: 'center' }}>
@@ -131,9 +139,7 @@ export default function MemberPaymentPlanSection({
               />
               <input
                 className="form-input"
-                type="number"
-                min="0"
-                step="1"
+                inputMode="decimal"
                 placeholder="Importe"
                 value={row.amount}
                 aria-label="Importe"
@@ -167,22 +173,21 @@ export default function MemberPaymentPlanSection({
             </div>
           ))}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
-            <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => setRows((curr) => [...curr, blankRow()])}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRows((curr) => [...curr, blankRow()])}>
               Agregar cuota
             </button>
             <button
               type="button"
               className={`btn btn-secondary btn-sm${origin === 'previo' ? ' is-on' : ''}`}
-              disabled={busy}
               onClick={() => setOrigin((value) => (value === 'previo' ? 'connect' : 'previo'))}
             >
               {origin === 'previo' ? 'Ya estaba vigente' : 'Plan nuevo'}
             </button>
-            <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={save}>
-              Guardar plan
+            <button type="button" className="btn btn-primary btn-sm" disabled={plan === undefined} onClick={save}>
+              Revisar plan y deuda
             </button>
             {plan?.status === 'active' && typeof onCollect === 'function' ? (
-              <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={onCollect}>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={onCollect}>
                 Cobrar
               </button>
             ) : null}
@@ -198,7 +203,8 @@ export default function MemberPaymentPlanSection({
       {plan === undefined ? <p className="mp-balance-hint">Leyendo el plan…</p> : null}
       {view ? (
         <table className="mp-moves">
-          <caption>{plan.status === 'closed' ? 'Plan saldado' : 'Plan de pagos'}</caption>
+          <caption>{plan.status === 'closed'
+            ? (view.gross > 0.009 ? 'Plan cerrado' : 'Plan saldado') : 'Plan de pagos'}</caption>
           <thead>
             <tr>
               <th>Cuota</th>
@@ -230,6 +236,15 @@ export default function MemberPaymentPlanSection({
           Saldo a favor {formatCurrency(credit)}. En el próximo cobro se descuentan {formatCurrency(view.creditUsed)}. Queda a cobrar {formatCurrency(view.cash)}.
         </p>
       ) : null}
+      {correctionDraft ? <MemberDuesCorrectionModal member={member} formatCurrency={formatCurrency}
+        initialChanges={correctionDraft} onClose={() => setCorrectionDraft(null)} onApplied={async result => {
+          const fresh = typeof repos.getMemberFinancialSnapshot === 'function'
+            ? await repos.getMemberFinancialSnapshot(member.id) : result.state?.member;
+          if (!fresh?.id) throw new Error('No se pudo actualizar el plan corregido.');
+          setPlanAccount(fresh);
+          setPlan(Object.hasOwn(fresh, 'duesPaymentPlan') ? fresh.duesPaymentPlan ?? null : result.state.paymentPlan || null);
+          setRows([blankRow()]); setCorrectionDraft(null);
+        }} /> : null}
     </div>
   );
 }

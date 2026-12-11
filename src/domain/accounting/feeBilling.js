@@ -260,13 +260,14 @@ export function resolveFeePeriods(loaded) {
       const edited = hasPack || hasLines;
       // Pending/procesada vacía (sin monto, pack ni fecha) no pisa el seed en draft
       // — era el caso de Dic 2026: pending amount 0 → UI inventaba ~$91 M.
-      const hasClosureEvidence = Number(p.amount) > 0 || hasPack || Boolean(p.generatedAt);
+      const atomicClosure = p.status === 'processed' && Boolean(p.pack?.promotionId);
+      const hasClosureEvidence = atomicClosure || Number(p.amount) > 0 || hasPack || Boolean(p.generatedAt);
       const promotes = (p.status === 'processed' || p.status === 'pending')
         && official.status !== 'processed'
         && official.status !== 'pending'
         && hasClosureEvidence;
       const draftClosure = p.status === 'draft' && (hasPack || Number(p.amount) > 0);
-      if (promotes || edited || draftClosure) {
+      if (promotes || edited || draftClosure || atomicClosure) {
         const packTotal = Number(p.pack?.total)
           || (hasPack
             ? (p.pack.concepts || []).reduce((sum, row) => {
@@ -282,7 +283,7 @@ export function resolveFeePeriods(loaded) {
         byId.set(officialId, {
           ...official,
           status: nextStatus,
-          amount: Number(p.amount) > 0
+          amount: atomicClosure ? Number(p.amount) || 0 : Number(p.amount) > 0
             ? Number(p.amount)
             : (packTotal > 0 ? packTotal : official.amount),
           generatedAt: nextStatus === 'draft'
@@ -292,8 +293,8 @@ export function resolveFeePeriods(loaded) {
             ? (p.availableAt || null)
             : (p.availableAt || official.availableAt || null),
           accessinId: p.accessinId ?? official.accessinId,
-          lines: hasLines ? p.lines : official.lines,
-          pack: hasPack ? p.pack : official.pack,
+          lines: atomicClosure ? (p.lines || []) : hasLines ? p.lines : official.lines,
+          pack: atomicClosure ? p.pack : hasPack ? p.pack : official.pack,
           source: p.source || official.source || 'app',
         });
       }
@@ -917,7 +918,7 @@ export function feePeriodActionHistory(period) {
       byId: row.byId || null,
     }));
   return [...fromHistory, ...fromReopens]
-    .filter((row) => row && (row.type === 'generated' || row.type === 'reverted') && row.at)
+    .filter((row) => row && ['generated', 'reverted', 'processed_atomic'].includes(row.type) && row.at)
     .toSorted((a, b) => String(b.at).localeCompare(String(a.at)));
 }
 

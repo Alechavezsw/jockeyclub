@@ -44,12 +44,34 @@ beforeEach(() => {
   repos.listSettledSocialDueOns.mockResolvedValue([]);
   repos.getFamilyReinstatementPlan.mockResolvedValue(null);
 });
-afterEach(() => { cleanup(); delete Element.prototype.scrollIntoView; vi.resetAllMocks(); vi.useRealTimers(); setRuntimeTierCatalog(null); });
+afterEach(() => { cleanup(); delete Element.prototype.scrollIntoView; delete repos.getMemberFinancialSnapshot; vi.resetAllMocks(); vi.useRealTimers(); setRuntimeTierCatalog(null); });
 
 function openProfile() {
   render(<MemoryRouter><MemberProfilePanel member={member} members={[member]} onBack={vi.fn()}
     updateMember={vi.fn()} formatCurrency={String} /></MemoryRouter>);
 }
+
+it('lee todos los libros de una misma snapshot y no usa la lectura fragmentada cuando está disponible', async () => {
+  repos.getMemberFinancialSnapshot = vi.fn(async () => ({ ...fresh, feeLedgerLines: ledger,
+    duesPeriodAdjustments: [], frozenDuesAgreement: null, duesPaymentPlan: null, settledSocialDueOns: [],
+    familyReinstatementPlan: null, financialRevision: 'snapshot-v1' }));
+  openProfile();
+  await waitFor(() => expect(document.querySelector('.mp-balance-value').textContent).toBe('574000'));
+  expect(repos.getMemberFinancialSnapshot).toHaveBeenCalledWith(member.id);
+  expect(repos.getMember).not.toHaveBeenCalled();
+  expect(repos.listFeeLedgerLinesByMemberNumber).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Descargar ficha PDF' }));
+  await waitFor(() => expect(downloadMemberFichaPdf).toHaveBeenCalledOnce());
+  expect(repos.getFamilyReinstatementPlan).not.toHaveBeenCalled();
+});
+
+it('un fallo de snapshot se muestra sin recuperar cuotas de una lectura parcial', async () => {
+  repos.getMemberFinancialSnapshot = vi.fn(async () => { throw new Error('No se pudo verificar la cuenta completa.'); });
+  openProfile();
+  await screen.findByText('No se pudo verificar la cuenta completa.');
+  expect(repos.getMember).not.toHaveBeenCalled();
+  expect(repos.listFeeLedgerLinesByMemberNumber).not.toHaveBeenCalled();
+});
 
 it('muestra saldo oficial y cuotas documentadas separados y refresca la misma ficha sin borrar la edición', async () => {
   openProfile();
