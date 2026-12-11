@@ -124,13 +124,50 @@ describe('reconcileSubscriptions', () => {
   it('salta adhesiones sin preapproval, cerradas o de otro tipo', async () => {
     const admin = memoryAdmin([
       { ...SUB, id: 'sin-pre', preapproval_id: null },
-      { ...SUB, id: 'rechazada', status: 'rejected', preapproval_id: 'pre-2' },
+      { ...SUB, id: 'cancelada', status: 'cancelled', preapproval_id: 'pre-2' },
       { ...SUB, id: 'cuota', kind: 'dues', preapproval_id: 'pre-3' },
     ]);
     const { mpGet, calls } = mpStub({});
     const results = await reconcileSubscriptions({ admin, mpGet, settleCharge: async () => ({}) });
     expect(results).toEqual([]);
     expect(calls).toEqual([]);
+  });
+
+  it('consulta un rechazo legado y lo cierra sólo si MP confirma cancelación', async () => {
+    const admin = memoryAdmin([{ ...SUB, status: 'rejected', provider_payment_id: 'pago-anterior' }]);
+    const mp = mpStub({
+      '/preapproval/pre-1': { id: 'pre-1', status: 'cancelled', external_reference: 'sub-1' },
+    });
+    const result = await reconcileSubscriptions({ admin, mpGet: mp.mpGet, settleCharge: async () => { throw new Error('no debe cobrar'); } });
+    expect(result[0]).toMatchObject({ before: 'rejected', remote: 'cancelled', after: 'cancelled' });
+    expect(admin.rpcCalls).toEqual([{
+      name: 'apply_mp_subscription',
+      args: { p_intent_id: 'sub-1', p_preapproval_id: 'pre-1', p_status: 'cancelled' },
+    }]);
+    expect(mp.calls).toEqual(['/preapproval/pre-1']);
+  });
+
+  it('expone la revisión necesaria cuando la guarda impide reabrir un rechazo', async () => {
+    const admin = memoryAdmin([{ ...SUB, status: 'rejected' }]);
+    admin.rpc = async () => ({ data: { ok: true, ignored: true, reason: 'stale_after_close' }, error: null });
+    const mp = mpStub({
+      '/preapproval/pre-1': { id: 'pre-1', status: 'authorized', external_reference: 'sub-1' },
+    });
+    const result = await reconcileSubscriptions({ admin, mpGet: mp.mpGet, settleCharge: async () => { throw new Error('no debe cobrar'); } });
+    expect(result[0]).toMatchObject({ after: 'rejected', requiresReview: true, reason: 'stale_after_close' });
+    expect(mp.calls).toEqual(['/preapproval/pre-1']);
+  });
+
+  it('no reactiva una adhesión cancelada aunque se seleccione expresamente', async () => {
+    const admin = memoryAdmin([{ ...SUB, status: 'cancelled' }]);
+    const mp = mpStub({
+      '/preapproval/pre-1': { id: 'pre-1', status: 'authorized', external_reference: 'sub-1' },
+    });
+    const result = await reconcileSubscriptions({
+      admin, mpGet: mp.mpGet, preapprovalIds: ['pre-1'], settleCharge: async () => { throw new Error('no debe cobrar'); },
+    });
+    expect(result[0]).toMatchObject({ after: 'cancelled', requiresReview: true, reason: 'adhesion-cerrada-protegida' });
+    expect(admin.rpcCalls).toEqual([]);
   });
 
   it('un error de MP en una adhesión no frena las demás', async () => {
@@ -210,5 +247,23 @@ describe('reconcileSubscriptions', () => {
     });
     await reconcileSubscriptions({ admin, mpGet, settleCharge: async (id) => { settled.push(id); return {}; } });
     expect(settled).toEqual(['50']);
+  });
+
+  it('consulta el pago real antes de liquidar un resumen aprobado y conserva debit_date', async () => {
+    const admin = memoryAdmin([{ ...SUB, status: 'authorized' }]);
+    const mp = mpStub({
+      '/preapproval/pre-1': { id: 'pre-1', status: 'authorized', external_reference: 'sub-1' },
+      '/authorized_payments/search?preapproval_id=pre-1': { results: [{ id: 50 }] },
+      '/authorized_payments/50': { id: 50, preapproval_id: 'pre-1', debit_date: '2026-11-10T15:00:00Z',
+        payment: { id: 9001, status: 'approved' } },
+      '/v1/payments/9001': { id: 9001, status: 'approved', external_reference: 'sub-1', date_approved: '2026-12-02T15:00:00Z',
+        transaction_amount: 70000, currency_id: 'ARS' },
+    });
+    const settled = [];
+    await reconcileSubscriptions({ admin, mpGet: mp.mpGet, settleCharge: async (id, pay) => { settled.push({ id, pay }); return {}; } });
+    expect(mp.calls).toContain('/v1/payments/9001');
+    expect(settled[0]).toMatchObject({ id: '50', pay: {
+      debit_date: '2026-11-10T15:00:00Z', payment: { date_approved: '2026-12-02T15:00:00Z' },
+    } });
   });
 });

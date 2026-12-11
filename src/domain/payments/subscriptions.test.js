@@ -5,6 +5,10 @@ import {
   memberOwesDuesBeforeSubscription,
   subscriptionBlocksNewAdhesion,
   subscriptionStatusLabel,
+  subscriptionChargeIsCredited,
+  subscriptionChargeStatusLabel,
+  subscriptionCheckoutUrl,
+  subscriptionNeedsReconciliation,
   summarizeSubscriptionRows,
 } from './subscriptions';
 
@@ -16,6 +20,7 @@ describe('suscripciones de cuota', () => {
         {
           id: 'sub-1',
           status: 'authorized',
+          preapproval_id: 'mp-sub-1',
           member_id: 'm1',
           member_number: '10500',
           amount: 70000,
@@ -28,6 +33,7 @@ describe('suscripciones de cuota', () => {
           member_id: 'm2',
           amount: 40000,
           created_at: '2026-11-11T12:00:00Z',
+          preapproval_id: 'mp-sub-2',
         },
       ],
       [
@@ -142,7 +148,7 @@ describe('suscripciones de cuota', () => {
 
   it('resume activas, pendientes y monto mensual', () => {
     const summary = summarizeSubscriptionRows([
-      { active: true, statusLabel: 'Activa', amount: 70000, chargeCount: 1, hasDuplicates: false },
+      { active: true, statusLabel: 'Activa', amount: 70000, chargeCount: 1, creditedCount: 1, hasDuplicates: false },
       { active: false, statusLabel: 'Pendiente', amount: 70000, chargeCount: 0, hasDuplicates: true },
       { active: false, statusLabel: 'Cancelada', amount: 40000, chargeCount: 0, hasDuplicates: false },
     ]);
@@ -155,5 +161,111 @@ describe('suscripciones de cuota', () => {
       withCharges: 1,
       duplicates: 1,
     });
+  });
+});
+
+describe('separación entre adhesión, pago y acreditación', () => {
+  it('no cuenta una autorización ni un pago aún sin registrar como dinero en Connect', () => {
+    const rows = buildSubscriptionRows([{ id: 's1', member_id: 'm1', status: 'authorized', amount: 70000, preapproval_id: 'mp-1' }], [
+      { id: 'c1', status: 'authorized', applied_at: '2026-12-10T10:00:00Z', amount: 70000, meta: { from_subscription: 's1' } },
+      { id: 'c2', status: 'approved', applied_at: null, created_at: '2026-12-10T12:00:00Z', amount: 70000, meta: { from_subscription: 's1' } },
+      { id: 'c3', status: 'rejected', created_at: '2026-12-11T10:00:00Z', amount: 70000, meta: { from_subscription: 's1' } },
+    ]);
+    expect(rows[0].creditedCount).toBe(0);
+    expect(rows[0].lastCharge.credited).toBe(false);
+    expect(rows[0].lastCharge.statusLabel).toBe('Pago rechazado');
+    expect(summarizeSubscriptionRows(rows).withCharges).toBe(0);
+    expect(subscriptionChargeIsCredited({ status: 'approved', appliedAt: '2026-12-10T12:00:00Z' })).toBe(true);
+    expect(subscriptionChargeStatusLabel({ status: 'approved' }, { remote: true })).toBe('Aprobado en MP · falta registrar');
+  });
+
+  it('prioriza el estado real de MP y mantiene independiente la cobertura del mes', () => {
+    const inspection = {
+      intentId: 's1', localStatus: 'pending', remoteStatus: 'authorized', remoteAmount: 70000,
+      billingDay: 10, nextPaymentDate: '2027-01-10T12:00:00Z', monthCovered: true,
+      charges: [{ paymentId: 'p1', status: 'approved', amount: 70000, debitDate: '2026-12-10', applied: false }],
+    };
+    const [row] = buildSubscriptionRows([{ id: 's1', member_id: 'm1', status: 'pending', preapproval_id: 'mp-1', amount: 70000 }], [], [], {
+      inspections: [inspection], period: '2026-12', inspectedAt: '2026-12-11T10:00:00Z',
+    });
+    expect(row).toMatchObject({ localStatus: 'pending', remoteStatus: 'authorized', active: true, monthCovered: true, period: '2026-12', nextPaymentDate: '2027-01-10T12:00:00Z', needsReconciliation: true });
+    expect(row.lastRemoteCharge.credited).toBe(false);
+    expect(row.creditedCount).toBe(0);
+    expect(summarizeSubscriptionRows([row]).withCharges).toBe(0);
+  });
+
+  it('un error de consulta conserva incertidumbre y no pide autorizar por inferencia', () => {
+    const [row] = buildSubscriptionRows([{ id: 's1', status: 'pending', preapproval_id: 'mp-1', amount: 70000 }], [], [], {
+      inspections: [{ intentId: 's1', errors: ['Mercado Pago no respondió'], error: 'Mercado Pago no respondió' }],
+    });
+    expect(row.statusLabel).toBe('Pendiente');
+    expect(row.remoteStatus).toBe('');
+    expect(row.monthCovered).toBeNull();
+    expect(row.needsReconciliation).toBe(false);
+    expect(row.inspectionErrors).toEqual(['Mercado Pago no respondió']);
+  });
+
+  it('distingue una solicitud incompleta de una pendiente con enlace', () => {
+    const rows = buildSubscriptionRows([
+      { id: 'incomplete', member_id: 'm1', status: 'pending', amount: 70000 },
+      { id: 'pending', member_id: 'm2', status: 'pending', preapproval_id: 'mp-2', init_point: 'https://www.mercadopago.com.ar/subscriptions/checkout?preapproval_id=mp-2' },
+    ], [], [], { inspections: [{ intentId: 'pending', localStatus: 'pending', remoteStatus: 'pending' }] });
+    expect(rows.find((row) => row.id === 'incomplete')).toMatchObject({ incomplete: true, statusLabel: 'Adhesión incompleta', checkoutUrl: '' });
+    expect(rows.find((row) => row.id === 'pending')).toMatchObject({ incomplete: false, statusLabel: 'Falta completar adhesión' });
+    expect(summarizeSubscriptionRows(rows)).toMatchObject({ pending: 2, incomplete: 1 });
+  });
+
+  it('respeta AMET día 18 y una fecha efectiva informada por MP', () => {
+    const [amet] = buildSubscriptionRows([{ id: 's1', member_id: 'm1', status: 'pending', preapproval_id: 'mp-1' }], [], [{ id: 'm1', tier: 'socio_familiar_amet' }]);
+    expect(amet.billingDay).toBe(18);
+    const [remote] = buildSubscriptionRows([{ id: 's1', member_id: 'm1', status: 'pending', preapproval_id: 'mp-1' }], [], [{ id: 'm1', tier: 'socio_familiar_amet' }], {
+      inspections: [{ intentId: 's1', remoteStatus: 'authorized', billingDay: 18, nextPaymentDate: '2026-12-18T12:00:00Z' }],
+    });
+    expect(remote.nextPaymentDate).toBe('2026-12-18T12:00:00Z');
+  });
+
+  it('no anuncia como próximo débito la fecha vieja que MP devuelve para pendientes o canceladas', () => {
+    for (const [remoteStatus, label] of [['pending', 'Pendiente de autorización'], ['cancelled', 'Débito cancelado'], ['paused', 'Débito pausado']]) {
+      const [row] = buildSubscriptionRows([{ id: 's1', status: 'pending', preapproval_id: 'mp-1' }], [], [], {
+        inspections: [{ intentId: 's1', remoteStatus, nextPaymentDate: '2026-11-19T12:00:00Z' }],
+      });
+      expect(row.nextPaymentDate).toBeNull();
+      expect(row.nextPaymentLabel).toBe(label);
+    }
+  });
+
+  it('un pago vinculado a la adhesión antigua no cuenta como pago conciliado', () => {
+    const [row] = buildSubscriptionRows([{ id: 'legacy', status: 'rejected', preapproval_id: 'mp-legacy', applied_at: '2026-11-28' }], [], [], {
+      inspections: [{ intentId: 'legacy', localStatus: 'rejected', remoteStatus: 'authorized', charges: [], legacyPayment: { paymentId: 'p-old', status: 'approved', amount: 70000, approvedAt: '2026-11-28' } }],
+    });
+    expect(row.active).toBe(true);
+    expect(row.needsReconciliation).toBe(true);
+    expect(row.lastRemoteCharge.credited).toBe(false);
+    expect(row.lastRemoteCharge.statusLabel).toBe('Pago vinculado anterior · por conciliar');
+    expect(summarizeSubscriptionRows([row]).withCharges).toBe(0);
+  });
+
+  it('muestra el rechazo del pago antiguo sin presentarlo como pendiente de acreditación', () => {
+    const [row] = buildSubscriptionRows([{ id: 'legacy', status: 'rejected', preapproval_id: 'mp-legacy' }], [], [], {
+      inspections: [{ intentId: 'legacy', localStatus: 'rejected', remoteStatus: 'cancelled', charges: [], legacyPayment: { paymentId: 'p-old', status: 'rejected', statusDetail: 'cc_rejected_high_risk', amount: 70000 } }],
+    });
+    expect(row.lastRemoteCharge.statusLabel).toBe('Pago rechazado · vinculado anterior');
+    expect(row.lastRemoteCharge.credited).toBe(false);
+    expect(row.unrecordedPaymentCount).toBe(0);
+  });
+
+  it('ofrece conciliación solo con evidencia de estado o pago que falta', () => {
+    expect(subscriptionNeedsReconciliation({ localStatus: 'authorized', remoteStatus: 'authorized', charges: [{ status: 'authorized' }] })).toBe(false);
+    expect(subscriptionNeedsReconciliation({ localStatus: 'approved', remoteStatus: 'authorized', charges: [{ status: 'approved', applied: true }] })).toBe(false);
+    expect(subscriptionNeedsReconciliation({ localStatus: 'rejected', remoteStatus: 'authorized', charges: [] })).toBe(true);
+    expect(subscriptionNeedsReconciliation({ localStatus: 'authorized', remoteStatus: 'authorized', charges: [{ status: 'approved', appliedAt: null }] })).toBe(true);
+    expect(subscriptionNeedsReconciliation({ error: 'Sin respuesta' })).toBe(false);
+  });
+
+  it('rechaza enlaces ajenos o ejecutables al presentar la adhesión', () => {
+    expect(subscriptionCheckoutUrl('javascript:alert(1)')).toBe('');
+    expect(subscriptionCheckoutUrl('https://mercadopago.com.ar.ejemplo.com/checkout')).toBe('');
+    expect(subscriptionCheckoutUrl('http://www.mercadopago.com.ar/subscriptions/checkout')).toBe('');
+    expect(subscriptionCheckoutUrl('https://www.mercadopago.com.ar/subscriptions/checkout?preapproval_id=mp1')).toContain('preapproval_id=mp1');
   });
 });

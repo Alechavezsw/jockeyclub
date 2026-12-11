@@ -21,6 +21,8 @@ import {
   subscriptionTariffMayUpdate,
 } from "../_shared/mpSubscriptionRules.js";
 import { adhesionRestartReason, normalizePayerEmail, payerEmailProblem } from "../_shared/mpSubscriptionPayer.js";
+import { inspectSubscriptions } from "../_shared/mpSubscriptionInspect.js";
+import { subscriptionAdminRequest, subscriptionAdminAllowed, subscriptionPreparationQuote } from "../_shared/mpSubscriptionAdmin.js";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -315,7 +317,140 @@ Deno.serve(async (req) => {
     const user = authData?.user;
     if (authErr || !user) return json(401, { error: "No autenticado" });
 
-    const body = await req.json().catch(() => ({}));
+    let body = await req.json().catch(() => ({}));
+    let preparedSubscription: { amount: number; period: string; dueOn: string; sourceIntent: string; actorId: string; memberId: string } | null = null;
+    if (body?.action === "subscription_prepare") {
+      const checks = await Promise.all([
+        userClient.rpc("has_staff_access"),
+        userClient.rpc("has_capability", { p_capability: "payments.collect" }),
+        userClient.rpc("has_capability", { p_capability: "dues.liquidate" }),
+      ]);
+      if (checks[0].error || checks[0].data !== true || !checks.slice(1).some(check => !check.error && check.data === true)) {
+        return json(403, { error: "No tenés permiso para preparar una adhesión." });
+      }
+      const id = String(body.intentId || "");
+      if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return json(400, { error: "Seleccioná una adhesión válida." });
+      const payerEmail = normalizePayerEmail(body.payerEmail);
+      const emailProblem = payerEmailProblem(payerEmail);
+      if (emailProblem) return json(400, { error: emailProblem });
+      const prepAdmin = createClient(supabaseUrl, serviceKey);
+      const old = await prepAdmin.from("mp_intents").select("id,member_id,member_number,preapproval_id,init_point,status")
+        .eq("id", id).eq("kind", "subscription").maybeSingle();
+      if (old.error || !old.data?.member_id) return json(409, { error: "No se pudo recuperar la adhesión del socio." });
+      const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Argentina/Buenos_Aires" }).format(new Date());
+      const period = today.slice(0, 7);
+      const reads = await Promise.all([
+        prepAdmin.from("members").select(memberSelect()).eq("id", old.data.member_id).maybeSingle(),
+        prepAdmin.from("app_settings").select("value").eq("key", "member_tiers").maybeSingle(),
+        prepAdmin.from("member_dues_periods").select("due_on,capital_open").eq("member_id", old.data.member_id).gt("capital_open", 0),
+        prepAdmin.from("fee_ledger_lines").select("line_date,type_label,pending").eq("member_number", old.data.member_number).gt("pending", 0),
+        prepAdmin.rpc("member_social_month_fully_covered", { p_member_id: old.data.member_id, p_period_ym: period }),
+      ]);
+      if (reads.some(read => read.error)) return json(503, { error: "No se pudo verificar la cuota antes de preparar el enlace." });
+      const targetMember = reads[0].data;
+      if (!memberMayOperate(targetMember)) return json(409, { error: "La ficha no está operativa." });
+      try {
+        preparedSubscription = {
+          ...subscriptionPreparationQuote({
+            member: targetMember, tariffs: reads[1].data?.value,
+            periods: reads[2].data, ledger: reads[3].data, covered: reads[4].data, period,
+          }),
+          sourceIntent: id, actorId: user.id, memberId: old.data.member_id,
+        };
+      } catch (err) {
+        return json(409, { error: err instanceof Error ? err.message : "La cuota necesita revisión." });
+      }
+      const recovery = await prepAdmin.rpc("assert_social_recovery_checkout", {
+        p_member_id: old.data.member_id,
+        p_items: [{ scope: "cuota_social", dueOn: preparedSubscription.dueOn }],
+        p_subscription: true,
+      });
+      if (recovery.error) return json(recovery.error.code === "P0001" ? 409 : 503, {
+        error: recovery.error.message || "No se pudo verificar el período social.",
+      });
+      if (old.data.preapproval_id) {
+        const remote = await mpJson(`/preapproval/${encodeURIComponent(old.data.preapproval_id)}`, token);
+        if (!preapprovalOwnedByIntent(remote, { preapprovalId: old.data.preapproval_id, intentId: id })) {
+          return json(409, { error: "Mercado Pago no confirmó esta adhesión." });
+        }
+        if (String(remote.status).toLowerCase() !== "cancelled") {
+          return json(409, { error: "La adhesión anterior no está cancelada. Consultá su estado y usá el enlace vigente." });
+        }
+      } else if (!["pending", "rejected", "cancelled"].includes(String(old.data.status))) {
+        return json(409, { error: "El estado de la adhesión requiere revisión." });
+      }
+      // Se descartan importes, miembros y estados aportados por el navegador.
+      body = {
+        kind: "subscription", channel: "subscription", memberNumber: old.data.member_number,
+        amount: preparedSubscription.amount, payerEmail, restartAdhesion: true,
+      };
+    }
+    if (["subscription_inspect", "subscription_reconcile"].includes(String(body?.action || ""))) {
+      let request;
+      try {
+        request = subscriptionAdminRequest(body);
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : "Solicitud inválida." });
+      }
+      const staff = await userClient.rpc("has_staff_access");
+      const permissions = request.action === "subscription_reconcile"
+        ? await Promise.all([
+          userClient.rpc("has_capability", { p_capability: "payments.collect" }),
+          userClient.rpc("has_capability", { p_capability: "dues.liquidate" }),
+        ])
+        : [];
+      if (!subscriptionAdminAllowed(request.action, {
+        staff: !staff.error && staff.data === true,
+        collect: permissions.some(result => !result.error && result.data === true),
+      })) return json(403, { error: "No tenés permiso para consultar o conciliar suscripciones." });
+
+      const subscriptionAdmin = createClient(supabaseUrl, serviceKey);
+      let selected = [];
+      if (request.intentIds.length) {
+        const read = await subscriptionAdmin.from("mp_intents")
+          .select("id,member_number,preapproval_id")
+          .eq("kind", "subscription").in("id", request.intentIds);
+        if (read.error) return json(503, { error: "No se pudieron verificar las adhesiones seleccionadas." });
+        selected = read.data || [];
+        if (selected.length !== request.intentIds.length) {
+          return json(409, { error: "Cambió la selección de suscripciones. Actualizá la lista." });
+        }
+      }
+      if (request.action === "subscription_inspect") {
+        return json(200, await inspectSubscriptions({
+          admin: subscriptionAdmin,
+          mpGet: (path: string) => mpJson(path, token),
+          intentIds: request.intentIds,
+          periodYm: request.period,
+        }));
+      }
+      const missing = selected.filter(row => !row.preapproval_id).map(row => ({
+        intentId: row.id, memberNumber: row.member_number, skipped: true,
+        reason: "adhesion-incompleta", error: "Falta completar la adhesión en Mercado Pago.",
+      }));
+      const preapprovalIds = selected.map(row => row.preapproval_id).filter(Boolean);
+      if (!preapprovalIds.length) return json(200, {
+        ok: true, mode: "reconcile", count: missing.length, results: missing,
+      });
+      // El servicio interno vuelve a consultar MP. No acepta estados ni importes
+      // aportados por el navegador y no emite nuevos cargos al proveedor.
+      const response = await fetch(`${supabaseUrl}/functions/v1/mp-webhook`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${serviceKey}` },
+        body: JSON.stringify({
+          repair: true, subscriptions: true, preapprovalIds,
+          notifications: false, actorId: user.id,
+        }),
+      });
+      const result = await response.json().catch(() => null);
+      if (!response.ok || !result || !Array.isArray(result.results)) {
+        return json(502, { error: "No se pudo confirmar la conciliación. Consultá el estado antes de reintentar." });
+      }
+      return json(200, {
+        ...result, mode: "reconcile", notifications: false,
+        count: result.results.length + missing.length, results: [...result.results, ...missing],
+      });
+    }
     const kind = body?.kind === "reservation" ? "booking" : String(body?.kind || "dues");
     const withColonia = body?.chargeScope === MP_COLONIA_ACCOUNT_SCOPE;
     const withPool = body?.chargeScope === MP_POOL_ACCOUNT_SCOPE;
@@ -403,7 +538,15 @@ Deno.serve(async (req) => {
       return json(400, { error: "Falta la inscripción de Colonia." });
     }
     let member: Record<string, unknown> | null = null;
-    if (coloniaDesk) {
+    if (preparedSubscription) {
+      const target = await admin.from("members").select(memberSelect())
+        .eq("id", preparedSubscription.memberId).maybeSingle();
+      if (target.error || !target.data || String(target.data.member_number) !== wantedNumber
+        || Number(target.data.outstanding_balance) !== preparedSubscription.amount) {
+        return json(409, { error: "Cambió la ficha o la cuota seleccionada. Volvé a consultar la adhesión." });
+      }
+      member = target.data;
+    } else if (coloniaDesk) {
       const { data, error } = familyId
         ? await userClient.rpc("colonia_family_checkout", {p_order:familyId, p_enrollment:enrollmentId, p_scope:coloniaScope, p_amount:amount})
         : await coloniaDetails(null);
@@ -560,7 +703,7 @@ Deno.serve(async (req) => {
     // Adhesión al débito: sin deuda de cuota y una sola abierta por socio.
     if (channel === "subscription" || kind === "subscription") {
       const outstanding = Number(member?.outstanding_balance) || 0;
-      if (outstanding > 0.01) {
+      if (outstanding > 0.01 && !preparedSubscription) {
         return json(400, {
           error: "Para adherirte al débito tenés que estar al día. Primero regularizá la deuda.",
           outstanding,
@@ -590,6 +733,24 @@ Deno.serve(async (req) => {
         });
       }
       let pending = (openSubs || [])[0] || null;
+      if (preparedSubscription && pending && pending.id !== preparedSubscription.sourceIntent) {
+        // Repetir «Preparar enlace» recupera la adhesión que esa preparación
+        // ya creó. Nunca cancela una adhesión más nueva por un doble clic.
+        if ((openSubs || []).length !== 1
+          || pending.meta?.preparation?.sourceIntent !== preparedSubscription.sourceIntent
+          || normalizePayerEmail(pending.payer_email) !== requestedPayer
+          || !pending.preapproval_id || !pending.init_point) {
+          return json(409, { error: "Ya hay otra adhesión en preparación. Consultá su estado antes de continuar." });
+        }
+        const remote = await mpJson(`/preapproval/${encodeURIComponent(pending.preapproval_id)}`, token);
+        if (!preapprovalOwnedByIntent(remote, { preapprovalId: pending.preapproval_id, intentId: pending.id })
+          || String(remote.status).toLowerCase() !== "pending"
+          || String(remote.auto_recurring?.currency_id || "").toUpperCase() !== "ARS"
+          || Number(remote.auto_recurring?.transaction_amount) !== preparedSubscription.amount) {
+          return json(409, { error: "La adhesión preparada cambió en Mercado Pago. Consultá su estado antes de continuar." });
+        }
+        body.restartAdhesion = false;
+      }
       const restartReason = adhesionRestartReason(pending, {
         payerEmail: requestedPayer,
         restart: body?.restartAdhesion === true,
@@ -1001,6 +1162,7 @@ Deno.serve(async (req) => {
             chargeScope: "colonia",
           } : {}),
           ...(kind === "subscription" ? { billingDay: subscriptionBillingDay(member) } : {}),
+          ...(preparedSubscription ? { preparation: preparedSubscription } : {}),
         },
       };
     const accountKey = withColonia ? await accountIntentId([
@@ -1135,12 +1297,15 @@ Deno.serve(async (req) => {
         console.error(`Adhesión ${intent.id}: Mercado Pago no la creó: ${reason}`);
         return json(502, { error: `Mercado Pago no creó la adhesión: ${reason}`, payerEmail: email });
       }
-      await admin.from("mp_intents").update({
+      const { error: saveSubscriptionError } = await admin.from("mp_intents").update({
         preapproval_id: String(created.id),
         init_point: initPoint,
         sandbox_init_point: created.sandbox_init_point ? String(created.sandbox_init_point) : null,
         updated_at: new Date().toISOString(),
       }).eq("id", intent.id);
+      if (saveSubscriptionError) return json(503, {
+        error: "Mercado Pago preparó la adhesión, pero Connect no pudo guardar el enlace. Consultá su estado antes de reintentar.",
+      });
       return json(200, { id: intent.id, kind, channel, status: "pending", initPoint, qrData: null, amount, payerEmail: email });
     }
 

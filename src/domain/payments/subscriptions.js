@@ -1,3 +1,5 @@
+import { subscriptionBillingDay } from '../../../supabase/functions/_shared/mpSubscriptionRules.js';
+
 const ACTIVE = new Set(['authorized', 'approved']);
 const OPEN = new Set(['authorized', 'approved', 'pending', 'in_process']);
 
@@ -5,13 +7,56 @@ export function subscriptionStatusLabel(status) {
   const value = String(status || '').toLowerCase();
   if (ACTIVE.has(value)) return 'Activa';
   if (value === 'pending' || value === 'in_process') return 'Pendiente';
-  if (value === 'cancelled' || value === 'paused') return 'Cancelada';
+  if (value === 'paused') return 'Pausada';
+  if (value === 'cancelled' || value === 'canceled') return 'Cancelada';
   if (value === 'rejected') return 'Rechazada';
   return value || '—';
 }
 
 export function subscriptionIsActive(status) {
   return ACTIVE.has(String(status || '').toLowerCase());
+}
+
+/** Una autorización de tarjeta todavía no es dinero acreditado en la ficha. */
+export function subscriptionChargeIsCredited(charge) {
+  return String(charge?.status || '').toLowerCase() === 'approved'
+    && Boolean(charge?.applied_at || charge?.appliedAt || charge?.applied === true);
+}
+
+export function subscriptionChargeStatusLabel(charge, { remote = false } = {}) {
+  const status = String(charge?.status || '').toLowerCase();
+  if (subscriptionChargeIsCredited(charge)) return 'Registrado en Connect';
+  if (status === 'approved') return remote ? 'Aprobado en MP · falta registrar' : 'Aprobado · falta registrar';
+  if (status === 'authorized') return 'Autorizado · sin acreditar';
+  if (status === 'rejected') return 'Pago rechazado';
+  if (status === 'cancelled' || status === 'canceled') return 'Pago cancelado';
+  if (status === 'refunded') return 'Pago devuelto';
+  if (status === 'charged_back') return 'Contracargo';
+  if (status === 'in_process') return 'Pago en revisión';
+  if (status === 'pending') return 'Pago pendiente';
+  return 'Estado del pago por consultar';
+}
+
+/** Solo se presentan enlaces de adhesión de Mercado Pago, nunca URLs arbitrarias. */
+export function subscriptionCheckoutUrl(value) {
+  try {
+    const url = new URL(String(value || ''));
+    if (url.protocol !== 'https:' || !/^(www\.)?mercadopago\.com\.ar$/.test(url.hostname)) return '';
+    return url.href;
+  } catch {
+    return '';
+  }
+}
+
+export function subscriptionNeedsReconciliation(inspection) {
+  if (!inspection || !inspection.remoteStatus) return false;
+  const local = String(inspection.localStatus || '').toLowerCase();
+  const remote = String(inspection.remoteStatus || '').toLowerCase();
+  const differentAdhesion = local !== remote && !(ACTIVE.has(local) && ACTIVE.has(remote));
+  return differentAdhesion || (inspection.charges || []).some((charge) => (
+    String(charge.status || '').toLowerCase() === 'approved'
+    && !subscriptionChargeIsCredited(charge)
+  ));
 }
 
 /** Una sola adhesión abierta por socio: activa o todavía en curso en MP. */
@@ -72,8 +117,12 @@ function shortPreapproval(value) {
  */
 export function buildSubscriptionRows(adhesions = [], charges = [], members = [], {
   hideDuplicates = true,
+  inspections = [],
+  inspectedAt = null,
+  period = '',
 } = {}) {
   const byId = new Map((members || []).map((row) => [row.id, row]));
+  const reports = new Map((inspections || []).map((row) => [row.intentId, row]));
   const lastCharge = new Map();
   const chargeStats = new Map();
   for (const charge of charges || []) {
@@ -83,7 +132,7 @@ export function buildSubscriptionRows(adhesions = [], charges = [], members = []
     if (!prev || stamp(charge) > stamp(prev)) lastCharge.set(parent, charge);
     const stats = chargeStats.get(parent) || { total: 0, credited: 0 };
     stats.total += 1;
-    if (subscriptionIsActive(charge.status)) stats.credited += 1;
+    if (subscriptionChargeIsCredited(charge)) stats.credited += 1;
     chargeStats.set(parent, stats);
   }
 
@@ -96,6 +145,22 @@ export function buildSubscriptionRows(adhesions = [], charges = [], members = []
     const member = byId.get(row.member_id) || null;
     const charge = lastCharge.get(row.id) || null;
     const stats = chargeStats.get(row.id) || { total: 0, credited: 0 };
+    const inspection = reports.get(row.id) || null;
+    const remoteStatus = String(inspection?.remoteStatus || '').toLowerCase();
+    const effectiveStatus = remoteStatus || row.status;
+    const pending = ['pending', 'in_process'].includes(String(effectiveStatus || '').toLowerCase());
+    const incomplete = !row.preapproval_id && pending;
+    const remoteCharges = [...(inspection?.charges || [])].sort((a, b) => (
+      String(b.approvedAt || b.debitDate || '').localeCompare(String(a.approvedAt || a.debitDate || ''))
+    ));
+    const legacyPayment = inspection?.legacyPayment || null;
+    const lastRemoteCharge = remoteCharges[0] || legacyPayment || null;
+    const isLegacyPayment = Boolean(!remoteCharges.length && legacyPayment);
+    const inspectionErrors = [...new Set([...(inspection?.errors || []).map((error) => (
+      typeof error === 'string' ? error : error?.error || error?.message
+    )), ...(!inspection?.errors?.length && inspection?.error ? [inspection.error] : [])].filter(Boolean))];
+    const statusLabel = incomplete ? 'Adhesión incompleta' : remoteStatus === 'pending'
+      ? 'Falta completar adhesión' : subscriptionStatusLabel(effectiveStatus);
     const dupIndex = seen.has(key) ? seen.get(key) + 1 : 0;
     seen.set(key, dupIndex);
 
@@ -109,10 +174,46 @@ export function buildSubscriptionRows(adhesions = [], charges = [], members = []
       tier: member?.tier || '',
       memberStatus: member?.status || '',
       outstandingBalance: Number(member?.outstanding_balance) || 0,
-      amount: Number(row.amount) || 0,
-      status: row.status,
-      statusLabel: subscriptionStatusLabel(row.status),
-      active: subscriptionIsActive(row.status),
+      amount: Number(inspection?.remoteAmount ?? row.amount) || 0,
+      status: effectiveStatus,
+      localStatus: row.status,
+      remoteStatus,
+      statusLabel,
+      active: subscriptionIsActive(effectiveStatus),
+      pending,
+      incomplete,
+      billingDay: Number(inspection?.billingDay) || subscriptionBillingDay(member || {}),
+      checkoutUrl: subscriptionCheckoutUrl(row.init_point || row.sandbox_init_point),
+      inspection,
+      inspectedAt: inspection?.inspectedAt || (inspection ? inspectedAt : null),
+      inspectionErrors,
+      needsReconciliation: subscriptionNeedsReconciliation(inspection),
+      unrecordedPaymentCount: remoteCharges.filter((payment) => (
+        String(payment.status || '').toLowerCase() === 'approved' && !subscriptionChargeIsCredited(payment)
+      )).length,
+      canPrepareLink: inspection?.monthCovered === false && (incomplete || (
+        ['cancelled', 'canceled'].includes(remoteStatus) && inspectionErrors.length === 0
+      )),
+      // MP puede devolver una fecha vieja aun para una adhesión sin autorizar.
+      nextPaymentDate: subscriptionIsActive(remoteStatus) ? inspection?.nextPaymentDate || null : null,
+      nextPaymentLabel: remoteStatus === 'pending' || remoteStatus === 'in_process'
+        ? 'Pendiente de autorización'
+        : remoteStatus === 'paused' ? 'Débito pausado'
+          : remoteStatus === 'cancelled' || remoteStatus === 'canceled' ? 'Débito cancelado'
+            : remoteStatus ? 'Sin fecha confirmada' : 'Por consultar',
+      period: inspection?.period || period,
+      monthCovered: typeof inspection?.monthCovered === 'boolean' ? inspection.monthCovered : null,
+      lastRemoteCharge: lastRemoteCharge ? {
+        ...lastRemoteCharge,
+        credited: !isLegacyPayment && subscriptionChargeIsCredited(lastRemoteCharge),
+        statusLabel: isLegacyPayment
+          ? String(lastRemoteCharge.status || '').toLowerCase() === 'approved'
+            ? 'Pago vinculado anterior · por conciliar'
+            : `${subscriptionChargeStatusLabel(lastRemoteCharge, { remote: true })} · vinculado anterior`
+          : subscriptionChargeStatusLabel(lastRemoteCharge, { remote: true }),
+        legacy: isLegacyPayment,
+        at: lastRemoteCharge.approvedAt || lastRemoteCharge.debitDate || null,
+      } : null,
       since: row.applied_at || row.created_at || null,
       preapprovalId: row.preapproval_id || '',
       preapprovalShort: shortPreapproval(row.preapproval_id),
@@ -126,10 +227,10 @@ export function buildSubscriptionRows(adhesions = [], charges = [], members = []
           id: charge.id,
           amount: Number(charge.amount) || 0,
           status: charge.status,
-          statusLabel: subscriptionStatusLabel(charge.status),
+          statusLabel: subscriptionChargeStatusLabel(charge),
           concept: charge.concept || '',
           at: charge.applied_at || charge.created_at || null,
-          credited: subscriptionIsActive(charge.status),
+          credited: subscriptionChargeIsCredited(charge),
         }
         : null,
     });
@@ -176,17 +277,19 @@ export function summarizeSubscriptionRows(rows = []) {
   let cancelled = 0;
   let monthlyActive = 0;
   let withCharges = 0;
+  let incomplete = 0;
   let duplicates = 0;
   for (const row of list) {
     if (row.active) {
       active += 1;
       monthlyActive += Number(row.amount) || 0;
-    } else if (/pendiente/i.test(row.statusLabel)) {
+    } else if (row.pending || /pendiente/i.test(row.statusLabel)) {
       pending += 1;
     } else {
       cancelled += 1;
     }
-    if ((row.chargeCount || 0) > 0) withCharges += 1;
+    if ((row.creditedCount || 0) > 0) withCharges += 1;
+    if (row.incomplete) incomplete += 1;
     if (row.hasDuplicates) duplicates += 1;
   }
   return {
@@ -196,6 +299,7 @@ export function summarizeSubscriptionRows(rows = []) {
     cancelled,
     monthlyActive,
     withCharges,
+    incomplete,
     duplicates,
   };
 }
