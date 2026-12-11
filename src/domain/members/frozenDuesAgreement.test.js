@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { canManageFrozenDuesAgreement } from '../auth/roles';
 import { imputeDuesPayment, openPeriodsFromChoices } from './duesImputations';
 import { collectionPeriodChoices } from './dues';
-import { collectionPreview, duesCollectionGate } from './memberPayments';
+import { cobroPeriods, collectionPreview, duesCollectionGate, recordDuesCollection } from './memberPayments';
 import {
   feeLedgerLineIsSocial,
   feeLedgerLineIsSurcharge,
@@ -92,6 +92,62 @@ function sum(rows, key) {
 }
 
 describe('acuerdo de deuda histórica congelada', () => {
+  it('cotiza ocho meses desde mayo por 574000 sin reabrir abril ni agregar recargo en el payload de Caja', () => {
+    const paidOn = '2026-12-11';
+    const today = new Date(`${paidOn}T12:00:00-03:00`);
+    const approved = [
+      ['2026-05-10', 70000], ['2026-06-10', 70000], ['2026-07-10', 70000],
+      ['2026-08-10', 70000], ['2026-09-10', 70000], ['2026-10-10', 77000],
+      ['2026-11-10', 77000], ['2026-12-10', 70000],
+    ];
+    const dueOns = approved.map(([dueOn]) => dueOn);
+    // El padrón todavía trae tres meses. El modal aporta el acuerdo y auxiliar
+    // completos que leyó: esos mismos libros deben llegar al borrador del cobro.
+    const member = {
+      id: '80000000-0000-4000-8000-000000000001', memberId: '99900801', name: 'Socio de prueba',
+      tier: 'socio_familiar', cuotaCategories: ['SOCIO FAMILIAR'], status: 'active',
+      outstandingBalance: 574000, nextDueDate: '2026-10-10', paymentHistory: [],
+      duesCoveredThrough: '2026-04',
+      duesOpenPeriods: dueOns.slice(-3).map(dueOn => ({ dueOn, capital: 70000, capitalOpen: 70000, lateBase: 70000 })),
+    };
+    const books = {
+      feeLedgerLines: approved.map(([dueOn, capital]) => ({ ...ledgerLine(dueOn, capital), memberNumber: member.memberId })),
+      settledSocialDueOns: ['2026-04-10'],
+      frozenDuesAgreement: frozenAgreementFromDb({
+        id: '80000000-0000-4000-8000-000000000002', member_id: member.id, status: 'active',
+        original_amount: 574000, no_repricing: true, no_surcharge: true,
+        periods: approved.map(([dueOn, capital]) => ({ due_on: dueOn, capital_authorized: capital, capital_open: capital })),
+      }),
+    };
+    const account = { ...member, ...books };
+    const choices = collectionPeriodChoices(account, today, { chargeScope: 'social', documentedOnly: true });
+    expect(choices.map(row => [row.dueOn, row.capital, row.surcharge, row.tariffUpdate]))
+      .toEqual(approved.map(([dueOn, capital]) => [dueOn, capital, 0, 0]));
+    expect(choices.map(row => row.dueOn)).not.toContain('2026-04-10');
+    expect(choices.every(row => row.frozenHistorical)).toBe(true);
+    const preview = collectionPreview(account, today, { chargeScope: 'social', periodDueOns: dueOns });
+    expect(preview).toMatchObject({ quota: 574000, surcharge: 0, cash: 574000 });
+    expect(appMonthlyDebtForMember(account, { today, documentedOnly: true }))
+      .toMatchObject({ capital: 574000, interest: 0, totalDebt: 574000, unallocated: 0 });
+
+    const draft = recordDuesCollection(member, {
+      ...books, method: 'efectivo', today, paidAt: paidOn, chargeScope: 'social',
+      amount: preview.cash, periodDueOns: dueOns,
+    });
+    expect(draft.payment).toMatchObject({ amount: 574000, quota: 574000, surcharge: 0, periodDueOns: dueOns });
+    expect(draft.payment.periodDueOns).not.toContain('2026-04-10');
+    expect(draft.payment.imputations.map(row => [row.dueOn, row.capital, row.surcharge, row.capitalOpen]))
+      .toEqual(approved.map(([dueOn, capital]) => [dueOn, capital, 0, 0]));
+    expect(draft.payment.imputations.map(row => row.dueOn)).not.toContain('2026-04-10');
+    const payload = cobroPeriods(draft.member, draft.payment);
+    expect(payload).toMatchObject({ dueOns, quota: 574000, surcharge: 0, paidAt: paidOn });
+    expect(payload.dueOns).not.toContain('2026-04-10');
+    expect(payload.schedule).toEqual(approved.map(([dueOn, capital]) => ({ dueOn, capital, lateBase: 0, frozenHistorical: true })));
+    expect(assertFrozenCollectionAuthorized(account, {
+      schedule: payload.schedule, importe: draft.payment.amount, surcharge: payload.surcharge,
+    })).toMatchObject({ ok: true, authorized: 574000 });
+  });
+
   it('no trata «sin recargo» como una línea de recargo', () => {
     const line = ledgerLine('2025-01-10', 35000);
     expect(feeLedgerLineIsSurcharge(line)).toBe(false);

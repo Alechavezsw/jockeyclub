@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMemberDataEvents } from './memberDataEvents';
 
-const holder = { id: 'holder-id', memberId: '12811' };
-const another = { id: 'another-id', memberId: '11891' };
+const holder = { id: 'holder-id', memberId: '91001' };
+const another = { id: 'another-id', memberId: '91003' };
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -13,7 +13,7 @@ describe('revisión compartida de fichas y cuentas', () => {
     const seen = vi.fn();
     events.subscribe(seen);
     events.publish('member_dues_periods', { new: { member_id: holder.id } });
-    events.publish('fee_ledger_lines', { new: { member_number: '012811' } });
+    events.publish('fee_ledger_lines', { new: { member_number: '091001' } });
     events.publish('members', { new: { id: holder.id, member_number: holder.memberId } });
     expect(events.getRevision(holder)).toBe(0);
     await vi.advanceTimersByTimeAsync(150);
@@ -25,8 +25,8 @@ describe('revisión compartida de fichas y cuentas', () => {
   it('un cambio de titular avisa al hogar anterior y al nuevo', async () => {
     const events = createMemberDataEvents();
     events.publish('members', {
-      old: { id: 'child-id', member_number: '12816', meta: { familyPrincipalNumber: '12811' } },
-      new: { id: 'child-id', member_number: '12816', meta: { familyPrincipalNumber: '11891' } },
+      old: { id: 'child-id', member_number: '91002', meta: { familyPrincipalNumber: '91001' } },
+      new: { id: 'child-id', member_number: '91002', meta: { familyPrincipalNumber: '91003' } },
     });
     await vi.advanceTimersByTimeAsync(150);
     expect(events.getRevision(holder)).toBe(1);
@@ -48,7 +48,7 @@ describe('revisión compartida de fichas y cuentas', () => {
 
   it('el integrante relee el acuerdo del titular aunque el aviso sólo traiga UUID', async () => {
     const events = createMemberDataEvents();
-    const dependent = { id: 'child-id', memberId: '12816', familyPrincipalNumber: '12811' };
+    const dependent = { id: 'child-id', memberId: '91002', familyPrincipalNumber: '91001' };
     events.publish('member_payment_plans', { new: { member_id: holder.id } });
     await vi.advanceTimersByTimeAsync(150);
     expect(events.getRevision(dependent)).toBe(1);
