@@ -1,0 +1,34 @@
+.subs-desk-actions,
+.subs-desk-row-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.subs-desk-actions { max-width: 38rem; }
+.subs-desk-row-actions { align-items: flex-start; flex-direction: column; min-width: 8rem; }
+.subs-desk-operation-help { margin: -0.3rem 0 0; font-size: 0.82rem; line-height: 1.5; }
+.subs-desk-cell-stack { display: grid; gap: 0.3rem; max-width: 18rem; font-size: 0.82rem; line-height: 1.4; }
+.subs-desk-cell-stack .subs-desk-status { justify-self: start; }
+.subs-desk-period { text-transform: capitalize; color: var(--text-muted); }
+.subs-desk-notice { margin: 0; padding: 0.75rem 1rem; border-radius: 10px; background: color-mix(in srgb, #0f766e 10%, transparent); color: var(--text-primary); font-size: 0.85rem; }
+.subs-desk-error { color: var(--danger-accent, #b42318); overflow-wrap: anywhere; }
+.subs-desk-detail { color: var(--text-muted); overflow-wrap: anywhere; }
+.subs-desk-link { font-size: 0.78rem; text-decoration: underline; }
+.subs-desk-link-input { max-width: 15rem; font-size: 0.72rem; }
+.subs-desk-prepare-result { display: grid; gap: 0.5rem; }
+.subs-desk-contacts { overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .subs-desk-actions { width: 100%; }
+  .subs-desk-actions .btn { flex: 1 1 10rem; }
+  .subs-desk-table-wrap { border: 0; background: transparent; overflow: visible; }
+  .subs-desk-table,
+  .subs-desk-table tbody { display: block; }
+  .subs-desk-table thead { display: none; }
+  .subs-desk-table tr { display: grid; gap: 0.5rem; margin-bottom: 0.8rem; padding: 1rem; border: 1px solid var(--border-glass); border-radius: 12px; background: var(--bg-secondary); }
+  .subs-desk-table td { display: grid; gap: 0.2rem; padding: 0.3rem 0; border: 0; box-shadow: none !important; }
+  .subs-desk-table td::before { content: attr(data-label); font-size: 0.68rem; font-weight: 700; text-transform: uppercase; color: var(--text-muted); }
+  .subs-desk-cell-stack { max-width: none; }
+  .subs-desk-row-actions { flex-direction: row; }
+  .subs-desk-row-actions .subs-desk-code { flex-basis: 100%; }
+}

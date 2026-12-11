@@ -11,6 +11,8 @@ import {
 } from "../_shared/mpSettlement.js";
 import { settleSubscriptionCharge } from "../_shared/mpSubscriptionCharge.js";
 import { reconcileSubscriptions } from "../_shared/mpSubscriptionReconcile.js";
+import { inspectSubscriptions } from "../_shared/mpSubscriptionInspect.js";
+import { hydrateSubscriptionPayment } from "../_shared/mpSubscriptionPayment.js";
 import { settleMpReceipt } from "../_shared/mpReceiptJob.js";
 import { deliverMpReceipt, mpReceiptDeliverableEmail, mpReceiptMoney } from "../_shared/mpReceiptDelivery.ts";
 
@@ -35,6 +37,7 @@ function todayAR(date = new Date()) {
 }
 
 type Admin = ReturnType<typeof createClient>;
+type PaymentOptions = { notifications?: boolean };
 
 function json(status: number, body: Record<string, unknown>) {
   return new Response(JSON.stringify(body), {
@@ -104,6 +107,7 @@ async function applyCheckoutPayment(
   paidAmount: number,
   currency?: string,
   qrOrderId?: string,
+  options: PaymentOptions = {},
 ) {
   const resolved = await resolveIntentId(admin, intentId);
   if (!resolved) return { error: "Sin cobro vinculado." };
@@ -115,6 +119,11 @@ async function applyCheckoutPayment(
     .maybeSingle();
 
   if (!intent) return { error: "Intent no encontrado.", intentId: resolved };
+  // Una adhesión autoriza débitos futuros; nunca es el recibo de un pago.
+  // También protege contra avisos genéricos que usen su external_reference.
+  if (String(intent.kind || "").toLowerCase() === "subscription") {
+    return { ok: true, ignored: true, applied: false, intentId: resolved, reason: "subscription-adhesion-not-payment" };
+  }
 
   if (qrOrderId && (intent.meta?.channel !== "onsite" ||
     (intent.preference_id && String(intent.preference_id) !== qrOrderId))) {
@@ -123,7 +132,7 @@ async function applyCheckoutPayment(
 
   if (intent.applied_at) {
     if (isApprovedCreditStatus(intent.status)) {
-      const receipt = await afterApprovedPayment(admin, resolved);
+      const receipt = await afterApprovedPayment(admin, resolved, options);
       return { ok: true, already: true, applied: false, intentId: resolved, receipt };
     }
     return { ok: true, already: true, applied: false, intentId: resolved };
@@ -144,6 +153,8 @@ async function applyCheckoutPayment(
 
   const creditStatus = paymentStatus(status);
   const intentMeta = (intent.meta || {}) as Record<string, unknown>;
+  const subscriptionCharge = Boolean(intentMeta.from_subscription);
+  const paymentRpc = subscriptionCharge ? "apply_mp_subscription_charge" : "apply_mp_approved_payment";
   const socialKinds = new Set(["dues", "subscription"]);
   if (
     socialKinds.has(String(intent.kind || "").toLowerCase())
@@ -158,11 +169,12 @@ async function applyCheckoutPayment(
   }
 
   if (!isApprovedCreditStatus(creditStatus)) {
-    const { error } = await admin.rpc("apply_mp_approved_payment", {
+    const { error } = await admin.rpc(paymentRpc, {
       p_intent_id: resolved,
       p_provider_payment_id: providerPaymentId,
       p_status: creditStatus || "pending",
       p_paid_amount: paidAmount,
+      ...(subscriptionCharge ? { p_notifications: options.notifications !== false } : {}),
     });
     if (error) return { error: error.message, intentId: resolved };
     return { ok: true, applied: false, status: creditStatus || "pending", intentId: resolved };
@@ -189,22 +201,26 @@ async function applyCheckoutPayment(
     };
   }
 
-  const { data, error } = await admin.rpc("apply_mp_approved_payment", {
+  const { data, error } = await admin.rpc(paymentRpc, {
     p_intent_id: resolved,
     p_provider_payment_id: providerPaymentId,
     p_status: "approved",
     p_paid_amount: paidAmount,
+    ...(subscriptionCharge ? { p_notifications: options.notifications !== false } : {}),
   });
   if (error) return { error: error.message, intentId: resolved };
   const applied = Boolean((data as { applied?: boolean } | null)?.applied);
-  if (!applied) return { ok: true, applied: false, intentId: resolved, detail: data };
-  const receipt = await afterApprovedPayment(admin, resolved);
+  if (!applied) return {
+    ok: true, applied: false, intentId: resolved, detail: data,
+    reconciliationPending: Boolean(data?.reconciliationPending), reason: data?.reason,
+  };
+  const receipt = await afterApprovedPayment(admin, resolved, options);
   return { ok: true, applied: true, intentId: resolved, receipt };
 }
 
 /** Preferencias / Checkout Pro: merchant_order → pagos. */
 // Orders QR usa processed/accredited. La orden y su transacción deben confirmar el mismo cobro.
-async function applyQrOrder(admin: Admin, token: string, orderId: string, expectedIntentId?: string) {
+async function applyQrOrder(admin: Admin, token: string, orderId: string, expectedIntentId?: string, options: PaymentOptions = {}) {
   const order = await mpGet(`/v1/orders/${encodeURIComponent(orderId)}`, token);
   const reference = String(order.external_reference || "");
   if (String(order.id) !== orderId || order.type !== "qr" || !reference || (expectedIntentId && reference !== expectedIntentId)) {
@@ -216,7 +232,7 @@ async function applyQrOrder(admin: Admin, token: string, orderId: string, expect
   const state = mpApiStatus(order.status);
   if (["canceled","cancelled","expired","failed","rejected"].includes(state)) {
     return await applyCheckoutPayment(admin,reference,String(payments[0]?.id || ""),
-      ["failed","rejected"].includes(state) ? "rejected" : "cancelled",0,undefined,orderId);
+      ["failed","rejected"].includes(state) ? "rejected" : "cancelled",0,undefined,orderId,options);
   }
   if (!["processed","approved"].includes(state)) return {ok:true,applied:false,status:state || "pending"};
   if (payments.length !== 1) return {error:"Falta identificar una única transacción QR.",permanent:true};
@@ -233,10 +249,10 @@ async function applyQrOrder(admin: Admin, token: string, orderId: string, expect
   if (actual == null || !amounts.every(value => moneyCentsEqual(value,actual))) {
     return {error:"El importe cobrado por el QR no coincide con la orden.",permanent:true};
   }
-  return await applyCheckoutPayment(admin,reference,String(pay.id),"approved",Number(actual),"ARS",orderId);
+  return await applyCheckoutPayment(admin,reference,String(pay.id),"approved",Number(actual),"ARS",orderId,options);
 }
 
-async function applyMerchantOrder(admin: Admin, token: string, remoteId: string) {
+async function applyMerchantOrder(admin: Admin, token: string, remoteId: string, options: PaymentOptions = {}) {
   const order = await mpGet(`/merchant_orders/${remoteId}`, token);
   const payments = Array.isArray(order.payments)
     ? (order.payments as Array<Record<string, unknown>>)
@@ -265,17 +281,31 @@ async function applyMerchantOrder(admin: Admin, token: string, remoteId: string)
     status,
     paidAmount,
     currency,
+    undefined,
+    options,
   );
   return { ok: true, kind: "merchant_order", orderId: remoteId, ...applied };
 }
 
-async function applyPaymentId(admin: Admin, token: string, remoteId: string) {
+async function applyPaymentId(admin: Admin, token: string, remoteId: string, options: PaymentOptions = {}) {
   const payment = await mpGet(`/v1/payments/${remoteId}`, token);
   const metadata = payment.metadata as { intent_id?: string } | undefined;
   const intentId = String(payment.external_reference || metadata?.intent_id || "");
   const paymentStatus = mpApiStatus(payment.status);
   const currency = String(payment.currency_id || "");
   if (!intentId || !paymentStatus) return { ok: true, ignored: true };
+  const resolved = await resolveIntentId(admin, intentId);
+  const { data: target, error } = await admin.from("mp_intents")
+    .select("id, kind, preapproval_id").eq("id", resolved).maybeSingle();
+  if (error) return { error: "No se pudo comprobar el tipo de operación." };
+  if (String(target?.kind || "").toLowerCase() === "subscription") {
+    if (!target.preapproval_id) return {
+      ok: true, applied: false, requiresReview: true, reason: "subscription-without-preapproval", intentId: resolved,
+    };
+    // El estado de este pago no reemplaza el estado de la preaprobación.
+    const results = await reconcileRemoteSubscriptions(admin, token, [String(target.preapproval_id)], options);
+    return { ok: true, kind: "subscription_payment_notice", applied: false, intentId: resolved, results };
+  }
   return {
     ok: true,
     kind: "payment",
@@ -286,12 +316,44 @@ async function applyPaymentId(admin: Admin, token: string, remoteId: string) {
       paymentStatus,
       Number(payment.transaction_amount || 0),
       currency,
+      undefined,
+      options,
     ),
   };
 }
 
+async function reconcileRemoteSubscriptions(admin: Admin, token: string, preapprovalIds: string[], options: PaymentOptions = {}) {
+  return await reconcileSubscriptions({
+    admin,
+    mpGet: (path: string) => mpGet(path, token),
+    preapprovalIds,
+    settleCharge: (remoteId: string, pay: Record<string, unknown>) => settleSubscriptionCharge({
+      admin, remoteId, pay,
+      applyCheckoutPayment: (intentId, providerId, status, paidAmount, currency) => (
+        applyCheckoutPayment(admin, intentId, providerId, status, paidAmount, currency, undefined, options)
+      ),
+      notifyDebitFailed: (subscription, info) => notifyDebitFailed(admin, subscription, info, options),
+    }),
+  });
+}
+
+async function hydrateWebhookSubscriptionPayment(admin: Admin, token: string, remoteId: string, pay: Record<string, unknown>) {
+  let intentId = "";
+  if (paymentStatus((pay.payment as Record<string, unknown> | undefined)?.status) === "approved" && pay.preapproval_id) {
+    const { data: subscription, error } = await admin.from("mp_intents")
+      .select("id").eq("kind", "subscription").eq("preapproval_id", String(pay.preapproval_id)).maybeSingle();
+    if (error) throw new Error("No se pudo verificar la adhesión del débito.");
+    intentId = String(subscription?.id || "");
+  }
+  return await hydrateSubscriptionPayment({
+    mpGet: (path: string) => mpGet(path, token), pay, remoteId,
+    preapprovalId: String(pay.preapproval_id || ""), intentId,
+  });
+}
+
 /** Repara intents pending buscando el pago aprobado en Mercado Pago. */
 async function repairPendingIntents(admin: Admin, token: string, body: Record<string, unknown>) {
+  const options = { notifications: body.notifications !== false };
   const results: Array<Record<string, unknown>> = [];
   const paymentIds = Array.isArray(body.paymentIds)
     ? body.paymentIds.map((id) => String(id || "").trim()).filter(Boolean)
@@ -308,21 +370,21 @@ async function repairPendingIntents(admin: Admin, token: string, body: Record<st
     ? body.qrOrderIds.map((id) => String(id || "").trim()).filter(Boolean) : [];
   for (const id of qrOrderIds) {
     try {
-      results.push({orderId:id,...await applyQrOrder(admin,token,id)});
+      results.push({orderId:id,...await applyQrOrder(admin,token,id,undefined,options)});
     } catch (err) {
       results.push({orderId:id,error:err instanceof Error ? err.message : "No se pudo consultar la orden QR."});
     }
   }
   for (const id of paymentIds) {
     try {
-      results.push(await applyPaymentId(admin, token, id));
+      results.push(await applyPaymentId(admin, token, id, options));
     } catch (err) {
       results.push({ paymentId: id, error: err instanceof Error ? err.message : "falló" });
     }
   }
   for (const id of merchantOrderIds) {
     try {
-      results.push(await applyMerchantOrder(admin, token, id));
+      results.push(await applyMerchantOrder(admin, token, id, options));
     } catch (err) {
       results.push({ merchantOrderId: id, error: err instanceof Error ? err.message : "falló" });
     }
@@ -341,7 +403,7 @@ async function repairPendingIntents(admin: Admin, token: string, body: Record<st
       if (String(intent.kind || "").toLowerCase() === "subscription") continue;
       try {
         if (intent.meta?.channel === "onsite" && /^ord/i.test(String(intent.preference_id || ""))) {
-          results.push({intentId:intent.id,...await applyQrOrder(admin,token,String(intent.preference_id),String(intent.id))});
+          results.push({intentId:intent.id,...await applyQrOrder(admin,token,String(intent.preference_id),String(intent.id),options)});
           continue;
         }
         const search = await mpGet(
@@ -365,6 +427,8 @@ async function repairPendingIntents(admin: Admin, token: string, body: Record<st
             "approved",
             Number(approved.transaction_amount || 0),
             String(approved.currency_id || ""),
+            undefined,
+            options,
           ),
         });
       } catch (err) {
@@ -382,22 +446,7 @@ async function repairPendingIntents(admin: Admin, token: string, body: Record<st
     // Una falla del barrido de suscripciones no frena la reparación de pagos.
     let subscriptions: Array<Record<string, unknown>>;
     try {
-      subscriptions = await reconcileSubscriptions({
-      admin,
-      mpGet: (path: string) => mpGet(path, token),
-      preapprovalIds,
-      settleCharge: (remoteId: string, pay: Record<string, unknown>) => settleSubscriptionCharge({
-        admin,
-        remoteId,
-        pay,
-        applyCheckoutPayment: (intentId, providerId, status, paidAmount, currency) => (
-          applyCheckoutPayment(admin, intentId, providerId, status, paidAmount, currency)
-        ),
-        notifyDebitFailed: (subscription, info) => (
-          notifyDebitFailed(admin, subscription, info)
-        ),
-      }),
-    });
+      subscriptions = await reconcileRemoteSubscriptions(admin, token, preapprovalIds, options);
     } catch (err) {
       subscriptions = [{ error: err instanceof Error ? err.message : "Falló la reconciliación de suscripciones." }];
     }
@@ -467,7 +516,8 @@ function mpPaidStatus(value: unknown) {
   return isApprovedCreditStatus(status) ? "approved" : status;
 }
 
-async function afterApprovedPayment(admin: Admin, intentId: string) {
+async function afterApprovedPayment(admin: Admin, intentId: string, options: PaymentOptions = {}) {
+  if (options.notifications === false) return { skipped: true, reason: "notifications-disabled" };
   try {
     return await settleMpReceipt({
       admin,
@@ -483,7 +533,9 @@ async function notifyDebitFailed(
   admin: Admin,
   sub: { member_id?: string | null; member_number?: string | null; payer_email?: string | null },
   { status, amount }: { status: string; amount: number },
+  options: PaymentOptions = {},
 ) {
+  if (options.notifications === false) return { emailed: false, messaged: false, suppressed: true };
   const memberId = String(sub.member_id || "");
   let email = mpReceiptDeliverableEmail(sub.payer_email);
   let name = "socio";
@@ -572,7 +624,7 @@ Deno.serve(async (req) => {
     const admin = createClient(supabaseUrl, serviceKey);
 
     // Reconcile interno: service role o el token de dues_cron_config (lo usa el cron diario).
-    if (body.repair === true) {
+    if (body.repair === true || body.inspect === true) {
       const auth = String(req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
       let allowed = Boolean(auth) && sameHex(auth, serviceKey);
       if (!allowed && auth) {
@@ -582,6 +634,15 @@ Deno.serve(async (req) => {
       }
       if (!allowed) {
         return json(401, { error: "No autorizado." });
+      }
+      if (body.inspect === true) {
+        return json(200, await inspectSubscriptions({
+          admin,
+          mpGet: (path: string) => mpGet(path, token),
+          preapprovalIds: Array.isArray(body.preapprovalIds) ? body.preapprovalIds.map(String) : [],
+          intentIds: Array.isArray(body.intentIds) ? body.intentIds.map(String) : [],
+          periodYm: typeof body.periodYm === "string" ? body.periodYm : undefined,
+        }));
       }
       return json(200, await repairPendingIntents(admin, token, body));
     }
@@ -634,7 +695,8 @@ Deno.serve(async (req) => {
     }
 
     if (topic.includes("authorized_payment") || topic.includes("subscription_authorized")) {
-      const pay = await mpGet(`/authorized_payments/${remoteId}`, token);
+      const invoice = await mpGet(`/authorized_payments/${remoteId}`, token);
+      const pay = await hydrateWebhookSubscriptionPayment(admin, token, remoteId, invoice);
       const settled = await settleSubscriptionCharge({
         admin,
         remoteId,

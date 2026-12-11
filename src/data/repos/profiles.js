@@ -534,7 +534,7 @@ export async function listDuesSubscriptions() {
   const adhesions = await unwrap(
     sb()
       .from('mp_intents')
-      .select('id, status, member_id, member_number, amount, concept, payer_email, preapproval_id, applied_at, created_at, meta')
+      .select('id, status, member_id, member_number, amount, concept, payer_email, preapproval_id, init_point, sandbox_init_point, applied_at, created_at, meta')
       .eq('kind', 'subscription')
       .order('created_at', { ascending: false }),
     'No se pudieron cargar las suscripciones',
@@ -553,12 +553,41 @@ export async function listDuesSubscriptions() {
     ? await unwrap(
       sb()
         .from('members')
-        .select('id, full_name, member_number, phone, tier, status, outstanding_balance, email')
+        .select('id, full_name, member_number, phone, tier, status, outstanding_balance, email, meta')
         .in('id', ids),
       'No se pudieron cargar los socios suscriptos',
     )
     : [];
   return { adhesions: adhesions || [], charges: charges || [], members: members || [] };
+}
+
+/** Consulta estados y débitos en Mercado Pago sin modificar cobros ni adhesiones. */
+export async function inspectDuesSubscriptions({ intentIds } = {}) {
+  return invokeFunction('mp-create', {
+    action: 'subscription_inspect',
+    ...(intentIds?.length ? { intentIds } : {}),
+  }, 'No se pudieron consultar las suscripciones en Mercado Pago.');
+}
+
+/** Registra pagos existentes y sincroniza adhesiones; no inicia nuevos débitos. */
+export async function reconcileDuesSubscriptions({ intentIds = [] } = {}) {
+  const ids = [...new Set(intentIds.map((id) => String(id || '').trim()).filter(Boolean))];
+  if (!ids.length) throw new Error('Elegí las suscripciones que querés conciliar.');
+  return invokeFunction('mp-create', {
+    action: 'subscription_reconcile',
+    intentIds: ids,
+    notifications: false,
+  }, 'No se pudieron conciliar las suscripciones.');
+}
+
+/** Prepara una adhesión pendiente; el socio confirma el medio de pago en MP. */
+export async function prepareDuesSubscription({ intentId, payerEmail } = {}) {
+  if (!intentId) throw new Error('Elegí la solicitud de adhesión.');
+  return invokeFunction('mp-create', {
+    action: 'subscription_prepare',
+    intentId,
+    payerEmail: String(payerEmail || '').trim(),
+  }, 'No se pudo preparar el enlace de adhesión.');
 }
 
 export async function getMercadoPagoIntent(id) {

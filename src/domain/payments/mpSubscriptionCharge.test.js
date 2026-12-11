@@ -13,7 +13,7 @@ function memoryAdmin(seed = []) {
     return intents.filter((row) => filters.every((fn) => fn(row)));
   }
 
-  function query() {
+  function query(update = null) {
     const filters = [];
     const api = {
       select() { return api; },
@@ -24,6 +24,15 @@ function memoryAdmin(seed = []) {
       in(column, values) {
         filters.push((row) => values.includes(row[column]));
         return api;
+      },
+      is(column, value) {
+        filters.push((row) => (row[column] ?? null) === value);
+        return api;
+      },
+      then(resolve, reject) {
+        const rows = matched(filters);
+        if (update) rows.forEach((row) => Object.assign(row, update));
+        return Promise.resolve({ data: rows, error: null }).then(resolve, reject);
       },
       contains(column, expected) {
         filters.push((row) => Object.entries(expected).every(([key, value]) => row[column]?.[key] === value));
@@ -54,6 +63,7 @@ function memoryAdmin(seed = []) {
       if (table !== 'mp_intents') throw new Error(table);
       return {
         select() { return query(); },
+        update(row) { return query(row); },
         insert(row) {
           const run = insertChain.then(async () => {
             const taken = intents.some((item) => item.meta?.authorized_payment_id
@@ -98,6 +108,11 @@ function memoryAdmin(seed = []) {
         const intent = intents.find((row) => row.id === intentId);
         if (!intent) return { error: 'Intent no encontrado.' };
         if (intent.applied_at) return { ok: true, already: true, applied: false };
+        if (intent.meta.subscriptionSettlementIssue) {
+          intent.status = 'approved';
+          intent.meta.reconciliationState = 'pending';
+          return { ok: true, applied: false, reconciliationPending: true, reason: intent.meta.subscriptionSettlementIssue };
+        }
         intent.applied_at = new Date().toISOString();
         intent.status = 'approved';
         receipts.push(intentId);
@@ -237,5 +252,77 @@ describe('débito recurrente de Mercado Pago', () => {
     expect(result.body.applied).toBe(false);
     expect(result.body.error).toMatch(/socio de la suscripción/);
     expect(admin.receipts).toEqual([]);
+  });
+
+  it('un reintento cobrado en enero conserva diciembre y la fecha real de enero', async () => {
+    const admin = memoryAdmin([subscription]);
+    const pay = { ...debit('rejected', { date_approved: null }), debit_date: '2026-12-10' };
+    await settle(admin, pay, 'retry-december');
+    const approved = { ...pay, payment: { ...pay.payment, status: 'approved', id: 'retry-payment', date_approved: '2027-01-03T01:00:00-03:00' } };
+    expect((await settle(admin, approved, 'retry-december')).body.applied).toBe(true);
+    const child = admin.intents.find((row) => row.kind === 'dues');
+    expect(child.meta.periodDueOn).toBe('2026-12-10');
+    expect(child.meta.providerPaidAt).toBe('2027-01-03T04:00:00.000Z');
+    expect(child.concept).toBe('Cuota social · Diciembre de 2026');
+    expect(admin.receipts).toHaveLength(1);
+  });
+
+  it.each([undefined, '', 'nunca', '2026-02-30'])('no adivina el mes cuando debit_date=%s', async (date) => {
+    const admin = memoryAdmin([subscription]);
+    const result = await settle(admin, { ...debit('approved'), debit_date: date });
+    expect(result.body).toMatchObject({ applied: false, reconciliationPending: true, reason: 'missing_or_invalid_debit_date' });
+    const child = admin.intents.find((row) => row.kind === 'dues');
+    expect(child.status).toBe('approved');
+    expect(child.meta.periodDueOn).toBeNull();
+    expect(admin.receipts).toEqual([]);
+  });
+
+  it.each([undefined, '2026-11-20', 'fecha inválida', '2026-02-30T15:00:00Z'])('no inventa la fecha de aprobación %s', async (date) => {
+    const admin = memoryAdmin([subscription]);
+    const result = await settle(admin, debit('approved', { date_approved: date }));
+    expect(result.body).toMatchObject({ applied: false, reconciliationPending: true, reason: 'missing_or_invalid_approval_date' });
+    expect(admin.receipts).toEqual([]);
+  });
+
+  it('conserva el vencimiento AMET y respeta el mes local del débito', async () => {
+    const admin = memoryAdmin([{ ...subscription, meta: { billingDay: 18 } }]);
+    await settle(admin, { ...debit('approved'), debit_date: '2026-12-01T01:00:00Z' });
+    const child = admin.intents.find((row) => row.kind === 'dues');
+    expect(child.meta.periodDueOn).toBe('2026-11-18');
+  });
+
+  it('no reemplaza un mes de factura ya identificado', async () => {
+    const admin = memoryAdmin([subscription]);
+    await settle(admin, debit('rejected'));
+    const result = await settle(admin, { ...debit('approved'), debit_date: '2026-12-10' });
+    expect(result.body).toMatchObject({ applied: false, reconciliationPending: true, reason: 'invoice_period_changed' });
+    expect(admin.intents.find((row) => row.kind === 'dues').meta.periodDueOn).toBe('2026-11-10');
+    expect(admin.receipts).toEqual([]);
+  });
+
+  it('el id de factura no sustituye un payment_id ausente', async () => {
+    const admin = memoryAdmin([subscription]);
+    const result = await settle(admin, debit('approved', { id: null }));
+    expect(result.body).toMatchObject({ applied: false, permanent: true });
+    expect(admin.receipts).toEqual([]);
+  });
+
+  it('un rechazo atrasado no degrada un aprobado retenido ni envía aviso de fracaso', async () => {
+    const admin = memoryAdmin([subscription]);
+    await settle(admin, { ...debit('approved'), debit_date: undefined });
+    const result = await settle(admin, debit('rejected'));
+    expect(result.body).toMatchObject({ applied: false, reconciliationPending: true });
+    expect(admin.intents.find((row) => row.kind === 'dues').status).toBe('approved');
+    expect(admin.notices).toEqual([]);
+  });
+
+  it('un rechazo legado vinculado a la adhesión no duplica el payment_id en un hijo', async () => {
+    const admin = memoryAdmin([{ ...subscription, status: 'cancelled', provider_payment_id: 'pay-1' }]);
+    const result = await settle(admin, debit('rejected'));
+    expect(result.body).toMatchObject({ applied: false, legacy: true, reason: 'legacy-payment-on-subscription', status: 'rejected' });
+    expect(admin.intents).toHaveLength(1);
+    expect(admin.intents[0].provider_payment_id).toBe('pay-1');
+    expect(admin.receipts).toEqual([]);
+    expect(admin.notices).toEqual([]);
   });
 });
