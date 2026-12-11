@@ -8,6 +8,7 @@ import { SilksBand } from '../components/brand/JockeyBrand';
 import { FACILITIES } from '../domain/reservations/facilities';
 import { getFacilityLiveStatus } from '../domain/reservations/availability';
 import { useMemberDuesStanding } from '../hooks/useMemberDuesStanding';
+import { useMemberDataRevision } from '../hooks/useMemberDataRevision';
 import { findTier } from '../domain/members/tiers';
 import { isColoniaGuestMember, isPoolGuestMember, quotaHeadline } from '../domain/members/dues';
 import { duesMonthsPhrase } from '../domain/members/duesImputations';
@@ -31,6 +32,7 @@ import { reservationOpenBalance } from '../domain/reservations/bookingRules';
 import MemberReservationCard from '../components/MemberReservationCard';
 import { todayISODateAR } from '../lib/arDate';
 import { repos } from '../data/bootstrap';
+import { publishMemberDataChange } from '../data/memberDataEvents';
 import { DISCIPLINE_COLORS, resolveDiscipline } from '../domain/sports/disciplines';
 import {
   Calendar, CreditCard, MapPin, ShieldAlert,
@@ -135,12 +137,15 @@ export default function DashboardView({
     lateLabel: duesLateLabel,
     behind: duesBehind,
     pending: duesPending,
+    error: duesError,
     member: duesMember,
   } = useMemberDuesStanding(member);
   const profile = duesMember || member;
+  const memberRevision = useMemberDataRevision(member);
+  const householdPrincipal = familyPrincipalOf(profile) || memberNumberOf(profile);
 
   useEffect(() => {
-    const principal = familyPrincipalOf(profile) || memberNumberOf(profile);
+    const principal = householdPrincipal;
     if (!principal || typeof repos.listHouseholdByPrincipal !== 'function') {
       setHouseholdRows([]);
       setHouseholdReady(true);
@@ -151,7 +156,13 @@ export default function DashboardView({
     (async () => {
       try {
         const rows = await repos.listHouseholdByPrincipal(principal);
-        if (!cancelled) setHouseholdRows(Array.isArray(rows) ? rows : []);
+        if (!cancelled) {
+          const freshRows = Array.isArray(rows) ? rows : [];
+          setHouseholdRows(freshRows);
+          setSelectedAdherent(selected => selected
+            ? freshRows.find(row => memberNumberOf(row) === memberNumberOf(selected)) || null
+            : null);
+        }
       } catch {
         if (!cancelled) setHouseholdRows([]);
       } finally {
@@ -159,7 +170,7 @@ export default function DashboardView({
       }
     })();
     return () => { cancelled = true; };
-  }, [profile?.memberId, profile?.familyPrincipalNumber]);
+  }, [householdPrincipal, profile?.memberId, profile?.updatedAt, memberRevision]);
 
   const familyRows = useMemo(() => {
     if (!householdReady || !householdRows.length) return [];
@@ -251,9 +262,12 @@ export default function DashboardView({
   const activityGuest = poolGuest || coloniaGuest;
   const canOperateAccount = memberMayOperateAccount(profile);
   const sportCards = memberSportCards(profile);
-  const duesPayable = Number(duesStanding?.nextAmount) > 0
-    ? Number(duesStanding.nextAmount)
+  const duesPayable = duesStanding?.nextAmount != null
+    ? Math.max(0, Number(duesStanding.nextAmount) || 0)
     : Number(duesStanding?.outstanding) || 0;
+  const accountBalance = Number(profile?.outstandingBalance) || 0;
+  const showAccountBalance = !activityGuest && !duesPending && membersCanViewCurrentAccounts
+    && Math.abs(accountBalance - duesPayable) > 0.01;
   const duesDueDay = duesStanding?.dueDay || 10;
   const duesMonthsLabel = duesMonthsPhrase(
     (duesStanding?.debtMonths || []).map((row) => row.dueOn),
@@ -263,6 +277,8 @@ export default function DashboardView({
     ? 'Colonia'
     : poolGuest
     ? 'Pileta'
+    : duesError
+    ? 'No disponible'
     : duesPending
     ? 'Consultando…'
     : !duesBehind
@@ -271,11 +287,13 @@ export default function DashboardView({
         ? 'En administración'
         : !quota.billing && quota.kind !== 'debt'
           ? quota.title
-          : formatCurrency(duesPayable);
+          : duesPayable > 0 ? formatCurrency(duesPayable) : 'Sin cuota abierta';
   const duesSub = activityGuest
     ? (quota.hint || (coloniaGuest
       ? 'No socio de colonia · sin cuota social'
       : 'No socio de pileta · sin cuota social'))
+    : duesError
+    ? 'No se pudo actualizar la cuenta'
     : duesPending
     ? 'Confirmando vencimientos'
     : !duesBehind
@@ -283,11 +301,11 @@ export default function DashboardView({
       : !membersCanViewCurrentAccounts
         ? 'Consultá el detalle en administración'
         : [
-          duesMonthsLabel || duesLateLabel,
+          duesMonthsLabel || (duesPayable > 0 ? duesLateLabel : 'Saldo pendiente de asignar a meses'),
           Number(duesStanding?.surcharge) > 0
             ? `capital ${formatCurrency(duesStanding.quota || 0)} + recargo ${formatCurrency(duesStanding.surcharge)}`
             : null,
-          'Ver pagos',
+          duesPayable > 0 ? 'Ver pagos' : 'Ver cuenta',
         ].filter(Boolean).join(' · ');
   const upcomingWithBalance = upcomingBookings.filter((res) => reservationOpenBalance(res) > 0).length;
   const upcomingTurnsSub = upcomingReservationsCount === 0
@@ -912,8 +930,14 @@ export default function DashboardView({
                 <span className="db-hero-stat-val" style={{ color: duesPending ? 'var(--text-muted)' : duesBehind ? 'var(--primary-gold)' : 'var(--emerald-accent)' }}>
                   {duesValue}
                 </span>
-                <span className="db-hero-stat-lbl">Estado de cuenta</span>
+                <span className="db-hero-stat-lbl">{showAccountBalance ? 'Cuotas para pagar' : 'Estado de cuenta'}</span>
               </div>
+              {showAccountBalance && (
+                <div className="db-hero-stat">
+                  <span className="db-hero-stat-val">{formatCurrency(accountBalance)}</span>
+                  <span className="db-hero-stat-lbl">Saldo de cuenta</span>
+                </div>
+              )}
               {unreadMessagesCount > 0 && (
                 <>
                   <div style={{ width: 1, background: 'rgba(255,255,255,0.08)' }} />
@@ -932,17 +956,26 @@ export default function DashboardView({
         </div>
       </div>
 
+      {duesError && membersCanViewCurrentAccounts && <div role="alert" className="dues-banner">
+        <span>No se pudo actualizar el estado de cuenta. Reintentá para ver el saldo vigente.</span>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => publishMemberDataChange('refresh')}>
+          Reintentar
+        </button>
+      </div>}
+
       {duesBehind && quota.billing && profile.notifyDues !== false && (
         <div className="dues-banner">
           <span>
             <ShieldAlert size={16} style={{ verticalAlign: -3, marginRight: 6 }} />
             {membersCanViewCurrentAccounts
-              ? `${duesAvailabilityNotice(duesMonthsLabel, duesDueDay)} ${duesBreakdown || formatCurrency(duesPayable)}.`
+              ? (duesPayable > 0
+                ? `${duesAvailabilityNotice(duesMonthsLabel, duesDueDay)} ${duesBreakdown || formatCurrency(duesPayable)}.`
+                : 'Hay saldo pendiente de asignar a meses. Consultá el detalle de tu cuenta.')
               : 'Hay un pendiente de cuota. Regularizalo en administración.'}
           </span>
           {membersCanViewCurrentAccounts && canOperateAccount ? (
           <button type="button" className="btn btn-primary btn-sm" onClick={() => setCurrentView('payments')}>
-            Pagar ahora
+            {duesPayable > 0 ? 'Pagar ahora' : 'Ver cuenta'}
           </button>
           ) : null}
         </div>
@@ -1196,12 +1229,13 @@ export default function DashboardView({
             >
               <div className="db-stat-head">
                 <span className="db-stat-ico"><CreditCard size={15} /></span>
-                <span className="db-stat-label">Estado de cuenta</span>
+                <span className="db-stat-label">{showAccountBalance ? 'Cuotas para pagar' : 'Estado de cuenta'}</span>
               </div>
               <div className="db-stat-value">
                 {duesValue}
               </div>
               <span className="db-stat-sub">{duesSub}</span>
+              {showAccountBalance && <span className="db-stat-sub">Saldo de cuenta: {formatCurrency(accountBalance)}</span>}
             </div>
 
             {activityGuest ? null : (

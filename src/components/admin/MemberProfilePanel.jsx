@@ -15,6 +15,7 @@ import MemberColoniaPanel from './MemberColoniaPanel';
 import MemberPaymentPlanSection from './MemberPaymentPlanSection';
 import FamilyReinstatementPlanSection from './FamilyReinstatementPlanSection';
 import { useFamilyReinstatementPlan } from '../../hooks/useFamilyReinstatementPlan';
+import { useMemberDataRevision } from '../../hooks/useMemberDataRevision';
 import { ordinaryDuesMember } from '../../domain/members/familyReinstatementPlan';
 import { planImputationsForDueOns } from '../../domain/members/paymentPlan';
 import { coloniaBadgeForHouseholdMember } from '../../domain/colonia/coloniaPortal';
@@ -55,11 +56,7 @@ import { formatDateTimeAR, formatInstantAR, todayISODateAR } from '../../lib/arD
 import { formatPaymentWhen, paymentWhenStamp } from '../../domain/members/paymentHistory';
 import { DEFAULT_POOL_SETTINGS } from '../../domain/pool/poolAccess';
 import { piletaPayAccess } from '../../domain/pool/seasonDuesGate';
-import {
-  duesStandingDisplayAmount,
-  duesStandingDisplayHint,
-  memberDuesStandingSummary,
-} from '../../domain/accounting/appMonthlyDebts';
+import { memberDuesStandingSummary } from '../../domain/accounting/appMonthlyDebts';
 import { cobranzasSeed, filterAccessinCobranzas } from '../../domain/accounting/cobranzas';
 import { buildDetailedCcAccountEntries } from '../../domain/accounting/detailedCurrentAccounts';
 import useSnapshots from '../../hooks/useSnapshots';
@@ -499,8 +496,31 @@ function applyRegularidadForm(person, form) {
 /** Perfil institucional completo del socio titular. */
 const NO_ENROLLMENTS = [];
 
+async function readProfileAccount(member) {
+  const number = memberNumberOf(member) || member.memberId;
+  const [full, lines, agreement, paymentPlan, adjustments, settledSocialDueOns] = await Promise.all([
+    typeof repos.getMember === 'function' ? repos.getMember(member.id, { withPayments: true }) : member,
+    number && typeof repos.listFeeLedgerLinesByMemberNumber === 'function' ? repos.listFeeLedgerLinesByMemberNumber(number) : [],
+    typeof repos.listFrozenDuesAgreement === 'function' ? repos.listFrozenDuesAgreement(member.id) : null,
+    typeof repos.listMemberPaymentPlan === 'function' ? repos.listMemberPaymentPlan(member.id) : null,
+    typeof repos.listDuesPeriodAdjustments === 'function' ? repos.listDuesPeriodAdjustments(member.id) : [],
+    typeof repos.listSettledSocialDueOns === 'function' ? repos.listSettledSocialDueOns(member.id) : [],
+  ]);
+  if (!full) throw new Error('No se encontró la ficha del socio.');
+  return {
+    ...member,
+    ...full,
+    feeLedgerLines: lines || [],
+    frozenDuesAgreement: agreement || null,
+    duesPaymentPlan: paymentPlan || null,
+    duesPeriodAdjustments: adjustments || [],
+    settledSocialDueOns: settledSocialDueOns || [],
+    meta: { ...(full.meta || {}), frozenDuesAgreement: agreement || null },
+  };
+}
+
 export default function MemberProfilePanel({
-  member,
+  member: memberProp,
   members = [],
   onBack,
   onOpenMember = null,
@@ -529,6 +549,15 @@ export default function MemberProfilePanel({
   paymentPlans = [],
   paymentTolerance = 1000,
 }) {
+  const memberRevision = useMemberDataRevision(memberProp);
+  const [bookRevision, setBookRevision] = useState(0);
+  const [duesBooksSnapshot, setDuesBooks] = useState(null);
+  const duesBooks = duesBooksSnapshot?.memberId === memberProp?.id
+    && duesBooksSnapshot?.updatedAt === memberProp?.updatedAt
+    && duesBooksSnapshot?.revision === memberRevision
+    && duesBooksSnapshot?.bookRevision === bookRevision
+    ? duesBooksSnapshot : null;
+  const member = duesBooks?.member || memberProp;
   const navigate = useNavigate();
   const { roles, role, user } = useAuth();
   const actorId = user?.id || null;
@@ -584,8 +613,6 @@ export default function MemberProfilePanel({
   const profileBodyRef = useRef(null);
   const [fichaPdfBusy, setFichaPdfBusy] = useState(false);
   const [duesAdjustments, setDuesAdjustments] = useState(null);
-  const [duesBooks, setDuesBooks] = useState(null);
-  const [bookRevision, setBookRevision] = useState(0);
   const [planReload, setPlanReload] = useState(0);
   const familyPlanState = useFamilyReinstatementPlan(member, { reloadToken: planReload });
   const [lilaCorte, setLilaCorte] = useState(null);
@@ -629,36 +656,23 @@ export default function MemberProfilePanel({
   }, [selfService, member?.memberId]);
 
   useEffect(() => {
-    if (selfService || !member?.id || !isSupabaseConfigured || typeof repos.listDuesPeriodAdjustments !== 'function') {
+    if (selfService || !memberProp?.id || !isSupabaseConfigured) {
+      setDuesBooks(null);
       setDuesAdjustments(null);
       return undefined;
     }
     let cancelled = false;
-    repos.listDuesPeriodAdjustments(member.id)
-      .then((rows) => { if (!cancelled) setDuesAdjustments(rows || []); })
-      .catch(() => { if (!cancelled) setDuesAdjustments([]); });
-    return () => { cancelled = true; };
-  }, [selfService, member?.id]);
-
-  useEffect(() => {
-    if (selfService || !member?.id || !isSupabaseConfigured) {
-      setDuesBooks(null);
-      return undefined;
-    }
-    let cancelled = false;
-    const number = memberNumberOf(member) || member.memberId;
-    Promise.all([
-      number && typeof repos.listFeeLedgerLinesByMemberNumber === 'function'
-        ? repos.listFeeLedgerLinesByMemberNumber(number).catch(() => [])
-        : Promise.resolve([]),
-      typeof repos.listFrozenDuesAgreement === 'function'
-        ? repos.listFrozenDuesAgreement(member.id).catch(() => null)
-        : Promise.resolve(null),
-    ]).then(([lines, agreement]) => {
-      if (!cancelled) setDuesBooks({ number, lines: lines || [], agreement: agreement || null });
+    const number = memberNumberOf(memberProp) || memberProp.memberId;
+    const request = { memberId: memberProp.id, updatedAt: memberProp.updatedAt, revision: memberRevision, bookRevision, number };
+    readProfileAccount(memberProp).then((fresh) => {
+      if (cancelled) return;
+      setDuesAdjustments(fresh.duesPeriodAdjustments);
+      setDuesBooks({ ...request, member: fresh, lines: fresh.feeLedgerLines, agreement: fresh.frozenDuesAgreement });
+    }).catch((error) => {
+      if (!cancelled) setDuesBooks({ ...request, error: error?.message || 'No se pudo actualizar la ficha.', lines: [] });
     });
     return () => { cancelled = true; };
-  }, [selfService, member?.id, member?.memberId, bookRevision]);
+  }, [selfService, memberProp?.id, memberProp?.memberId, memberProp?.updatedAt, memberRevision, bookRevision]);
 
   const profileMemberId = memberNumberOf(member) || String(member?.memberId || member?.id || '');
   useEffect(() => {
@@ -762,7 +776,7 @@ export default function MemberProfilePanel({
     })();
 
     return () => { cancelled = true; };
-  }, [member?.memberId, householdPrincipal, householdEpoch]);
+  }, [member?.memberId, member?.updatedAt, memberRevision, householdPrincipal, householdEpoch]);
 
   /** Colonia del hogar (cuenta independiente; no toca outstanding_balance). */
   useEffect(() => {
@@ -1677,16 +1691,15 @@ export default function MemberProfilePanel({
   const status = STATUS_COPY[member.status] || STATUS_COPY.pending;
   const appAccess = memberAppAccess(member);
   const duesExempt = isDuesExemptMember(member);
-  const duesBooksReady = (selfService || !isSupabaseConfigured || duesBooks !== null) && familyPlanState.ready;
+  const duesBooksReady = (selfService || !isSupabaseConfigured || (duesBooks && !duesBooks.error)) && familyPlanState.ready;
   const duesStanding = memberDuesStandingSummary(ordinaryDuesMember({
     ...member,
     familyReinstatementPlan: familyPlanState.plan,
     ...(Array.isArray(duesAdjustments) ? { duesPeriodAdjustments: duesAdjustments } : {}),
-    ...(duesBooks?.lines?.length ? { feeLedgerLines: duesBooks.lines } : {}),
-    ...(duesBooks?.agreement ? { frozenDuesAgreement: duesBooks.agreement } : {}),
-  }));
-  const balance = duesStanding.clear ? 0 : duesStanding.totalDebt;
-  const hasDebt = !duesStanding.clear && balance > 0;
+    ...(duesBooks && !duesBooks.error ? { feeLedgerLines: duesBooks.lines, frozenDuesAgreement: duesBooks.agreement } : {}),
+  }), { documentedOnly: isSupabaseConfigured });
+  const balance = Number(member.outstandingBalance) || 0;
+  const hasDebt = balance > 0.009;
   const heldHistory = canRegularize && duesBooks?.number === profileMemberId && !isFamilyDependent(member)
     ? unreconciledHistoricalBalance({ ...member, feeLedgerLines: duesBooks.lines, accessinHistory: accessinHistoryForMember(member) }).amount : 0;
   const debtMonthCount = (duesStanding.months || []).length;
@@ -1732,10 +1745,14 @@ export default function MemberProfilePanel({
   const doc = documentParts(member.documentType, member.documentNumber);
 
   const downloadFichaPdf = async () => {
+    if (!duesBooksReady) return;
     setFichaPdfBusy(true);
     setEditMsg('');
     try {
-      await downloadMemberFichaPdf(member, {
+      const fresh = isSupabaseConfigured ? await readProfileAccount(member) : member;
+      const plan = isSupabaseConfigured && typeof repos.getFamilyReinstatementPlan === 'function'
+        ? await repos.getFamilyReinstatementPlan(fresh.id) : familyPlanState.plan;
+      await downloadMemberFichaPdf({ ...fresh, familyReinstatementPlan: plan || null }, {
         tierCatalog,
         household: householdReady ? householdExtras : [],
         formatCurrency,
@@ -1749,6 +1766,7 @@ export default function MemberProfilePanel({
 
   return (
     <div className="glass-card fade-in member-profile">
+      {duesBooks?.error && <p role="alert">{duesBooks.error} <button type="button" className="btn btn-secondary btn-sm" onClick={() => setBookRevision(n => n + 1)}>Volver a consultar la ficha</button></p>}
       {familyPlanState.error && <p role="alert">{familyPlanState.error} <button type="button" className="btn btn-secondary btn-sm" onClick={familyPlanState.reload}>Volver a consultar el plan</button></p>}
       {familyPlanState.plan?.status === 'active' && <p className="mp-balance-hint">Plan de reincorporación vigente · pendiente {formatCurrency(familyPlanState.plan.outstandingAmount)}. <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSection('plan')}>Ver calendario del plan</button></p>}
       <header className="mp-hero">
@@ -1760,7 +1778,7 @@ export default function MemberProfilePanel({
             <button
               type="button"
               className="btn btn-secondary mp-tool mp-tool--pdf"
-              disabled={fichaPdfBusy || !member}
+              disabled={fichaPdfBusy || !member || !duesBooksReady}
               onClick={downloadFichaPdf}
               title="Descargar ficha del socio en PDF"
             >
@@ -1841,39 +1859,28 @@ export default function MemberProfilePanel({
           aria-label="Estado de cuota y pileta"
         >
           <div className="mp-balance-label">
-            {hideCurrentAccount ? 'Estado de cuenta' : (hasDebt ? 'Deuda de cuota' : 'Estado de cuota')}
+            {hideCurrentAccount ? 'Estado de cuenta' : 'Saldo de cuenta'}
             {selfService ? null : <CurrentAccountCutNote members={members} />}
           </div>
           <div className="mp-balance-value">
             {!duesBooksReady
               ? '…'
-              : (!hasDebt
-                ? (duesStanding.kind === 'credit'
-                  ? duesStandingDisplayAmount(duesStanding, formatCurrency)
-                  : (duesStanding.title || quota.title || 'Al día'))
-                : hideCurrentAccount
-                  ? 'En administración'
-                  : duesStandingDisplayAmount(duesStanding, formatCurrency))}
+              : hideCurrentAccount
+                ? (hasDebt ? 'En administración' : (duesStanding.title || quota.title || 'Al día'))
+                : balance < -0.009
+                  ? `${formatCurrency(-balance)} a favor`
+                  : formatCurrency(balance)}
           </div>
           <div className="mp-balance-hint">
             {!duesBooksReady
               ? 'Leyendo los meses de la ficha…'
-              : !hasDebt
-              ? (duesStanding.kind === 'credit'
-                ? (duesStandingDisplayHint(duesStanding, formatCurrency) || 'Se descuenta en el próximo cobro')
-                : (duesStanding.hint || quota.hint || 'Sin deuda de cuota'))
               : hideCurrentAccount
                 ? 'Consultá el detalle en administración'
-                : (debtMonthCount
-                  ? debtMonthCountLabel
-                  : (duesStandingDisplayHint(duesStanding, formatCurrency, { compact: true })
-                    || (!dueFact.value
-                      ? 'Pendiente de cobro'
-                      : (dueFact.overdue
-                        ? `Vencida desde ${dueFact.value}`
-                        : (dueFact.label === 'Vence hoy'
-                          ? `Vence hoy · ${dueFact.value}`
-                          : `Próximo vencimiento ${dueFact.value}`)))))}
+                : balance < -0.009
+                  ? 'Se descuenta en el próximo cobro'
+                  : debtMonthCount
+                    ? `${debtMonthCountLabel} documentados · Cuotas a cobrar ${formatCurrency(duesStanding.totalDebt)}`
+                    : (duesStanding.hint || 'Sin cuotas sociales abiertas')}
           </div>
           {(() => {
             const meta = member?.meta && typeof member.meta === 'object' ? member.meta : {};

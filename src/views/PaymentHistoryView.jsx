@@ -38,6 +38,7 @@ import {
 } from '../domain/payments/subscriptions';
 import { getOpenDuesSubscription } from '../data/repos';
 import { isSupabaseConfigured } from '../lib/supabase';
+import { publishMemberDataChange } from '../data/memberDataEvents';
 import { ordinaryDuesMember } from '../domain/members/familyReinstatementPlan';
 import FamilyReinstatementPlanSection from '../components/admin/FamilyReinstatementPlanSection';
 
@@ -74,6 +75,7 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
     history,
     loading: loadingHistory,
     pending: standingPending,
+    error: standingError,
     lateLabel,
     behind,
     member: duesMember,
@@ -131,8 +133,8 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
     ? 0
     : separateTennis || collectionHeldRows.length > 0
       ? socialCashVerified
-      : (Number(summary.nextAmount) > 0
-        ? Number(summary.nextAmount)
+      : (summary.nextAmount != null
+        ? Math.max(0, Number(summary.nextAmount) || 0)
         : mpPayNowAmount(summary.outstanding, monthly));
   const [accountInput, setAccountInput] = useState('');
   const accountCharge = useMemo(() => {
@@ -179,7 +181,9 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
   const nextAccountDue = summary.nextAccountDue || profile?.nextDueDate || summary.nextDue;
   const dueIsPast = Boolean(chargeDue && String(chargeDue).slice(0, 10) < todayIso);
   const dueVerb = dueIsPast ? 'Venció' : 'Vence';
-  const debtAmount = separateTennis ? payable : (payable > 0 ? payable : (Number(summary.outstanding) || 0));
+  const debtAmount = payable;
+  const accountBalance = Number((duesMember || member)?.outstandingBalance) || 0;
+  const showAccountBalance = !standingPending && Math.abs(accountBalance - debtAmount) > 0.01;
   const debtMonthsLabel = duesMonthsPhrase(
     (summary.debtMonths || []).map((row) => row.dueOn),
   );
@@ -193,7 +197,7 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
         ? null
         : (chargeDue
           ? `${dueVerb} el ${formatDate(chargeDue)} · ${formatCurrency(debtAmount)}`
-          : `${formatCurrency(debtAmount)}`),
+          : debtAmount > 0 ? `${formatCurrency(debtAmount)}` : null),
       debtBreakdown || !(surcharge > 0)
         ? null
         : `(capital ${formatCurrency(quotaDue)} + recargo ${formatCurrency(surcharge)})`,
@@ -400,6 +404,13 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
         </div>
       </header>
 
+      {standingError && <div role="alert" className="pay-hist-alert is-error">
+        <p>No se pudo actualizar el estado de cuenta. Reintentá para ver el saldo vigente.</p>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => publishMemberDataChange('refresh')}>
+          Reintentar
+        </button>
+      </div>}
+
       {profile?.memberId && <MpReconciliationList key={profile.memberId} memberNumber={profile.memberId} formatCurrency={formatCurrency} />}
 
       <FamilyReinstatementPlanSection key={member?.id} member={duesMember || member}
@@ -417,9 +428,16 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
       ) : null}
 
       <section className="pay-hist-summary" aria-label="Cuentas separadas">
+        {showAccountBalance && <article className="pay-hist-kpi">
+          <span>Saldo de cuenta</span>
+          <strong>{formatCurrency(accountBalance)}</strong>
+          <small>{Number(summary.unallocated) > 0
+            ? `Saldo sin mes asignado: ${formatCurrency(summary.unallocated)}`
+            : 'Saldo total registrado en tu ficha'}</small>
+        </article>}
         <article className="pay-hist-kpi">
-          <span>CUOTA SOCIAL</span>
-          <strong>{standingPending ? '…' : duesExempt ? 'Exento' : alDia ? 'Al día' : formatCurrency(debtAmount)}</strong>
+          <span>{showAccountBalance ? 'Cuotas para pagar' : 'CUOTA SOCIAL'}</span>
+          <strong>{standingError ? 'No disponible' : standingPending ? '…' : duesExempt ? 'Exento' : alDia ? 'Al día' : debtAmount > 0 ? formatCurrency(debtAmount) : 'Sin cuota abierta'}</strong>
           <small>Membresía del club</small>
         </article>
         <article className="pay-hist-kpi">
@@ -435,9 +453,9 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
 
       <section className="pay-hist-summary">
         <article className={`pay-hist-kpi${standingPending ? '' : (duesExempt || alDia) ? ' is-ok' : ' is-debt'}`}>
-          <span>Situación actual</span>
+          <span>{showAccountBalance ? 'Cuotas pendientes' : 'Situación actual'}</span>
           <strong>
-            {standingPending ? '…' : duesExempt ? quota.title : alDia ? 'Al día' : formatCurrency(debtAmount)}
+            {standingError ? 'No disponible' : standingPending ? '…' : duesExempt ? quota.title : alDia ? 'Al día' : debtAmount > 0 ? formatCurrency(debtAmount) : 'Sin cuota abierta'}
           </strong>
           <small>
             {standingPending
@@ -494,7 +512,7 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
               ? quota.title
               : alDia
                 ? (payable > 0 ? 'Pagar cuota del mes' : 'Al día')
-                : 'Pagar cuota pendiente'}
+                : payable > 0 ? 'Pagar cuota pendiente' : 'Saldo de cuenta'}
         </h2>
         <p>
           {standingPending
@@ -505,7 +523,9 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
                 ? (payable > 0
                   ? `Podés abonar ${formatCurrency(payable)} de la cuota ya abierta.`
                   : `No hay cuota abierta para pagar. Próximo vencimiento de cuenta ${formatDate(summary.nextAccountDue || summary.nextDue)}. Podés adelantar uno o varios meses.`)
-                : `${lateLabel ? `${lateLabel}. ` : ''}${debtBreakdown || `Saldo a abonar: ${formatCurrency(payable)}${surcharge > 0 ? ` (cuota ${formatCurrency(quotaDue)} + recargo ${formatCurrency(surcharge)})` : ''}`}. ${dueDayLabel.charAt(0).toUpperCase()}${dueDayLabel.slice(1)}.`}
+                : payable > 0
+                  ? `${lateLabel ? `${lateLabel}. ` : ''}${debtBreakdown || `Saldo a abonar: ${formatCurrency(payable)}${surcharge > 0 ? ` (cuota ${formatCurrency(quotaDue)} + recargo ${formatCurrency(surcharge)})` : ''}`}. ${dueDayLabel.charAt(0).toUpperCase()}${dueDayLabel.slice(1)}.`
+                  : 'No hay cuotas abiertas habilitadas para pagar. Consultá el saldo de cuenta en administración.'}
         </p>
         {!duesExempt ? (
           <>

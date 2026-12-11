@@ -60,6 +60,7 @@ export function assignDistinctStatColors(rows = [], reservedColors = []) {
 
 const LIST_REFRESH_FIELDS = [
   'id',
+  'updatedAt',
   'memberId',
   'name',
   'phone',
@@ -77,6 +78,22 @@ const LIST_REFRESH_FIELDS = [
   'paymentMethod',
   'cardNumber',
   'profileId',
+];
+
+// Estos campos son una respuesta de la base, no un formulario incompleto.
+// Cero, [] y null también confirman que se canceló o corrigió una obligación.
+const LIST_ACCOUNT_FIELDS = [
+  'duesOpenPeriods',
+  'unpaidCapital',
+  'duesFreeThrough',
+  'duesCoveredThrough',
+  'socialBillingExcluded',
+  'socialBillingResumeFrom',
+  'frozenDuesAgreement',
+  'creditBalance',
+  'duesTariffRemainders',
+  'feeLedgerAdminReconcile',
+  'feeLedgerAdminPartialReconcile',
 ];
 
 const LIST_META_FIELDS = [
@@ -163,6 +180,11 @@ export function mergeMemberRecord(current, incoming) {
   }
   for (const key of LIST_REFRESH_FIELDS) {
     if (incoming[key] !== undefined) next[key] = incoming[key];
+  }
+  for (const key of LIST_ACCOUNT_FIELDS) {
+    if (incoming[key] === undefined) continue;
+    next[key] = incoming[key];
+    next.meta = { ...next.meta, [key]: incoming[key] };
   }
   for (const key of LIST_META_FIELDS) {
     if (incoming[key] === undefined) continue;

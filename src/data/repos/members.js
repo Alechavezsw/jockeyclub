@@ -25,6 +25,7 @@ import { createPortalUser, replaceProfileRoles } from './profiles.js';
 import { portalIdentityConflict } from '../../domain/auth/identityConflict.js';
 import { changeDuesPaymentMethod } from '../../domain/members/duesPaymentMethodChange';
 import { syncDuesPaymentMethodAccounting } from './accounting.js';
+import { subscribeMemberDataChanges } from '../memberDataEvents';
 
 /** Tope PostgREST habitual. */
 const MEMBERS_PAGE_SIZE = 1000;
@@ -41,6 +42,7 @@ const MEMBERS_EARLY_PAGE_MS = 160;
  */
 const MEMBERS_LIST_SELECT = [
   'id',
+  'updated_at',
   'profile_id',
   'member_number',
   'card_number',
@@ -144,6 +146,7 @@ function listRowToMember(row) {
   const nextDue = row.next_due_date ? String(row.next_due_date).slice(0, 10) : null;
   const member = {
     id: row.id,
+    updatedAt: row.updated_at ?? row.updatedAt,
     memberId: row.member_number,
     name: row.full_name || '',
     phone: row.phone || '',
@@ -191,7 +194,8 @@ function listRowToMember(row) {
     member.unpaidCapital = Number(row.unpaidCapital) || 0;
   }
   {
-    const openRaw = row.dues_open_periods ?? row.duesOpenPeriods ?? row.meta?.duesOpenPeriods;
+    const openRaw = Object.hasOwn(row, 'dues_open_periods') ? row.dues_open_periods
+      : Object.hasOwn(row, 'duesOpenPeriods') ? row.duesOpenPeriods : row.meta?.duesOpenPeriods;
     // Solo marcar hidratado cuando la columna/meta vino en la fila (null → []).
     if (openRaw !== undefined) {
       member.duesOpenPeriods = Array.isArray(openRaw) ? openRaw : [];
@@ -269,7 +273,11 @@ export function invalidateMembersListCache() {
   // Una lectura anterior a la mutación no puede repoblar la caché ni pintar el padrón.
   membersListInflight.active = null;
   membersListInflight.inactive = null;
+  invalidateMemberSearchCache();
 }
+
+// Tanto las escrituras de otra sesión como las locales invalidan padrón y buscador.
+subscribeMemberDataChanges(invalidateMembersListCache);
 
 /**
  * Cobros recientes para el escritorio Estadísticas (el padrón listado no trae paymentHistory).

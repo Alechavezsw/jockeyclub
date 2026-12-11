@@ -54,6 +54,7 @@ import { clubCancelledReservationNotice } from './domain/reservations/clubCancel
 import { bootstrapShellFromDb, bootstrapDeferredFromDb, bootstrapMembersFromDb, bootstrapErpFromDb, repos } from './data/bootstrap';
 import { createCoalescedRefresh } from './lib/coalescedRefresh';
 import { MEMBER_LIVE_TABLES, applyJournalPatch, clubLiveBucket, clubLiveTables, pullClubLiveBucket } from './data/clubLive';
+import { publishMemberDataChange, subscribeMemberDataChanges } from './data/memberDataEvents';
 import { drainAccessOutbox, enqueueAccessLog } from './domain/credentials/accessOutbox';
 import { useDailyBackup } from './hooks/useDailyBackup';
 import { todayAR } from './lib/arDate';
@@ -1860,28 +1861,22 @@ export default function ClubPortal() {
     if (!cloudMode || !isAuthenticated || !dbReady) return undefined;
     if (!(canAccessAdmin(role) || role === 'gate_operator')) return undefined;
 
-    let debounce = 0;
-    const schedule = () => {
-      window.clearTimeout(debounce);
-      debounce = window.setTimeout(() => { void refreshMembersLive(); }, 8000);
-    };
-
-    let channel = null;
-    if (supabase) {
-      channel = supabase.channel('members-live');
-      for (const table of MEMBER_LIVE_TABLES) {
-        channel = channel.on(
-          'postgres_changes',
-          { event: '*', schema: 'public', table },
-          schedule,
-        );
+    let retry = 0;
+    const request = createCoalescedRefresh(async () => {
+      // La primera carga del padrón usa la misma guarda. Conservar el pedido
+      // que llega durante esa carga, en lugar de perderlo por el early return.
+      if (membersInflightRef.current) {
+        retry = window.setTimeout(request, 1000);
+        return;
       }
-      channel.subscribe();
-    }
+      await refreshMembersLive();
+    }, { waitMs: 8000 });
+    const unsubscribe = subscribeMemberDataChanges(request);
 
     return () => {
-      window.clearTimeout(debounce);
-      if (channel) supabase?.removeChannel(channel);
+      unsubscribe();
+      request.stop();
+      window.clearTimeout(retry);
     };
   }, [cloudMode, isAuthenticated, dbReady, role, refreshMembersLive]);
 
@@ -2004,6 +1999,9 @@ export default function ClubPortal() {
         'postgres_changes',
         { event: '*', schema: 'public', table },
         (payload) => {
+          // Un único canal emite la revisión compartida por ficha, cobros,
+          // consulta, planes, portal y buscadores. La lectura no vuelve a emitir.
+          if (MEMBER_LIVE_TABLES.includes(table)) publishMemberDataChange(table, payload);
           if (table === 'app_settings') {
             clubLiveRef.current.settingsKey = payload?.new?.key || payload?.old?.key || '';
           }
@@ -2016,9 +2014,27 @@ export default function ClubPortal() {
         },
       );
     }
-    channel.subscribe();
+    const refreshAccount = () => {
+      publishMemberDataChange('refresh');
+      schedule('own');
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refreshAccount();
+    };
+    let subscribed = false;
+    channel.subscribe((status) => {
+      if (status !== 'SUBSCRIBED') return;
+      if (subscribed) refreshAccount();
+      subscribed = true;
+    });
+    window.addEventListener('focus', refreshAccount);
+    window.addEventListener('online', refreshAccount);
+    document.addEventListener('visibilitychange', onVisible);
 
     return () => {
+      window.removeEventListener('focus', refreshAccount);
+      window.removeEventListener('online', refreshAccount);
+      document.removeEventListener('visibilitychange', onVisible);
       timers.forEach((timer) => window.clearTimeout(timer));
       supabase.removeChannel(channel);
     };

@@ -110,6 +110,16 @@ Los 249 ajustes sin mes siguen sin repartirse solos. Un mes pago o regularizado 
 
 ## Invariantes
 
+### Correcciones en toda la app
+
+Las correcciones autorizadas se registran en sus fuentes canónicas y se verifican en todos sus consumidores. El saldo de cuenta tiene que coincidir en ficha, libro y documentos que informan ese saldo; el detalle mensual, los planes, los cobros y los accesos usan las obligaciones y acuerdos vigentes. Una modificación externa en Supabase también debe invalidar las cachés y refrescar las pantallas abiertas. Volver a la pestaña o recuperar la conexión debe recuperar cualquier aviso perdido.
+
+Una lectura remota exitosa con cero, `[]` o `null` reemplaza el valor anterior. Una lectura fallida no equivale a ausencia de deuda o de plan. Las respuestas anteriores y los importes de una sincronización anterior no pueden pisar una ficha más reciente. Las exportaciones se generan con datos actualizados; los recibos históricos siguen representando lo que ocurrió en su fecha.
+
+El saldo registrado y el total de los meses seleccionados para cobrar conservan su significado. Corregir el saldo no autoriza a inventar períodos, duplicar pagos ni trasladar deuda entre conceptos.
+
+### Controles de cobro
+
 - Importe histórico, importe exigible y saldo cobrado son tres cifras distintas.
 - El total mostrado, el importe autorizado, el pago, la imputación y el asiento tienen que cerrar.
 - No se cobra dos veces un mes cubierto.

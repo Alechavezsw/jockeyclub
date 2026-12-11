@@ -21,13 +21,13 @@ import {
 import { buildBajaCertificate } from '../../domain/members/bajaCertificate';
 import { exportBajaCertificatePdf } from '../../domain/members/exportBajaCertificatePdf';
 import {
-  duesStandingDisplayAmount,
   memberDuesStandingSummary,
 } from '../../domain/accounting/appMonthlyDebts';
 import { libreDeudaClub } from '../../domain/accounting/libreDeuda';
 import { allocateNextMemberNumber, attachHouseholdToMembers, assignDistinctStatColors, buildPadronHouseholdStats, detachMemberFromFamilyGroup, familyGroupMatchesQuery, isFamilyDependent, isLiveMember, isTitularMember, listFamilyGroups, memberMatchesDirectoryQuery, mergeMemberRecord, mergeMembersById, prepareFamilyMemberForBaja, rankMemberSearchHit, resolveFamilyForDisplay, suggestedTierAfterFamilyDetach } from '../../domain/members/households';
 import { isClubPlaceholderEmail, portalAccessEmailCandidates, portalLoginFromEmail } from '../../domain/auth/credentials';
 import { portalIdentityConflict } from '../../domain/auth/identityConflict';
+import { memberAccountBalance } from '../../domain/members/memberAccountBalance';
 import {
   accessInviteMailError,
   buildAccessInvite,
@@ -1669,12 +1669,10 @@ export default function MembersTab({
 
   const loadPadronForExport = async () => {
     let list = members;
-    const expected = Math.max(Number(membersCount) || 0, members.length);
-    const incomplete = membersLoading || members.length === 0 || members.length < expected;
-    if (isSupabaseConfigured && incomplete) {
+    if (isSupabaseConfigured) {
+      repos.invalidateMembersListCache();
       const fresh = await repos.listMembers();
-      const withFamily = attachHouseholdToMembers(fresh || []);
-      if (withFamily.length) list = withFamily;
+      list = attachHouseholdToMembers(fresh || []);
     }
     list = filterOperationalMembers(list);
     if (tierFilter === 'todos') return list;
@@ -3203,10 +3201,15 @@ export default function MembersTab({
                   </td>
                   <td data-label="Cuota">
                     {(() => {
-                      const standing = memberDuesStandingSummary(m);
+                      const standing = memberDuesStandingSummary(m, { documentedOnly: true });
+                      const balance = memberAccountBalance(m);
+                      const label = balance < -0.009 ? `${formatCurrency(-balance)} a favor`
+                        : balance > 0.009 ? formatCurrency(balance)
+                          : standing.kind === 'exempt' || standing.kind === 'dependent'
+                            ? standing.title : 'Al día';
                       return (
-                    <span className={`members-padron-due${standing.clear ? (standing.kind === 'clear' ? ' is-clear' : ' is-quiet') : ' is-due'}`}>
-                      {duesStandingDisplayAmount(standing, formatCurrency)}
+                    <span className={`members-padron-due${balance > 0.009 ? ' is-due' : balance < -0.009 || !standing.billing ? ' is-quiet' : ' is-clear'}`}>
+                      {label}
                     </span>
                       );
                     })()}

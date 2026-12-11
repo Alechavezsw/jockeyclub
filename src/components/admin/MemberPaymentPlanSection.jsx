@@ -6,6 +6,7 @@ import { isFamilyDependent } from '../../domain/members/households';
 import { memberCreditBalance } from '../../domain/members/memberPayments';
 import { duesMonthLabel } from '../../domain/members/duesImputations';
 import { applyCreditToPlan, draftPaymentPlan } from '../../domain/members/paymentPlan';
+import { useMemberDataRevision } from '../../hooks/useMemberDataRevision';
 
 function blankRow() {
   return {
@@ -28,6 +29,7 @@ export default function MemberPaymentPlanSection({
   onCollect,
   reloadToken = 0,
 }) {
+  const memberRevision = useMemberDataRevision(member);
   const [plan, setPlan] = useState(undefined);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -42,14 +44,14 @@ export default function MemberPaymentPlanSection({
     let live = true;
     setPlan(undefined);
     repos.listMemberPaymentPlan(member.id)
-      .then((row) => { if (live) setPlan(row); })
+      .then((row) => { if (live) { setPlan(row || null); setError(''); } })
       .catch((err) => {
         if (!live) return;
         setPlan(null);
         setError(err?.message || 'No se pudo leer el plan.');
       });
     return () => { live = false; };
-  }, [member?.id, reloadToken]);
+  }, [member?.id, member?.updatedAt, memberRevision, reloadToken]);
 
   if (!member) return null;
   if (isDuesExemptMember(member)) {

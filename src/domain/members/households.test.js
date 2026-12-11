@@ -344,6 +344,35 @@ describe('households', () => {
     expect(finished.map((m) => m.memberId)).toEqual(['10009', '2232']);
   });
 
+  it('la misma ficha recibe saldo, revisión y desglose corregidos desde el padrón', () => {
+    const before = [{ dueOn: '2026-11-10', capital: 70000 }];
+    const after = [{ dueOn: '2026-08-10', capital: 40000 }, { dueOn: '2026-09-10', capital: 40000 }];
+    const current = { memberId: '999001', recordScope: 'full', outstandingBalance: 307640,
+      updatedAt: '2026-12-01T00:00:00Z', duesOpenPeriods: before, unpaidCapital: 70000,
+      meta: { duesOpenPeriods: before, unpaidCapital: 70000, customNote: 'conservar' },
+      address: 'Domicilio completo', paymentHistory: [{ id: 'real-payment' }] };
+    const merged = mergeMemberRecord(current, { memberId: '999001', recordScope: 'list',
+      updatedAt: '2026-12-11T13:00:00Z', outstandingBalance: 80000, duesOpenPeriods: after, unpaidCapital: 80000 });
+    expect(merged).toMatchObject({ outstandingBalance: 80000, unpaidCapital: 80000,
+      updatedAt: '2026-12-11T13:00:00Z', duesOpenPeriods: after,
+      meta: { duesOpenPeriods: after, unpaidCapital: 80000, customNote: 'conservar' },
+      address: 'Domicilio completo', paymentHistory: [{ id: 'real-payment' }] });
+  });
+
+  it('una respuesta vacía confirmada limpia obligaciones y acuerdos anteriores', () => {
+    const periods = [{ dueOn: '2026-11-10', capital: 70000 }];
+    const current = { memberId: '999002', recordScope: 'full', outstandingBalance: 70000,
+      duesOpenPeriods: periods, unpaidCapital: 70000, frozenDuesAgreement: { id: 'agreement' },
+      meta: { duesOpenPeriods: periods, unpaidCapital: 70000, frozenDuesAgreement: { id: 'agreement' } } };
+    const merged = mergeMemberRecord(current, { memberId: '999002', recordScope: 'list',
+      outstandingBalance: 0, duesOpenPeriods: [], unpaidCapital: 0, frozenDuesAgreement: null });
+    expect(merged).toMatchObject({ outstandingBalance: 0, duesOpenPeriods: [], unpaidCapital: 0,
+      frozenDuesAgreement: null, meta: { duesOpenPeriods: [], unpaidCapital: 0, frozenDuesAgreement: null } });
+    const withoutSnapshot = mergeMemberRecord(current, { memberId: '999002', recordScope: 'list', name: 'Actualizado' });
+    expect(withoutSnapshot.duesOpenPeriods).toEqual(periods);
+    expect(withoutSnapshot.unpaidCapital).toBe(70000);
+  });
+
   it('si el padrón llega mal marcado como ficha, no borra el domicilio', () => {
     const current = {
       memberId: '10009',

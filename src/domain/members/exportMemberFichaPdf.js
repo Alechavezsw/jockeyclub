@@ -16,6 +16,7 @@ import {
   memberDuesStandingSummary,
 } from '../accounting/appMonthlyDebts.js';
 import { isDuesExemptMember } from './dues.js';
+import { memberAccountBalance } from './memberAccountBalance.js';
 import { formatInstantAR, todayAR } from '../../lib/arDate.js';
 import { getTierDisplayName } from './tiers.js';
 import {
@@ -79,7 +80,7 @@ export function buildMemberFichaModel(member, {
   const role = isFamilyDependent(member)
     ? (householdRoleLabel(member) || 'Integrante')
     : 'Titular';
-  const standing = memberDuesStandingSummary(member, { today: asOf });
+  const standing = memberDuesStandingSummary(member, { today: asOf, documentedOnly: true });
   const duesExempt = isDuesExemptMember(member);
   const address = [
     member.address,
@@ -130,6 +131,7 @@ export function buildMemberFichaModel(member, {
       ['Categoría', tier],
       ['Rol en el hogar', role],
       ['Estado', statusLabel(member.status)],
+      ['Saldo de cuenta', formatCurrency(memberAccountBalance(member))],
       ['Cuota social', duesLine],
       ['Medio de pago', titleCase(member.paymentMethod) || '—'],
       ['Grupo sanguíneo', member.bloodType || member.meta?.bloodType || '—'],

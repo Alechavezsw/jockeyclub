@@ -19,6 +19,7 @@ import { requireSnapshots } from '../../data/snapshots';
 import HistoricalDebtAdjustment from './HistoricalDebtAdjustment';
 import HistoricalDebtPicker from './HistoricalDebtPicker';
 import * as repos from '../../data/repos';
+import { useMemberDataRevision } from '../../hooks/useMemberDataRevision';
 
 function formatMoney(n) {
   return new Intl.NumberFormat('es-AR', {
@@ -52,7 +53,11 @@ export default function ConsultDuesDebtPanel({
   const [lastAdjustment, setLastAdjustment] = useState(null);
   const [result, setResult] = useState(null);
   const [attempt, setAttempt] = useState(0);
-  const snapshot = result?.selected === selected && result?.attempt === attempt ? result : null;
+  const memberRevision = useMemberDataRevision(selected);
+  const selectedUpdatedAt = (members || []).find(row => row.id && row.id === selected?.id)?.updatedAt
+    || selected?.updatedAt;
+  const snapshot = result?.selected === selected && result?.attempt === attempt
+    && result?.revision === memberRevision && result?.updatedAt === selectedUpdatedAt ? result : null;
   useEffect(() => {
     if (typeof repos.invalidateMemberSearchCache === 'function') {
       repos.invalidateMemberSearchCache();
@@ -83,15 +88,17 @@ export default function ConsultDuesDebtPanel({
       return {
         ...full, feeLedgerLines, settledSocialDueOns, duesPeriodAdjustments,
         frozenDuesAgreement, duesPaymentPlan, familyReinstatementPlan,
+        meta: { ...(full.meta || {}), frozenDuesAgreement: frozenDuesAgreement || null },
       };
     }
     loadAccount().then(member => {
-      if (!cancelled) setResult({ selected, attempt, member });
+      if (!cancelled) setResult({ selected, attempt, member, revision: memberRevision, updatedAt: selectedUpdatedAt });
     }).catch(err => {
-      if (!cancelled) setResult({ selected, attempt, error: err?.message || 'No se pudo consultar la cuenta.' });
+      if (!cancelled) setResult({ selected, attempt, revision: memberRevision, updatedAt: selectedUpdatedAt,
+        error: err?.message || 'No se pudo consultar la cuenta.' });
     });
     return () => { cancelled = true; };
-  }, [selected, attempt]);
+  }, [selected, selectedUpdatedAt, memberRevision, attempt]);
 
   useEffect(() => {
     if (selected) return undefined;
@@ -132,7 +139,7 @@ export default function ConsultDuesDebtPanel({
     const byId = new Map(local.map((m) => [String(m.memberId), m]));
     for (const row of remoteHits) {
       const id = String(row.memberId || '');
-      if (id && !byId.has(id)) byId.set(id, row);
+      if (id) byId.set(id, { ...(byId.get(id) || {}), ...row });
     }
     return [...byId.values()]
       .toSorted((a, b) => rankMemberSearchHit(a, q) - rankMemberSearchHit(b, q))
@@ -158,12 +165,7 @@ export default function ConsultDuesDebtPanel({
   const debt = standing?.debt;
   const pick = (row) => {
     const fromPadron = (members || []).find((m) => String(m.memberId) === String(row.memberId));
-    // Preferir la fila con saldo si el padrón en memoria vino vacío/desfasado.
-    const remoteBal = Number(row?.outstandingBalance) || 0;
-    const localBal = Number(fromPadron?.outstandingBalance) || 0;
-    const full = fromPadron && localBal >= remoteBal
-      ? { ...row, ...fromPadron }
-      : { ...(fromPadron || {}), ...row };
+    const full = { ...(fromPadron || {}), ...row };
     setLastAdjustment(null);
     setResult(null);
     setRemoteHits([]);

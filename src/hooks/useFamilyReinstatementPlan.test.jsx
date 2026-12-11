@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { repos } from '../data/bootstrap';
 import { useFamilyReinstatementPlan } from './useFamilyReinstatementPlan';
+import { publishMemberDataChange } from '../data/memberDataEvents';
 
 vi.mock('../lib/supabase', () => ({ isSupabaseConfigured: true, supabase: null }));
 vi.mock('../data/bootstrap', () => ({ repos: { getFamilyReinstatementPlan: vi.fn() } }));
@@ -44,5 +45,15 @@ describe('lectura del convenio', () => {
     expect(result.current.ready).toBe(false);
     await waitFor(() => expect(result.current.ready).toBe(true));
     expect(result.current.plan).toBeNull();
+  });
+  it('relee un convenio modificado con el mismo saldo y reconoce su eliminación', async () => {
+    const { result } = renderHook(() => useFamilyReinstatementPlan(member));
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    const previousReads = repos.getFamilyReinstatementPlan.mock.calls.length;
+    repos.getFamilyReinstatementPlan.mockResolvedValue(null);
+    publishMemberDataChange('member_payment_plans', { old: { member_id: member.id } });
+    await waitFor(() => expect(repos.getFamilyReinstatementPlan.mock.calls.length).toBeGreaterThan(previousReads));
+    await waitFor(() => expect(result.current.plan).toBeNull());
+    expect(result.current.ready).toBe(true);
   });
 });

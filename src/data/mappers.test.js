@@ -12,6 +12,15 @@ import {
 } from './mappers';
 
 describe('mappers', () => {
+  it('conserva la revisión de la base para refrescar la misma ficha', () => {
+    const row = { id: 'fixture-member', member_number: '999001',
+      updated_at: '2026-12-11T13:01:00.000Z', outstanding_balance: 574000,
+      meta: { updatedAt: '2026-12-01T00:00:00.000Z' } };
+    expect(memberFromRow(row)).toMatchObject({
+      updatedAt: '2026-12-11T13:01:00.000Z', outstandingBalance: 574000,
+    });
+  });
+
   it('member round-trip keeps memberId and balance', () => {
     const row = {
       id: '11111111-1111-1111-1111-111111111111',

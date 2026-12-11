@@ -34,4 +34,13 @@ describe('buildPadronExcelAoA', () => {
     expect(aoa[1][cuotaIdx]).toBe('Sin cuota');
     expect(aoa[1][cuotaIdx]).not.toBe('Al día');
   });
+
+  it('exporta el saldo corregido de la cuenta sin reconstruirlo desde meses o recargos', () => {
+    const account = { ...titular, tier: 'socio_familiar', outstandingBalance: 574000,
+      duesOpenPeriods: [{ dueOn: '2026-10-10', capital: 70000, lateBase: 70000 }],
+      feeLedgerLines: [{ date: '2026-10-01', amount: 70000, pending: 70000, type: 'Cuota (SOCIO FAMILIAR)' }] };
+    const index = PADRON_EXCEL_HEADERS.indexOf('Saldo');
+    expect(buildPadronExcelAoA([account]).aoa[1][index]).toBe(574000);
+    expect(buildPadronExcelAoA([{ ...account, outstandingBalance: 0, duesOpenPeriods: [] }]).aoa[1][index]).toBe(0);
+  });
 });
