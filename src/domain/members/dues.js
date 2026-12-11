@@ -144,6 +144,11 @@ export function memberHasTennisAbono(member) {
   return billedTierIds(member).some(isTennisAbonoTierId);
 }
 
+/** Las altas personales de tenis se facturan en la cuenta de esa persona. */
+export function billsTennisOnOwnAccount(member) {
+  return (member?.tennisBillingOwner ?? member?.meta?.tennisBillingOwner) === 'member';
+}
+
 /**
  * Monto mensual del abono tenis de esta ficha ($ 12.000 en lift / oct).
  * No incluye el tenis de otros del hogar (cada fila del padrón tenis es una persona).
@@ -162,9 +167,11 @@ export function duesTennisAbonoAmount(member, on = new Date()) {
  * Se puede cobrar aparte de la cuota social (sin 10 %).
  */
 export function duesTennisAbonoAmountForAccount(member, on = new Date()) {
-  if (!member || isFamilyDependent(member)) return 0;
+  if (!member || (isFamilyDependent(member) && !billsTennisOnOwnAccount(member))) return 0;
   let total = duesTennisAbonoAmount(member, on);
+  if (isFamilyDependent(member)) return total;
   for (const row of activeAdherentsOf(member, on)) {
+    if (billsTennisOnOwnAccount(row)) continue;
     total = money(total + duesTennisAbonoAmount(asDiscountPerson(row, member), on));
   }
   return total;
@@ -1590,14 +1597,15 @@ export function memberHasSeparableAddOn(member, on = new Date()) {
 
 /**
  * Una deuda por categoría con importe. Familiar y abono de tenis no se mezclan.
- * El tenis de un adherente entra en la deuda de tenis del titular.
+ * El tenis del adherente conserva su cuenta habitual, salvo alta personal explícita.
  * `chargeScope`: all | social | addon — permite cobrar cuota y tenis por separado.
  */
 export function duesChargeSlicesForMember(member, on = new Date(), options = {}) {
-  if (isFamilyDependent(member)) return [];
+  const dependent = isFamilyDependent(member);
+  if (dependent && !billsTennisOnOwnAccount(member)) return [];
   const rules = resolveDiscountRules(options?.rules);
   const scope = normalizeDuesChargeScope(options?.chargeScope);
-  const addOnsOnly = isDuesExemptMember(member);
+  const addOnsOnly = dependent || isDuesExemptMember(member);
   if (addOnsOnly && scope === 'social') return [];
   const slices = new Map();
   const effectiveScope = addOnsOnly ? 'addon' : scope;
@@ -1612,8 +1620,9 @@ export function duesChargeSlicesForMember(member, on = new Date(), options = {})
       pushChargeSlice(slices, member, id, on, rules);
     }
   }
-  if (effectiveScope !== 'social') {
+  if (!dependent && effectiveScope !== 'social') {
     for (const row of activeAdherentsOf(member)) {
+      if (billsTennisOnOwnAccount(row)) continue;
       const person = asDiscountPerson(row, member);
       for (const id of billedTierIds(person)) {
         if (!isAddOnDuesTierId(id)) continue;
@@ -2406,19 +2415,10 @@ export function memberCoveredTennisDueOns(member) {
   return set;
 }
 
-export function collectionTennisPeriodChoices(member, today = new Date(), {
-  monthlyAmount = null,
-} = {}) {
-  if (!member || isFamilyDependent(member)) return [];
-  const paidOn = startOfDay(today);
-  const monthly = money(
-    monthlyAmount != null && monthlyAmount !== ''
-      ? Number(monthlyAmount) || 0
-      : duesTennisAbonoAmountForAccount(member, paidOn),
-  );
-  if (!(monthly > 0.01)) return [];
-  const covered = memberCoveredTennisDueOns(member);
-  const toRow = (dueOn, kind, capital = monthly) => ({
+export function collectionTennisPeriodChoices(member, today = new Date()) {
+  if (!member) return [];
+  const paidOn = parseDate(todayAR(today));
+  const toRow = (dueOn, kind, capital) => ({
     id: dueOn,
     dueOn,
     monthKey: String(dueOn).slice(0, 7),
@@ -2431,38 +2431,19 @@ export function collectionTennisPeriodChoices(member, today = new Date(), {
     chargeScope: 'abono_tenis',
   });
 
-  // Misma ventana de meses abiertos que la cuota, pero solo el capital de tenis.
-  let rows = [];
-  if (!isDuesExemptMember(member)) {
-    const social = collectionPeriodChoices(member, today)
-      .filter((row) => (Number(row.capital) || 0) > 0 && !dueOnAlreadyCovered(row.dueOn, covered));
-    if (social.length) rows = social.map((row) => toRow(row.dueOn, row.kind || 'overdue'));
-  }
-
-  if (!rows.length) {
-    const day = duesDueDayForMember(member);
-    const currentDue = toISODate(duesDateOnDueDay(paidOn.getFullYear(), paidOn.getMonth(), day));
-    if (duesPeriodMonthStarted(currentDue, paidOn) && !dueOnAlreadyCovered(currentDue, covered)) {
-      const dueDate = parseDate(currentDue);
-      const kind = dueDate && dueDate < paidOn ? 'overdue' : 'upcoming';
-      rows = [toRow(currentDue, kind)];
-    }
-  }
-
-  const ledger = tennisLedgerByDueOn(member);
-  if (!ledger.size) return rows;
-
-  // El libro manda: pending 0 no se regenera; el remanente reemplaza la tarifa llena.
-  const kept = rows.filter((row) => !ledger.has(String(row.dueOn).slice(0, 10)));
-  for (const entry of ledger.values()) {
-    if (!(entry.pending > 0.009)) continue;
+  // Cada abono pertenece a la cuenta consultada. La categoría o la deuda social
+  // no crean meses deportivos; el pendiente real también vale para un integrante
+  // o un exento, y un pago parcial conserva exactamente su remanente.
+  const rows = [];
+  for (const entry of tennisLedgerByDueOn(member).values()) {
+    if (!(entry.pending > 0.009) || !duesPeriodMonthStarted(entry.dueOn, paidOn)) continue;
     const dueOn = entry.dueOn;
     const dueDate = parseDate(dueOn);
     const kind = dueDate && dueDate < paidOn ? 'overdue' : 'upcoming';
-    kept.push(toRow(dueOn, kind, entry.pending));
+    rows.push(toRow(dueOn, kind, entry.pending));
   }
-  kept.sort((a, b) => String(a.dueOn).localeCompare(String(b.dueOn)));
-  return kept;
+  rows.sort((a, b) => String(a.dueOn).localeCompare(String(b.dueOn)));
+  return rows;
 }
 
 export function collectionTennisPreview(member, today = new Date(), {

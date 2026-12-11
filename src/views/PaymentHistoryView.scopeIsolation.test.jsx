@@ -10,14 +10,18 @@ vi.mock('../hooks/useMemberDuesStanding', () => ({ useMemberDuesStanding: vi.fn(
 vi.mock('../lib/supabase', () => ({ isSupabaseConfigured: false, supabase: null }));
 vi.mock('../data/memberDataEvents', async importOriginal => ({ ...await importOriginal(), publishMemberDataChange: vi.fn() }));
 vi.mock('../components/MercadoPagoCheckout', () => ({
-  default: ({ kind, amount, schedule, chargeScope, chargeBreakdown, creditApplied, disabled }) => (
+  default: ({ kind, amount, member, memberNumber, schedule, chargeScope, chargeBreakdown, creditApplied, disabled, onApproved }) => (
     <div data-testid={chargeScope === 'social_tenis' ? 'checkout-combined' : chargeScope === 'abono_tenis' ? 'checkout-tennis' : `checkout-${kind}`}
       data-amount={String(amount)}
       data-disabled={String(Boolean(disabled))}
       data-schedule={JSON.stringify(schedule || [])}
       data-scope={String(chargeScope || '')}
       data-credit={String(creditApplied || 0)}
-      data-breakdown={JSON.stringify(chargeBreakdown || null)} />
+      data-member-id={member?.id || ''}
+      data-member-number={memberNumber || ''}
+      data-breakdown={JSON.stringify(chargeBreakdown || null)}>
+      <button type="button" onClick={() => onApproved?.()}>Acreditar prueba {chargeScope || kind}</button>
+    </div>
   ),
 }));
 
@@ -164,6 +168,7 @@ describe('Portal del socio: cobrar solo cuota social', () => {
     expect(screen.queryByTestId('checkout-combined')).toBeNull();
     const checkout = screen.getByTestId('checkout-tennis');
     expect(checkout.dataset.amount).toBe('12000');
+    expect(checkout.dataset.memberId).toBe('fixture-portal-db-id');
     expect(JSON.parse(checkout.dataset.breakdown).items).toEqual([
       { scope: 'abono_tenis', dueOn, capital: 12000, surcharge: 0 },
     ]);
@@ -171,6 +176,45 @@ describe('Portal del socio: cobrar solo cuota social', () => {
     // bloquea por saldo global. No dar un botón que fallará.
     expect(screen.queryByTestId('checkout-subscription')).toBeNull();
     expect(screen.getByText(/la adhesión todavía verifica el saldo global/i)).toBeTruthy();
+    expect(screen.getByLabelText('Estado del abono de tenis').textContent).toContain('12.000');
+  });
+
+  it('permite pagar tenis respaldado por el libro aunque falte la etiqueta de categoría', () => {
+    const current = fixture({ socialPending: 0 });
+    current.cuotaCategories = ['SOCIO FAMILIAR'];
+    standin(current);
+    expect(screen.getByTestId('checkout-tennis').dataset.amount).toBe('12000');
+    expect(screen.getByLabelText('Estado del abono de tenis').textContent).toContain('12.000');
+    expect(screen.queryByTestId('checkout-dues')).toBeNull();
+  });
+
+  it('al acreditar tenis solicita un refresco de ficha, historial y auxiliar del mismo socio', () => {
+    const current = fixture({ socialPending: 0 });
+    standin(current);
+    fireEvent.click(screen.getByRole('button', { name: 'Acreditar prueba abono_tenis' }));
+    expect(publishMemberDataChange).toHaveBeenCalledExactlyOnceWith('member_payments', {
+      new: { member_id: current.id, member_number: current.memberId },
+    });
+    expect(screen.getByText(/Pago del abono de tenis acreditado/)).toBeTruthy();
+  });
+
+  it('el integrante conserva su ficha y credencial al pagar su propio abono', () => {
+    const current = { ...fixture({ socialPending: 0 }), tier: 'grupo_familiar',
+      cuotaCategories: ['GRUPO FAMILIAR', 'ABONO TENIS'], familyPrincipalNumber: 'otra-credencial',
+      meta: { familyPrincipalNumber: 'otra-credencial', tennisBillingOwner: 'member' } };
+    standin(current);
+    const checkout = screen.getByTestId('checkout-tennis');
+    expect(checkout.dataset.memberId).toBe(current.id);
+    expect(checkout.dataset.memberNumber).toBe(current.memberId);
+    expect(checkout.dataset.amount).toBe('12000');
+    expect(screen.queryByTestId('checkout-dues')).toBeNull();
+  });
+
+  it('un abono saldado muestra al día y no ofrece volver a pagarlo', () => {
+    standin(fixture({ socialPending: 0, tennisPending: 0 }));
+    expect(screen.getByLabelText('Estado del abono de tenis').textContent).toContain('Al día');
+    expect(screen.queryByTestId('checkout-tennis')).toBeNull();
+    expect(screen.queryByTestId('checkout-combined')).toBeNull();
   });
 
   it('exento de cuota social puede pagar el abono y ve sólo los meses ya liquidados de tenis', () => {

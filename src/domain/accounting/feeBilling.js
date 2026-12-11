@@ -1,4 +1,5 @@
 import {
+  billsTennisOnOwnAccount,
   duesAmountForTier,
   duesChargeSlicesForMember,
   duesDueDayForMember,
@@ -429,7 +430,8 @@ export function buildFeePeriodCharges(members = [], period, today = new Date(), 
   const billed = attachHouseholdToMembers(members);
   const rules = resolveDiscountRules(discountRules);
   return billed.flatMap((member) => {
-    if (!member || !isMemberBillingActive(member, today) || !isTitularMember(member)) return [];
+    if (!member || !isMemberBillingActive(member, today)
+      || (!isTitularMember(member) && !billsTennisOnOwnAccount(member))) return [];
     const commissionHome = householdHasCommissionMember(member, members);
     // Vitalicio / fundador / comisión: duesChargeSlicesForMember solo devuelve abono tenis.
     // Caso particular: meta.duesFreeThrough (AAAA-MM) deja ese mes y los anteriores sin cargo.

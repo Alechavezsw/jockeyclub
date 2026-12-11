@@ -850,6 +850,7 @@ describe('dues classification', () => {
       outstandingBalance: 12000,
       nextDueDate: '2026-10-10',
       paymentHistory: [],
+      feeLedgerLines: [{ date: '2026-10-01', type: 'Cuota (ABONO TENIS)', amount: 12000, pending: 12000, collected: 0 }],
     };
     expect(isDuesExemptMember(vitalicio)).toBe(true);
     expect(isDuesExemptMember(fundador)).toBe(true);
@@ -960,6 +961,10 @@ describe('tarifa desde octubre 2026', () => {
       nextDueDate: '2026-11-10',
       adherents: [],
       paymentHistory: [],
+      feeLedgerLines: [
+        { date: '2026-11-01', type: 'Cuota (ABONO TENIS)', amount: 12000, pending: 12000, collected: 0 },
+        { date: '2026-11-01', type: 'Cuota (SOCIO FAMILIAR)', amount: 70000, pending: 70000, collected: 0 },
+      ],
     };
     const tennis = collectionTennisPeriodChoices(member, today);
     expect(tennis.some((row) => row.dueOn === '2026-11-10')).toBe(true);
@@ -972,6 +977,10 @@ describe('tarifa desde octubre 2026', () => {
     const afterTennis = {
       ...member,
       outstandingBalance: 70000,
+      feeLedgerLines: [
+        { date: '2026-11-01', type: 'Cuota (ABONO TENIS)', amount: 12000, pending: 0, collected: 12000 },
+        member.feeLedgerLines[1],
+      ],
       paymentHistory: [{
         id: 'pay-tenis-1',
         status: 'paid',
