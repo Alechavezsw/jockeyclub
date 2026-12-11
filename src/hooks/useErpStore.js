@@ -109,11 +109,10 @@ import {
   countRegistrations,
 } from '../domain/events/clubEvents';
 import {
-  createLocalZoneSale,
-  evaluateZoneSale,
   validateZonesDraft,
   zonesForSave,
 } from '../domain/events/fiestaZones';
+import { createLocalTicketSale, evaluateTicketSale } from '../domain/events/fiestaTables';
 import {
   DEFAULT_CONCESSIONS,
   DEFAULT_CANON_PAYMENTS,
@@ -2371,18 +2370,18 @@ export default function useErpStore({
   }, []);
 
   /** Venta de lugares en una zona: en la nube decide el servidor (cupo, importe, asiento y caja). */
-  const sellZoneSeats = useCallback(async ({ requestId, eventId, zoneId, titular, attendees, tenders = [], total }) => {
+  const sellZoneSeats = useCallback(async ({ requestId, eventId, zoneId, titular, quantity, table = null, tenders = [], total }) => {
     const event = clubEvents.find((e) => e.id === eventId);
     const zone = event?.zones?.find((z) => z.id === zoneId);
     let sale;
     if (cloud()) {
-      sale = await repos.sellFiestaSeats({
-        requestId, eventId, zoneId, titularId: titular.id, attendees, tenders, total,
+      sale = await repos.sellFiestaTickets({
+        requestId, eventId, zoneId, titularId: titular.id, quantity, table, tenders, total,
       });
     } else {
-      const check = evaluateZoneSale({ event, zone, titular, attendees, registrations: eventRegistrations });
+      const check = evaluateTicketSale({ event, zone, titular, quantity, table, registrations: eventRegistrations });
       if (!check.canSell) throw new Error(check.blockers[0]);
-      sale = createLocalZoneSale({ event, zone, titular, attendees, tenders });
+      sale = createLocalTicketSale({ event, zone, titular, quantity, tables: check.tables, tenders });
     }
     const withNames = { ...sale, memberName: sale.memberName || titular.name, memberNumber: sale.memberNumber || titular.memberId };
     setEventRegistrations((prev) => [withNames, ...prev.filter((r) => r.id !== withNames.id)]);

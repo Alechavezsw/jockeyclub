@@ -61,6 +61,24 @@ export async function sellFiestaSeats({ requestId, eventId, zoneId, titularId, a
   return M.eventRegistrationFromRow(row);
 }
 
+/** Venta por cantidad: el servidor controla el cupo y asigna la mesa. */
+export async function sellFiestaTickets({ requestId, eventId, zoneId, titularId, quantity, table, tenders, total }) {
+  const row = await unwrap(
+    sb().rpc('vender_entradas_fiesta', {
+      p_request_id: requestId,
+      p_event: eventId,
+      p_zone: zoneId,
+      p_titular: titularId,
+      p_quantity: quantity,
+      p_table: table == null || table === '' ? null : Number(table),
+      p_tenders: tenders,
+      p_total: total,
+    }),
+    'No se pudo registrar la venta',
+  );
+  return M.eventRegistrationFromRow(row);
+}
+
 export async function voidFiestaSale(registrationId, reason) {
   const row = await unwrap(
     sb().rpc('anular_lugares_fiesta', { p_registration: registrationId, p_reason: reason }),

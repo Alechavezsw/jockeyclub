@@ -16,6 +16,7 @@ import {
   guestLabel,
   salePaymentLabel,
 } from './fiestaZones.js';
+import { tablesLabel } from './fiestaTables.js';
 
 const NAVY = [17, 38, 74];
 const CREAM = [244, 233, 207];
@@ -107,7 +108,9 @@ export async function exportFiestaTicketPdf({ sale, event, zone, titularName, do
 
   // Zona con su color.
   const zoneRgb = hexToRgb(zone?.color);
-  const label = `${(zone?.name || 'Zona').toUpperCase()}  ·  ${sale.guestsCount} ${sale.guestsCount === 1 ? 'LUGAR' : 'LUGARES'}`;
+  const where = tablesLabel(sale.tableSeats);
+  const label = [(zone?.name || 'Zona').toUpperCase(), where ? where.toUpperCase() : null,
+    `${sale.guestsCount} ${sale.guestsCount === 1 ? 'ENTRADA' : 'ENTRADAS'}`].filter(Boolean).join('  ·  ');
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   const pillW = doc.getTextWidth(label) + 14;
@@ -150,22 +153,25 @@ export async function exportFiestaTicketPdf({ sale, event, zone, titularName, do
   row('Compra', `${titularName || sale.memberName || 'Socio'}${sale.memberNumber ? ` · Nº ${sale.memberNumber}` : ''}`);
   row('Pagó', `${money(sale.amountPaid)} · ${salePaymentLabel(sale, money)}`);
   row('Fecha', stamp(sale.registeredAt));
+  if (where) row('Mesa', `${zone?.name || 'Zona'} · ${where}`);
   row('Venta', String(sale.id).slice(0, 8).toUpperCase());
 
   // Quiénes van: los invitados sin nombre se agrupan.
   const people = sale.attendees || [];
-  const named = people.filter((p) => guestLabel(p) !== 'Invitado sin nombre').map((p) => (
-    p.kind === 'socio' ? `${p.name}${p.memberNumber ? ` (Nº ${p.memberNumber})` : ''}` : `${p.name} (invitado)`
-  ));
-  const unnamed = people.length - named.length;
-  if (unnamed > 0) named.push(`${unnamed} ${unnamed === 1 ? 'invitado sin nombre' : 'invitados sin nombre'}`);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.2);
-  doc.setTextColor(...MUTED);
-  doc.text('Van', 12, y + 1);
-  doc.setTextColor(...INK);
-  const lines = doc.splitTextToSize(named.join(' · '), W - 34);
-  doc.text(lines.slice(0, 5), 22, y + 1);
+  if (people.length) {
+    const named = people.filter((p) => guestLabel(p) !== 'Invitado sin nombre').map((p) => (
+      p.kind === 'socio' ? `${p.name}${p.memberNumber ? ` (Nº ${p.memberNumber})` : ''}` : `${p.name} (invitado)`
+    ));
+    const unnamed = people.length - named.length;
+    if (unnamed > 0) named.push(`${unnamed} ${unnamed === 1 ? 'invitado sin nombre' : 'invitados sin nombre'}`);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.2);
+    doc.setTextColor(...MUTED);
+    doc.text('Van', 12, y + 1);
+    doc.setTextColor(...INK);
+    const lines = doc.splitTextToSize(named.join(' · '), W - 34);
+    doc.text(lines.slice(0, 5), 22, y + 1);
+  }
 
   // Pie.
   doc.setFillColor(...NAVY);
