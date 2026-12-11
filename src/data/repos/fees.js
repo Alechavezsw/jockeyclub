@@ -286,7 +286,7 @@ export async function listHistoricalDuesMembers() {
   return [...members.values()].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'es'));
 }
 
-/** Líneas contables de un Nº de socio (para integridad ficha vs ledger). */
+/** Libro vigente del socio: la RPC verifica cuenta propia o permiso de padrón. */
 export async function listFeeLedgerLinesByMemberNumber(memberNumber) {
   const nro = String(memberNumber || '').trim();
   if (!nro) return [];
@@ -295,13 +295,11 @@ export async function listFeeLedgerLinesByMemberNumber(memberNumber) {
   for (let from = 0; ; from += pageSize) {
     const batch = await unwrap(
       sb()
-        .from('fee_ledger_lines')
-        .select('id, account_id, member_number, member_name, dni, line_date, date_label, collected_at, collected_at_label, type_label, description, amount, collected, pending, source')
-        .eq('member_number', nro)
+        .rpc('list_member_fee_ledger_lines', { p_member_number: nro })
         .order('line_date', { ascending: true })
         .order('id', { ascending: true })
         .range(from, from + pageSize - 1),
-      'No se pudo leer el ledger del socio',
+      'No se pudo actualizar el detalle de cuotas y abonos del socio',
     );
     lines.push(...(batch || []).map(feeLedgerLineFromRow).filter(Boolean));
     if (!batch || batch.length < pageSize) break;
