@@ -116,6 +116,9 @@ export async function startEmbeddedPostgres({
     password,
     port,
     persistent,
+    // El pool usa TCP local. No crear sockets Unix que algunos ejecutores
+    // y plataformas no permiten, aun cuando PostgreSQL pueda escuchar TCP.
+    postgresFlags: ['-c', 'unix_socket_directories='],
     ...clusterOptions,
   });
   await cluster.initialise();

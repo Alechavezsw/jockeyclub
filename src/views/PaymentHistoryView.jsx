@@ -119,6 +119,14 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
     ? memberCombinedMpCheckout(standingForCharge, new Date())
     : null;
   const tennisCheckout = standingPending ? null : memberTennisMpCheckout(profile);
+  const confirmDuesPayment = (text) => {
+    setMessage(text);
+    // La acreditación ya confirmó el asiento. Releer la cuenta incluso si el
+    // aviso realtime del auxiliar no llegó al navegador del socio.
+    publishMemberDataChange('member_payments', {
+      new: { member_id: profile?.id, member_number: profile?.memberId },
+    });
+  };
   const alDia = !standingPending && !socialQuoteUnverified && !collectionHeldRows.length && (
     separateTennis
       ? (socialCashVerified <= 0.01 || !socialRows.some((row) => row.kind === 'overdue'))
@@ -440,6 +448,12 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
           <strong>{standingError ? 'No disponible' : standingPending ? '…' : duesExempt ? 'Exento' : alDia ? 'Al día' : debtAmount > 0 ? formatCurrency(debtAmount) : 'Sin cuota abierta'}</strong>
           <small>Membresía del club</small>
         </article>
+        {separateTennis && <article className="pay-hist-kpi" aria-label="Estado del abono de tenis">
+          <span>TENIS</span>
+          <strong>{standingError ? 'No disponible' : standingPending ? '…'
+            : tennisCheckout ? formatCurrency(tennisCheckout.amount) : 'Al día'}</strong>
+          <small>Abono mensual · sin recargo</small>
+        </article>}
         <article className="pay-hist-kpi">
           <span>COLONIA</span>
           <strong>Cuenta independiente</strong>
@@ -497,9 +511,11 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
         <article className="pay-hist-mp-card" aria-label="Abono de tenis pendiente">
           <h3>Pagar solo el abono de tenis</h3>
           <p>{duesMonthsPhrase(tennisCheckout.items.map((row) => row.dueOn))} · {formatCurrency(tennisCheckout.amount)}</p>
-          <MercadoPagoCheckout kind="dues" amount={tennisCheckout.amount} memberNumber={profile.memberId}
+          <p>Podés pagar con tarjeta desde Mercado Pago. El abono de tenis no lleva recargo.</p>
+          <MercadoPagoCheckout kind="dues" amount={tennisCheckout.amount} member={profile} memberNumber={profile.memberId}
             concept="Abono tenis" chargeScope="abono_tenis" chargeBreakdown={{ items: tennisCheckout.items }}
-            onApproved={() => setMessage('Pago del abono de tenis acreditado.')} />
+            label="Pagar tenis con tarjeta o Mercado Pago"
+            onApproved={() => confirmDuesPayment('Pago del abono de tenis acreditado. Estamos actualizando tu cuenta.')} />
         </article>
       )}
 
@@ -615,7 +631,7 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
                 chargeBreakdown={combinedCheckout.quote}
                 creditApplied={combinedCheckout.creditApplied}
                 disabled={standingPending || socialQuoteUnverified}
-                onApproved={() => setMessage('Pago conjunto acreditado. Cuota social y tenis se imputaron por separado.')}
+                onApproved={() => confirmDuesPayment('Pago conjunto acreditado. Cuota social y tenis se imputaron por separado.')}
               />
             </article>
           ) : null}
@@ -637,7 +653,7 @@ export default function PaymentHistoryView({ member, user, setCurrentView, sendM
                 empty: `Cuota social · ${profile?.name || 'socio'}`,
               })}
               disabled={standingPending || socialQuoteUnverified || checkoutAmount <= 0 || Boolean(accountCharge.error)}
-              onApproved={() => setMessage('Pago acreditado. Ya figura en tu cuenta.')}
+              onApproved={() => confirmDuesPayment('Pago acreditado. Estamos actualizando tu cuenta.')}
             />
           </article>
           ) : null}

@@ -1,6 +1,6 @@
 import { beforeEach, afterEach, describe, it, expect } from 'vitest';
 import { setRuntimeTierCatalog } from '../members/tiers';
-import { memberCombinedMpCheckout } from './portalCombinedCheckout';
+import { memberCombinedMpCheckout, memberTennisMpCheckout } from './portalCombinedCheckout';
 
 const memberFixture = (socialPending=70000, tennisPending=12000, hasLedger=true) => ({
   id: 'fixture-mixed-member',
@@ -19,6 +19,43 @@ const memberFixture = (socialPending=70000, tennisPending=12000, hasLedger=true)
     {id:'fixture-tennis',type:'Cuota (ABONO TENIS)',date:'2026-12-01',
       amount:12000,pending:tennisPending,collected:12000-tennisPending},
   ]} : {}),
+});
+
+describe('Portal: pago independiente de tenis desde los meses liquidados', () => {
+  const today = new Date('2026-12-14T12:00:00-03:00');
+
+  it('el saldo social pagado no bloquea tenis ni agrega mora al abono', () => {
+    const member = memberFixture(0, 12000);
+    expect(memberTennisMpCheckout(member, today)).toEqual({
+      amount: 12000,
+      items: [{ scope: 'abono_tenis', dueOn: '2026-12-10', capital: 12000, surcharge: 0 }],
+    });
+  });
+
+  it('cobra el remanente de tenis y no lo infla al abono completo', () => {
+    const member = memberFixture(0, 3500);
+    expect(memberTennisMpCheckout(member, today)).toMatchObject({ amount: 3500,
+      items: [{ capital: 3500, surcharge: 0 }] });
+  });
+
+  it('prioriza un libro vigente vacío sobre el pendiente de un snapshot anterior', () => {
+    const stale = memberFixture(0, 12000);
+    const member = { ...stale, feeLedgerLines: [], meta: { feeLedgerLines: stale.feeLedgerLines } };
+    expect(memberTennisMpCheckout(member, today)).toBeNull();
+  });
+
+  it('ignora reservas de cancha, meses futuros y abonos ya pagados', () => {
+    const member = memberFixture(0, 0);
+    member.feeLedgerLines.push(
+      { type: 'Reserva de cancha tenis', date: '2026-12-01', pending: 5000 },
+      { type: 'Cuota (ABONO TENIS)', date: '2027-01-01', pending: 12000 },
+    );
+    expect(memberTennisMpCheckout(member, today)).toBeNull();
+  });
+
+  it('no inventa un mes de tenis por la categoría o el próximo vencimiento', () => {
+    expect(memberTennisMpCheckout({ ...memberFixture(0, 12000, false), nextDueDate: '2026-12-10' }, today)).toBeNull();
+  });
 });
 
 beforeEach(() => setRuntimeTierCatalog([

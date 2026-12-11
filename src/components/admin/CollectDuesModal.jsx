@@ -412,7 +412,7 @@ export default function CollectDuesModal({
   const forcedTennis = String(chargeScope || '').trim().toLowerCase() === 'abono_tenis';
   const forcedSocial = ['social', 'cuota', 'quota'].includes(String(chargeScope || '').trim().toLowerCase());
   const memberRevision = useMemberDataRevision(member);
-  const billingMember = billingAccountMember(member, members) || member;
+  const billingMember = forcedTennis ? member : (billingAccountMember(member, members) || member);
   const accountRevision = useMemberDataRevision(billingMember);
   const [liveMember, setLiveMember] = useState(member);
   const [liveAccount, setLiveAccount] = useState(null);
@@ -448,7 +448,7 @@ export default function CollectDuesModal({
           full = await repos.getMemberByNumber(number, { withPayments: true });
         }
         const selected = full || member;
-        let account = billingAccountMember(selected, members) || selected;
+        let account = forcedTennis ? selected : (billingAccountMember(selected, members) || selected);
         if (account.id && account.id !== selected.id && typeof repos.getMember === 'function') {
           account = await repos.getMember(account.id, { withPayments: true });
           if (!account) throw new Error('No se encontró la ficha del titular.');
@@ -490,9 +490,9 @@ export default function CollectDuesModal({
     })();
     return () => { cancelled = true; };
   }, [member?.id, member?.memberId, member?.updatedAt, memberRevision,
-    billingMember?.id, billingMember?.updatedAt, accountRevision, previewAlta, refreshAttempt]);
+    billingMember?.id, billingMember?.updatedAt, accountRevision, previewAlta, refreshAttempt, forcedTennis]);
 
-  const accountRaw = liveAccount || billingAccountMember(liveMember, members) || liveMember;
+  const accountRaw = liveAccount || (forcedTennis ? liveMember : billingAccountMember(liveMember, members)) || liveMember;
   const familyPlanState = useFamilyReinstatementPlan(accountRaw, { enabled: !previewAlta });
   const accountDbId = accountRaw?.id || null;
   const accountBase = useMemo(() => {
@@ -533,7 +533,9 @@ export default function CollectDuesModal({
     || feeLedgerPendingCapital(account, { chargeScope: 'abono_tenis' }) > 0.009;
   const separable = !forcedTennis && !forcedSocial && !hydrating && hasTennis;
   const tennisQuote = useMemo(() => memberTennisMpCheckout(account), [account]);
-  const tennisReview = hydrating ? 0 : tennisBalanceForReview(account);
+  // Un cargo fechado del auxiliar identifica al dueño y al mes aun si falta
+  // la categoría en su ficha. La falta de categoría no oculta esa obligación.
+  const tennisReview = hydrating || tennisQuote ? 0 : tennisBalanceForReview(account);
   const tennisOnly = forcedTennis || (separable && includeTennis && !includeSocial)
     || (!forcedSocial && !hydrating && isDuesExemptMember(account) && Boolean(tennisQuote));
   const socialOnly = forcedSocial || (!tennisOnly && tennisReview > 0)
@@ -895,7 +897,7 @@ export default function CollectDuesModal({
   const mixQuota = partialMixPlan?.appliedCapital ?? split.quota;
   const mixSurcharge = partialMixPlan?.appliedSurcharge ?? split.surcharge;
   // A cuenta de más: el sobrante queda a favor para la próxima cuota.
-  const projectedCredit = isOnAccount && onAccountAmount > quotedAmount + 0.01
+  const projectedCredit = tennisOnly ? 0 : isOnAccount && onAccountAmount > quotedAmount + 0.01
     ? money(onAccountAmount - quotedAmount)
     : money(Math.max(0, Number(split.leftover) || 0));
   const isClear = !duesExempt && !hydrating && familyPlanState.ready && Boolean(split.clear);
@@ -909,7 +911,8 @@ export default function CollectDuesModal({
   const routed = account?.memberId && liveMember?.memberId && account.memberId !== liveMember.memberId;
   const methods = (!tennisOnly && duesExempt)
     ? METHODS.filter((row) => row.id !== 'mercadopago' && row.id !== 'a_cuenta')
-    : METHODS;
+    : METHODS.map(row => tennisOnly && row.id === 'a_cuenta'
+      ? { ...row, hint: 'Pago parcial del abono, sin recargo' } : row);
   const plans = useMemo(() => activePaymentPlans(paymentPlans), [paymentPlans]);
   const [bankId, setBankId] = useState(() => {
     if (initialBankId && CLUB_BANK_ACCOUNTS.some((b) => b.id === initialBankId)) return initialBankId;
@@ -1331,6 +1334,10 @@ export default function CollectDuesModal({
     if (isOnAccount) {
       if (!(onAccountAmount > 0.009)) {
         setError('Ingresá el importe entregado a cuenta.');
+        return;
+      }
+      if (tennisOnly && onAccountAmount > quotedAmount) {
+        setError('El importe supera el abono de tenis seleccionado.');
         return;
       }
     }
@@ -2195,8 +2202,10 @@ export default function CollectDuesModal({
         {isOnAccount && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', padding: '0.9rem', borderRadius: 10, border: '1px solid var(--border-glass)', marginBottom: '1rem' }}>
             <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
-              El socio entrega un importe a cuenta. Se imputa del mes más viejo al más nuevo (con el 10&nbsp;% si corresponde).
-              Lo que no cubre un mes queda pendiente; si sobra, queda a favor. Entra en <strong style={{ color: 'var(--text-gold)' }}>Caja General</strong>.
+              {tennisOnly
+                ? 'El importe se aplica a los abonos seleccionados del más antiguo al más nuevo, sin recargo. El resto queda pendiente y el pago no puede superar esos abonos. '
+                : 'El socio entrega un importe a cuenta. Se imputa del mes más viejo al más nuevo, con el 10 % si corresponde. Lo que no cubre un mes queda pendiente; si sobra, queda a favor. '}
+              Entra en <strong style={{ color: 'var(--text-gold)' }}>Caja General</strong>.
               El comprobante indica cuánto entregó y la deuda restante.
             </p>
             <label className="form-group" style={{ marginBottom: 0 }}>
@@ -2220,7 +2229,7 @@ export default function CollectDuesModal({
                 {onAccountAmount + 0.01 < quotedAmount
                   ? `Quedarán ${formatCurrency(money(quotedAmount - onAccountAmount))} pendientes.`
                   : onAccountAmount > quotedAmount + 0.01
-                    ? `Cubre la deuda y deja ${formatCurrency(money(onAccountAmount - quotedAmount))} a favor.`
+                    ? (tennisOnly ? 'El importe supera los abonos seleccionados.' : `Cubre la deuda y deja ${formatCurrency(money(onAccountAmount - quotedAmount))} a favor.`)
                     : 'Cubre la deuda seleccionada.'}
               </p>
             ) : null}
@@ -2924,6 +2933,7 @@ export default function CollectDuesModal({
                 || (!isOnAccount && !selectedRows.length)
                 || (isOnAccount ? !(onAccountAmount > 0.009) : (!selectedDueOns.length && !periodChoices.length))
                 || (isOnAccount && discountOver)
+                || (isOnAccount && tennisOnly && onAccountAmount > quotedAmount)
                 || (acceptsMixedAmount && (!(amount > 0.009) || amount > quotedAmount + 0.009 || discountOver))
                 || (isCardPosDuesMethod(method) && posFinancingPreview?.financingAmount > 0.009 && !confirmPosTotal)
               }

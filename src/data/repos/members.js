@@ -65,6 +65,8 @@ const MEMBERS_LIST_SELECT = [
   'family_principal:meta->>familyPrincipalNumber',
   'family_group_name:meta->>familyGroupName',
   'cuota_categories:meta->cuotaCategories',
+  'tennis_billing_owner:meta->>tennisBillingOwner',
+  'tennis_enrollment:meta->tennisEnrollment',
   'current_account_as_of:meta->>currentAccountAsOf',
   'unpaid_capital:meta->unpaidCapital',
   'dues_open_periods:meta->duesOpenPeriods',
@@ -94,6 +96,19 @@ const MEMBERS_LIST_SELECT_INACTIVE = [
   'reactivate_registrada:meta->>reactivateRegistradaAt',
 ].join(', ');
 
+function tennisBillingOwnerFromRow(row = {}) {
+  const value = Object.hasOwn(row, 'tennis_billing_owner') ? row.tennis_billing_owner
+    : Object.hasOwn(row, 'tennisBillingOwner') ? row.tennisBillingOwner : row.meta?.tennisBillingOwner;
+  return value === undefined ? undefined : value === 'member' ? 'member' : null;
+}
+
+function tennisEnrollmentFromRow(row = {}) {
+  const value = Object.hasOwn(row, 'tennis_enrollment') ? row.tennis_enrollment
+    : Object.hasOwn(row, 'tennisEnrollment') ? row.tennisEnrollment : row.meta?.tennisEnrollment;
+  return value === undefined ? undefined
+    : value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+}
+
 export function metaFromListRow(row = {}) {
   const principal = row.family_principal ?? row.familyPrincipalNumber ?? row.meta?.familyPrincipalNumber;
   const group = row.family_group_name ?? row.familyGroupName ?? row.meta?.familyGroupName;
@@ -116,6 +131,10 @@ export function metaFromListRow(row = {}) {
   if (group) meta.familyGroupName = group;
   if (lastPay) meta.lastPaymentDate = lastPay;
   if (cats) meta.cuotaCategories = cats;
+  const tennisBillingOwner = tennisBillingOwnerFromRow(row);
+  if (tennisBillingOwner !== undefined) meta.tennisBillingOwner = tennisBillingOwner;
+  const tennisEnrollment = tennisEnrollmentFromRow(row);
+  if (tennisEnrollment !== undefined) meta.tennisEnrollment = tennisEnrollment;
   if (portalUser) meta.portalUsername = portalUser;
   if (portalAt) meta.portalProvisionedAt = portalAt;
   if (societasApp === true || societasApp === 'true') meta.hasSocietasApp = true;
@@ -171,6 +190,10 @@ function listRowToMember(row) {
     recordScope: 'list',
   };
   if (cats) member.cuotaCategories = cats;
+  const tennisBillingOwner = tennisBillingOwnerFromRow(row);
+  if (tennisBillingOwner !== undefined) member.tennisBillingOwner = tennisBillingOwner;
+  const tennisEnrollment = tennisEnrollmentFromRow(row);
+  if (tennisEnrollment !== undefined) member.tennisEnrollment = tennisEnrollment;
   const socialBillingExcluded = row.social_billing_excluded ?? row.socialBillingExcluded ?? row.meta?.socialBillingExcluded;
   if (socialBillingExcluded === true || socialBillingExcluded === 'true') member.socialBillingExcluded = true;
   const socialBillingResumeFrom = row.social_billing_resume_from ?? row.socialBillingResumeFrom ?? row.meta?.socialBillingResumeFrom;

@@ -1697,6 +1697,8 @@ export default function AdminView({
           members={members}
           membersLoading={membersLoading}
           setMembers={memberSet}
+          canEnroll={manageMembers}
+          onCreateMember={manageMembers ? () => navigate('/panel/members?alta=1') : undefined}
           addJournalEntry={addJournalEntry}
           onAccountEntry={erp.upsertMemberAccountEntryRecord}
           formatCurrency={formatCurrency}

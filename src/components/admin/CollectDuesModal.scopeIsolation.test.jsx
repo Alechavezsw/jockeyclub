@@ -80,7 +80,7 @@ describe('Caja: varios conceptos, una operación y un recibo', () => {
     });
   });
 
-  it.each([12000, 24000])('deja $%i de tenis en revisión cuando la cuota ya está paga y falta el abono del grupo', async (pending) => {
+  it.each([12000, 24000])('cobra $%i de tenis del auxiliar aunque falte la categoría y la cuota esté paga', async (pending) => {
     const member = fixture();
     member.cuotaCategories = ['SOCIO FAMILIAR'];
     member.outstandingBalance = pending;
@@ -91,25 +91,24 @@ describe('Caja: varios conceptos, una operación y un recibo', () => {
 
     const onConfirm = vi.fn();
     render(<CollectDuesModal member={member} onClose={() => {}} onConfirm={onConfirm} formatCurrency={fmt} />);
-    expect(await screen.findByText(`Tenis pendiente de revisión · ${fmt(pending)}`)).toBeTruthy();
+    await screen.findByText(/^Meses del recibo$/i);
+    expect(screen.queryByText(/Tenis pendiente de revisión/)).toBeNull();
     expect(screen.queryByText(/^Al día$/i)).toBeNull();
-    const cobrar = screen.queryByRole('button', { name: /Acreditar efectivo/i });
-    expect(cobrar?.disabled ?? true).toBe(true);
-    if (cobrar) fireEvent.click(cobrar);
-    const mp = screen.queryByRole('radio', { name: /^MP$/i });
-    if (mp) {
-      fireEvent.click(mp);
-      expect(screen.getByTestId('mp-combined-props').dataset.disabled).toBe('true');
-    }
-    expect(onConfirm).not.toHaveBeenCalled();
+    const cobrar = screen.getByRole('button', { name: /Acreditar efectivo/i });
+    expect(cobrar.disabled).toBe(false);
+    fireEvent.click(cobrar);
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
+    expect(onConfirm.mock.calls[0][0]).toMatchObject({ amount: pending, chargeScope: 'abono_tenis', periodDueOns: [member.nextDueDate] });
   });
 
-  it('permite cobrar la cuota documentada dejando en revisión el tenis sin categoría', async () => {
+  it('permite separar la cuota del abono documentado aunque falte la categoría de tenis', async () => {
     const member = fixture();
     member.cuotaCategories = ['SOCIO FAMILIAR'];
     const onConfirm = vi.fn();
     render(<CollectDuesModal member={member} onClose={() => {}} onConfirm={onConfirm} formatCurrency={fmt} />);
-    expect(await screen.findByText(`Tenis pendiente de revisión · ${fmt(12000)}`)).toBeTruthy();
+    await screen.findByText(/^Meses del recibo$/i);
+    expect(screen.queryByText(/Tenis pendiente de revisión/)).toBeNull();
+    fireEvent.click(periods().tennis);
     fireEvent.click(screen.getByRole('button', { name: /Acreditar efectivo/i }));
     await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
     const payment = onConfirm.mock.calls[0][0];
@@ -193,6 +192,18 @@ describe('Caja: varios conceptos, una operación y un recibo', () => {
     expect(payment.chargeScope).toBe('abono_tenis');
     expect(payment.tennisPeriodDueOns).toBeUndefined();
     expect(payment.periodDueOns).toEqual([`${new Date().toISOString().slice(0, 7)}-10`]);
+  });
+
+  it('el escritorio de tenis conserva al integrante dueño del cargo sin traer la cuota social del titular', async () => {
+    const principal = { ...fixture(), memberId: '7000', memberNumber: '7000', name: 'Titular sintético', cuotaCategories: ['SOCIO FAMILIAR'], outstandingBalance: 70000, feeLedgerLines: [fixture().feeLedgerLines[0]] };
+    const child = { ...fixture(), memberId: '7001', memberNumber: '7001', name: 'Integrante sintético', familyPrincipalNumber: '7000', tier: 'familiar', tennisBillingOwner: 'member', cuotaCategories: ['ABONO TENIS'], outstandingBalance: 12000, feeLedgerLines: [fixture().feeLedgerLines[1]], duesOpenPeriods: [] };
+    const onConfirm = vi.fn();
+    render(<CollectDuesModal member={child} members={[principal, child]} chargeScope="abono_tenis" onClose={() => {}} onConfirm={onConfirm} formatCurrency={fmt} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Acreditar efectivo/i }));
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
+    expect(onConfirm.mock.calls[0][0]).toMatchObject({ amount: 12000, chargeScope: 'abono_tenis', feeLedgerLines: child.feeLedgerLines });
+    expect(screen.queryByText('Titular sintético')).toBeNull();
+    expect(principal.outstandingBalance).toBe(70000);
   });
 });
 

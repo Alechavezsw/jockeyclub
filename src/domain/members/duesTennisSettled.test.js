@@ -62,7 +62,7 @@ describe('abono tenis regularizado — socio 10935', () => {
 
   it('un pago exclusivo de cuota social no marca el tenis como pago', () => {
     const member = gomez({
-      feeLedgerLines: [],
+      feeLedgerLines: [{ date: '2026-11-01', type: 'Cuota (ABONO TENIS)', amount: 12000, pending: 12000, collected: 0 }],
       paymentHistory: [{
         id: 'pay-social',
         status: 'paid',
@@ -76,6 +76,51 @@ describe('abono tenis regularizado — socio 10935', () => {
     const choices = collectionTennisPeriodChoices(member, TODAY);
     expect(choices).toHaveLength(1);
     expect(choices[0]).toMatchObject({ dueOn: '2026-11-10', capital: 12000, surcharge: 0 });
+  });
+
+  it('no crea meses de tenis desde la categoría, la cuota social o una tarifa enviada', () => {
+    const member = gomez({
+      outstandingBalance: 82000,
+      nextDueDate: '2026-11-10',
+      duesOpenPeriods: [{ dueOn: '2026-11-10', capital: 82000, capitalOpen: 82000 }],
+      feeLedgerLines: [{ date: '2026-11-01', type: 'Cuota (SOCIO FAMILIAR)', pending: 70000, amount: 70000 }],
+    });
+    expect(collectionTennisPeriodChoices(member, TODAY, { monthlyAmount: 12000 })).toEqual([]);
+    expect(collectionTennisPreview(member, TODAY).cash).toBe(0);
+  });
+
+  it.each([
+    { tier: 'socio_familiar', cuotaCategories: ['SOCIO FAMILIAR'] },
+    { tier: 'grupo_familiar_familiar', familyPrincipalNumber: '12345', cuotaCategories: ['GRUPO FAMILIAR (Familiar)'] },
+    { tier: 'fundador', cuotaCategories: ['FUNDADOR'], outstandingBalance: 0, duesOpenPeriods: [] },
+  ])('conserva la deuda propia real de tenis para $tier aunque no tenga categoría', (identity) => {
+    const member = gomez({
+      ...identity,
+      feeLedgerLines: [{ date: '2026-11-01', type: 'Cuota (ABONO TENIS)', amount: 12000, pending: 5000, collected: 7000 }],
+      paymentHistory: [{ id: 'partial', chargeScope: 'abono_tenis', amount: 7000, periodDueOns: ['2026-11-10'] }],
+    });
+    const choices = collectionTennisPeriodChoices(member, TODAY, { monthlyAmount: 99000 });
+    expect(choices).toEqual([expect.objectContaining({ dueOn: '2026-11-10', capital: 5000, surcharge: 0, chargeScope: 'abono_tenis' })]);
+    expect(collectionTennisPreview(member, TODAY).cash).toBe(5000);
+  });
+
+  it('solo muestra meses empezados y respeta el calendario de Argentina', () => {
+    const member = gomez({ feeLedgerLines: [
+      { date: '2026-11-01', type: 'Cuota (ABONO TENIS)', amount: 12000, pending: 12000 },
+      { date: '2026-12-01', type: 'Cuota (ABONO TENIS)', amount: 12000, pending: 12000 },
+    ] });
+    expect(collectionTennisPeriodChoices(member, new Date('2026-12-01T01:00:00Z')).map(row => row.dueOn))
+      .toEqual(['2026-11-10']);
+    expect(collectionTennisPeriodChoices(member, new Date('2026-12-01T03:01:00Z')).map(row => [row.dueOn, row.kind]))
+      .toEqual([['2026-11-10', 'overdue'], ['2026-12-10', 'upcoming']]);
+  });
+
+  it('una lectura vacía vigente reemplaza un auxiliar viejo en meta', () => {
+    const member = gomez({
+      feeLedgerLines: [],
+      meta: { feeLedgerLines: [{ date: '2026-11-01', type: 'Cuota (ABONO TENIS)', pending: 12000, amount: 12000 }] },
+    });
+    expect(collectionTennisPeriodChoices(member, TODAY)).toEqual([]);
   });
 
   it('un remanente se cobra solo, y otro mes pendiente se conserva', () => {
