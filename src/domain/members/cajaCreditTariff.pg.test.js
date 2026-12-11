@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startEmbeddedPostgres, stopEmbeddedPostgres } from '../../test/embeddedPostgresHarness.js';
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), 'utf8');
+const frozenAgreementSql = read('../../../supabase/migrations/20261126120000_frozen_historical_dues_agreement.sql');
 let cluster; let client; let seq = 0;
 const query = (sql, params) => client.query(sql, params);
 const plan = (id = 'one', mode = 'issuer_keeps') => ({ id, label: id, installments: id === 'one' ? 1 : 12,
@@ -93,8 +94,6 @@ describe('Caja: crédito persistido, tarifa vigente y operación única con func
       create table app_private.reinstatement_cases(id uuid,member_id uuid);
       create table app_private.reinstatement_allocations(payment_id uuid,installment_id uuid);
       create table public.inactive_reinstatement_periods(member_id uuid,period text);
-      create table public.member_dues_frozen_agreements(id uuid,member_id uuid,status text,no_surcharge boolean);
-      create table public.member_dues_frozen_periods(agreement_id uuid,member_id uuid,due_on date);
       create table public.dues_period_adjustments(member_id uuid,due_on date,action text,capital numeric,voided_at timestamptz,applied_payment_ids uuid[] default '{}');
       create table app_private.caja_detalle_imputado(payment_id uuid primary key,auxiliares jsonb,periodos jsonb);
       create table public.app_settings(key text primary key,value jsonb);
@@ -111,6 +110,12 @@ describe('Caja: crédito persistido, tarifa vigente y operación única con func
       create function public.member_social_month_fully_covered(uuid,text) returns boolean language sql stable as $$select false$$;
       create function public.payment_plans_catalog() returns jsonb language sql stable as $$select '${JSON.stringify([plan(), plan('issuer'), plan('club', 'club_keeps')])}'::jsonb$$;
     `);
+    // Esquema oficial del convenio; se excluyen las políticas y la carga puntual
+    // de la migración. Todos los socios de esta suite son fixtures locales.
+    await query(frozenAgreementSql.slice(
+      frozenAgreementSql.indexOf('create table if not exists public.member_dues_frozen_agreements'),
+      frozenAgreementSql.indexOf('alter table public.member_dues_frozen_agreements enable row level security'),
+    ));
     await query(read('./fixtures/cajaCreditTariffProductionFunctions.sql'));
     await query(`create trigger fixture_member_balance before update on members for each row execute function keep_member_dues_balance();
       create trigger fixture_payment_posts after insert on member_payments for each row execute function member_payment_posts_dues()`);
@@ -150,6 +155,105 @@ describe('Caja: crédito persistido, tarifa vigente y operación única con func
     expect(rows[0].pending).toBe(259000);
     const opening=(await query("select capital_open::float8 open from member_dues_periods where member_id=$1 and due_on='1900-01-10'",[id])).rows;
     expect(opening).toEqual(hasOpening?[{open:259000}]:[]);
+  });
+
+  it('cobra ocho períodos congelados por 574000 sin recargo ni duplicación y conserva abril saldado', async () => {
+    // El contrato del acuerdo se prueba con identidades sintéticas. No decide
+    // qué meses corresponden a una ficha real ni modifica datos de producción.
+    await query('begin');
+    let id;
+    try {
+      await query(`create or replace function public.club_today() returns date language sql stable
+        as $$select date '2026-12-11'$$;
+        create function public.current_role() returns text language sql stable
+        as $$select 'accountant'::text$$;`);
+      // Autorización, vista y guardas oficiales, sin ejecutar la carga de socios
+      // ni los parches dinámicos incluidos al final de la migración.
+      await query(frozenAgreementSql.slice(
+        frozenAgreementSql.indexOf('create or replace function public.can_manage_frozen_dues_agreement'),
+        frozenAgreementSql.indexOf('create or replace function public.revoke_frozen_dues_agreement'),
+      ));
+      const periods = [
+        ['2026-05-10', 70000], ['2026-06-10', 70000], ['2026-07-10', 70000],
+        ['2026-08-10', 70000], ['2026-09-10', 70000], ['2026-10-10', 77000],
+        ['2026-11-10', 77000], ['2026-12-10', 70000],
+      ];
+      const total = periods.reduce((sum, [, capital]) => sum + capital, 0);
+      expect(total).toBe(574000);
+      id = await member({ balance: total, due: periods[0][0], noPeriods: true, noLedger: true,
+        meta: { duesCoveredThrough: '2026-04' } });
+      const number = (await query('select member_number from members where id=$1', [id])).rows[0].member_number;
+      for (const [due, capital] of periods) {
+        // Base de mora positiva: la ausencia de recargo debe provenir del
+        // convenio activo, no de borrar la base o de usar un medio exento.
+        await query('insert into member_dues_periods values($1,$2,$3,$3,$3)', [id, due, capital]);
+        await query(`insert into fee_ledger_lines(id,member_number,line_date,type_label,amount,pending,collected,source)
+          values($1,$2,$3,'Cuota (SOCIO FAMILIAR)',$4,$4,0,'documented_agreement_fixture')`,
+        [`frozen:${id}:${due}`, number, due, capital]);
+      }
+      const authorized = periods.map(([dueOn, capital]) => ({ dueOn, capital }));
+      const agreementId = (await query('select authorize_frozen_dues_agreement($1,$2,$3) id',
+        [id, JSON.stringify(authorized), 'Acuerdo final de prueba local, sin actualización ni recargo'])).rows[0].id;
+      expect(agreementId).toBeTruthy();
+      expect(await state(id)).toMatchObject({ balance: total, open: total, payments: 0, capital: 0, surcharge: 0 });
+      expect((await query("select member_social_month_fully_covered($1,'2026-04') covered", [id])).rows[0].covered).toBe(true);
+      const quotes = (await query(`select app_private.caja_social_period_quote(member_id,due_on) quote,
+        cobro_period_surcharge_open(member_id,due_on,late_base,capital_open,club_today())::float8 surcharge
+        from member_dues_periods where member_id=$1 order by due_on`, [id])).rows;
+      expect(quotes).toHaveLength(8);
+      expect(quotes.map(row => row.quote.capital)).toEqual(periods.map(([, capital]) => capital));
+      expect(quotes.every(row => row.quote.repriced === false && row.surcharge === 0)).toBe(true);
+
+      const f = {
+        method: 'efectivo', paidAt: '2026-12-11', chargeScope: 'social',
+        dueOns: periods.map(([due]) => due),
+        schedule: periods.map(([dueOn, capital]) => ({ dueOn, capital, lateBase: 0, surcharge: 0, frozenHistorical: true })),
+        quota: total, surcharge: 0, creditApplied: 0, discount: 0,
+        nextDueDate: '2027-01-10', receiptNumber: `TEST-FROZEN-${seq}`,
+      };
+      await query('savepoint paid_april_charge');
+      await expect(collect(id, { ...f, dueOns: ['2026-04-10'], quota: 70000,
+        schedule: [{ dueOn: '2026-04-10', capital: 70000, lateBase: 0 }] }))
+        .rejects.toThrow(/ya está pago|ya está cubierta/);
+      await query('rollback to savepoint paid_april_charge');
+      await query('release savepoint paid_april_charge');
+      await query('savepoint invalid_frozen_charge');
+      await expect(collect(id, { ...f, surcharge: 21000 })).rejects.toThrow(/no admite recargo|capital autorizado/);
+      await query('rollback to savepoint invalid_frozen_charge');
+      await query('release savepoint invalid_frozen_charge');
+      expect(await state(id)).toMatchObject({ balance: total, open: total, payments: 0 });
+
+      const key = `cobro:${id}:frozen-eight-periods`;
+      const result = await collect(id, f, { key });
+      expect(result).toMatchObject({ idempotent: false, outstandingBalance: 0,
+        payment: { amount: total, paid_at: '2026-12-11', meta: { quota: total, surcharge: 0 } } });
+      expect(result.imputations.map(row => [row.dueOn, row.capital, row.surcharge, row.capitalOpen])).toEqual(
+        periods.map(([due, capital]) => [due, capital, 0, 0]),
+      );
+      expect(result.imputations).toHaveLength(8);
+      expect(result.imputations.map(row => row.dueOn)).not.toContain('2026-04-10');
+      expect((await query(`select count(*)::int count from dues_imputations
+        where member_id=$1 and due_on=date '2026-04-10'`, [id])).rows[0].count).toBe(0);
+      expect(await state(id)).toMatchObject({ balance: 0, open: 0, capital: total, surcharge: 0, payments: 1, credit: 0 });
+      const auxiliary = (await query(`select line_date::text due,amount::float8 amount,
+        collected::float8 collected,pending::float8 pending from fee_ledger_lines
+        where member_number=$1 order by line_date`, [number])).rows;
+      expect(auxiliary).toEqual(periods.map(([due, capital]) => ({ due, amount: capital, collected: capital, pending: 0 })));
+      expect((await query('select sum(amount)::float8 balance from member_dues_entries where member_id=$1', [id])).rows[0].balance).toBe(0);
+      expect((await query(`select count(*)::int count from member_dues_periods
+        where member_id=$1 and due_on<=date '1900-01-10'`, [id])).rows[0].count).toBe(0);
+      expect((await query(`select original_amount::float8 original,remaining_amount::float8 remaining,paid_amount::float8 paid
+        from member_dues_frozen_agreement_balances where id=$1`, [agreementId])).rows[0])
+        .toEqual({ original: total, remaining: 0, paid: total });
+
+      const replay = await collect(id, f, { key });
+      expect(replay).toMatchObject({ idempotent: true, outstandingBalance: 0, payment: { id: result.payment.id } });
+      expect(replay.imputations).toEqual(result.imputations);
+      expect(await state(id)).toMatchObject({ balance: 0, open: 0, capital: total, surcharge: 0, payments: 1 });
+    } finally {
+      await query('rollback');
+    }
+    expect((await query('select count(*)::int count from members where id=$1', [id])).rows[0].count).toBe(0);
   });
 
   it.each([{ method: 'mixto', pos: true }, { method: 'tarjeta', pos: true }, { method: 'mixto', pos: false }, { method: 'efectivo', pos: false }])(
