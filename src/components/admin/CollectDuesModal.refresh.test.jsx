@@ -70,9 +70,11 @@ it('si el mes seleccionado quedó pagado, no selecciona ni cobra otro mes autom�
   publishMemberDataChange('member_payments', { new: { member_id: member.id } });
   await waitFor(() => expect(repos.getMember).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(screen.queryByText('Leyendo saldo y vencimientos en vivo…')).toBeNull());
-  await waitFor(() => expect(screen.getByRole('checkbox', { name: /Noviembre/ }).checked).toBe(false));
-  expect(screen.queryByRole('checkbox', { name: /Diciembre/ })).toBeNull();
-  expect(screen.getByRole('button', { name: 'Acreditar efectivo' }).disabled).toBe(true);
+  await waitFor(() => {
+    expect(screen.getByRole('checkbox', { name: /Noviembre/ }).checked).toBe(false);
+    expect(screen.queryByRole('checkbox', { name: /Diciembre/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Acreditar efectivo' }).disabled).toBe(true);
+  });
   expect(onConfirm).not.toHaveBeenCalled();
 });
 
