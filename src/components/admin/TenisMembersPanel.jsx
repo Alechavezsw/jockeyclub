@@ -4,7 +4,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  RefreshCw,
   Search,
+  UserPlus,
 } from 'lucide-react';
 import {
   collectionTennisPeriodChoices,
@@ -15,7 +17,7 @@ import {
   toWhatsAppPhone,
 } from '../../domain/members/dues';
 import { downloadPaymentReceiptPdf } from '../../domain/members/exportPaymentReceiptPdf';
-import { getTierDisplayName, splitTierDisplayName, tierChipVars } from '../../domain/members/tiers';
+import { getTierDisplayName, getTierMonthlyDues, splitTierDisplayName, tierChipVars } from '../../domain/members/tiers';
 import {
   billingAccountMember,
   isFamilyDependent,
@@ -30,12 +32,26 @@ import CollectDuesModal from './CollectDuesModal';
 import CollectReceiptActionsBanner from '../erp/CollectReceiptActionsBanner';
 import { repos } from '../../data/bootstrap';
 import { isSupabaseConfigured } from '../../lib/supabase';
+import { useMemberDataRevision } from '../../hooks/useMemberDataRevision';
+import { createCoalescedRefresh } from '../../lib/coalescedRefresh';
+import TennisEnrollmentDialog from './TennisEnrollmentDialog';
+
+function tennisLines(member) {
+  return (member?.feeLedgerLines || []).filter(line => /abono\s+tenis/i.test(String(line.type_label || line.typeLabel || line.type || '')));
+}
+
+function paymentIncludesTennis(payment) {
+  if (paymentIsTennisAbonoOnly(payment)) return true;
+  if (Number(payment?.tennisAmount ?? payment?.meta?.tennisAmount) > 0.009) return true;
+  const items = payment?.chargeBreakdown?.items || payment?.meta?.chargeBreakdown?.items || [];
+  return items.some(item => item.scope === 'abono_tenis' && Number(item.capital) > 0.009);
+}
 
 function latestTennisPayment(account) {
   const history = Array.isArray(account?.paymentHistory) ? account.paymentHistory : [];
   let best = null;
   for (const payment of history) {
-    if (paymentIsVoided(payment) || !paymentIsTennisAbonoOnly(payment)) continue;
+    if (paymentIsVoided(payment) || !paymentIncludesTennis(payment)) continue;
     if (!best) {
       best = payment;
       continue;
@@ -118,7 +134,7 @@ function standingLabel(standing) {
 
 /**
  * Escritorio Tenis: padrón de abono tenis.
- * El cobro es independiente de la cuota social (sin 10 %), a la cuenta del titular.
+ * El cobro sigue la cuenta donde está liquidado el abono, sin mora social.
  */
 export default function TenisMembersPanel({
   members = [],
@@ -129,6 +145,8 @@ export default function TenisMembersPanel({
   onSendMessage,
   formatCurrency,
   onOpenProfile,
+  canEnroll = false,
+  onCreateMember,
   tierCatalog = [],
   paymentPlans = [],
   paymentTolerance = 1000,
@@ -140,66 +158,92 @@ export default function TenisMembersPanel({
   const [flash, setFlash] = useState('');
   const [receiptBanner, setReceiptBanner] = useState(null);
   const [pdfBusyId, setPdfBusyId] = useState('');
+  const [enrollmentOpen, setEnrollmentOpen] = useState(false);
   const [ledgerByNumber, setLedgerByNumber] = useState({});
+  const [tennisOwnersByNumber, setTennisOwnersByNumber] = useState({});
   const [ledgerReady, setLedgerReady] = useState(!isSupabaseConfigured);
-  const tennisNumbers = useMemo(() => (
-    (members || [])
-      .filter((row) => isLiveMember(row) && memberHasTennisAbono(row))
-      .map((row) => memberNumberOf(row))
-      .filter(Boolean)
-      .toSorted()
-  ), [members]);
-  const tennisNumberKey = tennisNumbers.join(',');
+  const [ledgerError, setLedgerError] = useState('');
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const memberDataRevision = useMemberDataRevision();
 
   useEffect(() => {
-    if (!isSupabaseConfigured || typeof repos.listTennisFeeLedgerLines !== 'function') {
+    const refresh = createCoalescedRefresh(() => setRefreshVersion(value => value + 1), { waitMs: 200 });
+    const visible = () => { if (document.visibilityState !== 'hidden') refresh(); };
+    window.addEventListener('focus', refresh);
+    window.addEventListener('online', refresh);
+    document.addEventListener('visibilitychange', visible);
+    return () => {
+      refresh.stop();
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('online', refresh);
+      document.removeEventListener('visibilitychange', visible);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured) {
       setLedgerReady(true);
       return undefined;
     }
-    if (!tennisNumbers.length) {
-      setLedgerByNumber({});
-      setLedgerReady(true);
+    if (typeof repos.listTennisMemberAccounts !== 'function') {
+      setLedgerReady(false);
+      setLedgerError('No se pudo leer el detalle de tenis. Actualizá la aplicación.');
       return undefined;
     }
     let cancelled = false;
     setLedgerReady(false);
-    repos.listTennisFeeLedgerLines(tennisNumbers)
-      .then((lines) => {
+    setLedgerError('');
+    repos.listTennisMemberAccounts()
+      .then((accounts) => {
         if (cancelled) return;
+        // [] también es una respuesta: no recuperar un saldo viejo de la ficha.
         const map = {};
-        for (const line of lines || []) {
-          const nro = String(line.memberNumber || '');
-          if (!nro) continue;
-          if (!map[nro]) map[nro] = [];
-          map[nro].push(line);
+        const owners = {};
+        for (const account of accounts) {
+          const number = String(account.memberNumber);
+          map[number] = account.feeLedgerLines;
+          owners[number] = account.tennisBillingOwner;
         }
         setLedgerByNumber(map);
+        setTennisOwnersByNumber(owners);
+        setLedgerReady(true);
       })
-      .catch(() => {
-        if (!cancelled) setLedgerByNumber({});
-      })
-      .finally(() => {
-        if (!cancelled) setLedgerReady(true);
+      .catch((error) => {
+        if (!cancelled) setLedgerError(error?.message || 'No se pudo leer el saldo de tenis.');
       });
     return () => { cancelled = true; };
-  }, [tennisNumberKey, tennisNumbers]);
+  }, [memberDataRevision, refreshVersion]);
 
   const tennisRows = useMemo(() => {
     const today = new Date();
     const list = members || [];
     return list
-      .filter((m) => isLiveMember(m) && memberHasTennisAbono(m))
+      .filter((m) => {
+        if (!isLiveMember(m)) return false;
+        const reported = Object.hasOwn(ledgerByNumber, String(memberNumberOf(m)));
+        if (isSupabaseConfigured && ledgerReady) return reported;
+        return reported || memberHasTennisAbono(m) || tennisLines(m).length > 0;
+      })
       .map((m) => {
-        // Cuenta = titular del hogar (lista completa del padrón). Si falta, no tumbar la UI.
-        const account = billingAccountMember(m, list) || m;
-        const tennisAmount = Number(duesTennisAbonoAmount(m, today)) || 0;
+        const ownLines = isSupabaseConfigured
+          ? ledgerByNumber[String(memberNumberOf(m))] || [] : tennisLines(m);
+        const principal = billingAccountMember(m, list) || m;
+        const principalLines = isSupabaseConfigured
+          ? ledgerByNumber[String(memberNumberOf(principal))] || [] : tennisLines(principal);
+        const number = String(memberNumberOf(m));
+        const billingOwner = Object.hasOwn(tennisOwnersByNumber, number)
+          ? tennisOwnersByNumber[number] : (m.tennisBillingOwner ?? m.meta?.tennisBillingOwner);
+        const personal = billingOwner === 'member' || ownLines.length > 0;
+        // Los abonos nuevos son personales. Los cargos antiguos del titular
+        // conservan su cuenta real hasta que se migren expresamente.
+        const owner = personal || !principalLines.length ? m : principal;
+        const ledgerLines = owner === m ? ownLines : principalLines;
+        const account = { ...owner, feeLedgerLines: ledgerLines };
+        const tennisAmount = Number(duesTennisAbonoAmount(m, today))
+          || (ledgerLines.length ? Number(getTierMonthlyDues('abono_tenis', tierCatalog)) || 0 : 0);
         const dependent = isFamilyDependent(m) || !isTitularMember(m);
-        const ledgerLines = ledgerByNumber[String(memberNumberOf(account) || '')] || account.feeLedgerLines;
-        const priced = Array.isArray(ledgerLines)
-          ? { ...account, feeLedgerLines: ledgerLines }
-          : account;
         const tennisOpen = ledgerReady
-          ? collectionTennisPeriodChoices(priced, today, { monthlyAmount: tennisAmount })
+          ? collectionTennisPeriodChoices(account, today, { monthlyAmount: tennisAmount })
           : [];
         const lastTennisPayment = latestTennisPayment(account);
         return {
@@ -218,7 +262,7 @@ export default function TenisMembersPanel({
       .toSorted((a, b) => (Number(b.tennisPending) - Number(a.tennisPending))
         || ((Number(b.tennisOpenAmount) || 0) - (Number(a.tennisOpenAmount) || 0))
         || String(a.name || '').localeCompare(String(b.name || ''), 'es'));
-  }, [members, ledgerByNumber, ledgerReady]);
+  }, [members, ledgerByNumber, ledgerReady, tennisOwnersByNumber, tierCatalog]);
 
   const titulares = useMemo(
     () => tennisRows.filter((m) => m.role === 'titular'),
@@ -279,6 +323,24 @@ export default function TenisMembersPanel({
   const pageRows = filtered.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
   const canCollect = typeof setMembers === 'function';
 
+  const handleEnrolled = (result) => {
+    const saved = result.member;
+    setMembers?.((current) => {
+      const existing = (current || []).find(row => row.id === saved.id || memberNumberOf(row) === memberNumberOf(saved));
+      return existing
+        ? current.map(row => row === existing ? { ...row, ...saved } : row)
+        : [saved, ...(current || [])];
+    }, { alreadyPersisted: true });
+    setEnrollmentOpen(false);
+    setKindFilter('all');
+    setQuery(String(memberNumberOf(saved)));
+    setPage(0);
+    setFlash(result.createdCharge
+      ? `${saved.name} agregado a tenis · ${formatCurrency(result.amount)} pendientes del mes actual.`
+      : `${saved.name} ya tiene su abono de tenis registrado.`);
+    setRefreshVersion(value => value + 1);
+  };
+
   const setFilter = (next) => {
     setKindFilter((cur) => (cur === next && next !== 'all' ? 'all' : next));
     setPage(0);
@@ -301,6 +363,13 @@ export default function TenisMembersPanel({
     if (!collectTarget?.account) return;
     const account = collectTarget.account;
     if (payload?.alreadyApplied) {
+      if (isSupabaseConfigured && account.id && typeof repos.getMember === 'function') {
+        try {
+          const fresh = await repos.getMember(account.id, { withPayments: true });
+          if (fresh) setMembers?.(current => current.map(row => row.id === fresh.id ? fresh : row), { alreadyPersisted: true });
+        } catch { /* El libro se relee abajo; un error de lectura no anula el pago acreditado. */ }
+      }
+      setRefreshVersion(value => value + 1);
       setCollectTarget(null);
       setFlash(`Pago de Mercado Pago acreditado · ${account.name}`);
       window.setTimeout(() => setFlash(''), 5000);
@@ -327,6 +396,7 @@ export default function TenisMembersPanel({
       deliverReceipt: payload.deliverReceipt,
     });
     setCollectTarget(null);
+    setRefreshVersion(value => value + 1);
     setReceiptBanner({ member: paidMember, payment });
     setFlash(`Abono tenis · ${formatCurrency(payment.amount)} · ${paidMember.name}`);
     window.setTimeout(() => setFlash(''), 5000);
@@ -354,10 +424,18 @@ export default function TenisMembersPanel({
           </div>
           <div className="tenis-desk__kpi is-debt">
             <span>Abono pendiente</span>
-            <strong className="tabular-nums">{accountsWithDebt.toLocaleString('es-AR')}</strong>
+            <strong className="tabular-nums">{ledgerReady ? accountsWithDebt.toLocaleString('es-AR') : '—'}</strong>
           </div>
         </div>
       </header>
+
+      <div className="tenis-desk__management">
+        {canEnroll ? <button type="button" className="btn btn-primary" onClick={() => setEnrollmentOpen(true)}><UserPlus size={16} /> Agregar a tenis</button> : null}
+        {canEnroll && onCreateMember ? <button type="button" className="btn btn-secondary" onClick={onCreateMember}>Nuevo socio</button> : null}
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRefreshVersion(value => value + 1)}><RefreshCw size={14} /> Actualizar</button>
+      </div>
+
+      {ledgerError ? <div className="tenis-desk__ledger-error" role="alert"><p>{ledgerError} Los saldos están sin verificar.</p><button type="button" className="btn btn-secondary btn-sm" onClick={() => setRefreshVersion(value => value + 1)}>Reintentar</button></div> : null}
 
       {flash ? <p className="dues-flash" role="status">{flash}</p> : null}
       {receiptBanner?.payment ? (
@@ -382,7 +460,7 @@ export default function TenisMembersPanel({
           <span>Grupo familiar</span><b>{familiares.length}</b>
         </button>
         <button type="button" className={`members-panel-tab${kindFilter === 'debt' ? ' is-on' : ''}`} style={{ '--panel-accent': '#b4534a' }} onClick={() => setFilter('debt')}>
-          <span>Abono pendiente</span><b>{accountsWithDebt}</b>
+          <span>Abono pendiente</span><b>{ledgerReady ? accountsWithDebt : '—'}</b>
           <span className="tenis-desk__debt-note">{ledgerReady ? formatCurrency(debtTotal) : '…'}</span>
         </button>
       </div>
@@ -449,7 +527,7 @@ export default function TenisMembersPanel({
                   </td>
                   <td>
                     {sameAccount ? (
-                      <span className="tenis-desk__account is-self">Titular</span>
+                      <span className="tenis-desk__account is-self">Cuenta propia</span>
                     ) : (
                       <button
                         type="button"
@@ -477,7 +555,7 @@ export default function TenisMembersPanel({
                         {ledgerReady ? formatCurrency(m.tennisOpenAmount) : '…'}
                       </strong>
                       <span className={`tenis-desk__status is-${!ledgerReady ? 'wait' : (m.tennisOpenAmount > 0 ? 'deuda' : 'al_dia')}`}>
-                        {ledgerReady ? standingLabel(m.tennisOpenAmount > 0 ? 'deuda' : 'al_dia') : 'Leyendo'}
+                        {ledgerReady ? standingLabel(m.tennisOpenAmount > 0 ? 'deuda' : 'al_dia') : (ledgerError ? 'Sin verificar' : 'Leyendo')}
                       </span>
                     </div>
                   </td>
@@ -573,6 +651,7 @@ export default function TenisMembersPanel({
           tennisMonthlyAmount={collectTarget.tennisAmount}
         />
       ) : null}
+      {enrollmentOpen && canEnroll ? <TennisEnrollmentDialog members={members} tierCatalog={tierCatalog} formatCurrency={formatCurrency} onClose={() => setEnrollmentOpen(false)} onEnrolled={handleEnrolled} onCreateMember={onCreateMember} /> : null}
     </div>
   );
 }

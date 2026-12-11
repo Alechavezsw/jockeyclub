@@ -2054,36 +2054,44 @@ export function payTennisAbono(member, {
   monthlyAmount = null,
 } = {}) {
   if (!member) throw new Error('Socio no encontrado.');
-  if (isFamilyDependent(member)) throw new Error('El cobro va a la cuenta del titular.');
   const preview = collectionTennisPreview(member, today, { periodDueOns, monthlyAmount });
   if (!preview.periods.length) throw new Error('No hay abono de tenis pendiente para cobrar.');
   const due = money(preview.cash);
   const onAccount = isOnAccountDuesMethod(method);
   const paidAmount = amount != null ? money(amount) : due;
   if (!(paidAmount > 0.009)) throw new Error('Importe inválido.');
-  if (paidAmount > due + 0.01 && !onAccount) {
+  if (paidAmount > due) {
     throw new Error('El importe supera el abono de tenis seleccionado.');
   }
 
   const date = todayISODateAR(today);
   const time = nowTimeAR(today);
   const paidAt = today.toISOString();
-  const dueOns = preview.periods.map((row) => String(row.dueOn).slice(0, 10));
+  let remaining = paidAmount;
+  const imputations = [];
+  for (const row of preview.periods) {
+    if (!(remaining > 0.009)) break;
+    const open = money(row.capital);
+    const applied = money(Math.min(remaining, open));
+    if (!(applied > 0.009)) continue;
+    imputations.push({
+      dueOn: String(row.dueOn).slice(0, 10),
+      capital: applied,
+      surcharge: 0,
+      capitalOpen: money(open - applied),
+      surchargeOpen: 0,
+      lateBase: 0,
+      lateBaseTaken: 0,
+      tierId: 'abono_tenis',
+    });
+    remaining = money(remaining - applied);
+  }
+  const dueOns = imputations.map(row => row.dueOn);
   const monthPhrase = duesMonthsPhrase(dueOns);
   const methodLabel = duesMethodLabel(method);
   const concept = monthPhrase
     ? `Abono tenis · ${monthPhrase}`
     : `Abono tenis · ${methodLabel}`;
-  const imputations = preview.periods.map((row) => ({
-    dueOn: String(row.dueOn).slice(0, 10),
-    capital: money(row.capital),
-    surcharge: 0,
-    capitalOpen: 0,
-    surchargeOpen: 0,
-    lateBase: 0,
-    lateBaseTaken: 0,
-    tierId: 'abono_tenis',
-  }));
   const payment = {
     id: `pay-tenis-${member.memberId}-${Date.now()}`,
     date,
@@ -2140,7 +2148,7 @@ export function recordTennisAbonoCollection(member, {
   today = new Date(),
   paidAt = null,
   paidAtReason = '',
-  members = [],
+  feeLedgerLines = null,
   periodDueOns = null,
   monthlyAmount = null,
   treasuryMatch = false,
@@ -2158,12 +2166,13 @@ export function recordTennisAbonoCollection(member, {
   if (!member) throw new Error('Socio no encontrado.');
   const recordedAt = today;
   today = duesCollectionDate(paidAt, today);
-  const account = billingAccountMember(member, members);
-  if (!account) throw new Error('El cobro va a la cuenta del titular. No está en el padrón.');
+  // La pantalla entrega al dueño real del abono. La cuota social del hogar
+  // no debe absorber el servicio personal de un integrante.
+  const account = Array.isArray(feeLedgerLines) ? { ...member, feeLedgerLines } : member;
   const tennisMonthly = monthlyAmount != null && monthlyAmount !== ''
     ? money(Number(monthlyAmount) || 0)
     : duesTennisAbonoAmountForAccount(account, today);
-  if (!(tennisMonthly > 0.01) && !(monthlyAmount > 0)) {
+  if (!(tennisMonthly > 0.01) && !collectionTennisPeriodChoices(account, today).length) {
     throw new Error('Esta cuenta no tiene abono de tenis.');
   }
 

@@ -178,6 +178,7 @@ describe('payMemberDues', () => {
       nextDueDate: '2026-11-10',
       adherents: [],
       paymentHistory: [],
+      feeLedgerLines: [{ id: 'tennis-november', date: '2026-11-01', type: 'Cuota (ABONO TENIS)', amount: 12000, pending: 12000, collected: 0 }],
     };
     const { member: next, payment } = payTennisAbono(member, {
       method: 'efectivo',
@@ -215,6 +216,7 @@ describe('payMemberDues', () => {
         nextDueDate: null,
         adherents: [],
         paymentHistory: [],
+        feeLedgerLines: [{ id: `${base.memberId}-tennis-november`, date: '2026-11-01', type: 'Cuota (ABONO TENIS)', amount: 12000, pending: 12000, collected: 0 }],
       };
       const { member: next, payment } = payTennisAbono(member, {
         method: 'efectivo',
