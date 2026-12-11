@@ -103,13 +103,19 @@ export function presetZones({ capacity = '', price = '' } = {}) {
 
 /** Zonas del formulario con números, listas para el servidor. */
 export function zonesForSave(zones = []) {
-  return zones.map((z) => ({
-    code: Number(z.code),
-    name: String(z.name || '').trim(),
-    color: z.color,
-    capacity: Number(z.capacity),
-    price: Math.round(Number(z.price) * 100) / 100,
-  }));
+  return zones.map((z) => {
+    const tablesCount = Math.max(0, Math.trunc(Number(z.tablesCount) || 0));
+    const seatsPerTable = tablesCount > 0 ? Math.trunc(Number(z.seatsPerTable) || 0) : null;
+    return {
+      code: Number(z.code),
+      name: String(z.name || '').trim(),
+      color: z.color,
+      capacity: tablesCount > 0 ? tablesCount * seatsPerTable : Number(z.capacity),
+      price: Math.round(Number(z.price) * 100) / 100,
+      tablesCount,
+      seatsPerTable,
+    };
+  });
 }
 
 export function validateZonesDraft(zones = []) {
@@ -121,7 +127,13 @@ export function validateZonesDraft(zones = []) {
     if (codes.has(Number(z.code))) errors.push(`Hay dos zonas con el número ${z.code}.`);
     codes.add(Number(z.code));
     if (!String(z.name || '').trim()) errors.push(`Poné nombre a la zona ${z.code}.`);
-    if (!(Number(z.capacity) > 0)) errors.push(`Indicá cuántos lugares tiene ${label}.`);
+    const tables = Number(z.tablesCount) || 0;
+    if (tables < 0 || tables > 300 || !Number.isInteger(tables)) errors.push(`${label}: las mesas van de 0 a 300.`);
+    else if (tables > 0) {
+      const per = Number(z.seatsPerTable);
+      if (!Number.isInteger(per) || per < 1 || per > 50) errors.push(`Indicá cuántas personas entran en cada mesa de ${label} (de 1 a 50).`);
+      else if (tables * per > 5000) errors.push(`${label} no puede tener más de 5000 lugares.`);
+    } else if (!(Number(z.capacity) > 0)) errors.push(`Indicá cuántos lugares tiene ${label}.`);
     if (z.price === '' || z.price == null || !(Number(z.price) >= 0)) errors.push(`Indicá el precio por lugar de ${label}.`);
   }
   return errors;

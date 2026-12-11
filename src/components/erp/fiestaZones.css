@@ -437,3 +437,418 @@
   .fiesta-create-zones li small { display: none; }
   .fiesta-guest-add { flex-direction: column; }
 }
+
+/* =========================================================================
+   Fiestas con mesas: cabecera compacta, pestañas, venta por cantidad,
+   compradores paginados y grilla de mesas.
+   ========================================================================= */
+
+/* --- cabecera compacta ----------------------------------------------------- */
+.fiesta-flyer--compact { padding: clamp(0.9rem, 2vw, 1.3rem) clamp(1rem, 2.4vw, 1.5rem); }
+.fiesta-flyer--compact .fiesta-medal { width: clamp(52px, 6vw, 64px); border-width: 3px; padding: 5px; }
+.fiesta-flyer--compact h2 { font-size: clamp(1.3rem, 2.6vw, 1.8rem); }
+.fiesta-flyer--compact .fiesta-date { font-size: clamp(0.92rem, 1.6vw, 1.05rem); }
+.fiesta-flyer--compact .fiesta-kpis { margin: 0.9rem 0 0.55rem; }
+.fiesta-flyer--compact .fiesta-kpis div { padding: 0.45rem 0.7rem; }
+.fiesta-flyer-title { min-width: 0; flex: 1 1 14rem; }
+.fiesta-flyer-actions { display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; margin-left: auto; }
+.fiesta-flyer-actions .fiesta-state { margin-left: 0; }
+.fiesta-flyer-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.45rem 0.85rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.fiesta-flyer-btn:hover { background: rgba(255, 255, 255, 0.18); border-color: rgba(255, 255, 255, 0.45); }
+.fiesta-flyer-btn:focus-visible { outline: 2px solid #f2dfb4; outline-offset: 2px; }
+
+.fiesta-export { position: relative; }
+.fiesta-export-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 30;
+  width: min(18rem, 80vw);
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.4rem;
+  border-radius: 14px;
+  border: 1px solid var(--border-glass);
+  background: var(--bg-secondary, #1b2433);
+  box-shadow: 0 18px 40px rgba(5, 15, 30, 0.35);
+  color: var(--text-primary);
+}
+.fiesta-export-menu button {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding: 0.55rem 0.65rem;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.fiesta-export-menu button:hover:not(:disabled) { background: var(--bg-tertiary); }
+.fiesta-export-menu button:disabled { opacity: 0.6; cursor: progress; }
+.fiesta-export-menu button svg { margin-top: 0.15rem; color: var(--emerald-accent); flex: none; }
+.fiesta-export-menu span { display: grid; gap: 0.05rem; }
+.fiesta-export-menu strong { font-size: 0.86rem; }
+.fiesta-export-menu small { font-size: 0.74rem; color: var(--text-secondary); }
+.fiesta-export-menu .conc-error { margin: 0.2rem 0.4rem; font-size: 0.78rem; }
+
+/* --- editor de mesas y precios -------------------------------------------- */
+.fiesta-editor-card { padding: 1rem 1.15rem; }
+.fiesta-editor-card h3 { display: flex; align-items: center; gap: 0.45rem; margin: 0; font-size: 1.02rem; }
+.fiesta-editor-help { margin: 0; font-size: 0.8rem; }
+.fiesta-editor-scroll { overflow-x: auto; }
+.fiesta-editor-scroll table { min-width: 34rem; }
+.fiesta-zone-editor td:nth-child(2), .fiesta-zone-editor td:nth-child(3) { width: 5.5rem; }
+.fiesta-zone-editor td:nth-child(4) { width: 6rem; }
+.fiesta-zone-editor td:nth-child(5) { width: 8rem; }
+.fiesta-zone-editor output.fiesta-num { display: block; font-weight: 700; }
+
+/* --- pestañas ------------------------------------------------------------- */
+.fiesta-tabs {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.3rem;
+  border-radius: 14px;
+  border: 1px solid var(--border-glass);
+  background: var(--surface-inset-soft, rgba(255, 255, 255, 0.03));
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.fiesta-tabs button {
+  flex: 1 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 0.55rem 1rem;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.fiesta-tabs button:hover { color: var(--text-primary); }
+.fiesta-tabs button.is-active { background: var(--bg-tertiary); color: var(--text-primary); box-shadow: 0 1px 0 rgba(0, 0, 0, 0.12); }
+.fiesta-tabs button:focus-visible { outline: 2px solid var(--emerald-accent); outline-offset: 1px; }
+.fiesta-tab-badge {
+  min-width: 1.4rem;
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--emerald-accent) 18%, transparent);
+  color: var(--emerald-accent);
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- vender --------------------------------------------------------------- */
+.fiesta-sell-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 1rem; align-items: start; }
+.fiesta-mapcard {
+  padding: clamp(0.85rem, 1.8vw, 1.1rem);
+  border-radius: var(--radius-lg, 24px);
+  background: radial-gradient(ellipse at 50% 0%, #2a4a70 0%, #1b3150 70%);
+  color: #fff;
+  min-width: 0;
+  position: sticky;
+  top: 0.75rem;
+}
+.fiesta-mapcard .fiesta-map { max-height: 330px; object-fit: contain; }
+.fiesta-mapcard .fiesta-zone-cards { margin-top: 0.7rem; gap: 0.4rem; }
+.fiesta-mapcard .fiesta-zone-card { padding: 0.45rem 0.65rem 0.45rem 0.5rem; border-radius: 13px; }
+.fiesta-mapcard .fiesta-zone-badge { width: 1.9rem; height: 1.9rem; font-size: 0.95rem; }
+.fiesta-mapcard .fiesta-zone-count { font-size: 1.05rem; }
+
+.fiesta-titular-card { display: grid; gap: 0.3rem; }
+.fiesta-titular-has {
+  margin: 0;
+  padding: 0.4rem 0.6rem;
+  border-radius: 10px;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--emerald-accent) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--emerald-accent) 30%, transparent);
+}
+
+.fiesta-qty { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+.fiesta-stepper input {
+  width: 3.4rem;
+  height: 2.1rem;
+  border: 1px solid var(--border-glass);
+  border-radius: 10px;
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: 700;
+  font-size: 1.05rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  -moz-appearance: textfield;
+}
+.fiesta-stepper input::-webkit-outer-spin-button,
+.fiesta-stepper input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.fiesta-quick { display: flex; gap: 0.25rem; flex-wrap: wrap; }
+.fiesta-quick button {
+  min-width: 2.1rem;
+  height: 2.1rem;
+  padding: 0 0.5rem;
+  border-radius: 10px;
+  border: 1px solid var(--border-glass);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.fiesta-quick button:hover { color: var(--text-primary); border-color: var(--emerald-accent); }
+.fiesta-quick button.is-active { background: var(--emerald-accent); border-color: var(--emerald-accent); color: #fff; }
+
+.fiesta-table-pick {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(3.4rem, 1fr));
+  gap: 0.3rem;
+  max-height: 11.5rem;
+  overflow-y: auto;
+  padding: 0.1rem 0.15rem 0.1rem 0;
+}
+.fiesta-table-pick button {
+  display: grid;
+  place-items: center;
+  gap: 0;
+  padding: 0.35rem 0.2rem;
+  border-radius: 10px;
+  border: 1px solid var(--border-glass);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+  line-height: 1.15;
+}
+.fiesta-table-pick button b { font-size: 0.95rem; font-variant-numeric: tabular-nums; }
+.fiesta-table-pick button small { font-size: 0.68rem; color: var(--text-secondary); }
+.fiesta-table-pick button.is-auto { grid-column: span 2; font-weight: 600; font-size: 0.82rem; }
+.fiesta-table-pick button:hover:not(:disabled) { border-color: var(--zone, var(--emerald-accent)); }
+.fiesta-table-pick button.is-active { background: var(--zone, var(--emerald-accent)); border-color: var(--zone, var(--emerald-accent)); color: var(--zone-ink, #fff); }
+.fiesta-table-pick button.is-auto.is-active { background: var(--emerald-accent); border-color: var(--emerald-accent); color: #fff; }
+.fiesta-table-pick button.is-active small { color: inherit; opacity: 0.85; }
+.fiesta-table-pick button.is-full { opacity: 0.4; cursor: not-allowed; }
+.fiesta-assign { display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; margin: 0.5rem 0 0; font-size: 0.85rem; }
+.fiesta-assign svg { color: var(--zone, var(--emerald-accent)); }
+.fiesta-assign small { color: var(--text-secondary); }
+
+/* --- compradores ---------------------------------------------------------- */
+.fiesta-buyers, .fiesta-tables { padding: 1rem 1.15rem; min-width: 0; }
+.fiesta-buyers-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; }
+.fiesta-buyers-head p { margin: 0; font-size: 0.82rem; }
+.fiesta-buyers-search { flex: 1 1 18rem; max-width: 26rem; }
+
+.fiesta-table-wrap { margin-top: 0.8rem; overflow-x: auto; }
+.fiesta-table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+.fiesta-table th {
+  text-align: left;
+  padding: 0.5rem 0.6rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-glass);
+  white-space: nowrap;
+}
+.fiesta-table td { padding: 0.55rem 0.6rem; border-bottom: 1px solid var(--border-glass); vertical-align: middle; }
+.fiesta-table tbody tr:not(.fiesta-table-detail):hover td { background: var(--surface-inset-soft, rgba(255, 255, 255, 0.03)); }
+.fiesta-table tr.is-open td { border-bottom-color: transparent; background: var(--surface-inset-soft, rgba(255, 255, 255, 0.03)); }
+.fiesta-table td strong { display: block; font-size: 0.9rem; }
+.fiesta-table td small { color: var(--text-secondary); font-size: 0.75rem; }
+.fiesta-table .is-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fiesta-table td.is-num b { font-size: 1.05rem; }
+.fiesta-table-actions { white-space: nowrap; text-align: right; }
+.fiesta-table-actions > * + * { margin-left: 0.3rem; }
+.fiesta-rebuy { color: var(--emerald-accent); border-color: color-mix(in srgb, var(--emerald-accent) 45%, var(--border-glass)); }
+.fiesta-rebuy:hover { background: color-mix(in srgb, var(--emerald-accent) 12%, transparent); }
+.fiesta-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  vertical-align: middle;
+  border: 1px solid var(--border-glass);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.fiesta-icon-btn:hover { color: var(--text-primary); border-color: var(--emerald-accent); }
+.fiesta-board .is-flipped { transform: rotate(180deg); }
+.fiesta-board svg { transition: transform 0.15s ease; }
+
+.fiesta-places { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.25rem; }
+.fiesta-places li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.12rem 0.55rem 0.12rem 0.15rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--zone, #999) 55%, transparent);
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.fiesta-places li span {
+  display: inline-grid;
+  place-items: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 50%;
+  background: var(--zone, #999);
+  color: var(--zone-ink, #fff);
+  font-size: 0.7rem;
+}
+.fiesta-places li small { color: var(--text-secondary); font-weight: 500; }
+
+.fiesta-table-detail td { padding-top: 0; background: var(--surface-inset-soft, rgba(255, 255, 255, 0.03)); }
+.fiesta-purchases { list-style: none; margin: 0; padding: 0 0 0.3rem; display: grid; gap: 0.35rem; }
+.fiesta-purchases li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  padding: 0.5rem 0.7rem;
+  border-radius: 10px;
+  border: 1px solid var(--border-glass);
+  border-left: 4px solid var(--zone, var(--emerald-accent));
+  background: var(--bg-tertiary);
+}
+.fiesta-purchases li > div:first-child { display: grid; gap: 0.1rem; min-width: 0; }
+.fiesta-purchases li strong { font-size: 0.86rem; }
+.fiesta-purchases li span { font-size: 0.76rem; color: var(--text-secondary); }
+.fiesta-purchases .fiesta-void { flex-basis: 100%; }
+
+.fiesta-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+.fiesta-pager > div { display: inline-flex; align-items: center; gap: 0.35rem; }
+.fiesta-pager output { min-width: 3.2rem; text-align: center; font-variant-numeric: tabular-nums; color: var(--text-primary); font-weight: 600; }
+.fiesta-pager button {
+  display: inline-grid;
+  place-items: center;
+  width: 2.1rem;
+  height: 2.1rem;
+  border-radius: 10px;
+  border: 1px solid var(--border-glass);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.fiesta-pager button:hover:not(:disabled) { border-color: var(--emerald-accent); }
+.fiesta-pager button:disabled { opacity: 0.35; cursor: not-allowed; }
+
+/* --- mesas ---------------------------------------------------------------- */
+.fiesta-tables-head { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; flex-wrap: wrap; }
+.fiesta-tables-head .fiesta-filter { margin: 0; }
+.fiesta-check { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.82rem; color: var(--text-secondary); cursor: pointer; }
+.fiesta-check input { accent-color: var(--emerald-accent); }
+.fiesta-tables-sum { margin: 0.6rem 0 0; font-size: 0.82rem; }
+.fiesta-tables-empty { display: flex; gap: 0.7rem; align-items: flex-start; color: var(--text-secondary); }
+.fiesta-tables-empty p { margin: 0; font-size: 0.88rem; }
+.fiesta-tables-empty strong { color: var(--text-primary); }
+.fiesta-table-grid {
+  list-style: none;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 10.5rem), 1fr));
+  gap: 0.5rem;
+}
+.fiesta-table-grid li {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.6rem 0.7rem;
+  border-radius: 12px;
+  border: 1px solid var(--border-glass);
+  border-top: 3px solid var(--zone);
+  background: var(--surface-inset-soft, rgba(255, 255, 255, 0.03));
+  min-width: 0;
+}
+.fiesta-table-grid header { display: flex; justify-content: space-between; align-items: baseline; gap: 0.4rem; }
+.fiesta-table-grid header strong { font-size: 0.92rem; }
+.fiesta-table-grid header span { font-size: 0.86rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.fiesta-table-grid .fiesta-zone-bar { margin: 0; background: color-mix(in srgb, var(--zone) 16%, transparent); }
+.fiesta-table-grid p {
+  margin: 0;
+  font-size: 0.76rem;
+  line-height: 1.3;
+  color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.fiesta-table-grid li.is-empty { border-top-style: dashed; }
+.fiesta-table-grid li.is-empty p { font-style: italic; }
+.fiesta-table-grid li.is-full header span { color: var(--zone); }
+
+[data-theme='light'] .fiesta-tabs button.is-active,
+[data-theme='light'] .fiesta-purchases li,
+[data-theme='light'] .fiesta-table-pick button,
+[data-theme='light'] .fiesta-pager button,
+[data-theme='light'] .fiesta-stepper input { background: #fff; }
+[data-theme='light'] .fiesta-export-menu { background: #fff; }
+
+@media (max-width: 1100px) {
+  .fiesta-sell-layout { grid-template-columns: minmax(0, 1fr); }
+  .fiesta-mapcard { position: static; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.75rem; align-items: start; }
+  .fiesta-mapcard .fiesta-map-hint { grid-column: 1; }
+  .fiesta-mapcard .fiesta-zone-cards { margin-top: 0; grid-column: 2; grid-row: 1 / span 2; grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 720px) {
+  .fiesta-mapcard { display: block; }
+  .fiesta-mapcard .fiesta-map { max-height: 240px; }
+  .fiesta-mapcard .fiesta-zone-cards { margin-top: 0.6rem; }
+  .fiesta-flyer-actions { margin-left: 0; width: 100%; }
+  .fiesta-table thead { display: none; }
+  .fiesta-table, .fiesta-table tbody, .fiesta-table tr, .fiesta-table td { display: block; width: 100%; }
+  .fiesta-table tr:not(.fiesta-table-detail) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.35rem 0.6rem;
+    padding: 0.65rem 0;
+    border-bottom: 1px solid var(--border-glass);
+  }
+  .fiesta-table td { padding: 0; border: 0; }
+  .fiesta-table td[data-label='Socio'] { grid-column: 1; }
+  .fiesta-table td[data-label='Entradas'] { grid-column: 2; grid-row: 1; }
+  .fiesta-table td[data-label='Zona y mesa'] { grid-column: 1 / -1; }
+  .fiesta-table td[data-label='Pagó'] { grid-column: 1; text-align: left; }
+  .fiesta-table td[data-label='Boleto'] { grid-column: 2; grid-row: 3; text-align: right; }
+  .fiesta-table-actions { grid-column: 1 / -1; text-align: left; display: flex; gap: 0.3rem; }
+  .fiesta-table-actions .btn { flex: 1; justify-content: center; }
+  .fiesta-table tr.fiesta-table-detail td { padding: 0 0 0.6rem; background: transparent; }
+}

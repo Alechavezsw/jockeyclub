@@ -46,6 +46,7 @@ import { useOptionalAuth } from '../context/AuthContext';
 import QrLiveScanner from '../components/QrLiveScanner';
 import { loadWasmReader } from '../lib/qrWasm';
 import { parseFiestaTicketPayload } from '../domain/events/fiestaZones';
+import { tablesLabel } from '../domain/events/fiestaTables';
 
 /** Lo que ve el portero al leer el comprobante de una fiesta. */
 function fiestaTicketMessage(r) {
@@ -59,7 +60,7 @@ function fiestaTicketMessage(r) {
     : '';
   if (r?.valid) {
     return {
-      title: `ENTRADA VÁLIDA · ${String(r.zoneName || 'ZONA').toUpperCase()}`,
+      title: `ENTRADA VÁLIDA · ${[r.zoneName || 'ZONA', tablesLabel(r.tables)].filter(Boolean).join(' · ').toUpperCase()}`,
       detail: [group, who, r.eventTitle].filter(Boolean).join(' · '),
     };
   }

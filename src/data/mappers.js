@@ -991,6 +991,8 @@ export function clubEventZoneFromRow(row) {
     color: row.color,
     capacity: Number(row.capacity) || 0,
     price: Number(row.price) || 0,
+    tablesCount: Number(row.tables_count) || 0,
+    seatsPerTable: row.seats_per_table == null ? null : Number(row.seats_per_table),
   };
 }
 
@@ -1009,6 +1011,7 @@ export function eventRegistrationFromRow(r) {
     paymentStatus: r.payment_status,
     paymentMethod: r.payment_method || null,
     paymentSplits: Array.isArray(r.payment_splits) ? r.payment_splits : [],
+    tableSeats: Array.isArray(r.table_seats) ? r.table_seats : [],
     status: r.status || 'active',
     registeredAt: r.registered_at,
     revokedAt: r.revoked_at || null,
