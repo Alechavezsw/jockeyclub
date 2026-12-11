@@ -1,16 +1,19 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import PaymentHistoryView from './PaymentHistoryView';
 import { setRuntimeTierCatalog } from '../domain/members/tiers';
 import { useMemberDuesStanding } from '../hooks/useMemberDuesStanding';
+import { publishMemberDataChange } from '../data/memberDataEvents';
 
 vi.mock('../hooks/useMemberDuesStanding', () => ({ useMemberDuesStanding: vi.fn() }));
 vi.mock('../lib/supabase', () => ({ isSupabaseConfigured: false, supabase: null }));
+vi.mock('../data/memberDataEvents', async importOriginal => ({ ...await importOriginal(), publishMemberDataChange: vi.fn() }));
 vi.mock('../components/MercadoPagoCheckout', () => ({
-  default: ({ kind, amount, schedule, chargeScope, chargeBreakdown, creditApplied }) => (
+  default: ({ kind, amount, schedule, chargeScope, chargeBreakdown, creditApplied, disabled }) => (
     <div data-testid={chargeScope === 'social_tenis' ? 'checkout-combined' : chargeScope === 'abono_tenis' ? 'checkout-tennis' : `checkout-${kind}`}
       data-amount={String(amount)}
+      data-disabled={String(Boolean(disabled))}
       data-schedule={JSON.stringify(schedule || [])}
       data-scope={String(chargeScope || '')}
       data-credit={String(creditApplied || 0)}
@@ -42,15 +45,17 @@ function fixture({ socialPending = 70000, tennisPending = 12000, includeLedger =
   };
 }
 
-function standin(member) {
+function standin(member, { summary = {}, ...standing } = {}) {
   const amount = Number(member.outstandingBalance) || 0;
   useMemberDuesStanding.mockReturnValue({
     member, history: [], loading: false, pending: false, behind: false, lateLabel: '',
+    ...standing,
     summary: {
       monthsBehind: 0, outstanding: amount, nextAmount: amount, quota: amount,
       dueDay: 10, chargeDue: dueOn, nextDue: dueOn, nextAccountDue: dueOn,
       debtMonths: [{ dueOn, capital: amount, capitalOpen: amount, payable: amount }],
       totalPaid: 0, paymentsCount: 0, lastPayment: null,
+      ...summary,
     },
   });
   render(<PaymentHistoryView member={member} user={{ id: 'fixture-user' }} setCurrentView={() => {}} />);
@@ -72,6 +77,47 @@ afterEach(() => {
 });
 
 describe('Portal del socio: cobrar solo cuota social', () => {
+  it('explica un fallo de lectura y permite reintentar manteniendo el cobro bloqueado', () => {
+    standin(fixture(), { pending: true, error: 'Consulta interrumpida' });
+    expect(screen.getByRole('alert').textContent).toContain('No se pudo actualizar el estado de cuenta');
+    expect(screen.getByTestId('checkout-dues').dataset.disabled).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+    expect(publishMemberDataChange).toHaveBeenCalledWith('refresh');
+  });
+
+  it('muestra el saldo de cuenta completo y conserva el QR de las cuotas documentadas', () => {
+    vi.setSystemTime(new Date('2026-12-11T12:00:00-03:00'));
+    const dueOns = ['2026-10-10', '2026-11-10', '2026-12-10'];
+    const current = { ...fixture({ tennisPending: 0 }), cuotaCategories: ['SOCIO FAMILIAR'],
+      outstandingBalance: 574000, nextDueDate: dueOns[0],
+      duesOpenPeriods: dueOns.map(dueOn => ({ dueOn, capital: 70000, capitalOpen: 70000, lateBase: 70000 })),
+      feeLedgerLines: [
+        ...dueOns.map(dueOn => ({ date: dueOn, type: 'Cuota (SOCIO FAMILIAR)', amount: 70000, collected: 0, pending: 70000 })),
+        { type: 'Ajuste administrativo', amount: 364000, pending: 364000 },
+      ] };
+    standin(current, { behind: true, lateLabel: '3 meses', summary: {
+      nextAmount: 231000, quota: 210000, surcharge: 21000, unallocated: 364000, monthsBehind: 3,
+      chargeDue: dueOns[0], nextDue: dueOns[0], nextAccountDue: dueOns[0],
+      debtMonths: dueOns.map(dueOn => ({ dueOn, capital: 70000, interest: 7000 })),
+    } });
+    expect(screen.getByText('Saldo de cuenta').closest('article').textContent).toContain('574.000');
+    expect(screen.getByText('Cuotas para pagar').closest('article').textContent).toContain('231.000');
+    expect(screen.getByTestId('checkout-dues').dataset.amount).toBe('231000');
+    expect(JSON.parse(screen.getByTestId('checkout-dues').dataset.schedule).map(row => row.dueOn)).toEqual(dueOns);
+  });
+
+  it('un importe de cuota explícitamente cero no ofrece cobrar el saldo sin mes', () => {
+    const current = { ...fixture({ tennisPending: 0 }), cuotaCategories: ['SOCIO FAMILIAR'],
+      outstandingBalance: 120000, duesOpenPeriods: [], feeLedgerLines: [] };
+    standin(current, { behind: true, summary: {
+      nextAmount: 0, quota: 0, chargeDue: null, debtMonths: [], unallocated: 120000,
+    } });
+    expect(screen.getByText('Saldo de cuenta', { selector: 'span' }).closest('article').textContent).toContain('120.000');
+    expect(screen.getByText('Cuotas para pagar').closest('article').textContent).toContain('Sin cuota abierta');
+    expect(screen.queryByTestId('checkout-dues')).toBeNull();
+    expect(screen.queryByText('Pago a cuenta')).toBeNull();
+  });
+
   it('mantiene visible un adicional del mes financiado y no lo incluye en el QR ordinario', () => {
     const current = fixture({ tennisPending: 0 });
     current.cuotaCategories = ['SOCIO FAMILIAR'];

@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
-import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useMemberDirectorySearch } from './useMemberDirectorySearch';
 import MemberLookupPanel from '../components/admin/MemberLookupPanel';
 import { repos } from '../data/bootstrap';
+import { publishMemberDataChange } from '../data/memberDataEvents';
 
-vi.mock('../data/bootstrap', () => ({ repos: { peekMembersDirectory: vi.fn(), searchMembersDirectory: vi.fn() } }));
+vi.mock('../data/bootstrap', () => ({ repos: { peekMembersDirectory: vi.fn(), searchMembersDirectory: vi.fn(), invalidateMemberSearchCache: vi.fn() } }));
 vi.mock('../lib/supabase', () => ({ isSupabaseConfigured: true }));
 beforeEach(() => vi.resetAllMocks());
 afterEach(cleanup);
@@ -21,8 +21,8 @@ it('busca también fuera de las primeras 80 fichas y conserva el resultado por t
 });
 
 function Results({ query, scope }) {
-  const { rows, error } = useMemberDirectorySearch(query, scope);
-  return <div>{error || rows.map(row => row.name).join(', ')}</div>;
+  const { rows, error, refresh } = useMemberDirectorySearch(query, scope);
+  return <div>{error || rows.map(row => row.name).join(', ')}<button onClick={refresh}>Actualizar</button></div>;
 }
 
 it('cancela la solicitud anterior y descarta su respuesta al cambiar de búsqueda o padrón', async () => {
@@ -46,4 +46,26 @@ it('usa el resultado guardado para la misma consulta y alcance sin esperar otra 
   expect(await screen.findByText('Ficha conocida')).toBeTruthy();
   expect(repos.peekMembersDirectory).toHaveBeenCalledWith('7712',{ scope:'reactivate',limit:40 });
   expect(repos.searchMembersDirectory).not.toHaveBeenCalled();
+});
+
+it('relee una búsqueda abierta sin cambiar el texto después de una corrección externa', async () => {
+  repos.searchMembersDirectory.mockResolvedValueOnce([{ name: 'Fernando - 583000' }])
+    .mockResolvedValueOnce([{ name: 'Fernando - 574000' }]);
+  render(<Results query="12811" scope="operational" />);
+  expect(await screen.findByText('Fernando - 583000')).toBeTruthy();
+  await act(async () => {
+    publishMemberDataChange('members', { new: { id: 'fernando', member_number: '12811' } });
+  });
+  expect(await screen.findByText('Fernando - 574000')).toBeTruthy();
+  expect(repos.searchMembersDirectory).toHaveBeenCalledTimes(2);
+});
+
+it('Actualizar invalida la caché antes de repetir la búsqueda', async () => {
+  repos.peekMembersDirectory.mockReturnValueOnce([{ name: 'Copia anterior' }]);
+  repos.searchMembersDirectory.mockResolvedValue([{ name: 'Ficha actual' }]);
+  render(<Results query="12811" scope="operational" />);
+  expect(await screen.findByText('Copia anterior')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Actualizar' }));
+  expect(repos.invalidateMemberSearchCache).toHaveBeenCalledTimes(1);
+  expect(await screen.findByText('Ficha actual')).toBeTruthy();
 });

@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { JOURNAL_PATCH_LIMIT, applyJournalPatch, clubLiveBucket, pullClubLiveBucket } from './clubLive';
+import { JOURNAL_PATCH_LIMIT, MEMBER_LIVE_TABLES, applyJournalPatch, clubLiveBucket, clubLiveTables, pullClubLiveBucket } from './clubLive';
 
 describe('clubLive', () => {
+  it('libro, períodos, ajustes y acuerdos avisan a las fichas y al portal', () => {
+    for (const table of ['fee_ledger_lines', 'member_dues_periods', 'member_payment_plans',
+      'member_dues_frozen_agreements', 'member_dues_frozen_periods', 'dues_period_adjustments']) {
+      expect(MEMBER_LIVE_TABLES).toContain(table);
+      expect(clubLiveTables()).toContain(table);
+      expect(clubLiveBucket(table)).toBe('own');
+    }
+  });
   it('agrupa la pileta, la caja y la cuota del socio', () => {
     expect(clubLiveBucket('pool_accesses')).toBe('pool');
     expect(clubLiveBucket('cash_movements')).toBe('cash');

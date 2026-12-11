@@ -10,12 +10,12 @@ import {
   filterFeeAccountLedger,
   formatFeeLedgerDate,
   liveFeeAccountLedgerLines,
-  mergeFeeLedgerLines,
   withLiveFeeAccountBalances,
 } from '../../domain/accounting/feeChartAccounts';
 import { PERIOD_STATUS, periodStatusLabel } from '../../domain/accounting/feeLedgerIntegrity';
 import { listFeeLedgerLines } from '../../data/repos';
 import { isSupabaseConfigured } from '../../lib/supabase';
+import { useMemberDataRevision } from '../../hooks/useMemberDataRevision';
 
 function feeLedgerRowStatus(row) {
   const source = String(row?.source || '');
@@ -103,7 +103,14 @@ export default function FeeChartAccountsPanel({
   const [catQuery, setCatQuery] = useState('');
   const [catOpen, setCatOpen] = useState(false);
   const [nameOpen, setNameOpen] = useState(false);
-  const [dbLines, setDbLines] = useState(null);
+  const [ledgerSnapshot, setLedgerSnapshot] = useState(null);
+  const [ledgerAttempt, setLedgerAttempt] = useState(0);
+  const memberRevision = useMemberDataRevision();
+  const currentLedger = ledgerSnapshot?.accountId === selected?.id
+    && ledgerSnapshot?.revision === memberRevision && ledgerSnapshot?.attempt === ledgerAttempt
+    ? ledgerSnapshot : null;
+  const dbLines = currentLedger?.lines || null;
+  const ledgerError = currentLedger?.error || '';
   const [saving, setSaving] = useState(false);
 
   const activeAccounts = useMemo(() => {
@@ -119,32 +126,33 @@ export default function FeeChartAccountsPanel({
 
   useEffect(() => {
     if (view !== 'ledger' || !selected?.id || !isSupabaseConfigured) {
-      setDbLines(null);
+      setLedgerSnapshot(null);
       return undefined;
     }
     let cancel = false;
-    setDbLines(null);
+    const request = { accountId: selected.id, revision: memberRevision, attempt: ledgerAttempt };
     listFeeLedgerLines(selected.id)
       .then((lines) => {
-        if (!cancel) setDbLines(lines || []);
+        if (!cancel) setLedgerSnapshot({ ...request, lines: lines || [] });
       })
-      .catch(() => {
-        if (!cancel) setDbLines([]);
+      .catch((error) => {
+        if (!cancel) setLedgerSnapshot({ ...request, error: error?.message || 'No se pudo actualizar la cuenta corriente.' });
       });
     return () => { cancel = true; };
-  }, [view, selected]);
+  }, [view, selected?.id, memberRevision, ledgerAttempt]);
 
   const liveLines = useMemo(
-    () => (selected ? liveFeeAccountLedgerLines(selected, members) : []),
+    () => (!isSupabaseConfigured && selected ? liveFeeAccountLedgerLines(selected, members) : []),
     [selected, members],
   );
 
   const ledgerAll = useMemo(() => {
     if (!selected) return [];
-    const posted = (dbLines || []).filter((line) => (
-      line.source === 'liquidation' || line.source === 'dues'
+    if (!isSupabaseConfigured) return liveLines;
+    return (dbLines || []).toSorted((a, b) => (
+      String(b.date || '').localeCompare(String(a.date || ''))
+      || String(a.memberNumber || '').localeCompare(String(b.memberNumber || ''))
     ));
-    return mergeFeeLedgerLines(liveLines, posted);
   }, [selected, liveLines, dbLines]);
 
   const ledgerRows = useMemo(
@@ -473,7 +481,9 @@ export default function FeeChartAccountsPanel({
               </div>
               <p className="fee-ledger-balance">
                 <small>Pendiente</small>
-                <strong>{fmt(totals.pending || painted.balance)}</strong>
+                <strong>{isSupabaseConfigured
+                  ? (dbLines === null ? '…' : fmt(totals.pending))
+                  : fmt(totals.pending || painted.balance)}</strong>
               </p>
             </div>
             <div className="fee-ledger-search">
@@ -528,9 +538,13 @@ export default function FeeChartAccountsPanel({
             </div>
           </section>
 
+          {ledgerError ? <p role="alert">{ledgerError}{' '}
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setLedgerAttempt(n => n + 1)}>Reintentar</button>
+          </p> : null}
           <div className="disc-pager">
             <span>
-              {isSupabaseConfigured && dbLines == null && ledgerRows.length === 0
+              {ledgerError ? 'Cuenta corriente sin actualizar'
+                : isSupabaseConfigured && dbLines == null && ledgerRows.length === 0
                 ? 'Cargando cuenta corriente…'
                 : ledgerRows.length === 0
                   ? 'No se encontraron resultados'

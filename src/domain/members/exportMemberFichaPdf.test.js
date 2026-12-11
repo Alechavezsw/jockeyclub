@@ -2,6 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { buildMemberFichaModel } from './exportMemberFichaPdf';
 
 describe('exportMemberFichaPdf', () => {
+  it('incluye el saldo registrado aunque el desglose mensual tenga otro importe', () => {
+    const model = buildMemberFichaModel({ memberId: '999001', tier: 'socio_familiar',
+      outstandingBalance: 574000, duesOpenPeriods: [{ dueOn: '2026-11-10', capital: 70000 }] },
+    { formatCurrency: value => String(value), asOf: new Date('2026-12-11T12:00:00Z') });
+    expect(model.rows).toContainEqual(['Saldo de cuenta', '574000']);
+  });
+
   it('arma la ficha con identidad, cuota y grupo familiar', () => {
     const model = buildMemberFichaModel({
       memberId: '101539',

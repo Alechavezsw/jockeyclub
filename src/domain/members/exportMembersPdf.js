@@ -8,10 +8,7 @@ import {
 import { getTierDisplayName } from './tiers';
 import { isFamilyDependent } from './households';
 import { todayAR } from '../../lib/arDate';
-import {
-  duesStandingDisplayAmount,
-  memberDuesStandingSummary,
-} from '../accounting/appMonthlyDebts';
+import { memberAccountBalance } from './memberAccountBalance';
 
 
 function formatMoney(amount) {
@@ -60,7 +57,7 @@ export function buildPadronPdfModel(members = []) {
     const familiar = isFamilyDependent(member);
     if (familiar) integrantes += 1;
     else titulares += 1;
-    return { member, role: familiar ? 'Grupo familiar' : 'Titular' };
+    return { member, role: familiar ? 'Grupo familiar' : 'Titular', balance: memberAccountBalance(member) };
   }).toSorted((a, b) => {
     if (a.role !== b.role) return a.role === 'Titular' ? -1 : 1;
     return String(a.member.name || '').localeCompare(b.member.name || '', 'es');
@@ -114,7 +111,7 @@ export async function exportMembersPdf(members = [], {
       m.phone || '—',
       m.email || '—',
       statusLabel(m.status),
-      duesStandingDisplayAmount(memberDuesStandingSummary(m), formatCurrency),
+      formatCurrency(row.balance),
     ];
   });
 

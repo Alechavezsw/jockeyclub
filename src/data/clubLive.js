@@ -1,8 +1,10 @@
+import { MEMBER_DATA_TABLES } from './memberDataEvents';
+
 /**
  * Qué tabla de Supabase refresca qué bloque de la app.
  * Solo tablas que ya están en la publicación supabase_realtime.
- * El padrón (members y cuotas) lo escucha members-live: releer miles de socios
- * en cada cobro se hace una sola vez, con su propia espera.
+ * La revisión de miembros avisa a las pantallas abiertas y agrupa la lectura
+ * del padrón: miles de socios se releen una sola vez, con su propia espera.
  */
 export const CLUB_LIVE_BUCKETS = {
   pool_accesses: 'pool',
@@ -28,20 +30,10 @@ export const CLUB_LIVE_BUCKETS = {
   alert_acknowledgements: 'alerts',
   employees: 'staff',
   employee_hr_records: 'staff',
-  member_payments: 'own',
-  dues_imputations: 'own',
-  member_dues_entries: 'own',
-  fee_period_closures: 'own',
-  members: 'own',
+  ...Object.fromEntries(MEMBER_DATA_TABLES.map(table => [table, 'own'])),
 };
 
-export const MEMBER_LIVE_TABLES = [
-  'members',
-  'member_payments',
-  'dues_imputations',
-  'member_dues_entries',
-  'fee_period_closures',
-];
+export const MEMBER_LIVE_TABLES = MEMBER_DATA_TABLES;
 
 export function clubLiveBucket(table) {
   return CLUB_LIVE_BUCKETS[table] || null;

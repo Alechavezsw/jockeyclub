@@ -5,6 +5,7 @@ import ConsultDuesDebtPanel from './ConsultDuesDebtPanel';
 import * as repos from '../../data/repos';
 import { downloadDuesDebtPdf } from '../../domain/accounting/exportDuesDebtPdf';
 import { setRuntimeTierCatalog } from '../../domain/members/tiers';
+import { publishMemberDataChange } from '../../data/memberDataEvents';
 
 vi.mock('../../lib/supabase', () => ({ isSupabaseConfigured: true, supabase: null }));
 vi.mock('../../data/snapshots', async importOriginal => ({
@@ -123,4 +124,40 @@ it('la consulta común permite ver el saldo sin ofrecer ajustes', async () => {
   await screen.findByRole('table');
   expect(screen.queryByRole('button', { name:'Purgar saldo histórico' })).toBeNull();
   expect(repos.prepareHistoricalPurge).not.toHaveBeenCalled();
+});
+
+it('actualiza la misma ficha al cambiar updatedAt y exporta los libros nuevos', async () => {
+  const props = { members: [directory], formatCurrency: String };
+  const view = render(<ConsultDuesDebtPanel {...props} />);
+  fireEvent.change(screen.getByLabelText(/Buscar socio/), { target: { value: directory.memberId } });
+  fireEvent.click(screen.getByRole('button', { name: /Socia de prueba/ }));
+  await screen.findByRole('table');
+  repos.getMember.mockResolvedValue({ ...directory, outstandingBalance: 0, duesOpenPeriods: [], paymentHistory: [] });
+  repos.listFeeLedgerLinesByMemberNumber.mockResolvedValue([]);
+  repos.listSettledSocialDueOns.mockResolvedValue(['2026-10-10', '2026-11-10', '2026-12-10']);
+  view.rerender(<ConsultDuesDebtPanel {...props} members={[{ ...directory, updatedAt: '2026-12-11T12:00:00Z' }]} />);
+  await screen.findByText('Estado operativo: Al día. Sin deuda de cuota social exigible.');
+  expect(repos.getMember).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole('table')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Descargar PDF' }));
+  expect(downloadDuesDebtPdf.mock.calls[0][0]).toMatchObject({
+    member: { outstandingBalance: 0, feeLedgerLines: [], duesPaymentPlan: null, frozenDuesAgreement: null },
+    debt: null,
+  });
+});
+
+it('una revisión de libros sin cambiar el saldo reemplaza la respuesta vacía y no inventa meses', async () => {
+  openAccount({ manageHistorical: true });
+  await screen.findByRole('table');
+  repos.getMember.mockResolvedValue({ ...directory, duesOpenPeriods: [], paymentHistory: [] });
+  repos.listFeeLedgerLinesByMemberNumber.mockResolvedValue([]);
+  publishMemberDataChange('member_dues_periods', { new: { member_id: directory.id } });
+  await waitFor(() => expect(repos.getMember).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.queryByText('Noviembre de 2026')).toBeNull());
+  expect(screen.queryByText('Diciembre de 2026')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Descargar PDF' }));
+  expect(downloadDuesDebtPdf.mock.calls[0][0]).toMatchObject({
+    member: { outstandingBalance: 185000, feeLedgerLines: [] },
+    debt: { months: [] },
+  });
 });

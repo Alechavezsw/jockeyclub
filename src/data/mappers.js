@@ -65,6 +65,7 @@ export function memberFromRow(row, payments = []) {
     ...meta,
     meta,
     id: row.id,
+    updatedAt: row.updated_at ?? row.updatedAt,
     memberId: row.member_number,
     name: row.full_name,
     phone: row.phone || '',

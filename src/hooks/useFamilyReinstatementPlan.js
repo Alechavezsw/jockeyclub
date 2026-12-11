@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import { repos } from '../data/bootstrap';
 import { isSupabaseConfigured } from '../lib/supabase';
+import { useMemberDataRevision } from './useMemberDataRevision';
 
 /** A failed read is different from a confirmed absence of a financing plan. */
 export function useFamilyReinstatementPlan(member, { enabled = true, reloadToken = 0 } = {}) {
+  const memberRevision = useMemberDataRevision(member);
   const memberId = member?.id || '';
   const fingerprint = JSON.stringify([memberId, member?.outstandingBalance, member?.updatedAt,
     member?.lastPaymentDate, member?.paymentHistory?.length, member?.paymentHistory?.[0]?.id]);
   const [version, setVersion] = useState(0);
-  const requestKey = JSON.stringify([fingerprint, version, reloadToken]);
+  const requestKey = JSON.stringify([fingerprint, memberRevision, version, reloadToken]);
   const [result, setResult] = useState({ memberId: '', plan: null, error: '', loading: false });
   const reload = useCallback(() => setVersion(value => value + 1), [setVersion]);
   useEffect(() => {

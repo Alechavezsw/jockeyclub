@@ -24,11 +24,6 @@ function documentLabel(member) {
   return nro ? `${tipo} ${nro}` : tipo;
 }
 
-function saldoValue(member) {
-  const standing = memberDuesStandingSummary(member);
-  return standing.clear ? 0 : (Number(standing.totalDebt) || 0);
-}
-
 /** Una baja sin deuda no está «Al día»: no abona cuota. */
 function cuotaLabel(member, standing, saldo) {
   if (saldo > 0) return standing.standing || 'Con deuda';
@@ -62,8 +57,8 @@ export function buildPadronExcelAoA(members = [], { tierCatalog } = {}) {
   const model = buildPadronPdfModel(members);
   const dataRows = model.rows.map((row, index) => {
     const m = row.member;
-    const standing = memberDuesStandingSummary(m);
-    const saldo = saldoValue(m);
+    const standing = memberDuesStandingSummary(m, { documentedOnly: true });
+    const saldo = row.balance;
     return [
       index + 1,
       m.name || '',

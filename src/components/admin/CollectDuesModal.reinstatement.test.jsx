@@ -79,7 +79,7 @@ describe('cobro ordinario con convenio vigente', () => {
     expect(screen.getByRole('checkbox', { name: /Febrero.*2026/ }).disabled).toBe(true);
     expect(screen.getByRole('checkbox', { name: /Febrero.*2026/ }).checked).toBe(false);
     const submit = screen.getByRole('button', { name: 'Acreditar efectivo' });
-    expect(submit.disabled).toBe(false);
+    await waitFor(() => expect(submit.disabled).toBe(false));
     fireEvent.click(submit);
     await waitFor(() => expect(onConfirm).toHaveBeenCalledOnce());
     expect(onConfirm.mock.calls[0][0]).toMatchObject({ amount: 70000, periodDueOns: ['2026-12-10'] });

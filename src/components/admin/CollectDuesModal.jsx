@@ -1,5 +1,6 @@
 import { memberTennisMpCheckout } from '../../domain/payments/portalCombinedCheckout';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemberDataRevision } from '../../hooks/useMemberDataRevision';
 import { useOptionalAuth } from '../../context/AuthContext';
 import { canBackdateDuesPayment } from '../../domain/auth/roles';
 import { X, Banknote, Landmark, QrCode, CreditCard, Upload, Copy, Check, Split, WalletCards, Wallet, ChevronDown } from 'lucide-react';
@@ -410,9 +411,15 @@ export default function CollectDuesModal({
   }, [paidOn]);
   const forcedTennis = String(chargeScope || '').trim().toLowerCase() === 'abono_tenis';
   const forcedSocial = ['social', 'cuota', 'quota'].includes(String(chargeScope || '').trim().toLowerCase());
+  const memberRevision = useMemberDataRevision(member);
+  const billingMember = billingAccountMember(member, members) || member;
+  const accountRevision = useMemberDataRevision(billingMember);
   const [liveMember, setLiveMember] = useState(member);
+  const [liveAccount, setLiveAccount] = useState(null);
   const [hydrating, setHydrating] = useState(Boolean(isSupabaseConfigured && member));
   const [agreementError, setAgreementError] = useState('');
+  const [refreshAttempt, setRefreshAttempt] = useState(0);
+  const [periodAdjustments, setPeriodAdjustments] = useState(null);
   const [includeSocial, setIncludeSocial] = useState(!forcedTennis);
   const [includeTennis, setIncludeTennis] = useState(forcedTennis);
   const [seededAttachment, setSeededAttachment] = useState(() => (
@@ -421,8 +428,9 @@ export default function CollectDuesModal({
   const [seedPreviewUrl, setSeedPreviewUrl] = useState(() => seedReceipt?.dataUrl || '');
 
   useEffect(() => {
-    setLiveMember(member);
     if (!member || !isSupabaseConfigured || previewAlta) {
+      setLiveMember(member);
+      setLiveAccount(null);
       setHydrating(false);
       return undefined;
     }
@@ -439,79 +447,54 @@ export default function CollectDuesModal({
         if (!full && number && typeof repos.getMemberByNumber === 'function') {
           full = await repos.getMemberByNumber(number, { withPayments: true });
         }
-        let ledgerLines = [];
-        if (number && typeof repos.listFeeLedgerLinesByMemberNumber === 'function') {
-          try {
-            ledgerLines = await repos.listFeeLedgerLinesByMemberNumber(number);
-          } catch {
-            ledgerLines = [];
-          }
+        const selected = full || member;
+        let account = billingAccountMember(selected, members) || selected;
+        if (account.id && account.id !== selected.id && typeof repos.getMember === 'function') {
+          account = await repos.getMember(account.id, { withPayments: true });
+          if (!account) throw new Error('No se encontró la ficha del titular.');
         }
-        let settledSocialDueOns = null;
-        const periodMemberId = full?.id || dbId;
-        if (periodMemberId && typeof repos.listSettledSocialDueOns === 'function') {
-          try {
-            settledSocialDueOns = await repos.listSettledSocialDueOns(periodMemberId);
-          } catch {
-            settledSocialDueOns = null;
-          }
+        const accountId = account.id;
+        const accountNumber = memberNumberOf(account) || account.memberId;
+        const [ledgerLines, settledSocialDueOns, agreement, duesPaymentPlan, adjustments] = await Promise.all([
+          accountNumber && typeof repos.listFeeLedgerLinesByMemberNumber === 'function'
+            ? repos.listFeeLedgerLinesByMemberNumber(accountNumber) : Promise.resolve(undefined),
+          accountId && typeof repos.listSettledSocialDueOns === 'function'
+            ? repos.listSettledSocialDueOns(accountId) : Promise.resolve(undefined),
+          accountId && typeof repos.listFrozenDuesAgreement === 'function'
+            ? repos.listFrozenDuesAgreement(accountId) : Promise.resolve(undefined),
+          accountId && typeof repos.listMemberPaymentPlan === 'function'
+            ? repos.listMemberPaymentPlan(accountId) : Promise.resolve(undefined),
+          accountId && typeof repos.listDuesPeriodAdjustments === 'function'
+            ? repos.listDuesPeriodAdjustments(accountId) : Promise.resolve(undefined),
+        ]);
+        if (!cancelled) {
+          setAgreementError('');
+          setPeriodAdjustments(Array.isArray(adjustments) ? adjustments : null);
+          setLiveMember(selected);
+          setLiveAccount({
+            ...account,
+            ...(Array.isArray(ledgerLines) ? { feeLedgerLines: ledgerLines } : {}),
+            ...(Array.isArray(settledSocialDueOns) ? { settledSocialDueOns } : {}),
+            ...(agreement !== undefined ? {
+              frozenDuesAgreement: agreement || null,
+              meta: { ...(account.meta || {}), frozenDuesAgreement: agreement || null },
+            } : {}),
+            ...(duesPaymentPlan !== undefined ? { duesPaymentPlan: duesPaymentPlan || null } : {}),
+          });
         }
-        let agreement = null;
-        let agreementFailed = '';
-        let duesPaymentPlan = null;
-        const agreementId = full?.id || dbId;
-        if (agreementId && typeof repos.listFrozenDuesAgreement === 'function') {
-          try {
-            agreement = await repos.listFrozenDuesAgreement(agreementId);
-          } catch (err) {
-            agreementFailed = err?.message || 'No se pudo leer el acuerdo de deuda histórica.';
-          }
-        }
-        if (agreementId && typeof repos.listMemberPaymentPlan === 'function') {
-          try {
-            duesPaymentPlan = await repos.listMemberPaymentPlan(agreementId);
-          } catch {
-            duesPaymentPlan = null;
-          }
-        }
-        if (!cancelled) setAgreementError(agreementFailed);
-        const withBooks = (base) => ({
-          ...base,
-          ...(ledgerLines.length ? { feeLedgerLines: ledgerLines } : {}),
-          ...(Array.isArray(settledSocialDueOns) ? { settledSocialDueOns } : {}),
-          ...(agreement ? { frozenDuesAgreement: agreement } : {}),
-          ...(duesPaymentPlan ? { duesPaymentPlan } : {}),
-        });
-        if (!cancelled && full) {
-          setLiveMember(withBooks(full));
-        } else if (!cancelled && (ledgerLines.length || agreement || settledSocialDueOns)) {
-          setLiveMember((prev) => withBooks(prev || member));
-        }
-      } catch {
-        /* se mantiene el miembro del padrón */
+      } catch (error) {
+        if (!cancelled) setAgreementError(error?.message || 'No se pudo actualizar la cuenta.');
       } finally {
         if (!cancelled) setHydrating(false);
       }
     })();
     return () => { cancelled = true; };
-  }, [member?.id, member?.memberId, previewAlta]);
+  }, [member?.id, member?.memberId, member?.updatedAt, memberRevision,
+    billingMember?.id, billingMember?.updatedAt, accountRevision, previewAlta, refreshAttempt]);
 
-  const accountRaw = billingAccountMember(liveMember, members) || liveMember;
+  const accountRaw = liveAccount || billingAccountMember(liveMember, members) || liveMember;
   const familyPlanState = useFamilyReinstatementPlan(accountRaw, { enabled: !previewAlta });
-  // Ajustes administrativos por período de la cuenta que paga (auditados en la base).
-  const [periodAdjustments, setPeriodAdjustments] = useState(null);
   const accountDbId = accountRaw?.id || null;
-  useEffect(() => {
-    setPeriodAdjustments(null);
-    if (!isSupabaseConfigured || !accountDbId || typeof repos.listDuesPeriodAdjustments !== 'function') {
-      return undefined;
-    }
-    let cancelled = false;
-    repos.listDuesPeriodAdjustments(accountDbId)
-      .then((rows) => { if (!cancelled) setPeriodAdjustments(rows || []); })
-      .catch(() => { if (!cancelled) setPeriodAdjustments([]); });
-    return () => { cancelled = true; };
-  }, [accountDbId]);
   const accountBase = useMemo(() => {
     if (!accountRaw) return accountRaw;
     const list = periodAdjustments ?? accountRaw.duesPeriodAdjustments;
@@ -539,11 +522,12 @@ export default function CollectDuesModal({
   // Los meses del recibo salen de estos libros; el registro debe validar con los mismos
   // (quien abre el modal cobra con la ficha del padrón, que no los trae).
   const collectionBooks = {
-    ...(Array.isArray(accountBase?.feeLedgerLines) && accountBase.feeLedgerLines.length
+    ...(Array.isArray(accountBase?.feeLedgerLines)
       ? { feeLedgerLines: accountBase.feeLedgerLines } : {}),
     ...(Array.isArray(accountBase?.settledSocialDueOns)
       ? { settledSocialDueOns: accountBase.settledSocialDueOns } : {}),
-    ...(accountBase?.frozenDuesAgreement ? { frozenDuesAgreement: accountBase.frozenDuesAgreement } : {}),
+    ...(accountBase && Object.hasOwn(accountBase, 'frozenDuesAgreement')
+      ? { frozenDuesAgreement: accountBase.frozenDuesAgreement } : {}),
   };
   const hasTennis = memberHasSeparableAddOn(account)
     || feeLedgerPendingCapital(account, { chargeScope: 'abono_tenis' }) > 0.009;
@@ -556,6 +540,7 @@ export default function CollectDuesModal({
     || (separable && includeSocial && !includeTennis);
   const duesExempt = !tennisOnly && isDuesExemptMember(account);
 
+  const scopeSeedRef = useRef('');
   useEffect(() => {
     if (forcedTennis) {
       setIncludeSocial(false);
@@ -568,6 +553,9 @@ export default function CollectDuesModal({
       return;
     }
     if (hydrating || !hasTennis) return;
+    const seedKey = `${account?.id || account?.memberId}|${forcedTennis}|${forcedSocial}|${seedRequestAmount || ''}`;
+    if (scopeSeedRef.current === seedKey) return;
+    scopeSeedRef.current = seedKey;
     const asked = seedRequestAmount != null && seedRequestAmount !== ''
       ? Number(seedRequestAmount) || parseAppPaymentAmountLabel(seedRequestAmount)
       : null;
@@ -616,7 +604,7 @@ export default function CollectDuesModal({
     const advance = tag(advanceSocialPeriodChoices(account, collectionDate), 'social', 'Adelanto');
     if (separable) {
       return [
-        ...tag(collectionPeriodChoices(account, collectionDate, { chargeScope: 'social' }), 'social', 'Cuota social'),
+        ...tag(collectionPeriodChoices(account, collectionDate, { chargeScope: 'social', documentedOnly: isSupabaseConfigured }), 'social', 'Cuota social'),
         ...advance,
         ...tag(collectionTennisPeriodChoices(account, collectionDate, {
           monthlyAmount: tennisMonthlyAmount,
@@ -626,7 +614,7 @@ export default function CollectDuesModal({
     if (socialOnly) {
       return [
         ...tag(
-          collectionPeriodChoices(account, collectionDate, { chargeScope: 'social' }),
+          collectionPeriodChoices(account, collectionDate, { chargeScope: 'social', documentedOnly: isSupabaseConfigured }),
           'social',
           separable ? 'Cuota social' : '',
         ),
@@ -634,7 +622,7 @@ export default function CollectDuesModal({
       ];
     }
     return [
-      ...tag(collectionPeriodChoices(account, collectionDate, { chargeScope: 'social' }), 'social', ''),
+      ...tag(collectionPeriodChoices(account, collectionDate, { chargeScope: 'social', documentedOnly: isSupabaseConfigured }), 'social', ''),
       ...advance,
     ];
   }, [
@@ -671,9 +659,8 @@ export default function CollectDuesModal({
     account?.meta?.feeLedgerAdminReconcile,
     account?.meta?.feeLedgerAdminPartialReconcile,
     account?.duesPeriodAdjustments,
-    account?.frozenDuesAgreement?.id,
-    account?.frozenDuesAgreement?.remainingAmount,
-    account?.frozenDuesAgreement?.periods?.length,
+    account?.duesPaymentPlan,
+    account?.frozenDuesAgreement,
   ]);
   const collectionHeldRows = periodChoices.filter(row => row.reinstatementCollectionHold);
   const choiceKey = periodChoices.filter(row => !row.reinstatementCollectionHold).map((row) => row.selectKey || row.dueOn).join('|');
@@ -686,6 +673,7 @@ export default function CollectDuesModal({
     .map((row) => row.selectKey || row.dueOn).join('|');
   const owedChoiceKey = [owedSocialChoiceKey, owedTennisChoiceKey].filter(Boolean).join('|');
   const [selectedDueOns, setSelectedDueOns] = useState([]);
+  const selectionSeedRef = useRef('');
   const [method, setMethod] = useState(() => {
     const seed = String(initialMethod || '').toLowerCase();
     if (seed === 'transferencia' || seed === 'debito' || seed === 'tarjeta' || seed === 'pos' || seed === 'efectivo') {
@@ -706,10 +694,14 @@ export default function CollectDuesModal({
     .filter(Boolean)
     .join('|');
   useEffect(() => {
-    if (!choiceKey) {
-      setSelectedDueOns([]);
+    if (hydrating || (!tennisOnly && !familyPlanState.ready)) return;
+    const selectionKey = `${account?.id || account?.memberId}|${seedPeriodKey}`;
+    if (selectionSeedRef.current === selectionKey) {
+      const eligible = new Set(choiceKey ? choiceKey.split('|') : []);
+      setSelectedDueOns(current => current.filter(key => eligible.has(key)));
       return;
     }
+    selectionSeedRef.current = selectionKey;
     const seedDue = new Set(seedPeriodKey ? seedPeriodKey.split('|') : []);
     if (seedDue.size) {
       const matched = choiceKey.split('|').filter((key) => {
@@ -722,7 +714,8 @@ export default function CollectDuesModal({
       return;
     }
     setSelectedDueOns(owedChoiceKey ? owedChoiceKey.split('|') : []);
-  }, [choiceKey, owedChoiceKey, seedPeriodKey]);
+  }, [choiceKey, owedChoiceKey, seedPeriodKey, account?.id, account?.memberId,
+    hydrating, tennisOnly, familyPlanState.ready]);
 
   useEffect(() => {
     const seed = String(initialMethod || '').toLowerCase();
@@ -750,7 +743,6 @@ export default function CollectDuesModal({
         row.kind !== 'advance' && wanted.has(String(row.dueOn || '').slice(0, 10))
       ));
     }
-    if (!selectedDueOns.length) return eligible.filter((row) => row.kind !== 'advance');
     return eligible.filter((row) => selectedDueOns.includes(row.selectKey || String(row.dueOn).slice(0, 10)));
   }, [periodChoices, selectedDueOns, noticeBlocked, seedPeriodKey]);
   const selectedSocialDueOns = useMemo(
@@ -771,6 +763,10 @@ export default function CollectDuesModal({
   const mpScope = selectedTennisOnly ? 'abono_tenis'
     : selectedTennisDueOns.length && selectedSocialDueOns.length ? 'social_tenis' : 'cuota_social';
   const split = useMemo(() => {
+    if (!selectedRows.length && periodChoices.some(row => row.kind !== 'advance')) {
+      return { quota: 0, surcharge: 0, gross: 0, creditApplied: 0, cash: 0, leftover: 0,
+        periods: [], choices: periodChoices, clear: false };
+    }
     if (separable && (selectedSocialDueOns.length || selectedTennisDueOns.length)) {
       const socialPrev = selectedSocialDueOns.length
         ? collectionPreview(account, collectionDate, {
@@ -986,10 +982,14 @@ export default function CollectDuesModal({
     [receiptParse, periodChoices],
   );
   const receiptMonthKey = !seedPeriodKey && receiptMonthMatch?.ok ? receiptMonthMatch.dueOns.join('|') : '';
+  const receiptSelectionRef = useRef(null);
   useEffect(() => {
-    if (!receiptMonthKey) return;
+    if (!receiptMonthKey || hydrating) return;
+    const previous = receiptSelectionRef.current;
+    if (previous?.receipt === receiptParse && previous?.key === receiptMonthKey) return;
+    receiptSelectionRef.current = { receipt: receiptParse, key: receiptMonthKey };
     setSelectedDueOns(receiptMonthKey.split('|'));
-  }, [receiptMonthKey]);
+  }, [receiptMonthKey, receiptParse, hydrating]);
   const canPickMonths = periodChoices.length > 1 || separable;
   const needsReceipt = duesMethodNeedsReceipt(method);
   const isMixed = method === 'mixto';
@@ -1295,6 +1295,7 @@ export default function CollectDuesModal({
   };
 
   const handleConfirm = async () => {
+    if (hydrating || collectionBlocked) return;
     if (noticeBlocked) {
       setError('Este aviso no coincide con los meses cobrables. No se imputa.');
       return;
@@ -1799,8 +1800,9 @@ export default function CollectDuesModal({
         ) : null}
 
         {agreementError ? (
-          <p style={{ margin: '0 0 1rem', fontSize: '0.85rem', color: 'var(--danger, #b42318)' }}>
-            {agreementError} El cobro queda frenado hasta leer el acuerdo.
+          <p role="alert" style={{ margin: '0 0 1rem', fontSize: '0.85rem', color: 'var(--danger, #b42318)' }}>
+            {agreementError} Es necesario actualizar la cuenta antes de cobrar.{' '}
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRefreshAttempt(n => n + 1)}>Volver a consultar la cuenta</button>
           </p>
         ) : null}
 
@@ -2919,6 +2921,7 @@ export default function CollectDuesModal({
                 || readingReceipt
                 || mixReading
                 || (!periodChoices.length)
+                || (!isOnAccount && !selectedRows.length)
                 || (isOnAccount ? !(onAccountAmount > 0.009) : (!selectedDueOns.length && !periodChoices.length))
                 || (isOnAccount && discountOver)
                 || (acceptsMixedAmount && (!(amount > 0.009) || amount > quotedAmount + 0.009 || discountOver))

@@ -31,6 +31,9 @@ import { livePadronBajas, membershipMoveExportRows, membershipMovesSeed } from '
 import { exportBajasLicenciasExcel, exportBajasLicenciasPdf } from '../../domain/members/exportBajasLicencias';
 import { supplierRunningBalance } from '../../domain/accounting/suppliers';
 import { useSnapshotSeed } from '../../hooks/useSnapshots';
+import { isSupabaseConfigured } from '../../lib/supabase';
+import { repos } from '../../data/bootstrap';
+import { attachHouseholdToMembers } from '../../domain/members/households';
 
 const SECTIONS = [
   { id: 'resumen', label: 'Resumen' },
@@ -297,11 +300,20 @@ export default function ReportsTab({
     );
   };
 
-  const handleExportMembersCSV = () => {
+  const currentMembersForReport = async () => {
+    if (!isSupabaseConfigured) return members;
+    repos.invalidateMembersListCache();
+    return attachHouseholdToMembers((await repos.listMembers()) || []);
+  };
+
+  const handleExportMembersCSV = async () => {
+    let current;
+    try { current = await currentMembersForReport(); }
+    catch (err) { fail(err, 'No se pudo actualizar el padrón para exportar.'); return; }
     downloadCsv(
       `jockey_club_padron_socios_${stampDate()}.csv`,
       ['Nombre', 'Credencial ID', 'Celular', 'Email', 'Categoria', 'Antigüedad', 'Estado', 'Saldo Deuda', 'Adherentes'],
-      members.map((mem) => [
+      current.map((mem) => [
         mem.name,
         mem.memberId,
         mem.phone || '',
@@ -372,8 +384,11 @@ export default function ReportsTab({
     );
   };
 
-  const handleExportDebtorsCSV = () => {
-    const debtors = members.filter((mem) => !isDuesExemptMember(mem) && (Number(mem.outstandingBalance) || 0) > 0);
+  const handleExportDebtorsCSV = async () => {
+    let current;
+    try { current = await currentMembersForReport(); }
+    catch (err) { fail(err, 'No se pudo actualizar la deuda para exportar.'); return; }
+    const debtors = current.filter((mem) => !isDuesExemptMember(mem) && (Number(mem.outstandingBalance) || 0) > 0);
     downloadCsv(
       `jockey_club_deudores_${stampDate()}.csv`,
       ['Nombre', 'Credencial', 'Categoria', 'Telefono', 'Saldo', 'Estado'],
@@ -642,17 +657,23 @@ export default function ReportsTab({
     );
   };
 
-  const handleExportMembersPDF = () => {
-    void exportMembersPdf(filterOperationalMembers(members), { formatCurrency, filterLabel: 'Padrón completo' }).catch((err) => fail(err, 'No se pudo generar el PDF del padrón.'));
+  const handleExportMembersPDF = async () => {
+    try {
+      const current = await currentMembersForReport();
+      await exportMembersPdf(filterOperationalMembers(current), { formatCurrency, filterLabel: 'Padrón completo' });
+    } catch (err) { fail(err, 'No se pudo generar el PDF del padrón.'); }
   };
 
-  const handleExportDebtorsPDF = () => {
-    const debtors = filterOperationalMembers(members).filter((mem) => !isDuesExemptMember(mem) && (Number(mem.outstandingBalance) || 0) > 0);
-    void exportMembersPdf(debtors, {
-      formatCurrency,
-      filterLabel: 'Deudores',
-      fileName: `jockey_club_deudores_${stampDate()}.pdf`,
-    }).catch((err) => fail(err, 'No se pudo generar el PDF de deudores.'));
+  const handleExportDebtorsPDF = async () => {
+    try {
+      const current = await currentMembersForReport();
+      const debtors = filterOperationalMembers(current).filter((mem) => !isDuesExemptMember(mem) && (Number(mem.outstandingBalance) || 0) > 0);
+      await exportMembersPdf(debtors, {
+        formatCurrency,
+        filterLabel: 'Deudores',
+        fileName: `jockey_club_deudores_${stampDate()}.pdf`,
+      });
+    } catch (err) { fail(err, 'No se pudo generar el PDF de deudores.'); }
   };
 
   const handleExportJournalPDF = () => {
