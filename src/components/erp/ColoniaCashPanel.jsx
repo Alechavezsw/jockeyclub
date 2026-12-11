@@ -169,7 +169,7 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
       setPayments(p || []);
       setFamily(order);
       setHeld(reconciliation);
-      setAmount(String(quoteColoniaOpenDue({charges:nextCharges, payments:p, season:seasons.find((s) => s.id === row.season_id), planKey:plan}).payable || ''));
+      setAmount(String(quoteColoniaOpenDue({charges:nextCharges, payments:p, season:seasons.find((s) => s.id === row.season_id), planKey:plan, enrolledOn:fresh.created_at || fresh.createdAt}).payable || ''));
     } catch (err) {
       if (request !== accountRequest.current) return;
       setAccountError(err?.message || 'No se pudo abrir la cuenta de Colonia.');
@@ -201,7 +201,7 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
   }
 
   const due = quoteColoniaOpenDue({charges, payments, season:seasons.find((s) => s.id === selected?.season_id),
-    planKey:selected?.plan_key});
+    planKey:selected?.plan_key, enrolledOn:selected?.created_at || selected?.createdAt});
   function chooseScope(scope, value) {
     setPayScope(scope);
     setAmount(String(value + (scope === 'inscripcion' ? 0 : due.interest)));
@@ -247,7 +247,7 @@ export default function ColoniaCashPanel({ roles = [], role, operatorName = '', 
         if(row.concept==='colonia_interes'||row.open<=0||left<=0) continue;
         if(payScope==='inscripcion' && row.concept!=='colonia_inscripcion') continue;
         if(payScope==='plan' && row.concept==='colonia_inscripcion') continue;
-        const surcharge=row.concept==='colonia_cuota' && selected.plan_key==='cuota'?coloniaCuotaInterest(row.open,row.month,undefined,seasons.find(s=>s.id===selected.season_id)):0;
+        const surcharge=row.concept==='colonia_cuota' && selected.plan_key==='cuota'?coloniaCuotaInterest(row.open,row.month,undefined,seasons.find(s=>s.id===selected.season_id),selected.created_at || selected.createdAt):0;
         const full=moneyArs(row.open+surcharge);
         if(surcharge>0 && left<full-0.009) throw new Error('La cuota vencida debe cobrarse completa con su recargo.');
         interest=moneyArs(interest+surcharge);

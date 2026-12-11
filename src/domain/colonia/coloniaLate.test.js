@@ -119,6 +119,27 @@ describe('interés de la cuota de Colonia', () => {
     expect(onTime.total).toBe(200000);
   });
 
+  it('un alta nueva después del día 10 no nace con mora y conserva la tarifa mensual', () => {
+    const quote = coloniaEnrollPayChoices({
+      planKey: 'cuota', memberKind: 'no_socio', pupilCount: 1,
+      tariffs: COLONIA_OFFICIAL_TARIFFS_2026_2027, paidOn: '2026-12-11', season,
+    });
+    expect(quote).toMatchObject({ inscription: 50000, planCapital: 180000, interest: 0, total: 230000 });
+    expect(quote.choices.map(row => row.amount)).toEqual([230000, 50000, 180000]);
+    const charges = [
+      { id: 'i', concept: 'colonia_inscripcion', amount: 50000, created_at: '2026-12-11T14:52:00Z' },
+      { id: 'd', concept: 'colonia_cuota', amount: 180000, note: 'Cuota 2026-12' },
+    ];
+    const payments = [{ amount: 50000, status: 'confirmed', meta: { appliesTo: ['i'] } }];
+    const args = { charges, payments, season, planKey: 'cuota', enrolledOn: '2026-12-11T14:52:00Z' };
+    expect(quoteColoniaOpenDue({ ...args, paidOn: '2026-12-11' })).toMatchObject({ interest: 0, payable: 180000 });
+    expect(quoteColoniaOpenDue({ ...args, paidOn: '2026-12-31' })).toMatchObject({ interest: 0, payable: 180000 });
+    expect(quoteColoniaOpenDue({ ...args, paidOn: '2027-01-01' })).toMatchObject({ interest: 27000, payable: 207000 });
+    expect(quoteColoniaOpenDue({ ...args, enrolledOn: '2026-12-09', paidOn: '2026-12-11' })).toMatchObject({ interest: 27000, payable: 207000 });
+    expect(coloniaCuotaInterest(180000, '2027-01', '2027-01-11', season, '2026-12-11')).toBe(27000);
+    expect(coloniaCuotaInterest(180000, '2026-12', '2026-12-11', season, '2026-12-11T01:00:00Z')).toBe(27000);
+  });
+
   it('temporada y cuarto hermano no llevan el interés de la cuota', () => {
     const temporada = quoteColoniaEnrollmentDue({
       planKey: 'temporada',

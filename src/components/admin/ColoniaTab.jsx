@@ -586,6 +586,7 @@ export default function ColoniaTab({
     paidOn: todayIso(),
     season: season || COLONIA_SEASON_2026_2027,
     planKey: selectedEnrollment?.plan_key || selectedEnrollment?.planKey,
+    enrolledOn: selectedEnrollment?.created_at || selectedEnrollment?.createdAt,
   }), [charges, payments, season, selectedEnrollment]);
   const fichaDue = Math.max(0, (Number(accountSummary.balanceDue) || 0) - (Number(accountSummary.pendingConfirmation) || 0));
   const fichaInscriptionDue = Math.max(0, Number(fichaScopes.inscriptionOpen) || 0);
@@ -601,9 +602,9 @@ export default function ColoniaTab({
     const capital = Math.max(0, Number(first?.open) || 0);
     if (!(capital > 0)) return null;
     const monthKey = first?.month || openDue.monthKey;
-    const interest = coloniaCuotaInterest(capital, monthKey, todayIso(), season || COLONIA_SEASON_2026_2027);
+    const interest = coloniaCuotaInterest(capital, monthKey, todayIso(), season || COLONIA_SEASON_2026_2027, selectedEnrollment?.created_at || selectedEnrollment?.createdAt);
     return { capital, interest, total: capital + interest };
-  }, [fichaOpenCuotas, openDue.monthKey, season]);
+  }, [fichaOpenCuotas, openDue.monthKey, season, selectedEnrollment]);
   const fichaPayable = fichaDue + fichaLateInterest;
   const fichaReview = useMemo(
     () => coloniaPaymentsToComplete(payments, selectedEnrollment ? [selectedEnrollment] : []),
