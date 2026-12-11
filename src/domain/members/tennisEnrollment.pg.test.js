@@ -9,21 +9,27 @@ const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const migration = name => read(`../../../supabase/migrations/${name}.sql`);
 const enrollmentSql = migration('20261211150318_tenis_portal_y_altas');
 const enrollmentChargeSql = migration('20261211154149_tenis_alta_marca_cargo_inicial');
-const admin = { id: randomUUID(), capabilities: ['members.read', 'members.write'] };
-const reader = { id: randomUUID(), capabilities: ['members.read'] };
-const cashier = { id: randomUUID(), capabilities: ['members.read', 'payments.write'] };
+const readPermissionsSql = migration('20261211155853_tenis_lectura_permisos_existentes');
+const admin = { id: randomUUID(), role: 'superadmin' };
+const reader = { id: randomUUID(), role: 'accountant' };
+const cashier = { id: randomUUID(), role: 'cashier' };
 const tariff = [{ id: 'abono_tenis', name: 'ABONO TENIS', monthlyDues: 12000, isActive: true }];
 let db;
 let sequence = 0;
 const query = (sql, values) => db.pool.query(sql, values);
 
 async function asActor(actor, callback, role = 'authenticated') {
+  if (actor?.id) {
+    await query('insert into public.profiles(id,role) values($1,$2) on conflict(id) do nothing',
+      [actor.id, actor.role || 'member']);
+    if (actor.additionalRoles?.length) await query(`insert into public.profile_roles(profile_id,role_key)
+      select $1,unnest($2::text[]) on conflict(profile_id,role_key) do nothing`, [actor.id, actor.additionalRoles]);
+  }
   const client = await db.pool.connect();
   try {
     await client.query('begin');
     await client.query(`set local role ${role === 'anon' ? 'anon' : 'authenticated'}`);
-    await client.query("select set_config('request.jwt.claim.sub',$1,true), set_config('tennis_test.capabilities',$2,true)",
-      [actor?.id || '', (actor?.capabilities || []).join(',')]);
+    await client.query("select set_config('request.jwt.claim.sub',$1,true)", [actor?.id || '']);
     const result = await callback(client);
     await client.query('commit');
     return result;
@@ -108,17 +114,21 @@ beforeAll(async () => {
     create schema auth;
     create function auth.uid() returns uuid language sql stable as
       $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
-    create function public.has_capability(p_capability text) returns boolean language sql stable as
-      $$ select p_capability=any(string_to_array(coalesce(current_setting('tennis_test.capabilities',true),''),',')) $$;
     create or replace function public.club_today() returns date language sql stable as $$ select date '2026-12-11' $$;
     grant usage on schema auth to authenticated;
+  `);
+  await query(read('./fixtures/tennisPermissionFunctions.sql'));
+  await query(`
     alter table public.fee_ledger_lines enable row level security;
     create policy staff_ledger on public.fee_ledger_lines for select to authenticated
-      using(public.has_capability('members.read'));
+      using(public.has_accounting_access() or public.has_admin_access()
+        or public.user_has_role('admin_employee') or public.user_has_role('pool_operator'));
+    create policy liquidator_ledger on public.fee_ledger_lines for all to authenticated
+      using(public.has_capability('dues.liquidate')) with check(public.has_capability('dues.liquidate'));
     grant select on public.fee_ledger_lines to authenticated;
     alter table public.members enable row level security;
     create policy own_member on public.members for select to authenticated
-      using(profile_id=auth.uid() or public.has_capability('members.read'));
+      using(profile_id=auth.uid() or public.has_staff_access());
     grant select on public.members to authenticated;
   `);
   await query('insert into public.app_settings(key,value) values($1,$2)', ['member_tiers', JSON.stringify(tariff)]);
@@ -136,6 +146,7 @@ beforeAll(async () => {
     for each row execute function public.keep_member_dues_balance()`);
   await query(enrollmentSql);
   await query(enrollmentChargeSql);
+  await query(readPermissionsSql);
 }, 120000);
 afterAll(async () => { if (db) await stopEmbeddedPostgres(db); }, 60000);
 
@@ -151,7 +162,7 @@ describe('Portal: lectura autorizada del auxiliar de cuotas', () => {
     expect(lines.every(line => line.member_number === own.member_number)).toBe(true);
   });
 
-  it('no amplía acceso a otro socio o familiar y permite consultar al personal con members.read', async () => {
+  it('no amplía acceso a otro socio o familiar y permite consultar a Contaduría', async () => {
     const principal = await member();
     const dependent = await member({ meta: { familyPrincipalNumber: principal.member_number } });
     await expect(ledger(dependent, { id: principal.profile_id })).rejects.toHaveProperty('code', '42501');
@@ -161,7 +172,7 @@ describe('Portal: lectura autorizada del auxiliar de cuotas', () => {
 
   it('requiere sesión y no concede acceso al esquema privado previo ni a anónimos', async () => {
     const own = await member();
-    await expect(ledger(own, { capabilities: ['members.read'] })).rejects.toHaveProperty('code', '42501');
+    await expect(ledger(own, { role: 'superadmin' })).rejects.toHaveProperty('code', '42501');
     await expect(asActor(null, client => client.query('select * from public.list_member_fee_ledger_lines($1)',
       [own.member_number]), 'anon')).rejects.toHaveProperty('code', '42501');
     const grants = (await query(`select
@@ -174,6 +185,31 @@ describe('Portal: lectura autorizada del auxiliar de cuotas', () => {
 });
 
 describe('Padrón de tenis: cuentas vigentes respaldadas por el auxiliar', () => {
+  it.each(['superadmin', 'admin', 'admin_employee', 'accountant', 'cashier', 'gate_operator', 'pool_operator'])(
+    'el rol real %s conserva acceso al auxiliar sin un permiso members.read ficticio', async role => {
+      const own = await member({ tennis: { pending: 12000 } });
+      const actor = { id: randomUUID(), role };
+      const checks = await asActor(actor, async client => (await client.query(`select
+        public.has_capability('members.read') as invented_permission,
+        public.has_staff_access() as staff,
+        (select count(*)::int from public.fee_ledger_lines where member_number=$1) as table_lines`,
+      [own.member_number])).rows[0]);
+      expect(checks).toEqual({ invented_permission: false, staff: true, table_lines: 2 });
+      expect(await ledger(own, actor)).toHaveLength(2);
+      expect((await tennisAccounts(actor)).map(account => account.member_id)).toContain(own.id);
+    },
+  );
+
+  it('respeta un rol adicional activo y su revocación igual que las políticas del auxiliar', async () => {
+    const own = await member({ tennis: { pending: 12000 } });
+    const actor = { id: randomUUID(), role: 'member', additionalRoles: ['accountant'] };
+    expect(await ledger(own, actor)).toHaveLength(2);
+    expect((await tennisAccounts(actor)).map(account => account.member_id)).toContain(own.id);
+    await query('update public.profile_roles set revoked_at=now() where profile_id=$1', [actor.id]);
+    await expect(ledger(own, actor)).rejects.toHaveProperty('code', '42501');
+    await expect(tennisAccounts(actor)).rejects.toHaveProperty('code', '42501');
+  });
+
   it('incluye cargos pendientes y pagados sin categoría, y una suscripción sin cargos', async () => {
     const pending = await member({ tennis: { pending: 3500 }, meta: { tennisBillingOwner: 'member' } });
     const paid = await member({ tennis: { pending: 0 } });
@@ -201,10 +237,14 @@ describe('Padrón de tenis: cuentas vigentes respaldadas por el auxiliar', () =>
 
   it.each([
     ['socio', { id: randomUUID() }],
-    ['permiso de escritura sin lectura', { id: randomUUID(), capabilities: ['members.write'] }],
-    ['sin sesión', { capabilities: ['members.read'] }],
+    ['personal general', { id: randomUUID(), role: 'staff' }],
+    ['Recursos Humanos', { id: randomUUID(), role: 'hr' }],
+    ['docente', { id: randomUUID(), role: 'teacher' }],
+    ['sin sesión', { role: 'superadmin' }],
   ])('deniega el padrón a %s también al llamar al auxiliar privado', async (_label, actor) => {
+    const other = await member();
     await expect(tennisAccounts(actor)).rejects.toHaveProperty('code', '42501');
+    await expect(ledger(other, actor)).rejects.toHaveProperty('code', '42501');
     await expect(asActor(actor, client => client.query('select * from member_api_private.list_tennis_member_accounts()')))
       .rejects.toHaveProperty('code', '42501');
   });
@@ -258,7 +298,7 @@ describe('Alta de tenis: libro propio, permisos e idempotencia', () => {
   });
 
   it.each([
-    ['solo lectura', reader], ['cajero', cashier], ['socio', { id: randomUUID() }], ['sin sesión', { capabilities: ['members.write'] }],
+    ['solo lectura', reader], ['cajero', cashier], ['socio', { id: randomUUID() }], ['sin sesión', { role: 'superadmin' }],
   ])('rechaza un alta de %s sin modificar la ficha ni el libro', async (_label, actor) => {
     const own = await member();
     const before = await state(own.id);
@@ -519,7 +559,7 @@ describe('Alta de tenis: libro propio, permisos e idempotencia', () => {
 });
 
 describe('Alta y cobro de tenis en la ficha del integrante', () => {
-  const collector = { id: randomUUID(), capabilities: ['members.read', 'payments.collect'] };
+  const collector = { id: randomUUID(), role: 'cashier' };
   const payload = (amount, method = 'efectivo') => ({
     method, paidAt: '2026-12-11', concept: 'Abono tenis · diciembre 2026',
     chargeScope: 'abono_tenis', dueOns: ['2026-12-10'],
@@ -538,7 +578,6 @@ describe('Alta y cobro de tenis en la ficha del integrante', () => {
 
   beforeAll(async () => {
     await query(`
-      create function public.user_has_role(text) returns boolean language sql stable as $$ select false $$;
       create function app_private.reinstatement_remaining(uuid) returns numeric language sql stable as $$ select 0::numeric $$;
       create function app_private.social_recovery_tracked(jsonb) returns boolean language sql stable as $$ select false $$;
       create function app_private.social_recovery_period_blocked(jsonb,date) returns boolean language sql stable as $$ select false $$;
@@ -576,6 +615,7 @@ describe('Alta y cobro de tenis en la ficha del integrante', () => {
     // Aplicar el parche nuevo después de reconstruir la versión de main.
     await query(enrollmentSql);
     await query(enrollmentChargeSql);
+    await query(readPermissionsSql);
     await query(`create trigger tennis_test_payment_posts after insert on public.member_payments
       for each row execute function public.member_payment_posts_dues();
       revoke all on function public.registrar_cobro(uuid,numeric,jsonb,text) from public,anon;
