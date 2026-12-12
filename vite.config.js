@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import { withFiestasShareHead } from './src/domain/fiestas/shareMeta.js'
 
 // /powerpoint es una página estática (public/powerpoint/index.html), no una ruta de la app.
 // En producción lo resuelve vercel.json; acá hace lo mismo en dev y en preview.
@@ -15,9 +16,26 @@ const powerpointRoute = () => {
   }
 }
 
+// /fiestas se comparte en redes: los lectores de enlaces no ejecutan JS, así que esa ruta sale de
+// fiestas.html (index.html con su título, descripción e imagen). En el build se emite el archivo
+// (vercel.json manda /fiestas ahí); en dev, el index.html que se sirve para /fiestas ya trae el <head>.
+const fiestasSharePage = () => ({
+  name: 'fiestas-share-page',
+  enforce: 'post',
+  transformIndexHtml(html, ctx) {
+    if (/^\/fiestas\/?(\?.*)?$/.test(ctx.originalUrl || '')) return withFiestasShareHead(html)
+    return html
+  },
+  generateBundle(_options, bundle) {
+    const index = bundle['index.html']
+    if (!index) return
+    this.emitFile({ type: 'asset', fileName: 'fiestas.html', source: withFiestasShareHead(String(index.source)) })
+  },
+})
+
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), powerpointRoute()],
+  plugins: [react(), powerpointRoute(), fiestasSharePage()],
   build: {
     rolldownOptions: {
       output: {

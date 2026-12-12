@@ -7,6 +7,7 @@ import {
   formatZonePrice,
   lowestZonePrice,
 } from '../domain/fiestas/publicZones';
+import { FIESTAS_SHARE } from '../domain/fiestas/shareMeta';
 import './fiestasPublic.css';
 
 /**
@@ -20,6 +21,13 @@ export default function FiestasPublicView() {
 
   // Desde el inicio del socio se llega con la página bajada: arranca arriba.
   useEffect(() => { window.scrollTo(0, 0); }, []);
+
+  // Si se llega desde la app (sin recargar), la pestaña también dice de qué se trata.
+  useEffect(() => {
+    const before = document.title;
+    document.title = FIESTAS_SHARE.title;
+    return () => { document.title = before; };
+  }, []);
 
   // Elegida desde la lista: sube al mapa para ver cómo la encuadra.
   const pickFromList = (code) => {
