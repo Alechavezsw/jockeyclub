@@ -82,6 +82,31 @@ export function accessDuesDebt(member, members = [], { today = new Date() } = {}
     hasReinstatementHold: holdAmount > 0, currentMonthOnly: socialOwed > 0 && !hasDebt };
 }
 
+/**
+ * Excepción de ingreso individual registrada por Administración en la ficha del
+ * titular. No exime cuotas ni modifica la cotización de cobros. Solo se utiliza
+ * con la lectura de puerta actual y para los períodos expresamente autorizados.
+ */
+export function individualAdmissionException(member, { today = new Date(), members = [] } = {}) {
+  const day = todayAR(today);
+  const holder = accountHolderOf(member, members);
+  if (!member?.id || !isFamilyDependent(member) || !isOperationalMember(member, day)
+    || !isOperationalMember(holder, day) || familyPrincipalOf(member) !== memberNumberOf(holder)
+    || !Array.isArray(holder?.gateSocialPeriods) || !Array.isArray(holder?.verifiedGateAdmissionExceptions)) return false;
+  const blocking = holder.gateSocialPeriods.filter(row => Number(row.capital) > 0.009
+    && (row.kind === 'reinstatement_hold' || String(row.dueOn).slice(0, 10) < day));
+  if (!blocking.length || blocking.some(row => !['cuota_social', 'social'].includes(row.kind))) return false;
+  return holder.verifiedGateAdmissionExceptions.some(grant =>
+    grant?.memberId === member.id && String(grant.memberNumber) === memberNumberOf(member)
+    && grant.holderId === holder.id && !grant.revokedAt
+    && /^\d{4}-\d{2}-\d{2}$/.test(grant.validFrom || '')
+    && /^\d{4}-\d{2}-\d{2}$/.test(grant.validThrough || '')
+    && grant.validFrom <= day && day <= grant.validThrough
+    && Array.isArray(grant.periods)
+    && blocking.every(row => grant.periods.some(period =>
+      period.dueOn === row.dueOn && Number(period.maxCapital) >= Number(row.capital))));
+}
+
 export function hasPriorMonthDuesDebt(member, today = new Date()) {
   return accessDuesDebt(member, [], { today }).hasDebt;
 }
@@ -96,6 +121,7 @@ export function clubEntryGate(member, {
   today = new Date(),
   settings = {},
   members = [],
+  allowIndividualAdmissionException = false,
 } = {}) {
   if (!member) {
     return {
@@ -124,6 +150,13 @@ export function clubEntryGate(member, {
       blocked: true, reason: REINSTATEMENT_PLAN_BLOCK_REASON,
       title: 'ACCESO DENEGADO · PLAN VENCIDO', hasDebt: true,
       owed: debt.owed, holder: debt.holder, currentMonthOnly: false, season,
+    };
+  }
+  if (allowIndividualAdmissionException && individualAdmissionException(member, { today: day, members })) {
+    return {
+      blocked: false, reason: 'Autorización individual de ingreso · deuda del titular vigente', title: '',
+      hasDebt: false, owed: debt.owed, holder: debt.holder, currentMonthOnly: false,
+      admissionException: true, season,
     };
   }
   if (debt.hasDebt) {
