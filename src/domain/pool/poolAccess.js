@@ -2,7 +2,7 @@
 
 import { buildGateMemberIndex, queryGateMemberIndex } from '../credentials/gateSearch';
 import { isOperationalMember } from '../members/operationalVisibility';
-import { piletaPayAccess, seasonDuesGate } from './seasonDuesGate';
+import { individualAdmissionException, piletaPayAccess, seasonDuesGate } from './seasonDuesGate';
 import { todayAR } from '../../lib/arDate';
 import {
   quotePersonPoolSeason,
@@ -339,9 +339,7 @@ export function evaluatePoolAccess(member, {
   if (!medical.ok) blockers.push(medical.label);
 
   const duesGate = seasonDuesGate(member, { today, settings: cfg, members });
-  if (duesGate.blocked) blockers.push(duesGate.reason);
   const payAccess = piletaPayAccess(member, { today, settings: cfg, members });
-  if (!duesGate.blocked && payAccess.mora) blockers.push(payAccess.detail);
 
   const alreadyIn = Boolean(memberDayAccess(accesses, member.memberId, today));
   const personQuote = quotePersonPoolSeason(member, {
@@ -351,6 +349,9 @@ export function evaluatePoolAccess(member, {
     accesses,
   });
   const seasonPaid = personQuote.alreadyPaid;
+  const admissionException = Boolean(seasonPaid && individualAdmissionException(member, { today, members }));
+  if (!admissionException && duesGate.blocked) blockers.push(duesGate.reason);
+  if (!admissionException && !duesGate.blocked && payAccess.mora) blockers.push(payAccess.detail);
   const paidToday = seasonPaid || listDayAccesses(accesses, today).some(
     (a) => a.kind === 'member'
       && String(a.memberId) === String(member.memberId)
@@ -364,7 +365,8 @@ export function evaluatePoolAccess(member, {
     blockers,
     medical,
     duesGate,
-    duesBlocked: duesGate.blocked,
+    duesBlocked: duesGate.blocked && !admissionException,
+    admissionException,
     payBlocked: Boolean(payAccess.mora),
     paidToday,
     seasonPaid,
@@ -704,7 +706,7 @@ export function poolEntranceVerdict(member, eval_ = {}, dues = 0) {
       detail: canonWaived
         ? poolCanonWaiverLabel(eval_)
         : eval_.seasonPaid
-          ? 'Temporada abonada · apto médico vigente'
+          ? (eval_.admissionException ? 'Temporada abonada · apto médico vigente · ingreso autorizado individualmente' : 'Temporada abonada · apto médico vigente')
           : 'Canon pago · apto médico vigente',
       duesOwed: Number(dues) || 0,
     };
