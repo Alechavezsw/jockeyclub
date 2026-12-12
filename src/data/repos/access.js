@@ -41,8 +41,18 @@ export async function getGateMember(number) {
   ]);
   if (!row) return null;
   if (!Array.isArray(periods)) throw new Error('No se pudo verificar la cuota social');
+  // La autorización no se toma de meta: el titular puede editar parte de su ficha.
+  // Si esta consulta privada falla, la puerta sigue con sus reglas normales (sin excepción).
+  let exceptions = [];
+  if (!row.meta?.familyPrincipalNumber || String(row.meta.familyPrincipalNumber) === String(row.member_number)) {
+    try {
+      const result = await unwrap(sb().rpc('gate_admission_exceptions', { p_holder_number: String(number) }),
+        'No se pudo consultar la autorización individual');
+      if (Array.isArray(result)) exceptions = result;
+    } catch { /* Sin autorización verificada, no se exceptúa la deuda. */ }
+  }
   return { ...M.memberFromRow(row), gateSocialPeriods: periods,
-    verifiedGateAdmissionExceptions: Array.isArray(row.meta?.gateAdmissionExceptions) ? row.meta.gateAdmissionExceptions : [],
+    verifiedGateAdmissionExceptions: exceptions,
   };
 }
 
