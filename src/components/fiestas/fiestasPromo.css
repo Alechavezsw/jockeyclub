@@ -1,0 +1,39 @@
+/* Sección «Navidad y Año Nuevo» del inicio del socio. */
+.fpc {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 0 0 1.75rem;
+  padding: 18px 18px;
+  box-sizing: border-box;
+  border: 1px solid rgba(255, 255, 255, .12);
+  border-radius: var(--pane-radius, 18px);
+  background: radial-gradient(ellipse 90% 120% at 0% 0%, #0f7a63 0%, #075140 60%, #053a2e 100%);
+  color: #fff;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: var(--shadow-premium, 0 10px 30px rgba(0, 0, 0, .2));
+  transition: transform .2s;
+  -webkit-tap-highlight-color: transparent;
+}
+.fpc:active { transform: scale(.99); }
+.fpc:focus-visible { outline: 2px solid #f2dfb4; outline-offset: 3px; }
+.fpc-copy { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
+.fpc-eyebrow { font-size: 11px; font-weight: 600; letter-spacing: .24em; text-transform: uppercase; color: #a6dcc8; }
+.fpc-title { font-family: 'Playfair Display', Georgia, serif; font-size: 22px; font-weight: 600; line-height: 1.15; }
+.fpc-sub { font-size: 13.5px; color: rgba(255, 255, 255, .8); }
+.fpc-zones { display: flex; gap: 6px; margin-top: 8px; }
+.fpc-zones i {
+  display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%;
+  font-style: normal; font-size: 12px; font-weight: 600; box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .8);
+}
+.fpc-go {
+  flex: none; display: inline-flex; align-items: center; gap: 2px; padding: 9px 12px 9px 14px;
+  border-radius: var(--radius-pill, 999px); background: #fff; color: #075140; font-size: 13.5px; font-weight: 600;
+}
+@media (max-width: 420px) {
+  .fpc { flex-direction: column; align-items: stretch; }
+  .fpc-go { justify-content: center; }
+}

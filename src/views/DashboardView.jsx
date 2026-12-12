@@ -30,6 +30,7 @@ import {
 import { upcomingMemberReservations } from '../domain/reservations/memberBookings';
 import { reservationOpenBalance } from '../domain/reservations/bookingRules';
 import MemberReservationCard from '../components/MemberReservationCard';
+import FiestasPromoCard from '../components/fiestas/FiestasPromoCard';
 import { todayISODateAR } from '../lib/arDate';
 import { repos } from '../data/bootstrap';
 import { publishMemberDataChange } from '../data/memberDataEvents';
@@ -1036,6 +1037,9 @@ export default function DashboardView({
           <ChevronRight size={16} className="db-quick-btn-go" aria-hidden="true" />
         </button>
       </div>
+
+      {/* ===== FIESTAS: mapa 3D de zonas de la cena ===== */}
+      <FiestasPromoCard />
 
       {/* ===== DISPONIBILIDAD EN VIVO + CALENDARIO + RESERVA ===== */}
       {addReservation && !activityGuest && (

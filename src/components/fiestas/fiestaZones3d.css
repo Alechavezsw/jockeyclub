@@ -1,0 +1,118 @@
+/* Mapa 3D de zonas de la cena (FiestaZones3D). Todo en coordenadas del mapa: 420x390. */
+.fz3 {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 0.86;
+  perspective: 1100px;
+  perspective-origin: 50% 30%;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  cursor: grab;
+  overflow: hidden;
+}
+.fz3:active { cursor: grabbing; }
+
+.fz3-scene {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  margin-left: -210px;
+  margin-top: -195px;
+  transform-style: preserve-3d;
+  transform-origin: 50% 50%;
+}
+
+.fz3-shadow {
+  position: absolute;
+  inset: -6px;
+  border-radius: 20px;
+  background: rgba(0, 18, 12, .35);
+  filter: blur(14px);
+  transform: translateZ(-14px);
+}
+
+.fz3-ground,
+.fz3-pool {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.fz3-pool-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  filter: drop-shadow(0 3px 2px rgba(20, 40, 30, .35));
+}
+
+.fz3-zone {
+  position: absolute;
+  transform-style: preserve-3d;
+  transition: transform .35s cubic-bezier(.2, .8, .2, 1), opacity .3s;
+  cursor: pointer;
+}
+.fz3-zone.is-dim { opacity: .5; }
+
+.fz3-top,
+.fz3-face { position: absolute; }
+.fz3-top {
+  inset: 0;
+  border-radius: 9px;
+  transform: translateZ(var(--h));
+  background:
+    radial-gradient(circle, rgba(255, 255, 255, .55) 0 2.2px, transparent 2.6px) 0 0 / 14px 14px,
+    var(--top);
+  box-shadow: inset 0 0 0 1.5px var(--edge), inset 0 0 0 3px rgba(255, 255, 255, .25);
+}
+.fz3-zone.is-active .fz3-top {
+  box-shadow: inset 0 0 0 3px #fff, 0 0 18px 2px var(--edge);
+}
+
+/* Paredes: cada una gira 90° sobre su borde hasta quedar parada, con el lado de afuera hacia afuera. */
+.fz3-s { left: 0; right: 0; bottom: 0; height: var(--h); transform-origin: 50% 100%; transform: rotateX(-90deg); background: var(--side-s); }
+.fz3-n { left: 0; right: 0; top: 0; height: var(--h); transform-origin: 50% 0; transform: rotateX(90deg); background: var(--side-n); }
+.fz3-e { top: 0; bottom: 0; right: 0; width: var(--h); transform-origin: 100% 50%; transform: rotateY(90deg); background: var(--side-e); }
+.fz3-w { top: 0; bottom: 0; left: 0; width: var(--h); transform-origin: 0 50%; transform: rotateY(-90deg); background: var(--side-e); }
+
+.fz3-tag-anchor {
+  position: absolute;
+  width: 0;
+  height: 0;
+  transform-style: preserve-3d;
+  transition: transform .35s cubic-bezier(.2, .8, .2, 1);
+}
+.fz3-tag {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 2.5px solid #fff;
+  border-radius: 50%;
+  font: 600 17px/1 'Outfit', system-ui, sans-serif;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, .35);
+  transform-origin: 0 0;
+  cursor: pointer;
+}
+.fz3-tag.is-active { width: 40px; height: 40px; font-size: 20px; box-shadow: 0 0 0 4px rgba(255, 255, 255, .35), 0 6px 14px rgba(0, 0, 0, .4); }
+
+.fz3-hint {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 6px;
+  margin: 0;
+  text-align: center;
+  font-size: 12px;
+  letter-spacing: .04em;
+  color: rgba(255, 255, 255, .62);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fz3-zone, .fz3-tag-anchor { transition: none; }
+}

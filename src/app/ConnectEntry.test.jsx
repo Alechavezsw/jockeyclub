@@ -43,3 +43,17 @@ it('conserva el aviso de configuración en el build sin conexión al club', () =
     fixture.offlineBuild = false;
   }
 });
+
+it('muestra /fiestas sin sesión y sin esperar a que cargue, con el club conectado', async () => {
+  fixture.portalLoaded.mockClear();
+  for (const auth of [{ loading: true, isAuthenticated: false }, { loading: false, isAuthenticated: false }]) {
+    fixture.auth = auth;
+    render(<MemoryRouter initialEntries={['/fiestas']}><ConnectEntry /></MemoryRouter>);
+    expect(await screen.findByText('Precios por zona')).toBeTruthy();
+    expect(screen.queryByLabelText('Correo electrónico')).toBeNull();
+    expect(screen.getByText('Ingresar a Jockey Connect')).toBeTruthy();
+    cleanup();
+  }
+  expect(fixture.portalLoaded).not.toHaveBeenCalled();
+  fixture.auth = { loading: false, isAuthenticated: false };
+});
