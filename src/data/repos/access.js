@@ -41,7 +41,9 @@ export async function getGateMember(number) {
   ]);
   if (!row) return null;
   if (!Array.isArray(periods)) throw new Error('No se pudo verificar la cuota social');
-  return { ...M.memberFromRow(row), gateSocialPeriods: periods };
+  return { ...M.memberFromRow(row), gateSocialPeriods: periods,
+    verifiedGateAdmissionExceptions: Array.isArray(row.meta?.gateAdmissionExceptions) ? row.meta.gateAdmissionExceptions : [],
+  };
 }
 
 /** Hora HH:MM:SS 24h — Postgres `time` rechaza formatos locales (`p. m.`, puntos, etc.). */
