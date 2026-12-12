@@ -97,6 +97,7 @@ export default function FiestaZones3D({ zones, selectedCode = null, onSelect }) 
     if (!el) return undefined;
     const fit = () => setScale(el.clientWidth / (WORLD_W * 1.36));
     fit();
+    if (typeof ResizeObserver === 'undefined') return undefined;
     const ro = new ResizeObserver(fit);
     ro.observe(el);
     return () => ro.disconnect();

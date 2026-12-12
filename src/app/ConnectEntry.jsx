@@ -8,6 +8,11 @@ import PublicRoutes from './routes/PublicRoutes';
 
 const loadClubPortal = () => import('../App.jsx');
 const ClubPortal = lazy(loadClubPortal);
+const FiestasPublicView = lazy(() => import('../views/FiestasPublicView.jsx'));
+
+function isFiestasPublicPath(pathname) {
+  return pathname === '/fiestas' || String(pathname || '').startsWith('/fiestas/');
+}
 
 function clearCloudBusinessLocalCache() {
   if (!isSupabaseConfigured || typeof localStorage === 'undefined') return;
@@ -41,6 +46,10 @@ export default function ConnectEntry() {
 
   if (isProductionWithoutBackend) return <ConfigError />;
   const splash = <div className="app-container"><BrandSplash page message="Cargando sesión…" detail="Validando credenciales." /></div>;
+  // /fiestas es pública: no espera la sesión ni pasa por el login (el enlace se comparte en redes).
+  if (isFiestasPublicPath(pathname)) {
+    return <Suspense fallback={splash}><FiestasPublicView signedIn={isAuthenticated} /></Suspense>;
+  }
   if (loading) return splash;
   if (isSupabaseConfigured && !isAuthenticated) {
     return <PublicRoutes pathname={pathname} onLoginStart={() => { void loadClubPortal().catch(() => {}); }} />;
