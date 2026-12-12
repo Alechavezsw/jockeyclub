@@ -90,8 +90,10 @@ export function accessDuesDebt(member, members = [], { today = new Date() } = {}
 export function individualAdmissionException(member, { today = new Date(), members = [] } = {}) {
   const day = todayAR(today);
   const holder = accountHolderOf(member, members);
-  if (!member?.id || !isFamilyDependent(member) || !isOperationalMember(member, day)
-    || !isOperationalMember(holder, day) || familyPrincipalOf(member) !== memberNumberOf(holder)
+  const sameHolder = member?.id && member.id === holder?.id && memberNumberOf(member) === memberNumberOf(holder);
+  const linkedDependent = isFamilyDependent(member) && familyPrincipalOf(member) === memberNumberOf(holder);
+  if (!member?.id || (!sameHolder && !linkedDependent) || !isOperationalMember(member, day)
+    || !isOperationalMember(holder, day)
     || !Array.isArray(holder?.gateSocialPeriods) || !Array.isArray(holder?.verifiedGateAdmissionExceptions)) return false;
   const blocking = holder.gateSocialPeriods.filter(row => Number(row.capital) > 0.009
     && (row.kind === 'reinstatement_hold' || String(row.dueOn).slice(0, 10) < day));
