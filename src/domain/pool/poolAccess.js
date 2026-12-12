@@ -505,7 +505,7 @@ export function recordPoolAttendance({
   if (!member?.memberId) throw new Error('Seleccioná un socio.');
   if (!isOperationalMember(member)) throw new Error('Solo socios activos pueden ingresar a pileta.');
   const eval_ = evaluatePoolAccess(member, { accesses, today, settings, members });
-  if (eval_.payBlocked || eval_.duesBlocked) {
+  if ((eval_.payBlocked && !eval_.admissionException) || eval_.duesBlocked) {
     throw new Error(eval_.duesGate?.reason || 'En mora · regularizá la cuota para ingresar.');
   }
   if (!eval_.medical?.ok) throw new Error(eval_.medical?.label || 'Falta revisación médica.');
