@@ -51,7 +51,7 @@ it('muestra /fiestas sin sesión y sin esperar a que cargue, con el club conecta
     render(<MemoryRouter initialEntries={['/fiestas']}><ConnectEntry /></MemoryRouter>);
     expect(await screen.findByText('Precios por zona')).toBeTruthy();
     expect(screen.queryByLabelText('Correo electrónico')).toBeNull();
-    expect(screen.getByText('Ingresar a Jockey Connect')).toBeTruthy();
+    expect(screen.getByText(/Conseguí tu pulsera/)).toBeTruthy();
     cleanup();
   }
   expect(fixture.portalLoaded).not.toHaveBeenCalled();

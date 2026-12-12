@@ -1,4 +1,5 @@
-/* Mapa 3D de zonas de la cena (FiestaZones3D). Todo en coordenadas del mapa: 420x390. */
+/* Mapa 3D de zonas de la cena (FiestaZones3D). Todo en coordenadas del mapa: 420x390.
+   Nada de filter/backdrop-filter dentro de la escena 3D: en el celular se rasterizan en cada cuadro. */
 .fz3 {
   position: relative;
   width: 100%;
@@ -11,6 +12,7 @@
   -webkit-tap-highlight-color: transparent;
   cursor: grab;
   overflow: hidden;
+  contain: layout paint;
 }
 .fz3:active { cursor: grabbing; }
 
@@ -22,17 +24,18 @@
   margin-top: -195px;
   transform-style: preserve-3d;
   transform-origin: 50% 50%;
+  will-change: transform;
+  --spin: -18;
+  --tilt: 54;
 }
 
-.fz3-shadow {
+.fz3-base {
   position: absolute;
-  inset: -6px;
-  border-radius: 20px;
-  background: rgba(0, 18, 12, .35);
-  filter: blur(14px);
-  transform: translateZ(-14px);
+  inset: 0;
+  border-radius: 14px;
+  box-shadow: 0 26px 40px -10px rgba(0, 18, 12, .55);
+  animation: fz3-in .6s ease-out backwards;
 }
-
 .fz3-ground,
 .fz3-pool {
   position: absolute;
@@ -41,20 +44,19 @@
   height: 100%;
   display: block;
 }
-.fz3-pool-layer {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  filter: drop-shadow(0 3px 2px rgba(20, 40, 30, .35));
-}
+.fz3-pool-layer { position: absolute; inset: 0; pointer-events: none; animation: fz3-in .6s .15s ease-out backwards; }
 
 .fz3-zone {
   position: absolute;
   transform-style: preserve-3d;
-  transition: transform .35s cubic-bezier(.2, .8, .2, 1), opacity .3s;
+  transition: transform .45s cubic-bezier(.2, .9, .25, 1.25);
   cursor: pointer;
+  animation: fz3-rise .7s calc(.2s + var(--i) * .09s) cubic-bezier(.2, .9, .3, 1.2) backwards;
 }
-.fz3-zone.is-dim { opacity: .5; }
+.fz3-zone.is-active { transform: translateZ(7px); }
+/* opacity en un elemento preserve-3d lo aplana: se atenúan las caras, no la zona */
+.fz3-zone.is-dim > div { opacity: .42; }
+.fz3-zone > div { transition: opacity .3s; }
 
 .fz3-top,
 .fz3-face { position: absolute; }
@@ -68,7 +70,8 @@
   box-shadow: inset 0 0 0 1.5px var(--edge), inset 0 0 0 3px rgba(255, 255, 255, .25);
 }
 .fz3-zone.is-active .fz3-top {
-  box-shadow: inset 0 0 0 3px #fff, 0 0 18px 2px var(--edge);
+  box-shadow: inset 0 0 0 3px #fff, 0 0 0 3px var(--edge);
+  animation: fz3-glow 1.4s ease-in-out 3;
 }
 
 /* Paredes: cada una gira 90° sobre su borde hasta quedar parada, con el lado de afuera hacia afuera. */
@@ -82,23 +85,44 @@
   width: 0;
   height: 0;
   transform-style: preserve-3d;
-  transition: transform .35s cubic-bezier(.2, .8, .2, 1);
+  transition: transform .45s cubic-bezier(.2, .9, .25, 1.25);
 }
+/* Los carteles giran al revés que la escena para mirar siempre a la cámara (--spin y --tilt los escribe el JS). */
 .fz3-tag {
   position: absolute;
   left: 0;
   top: 0;
-  width: 34px;
+  min-width: 34px;
   height: 34px;
-  padding: 0;
+  padding: 0 10px;
+  box-sizing: border-box;
   border: 2.5px solid #fff;
-  border-radius: 50%;
+  border-radius: 999px;
   font: 600 17px/1 'Outfit', system-ui, sans-serif;
+  white-space: nowrap;
   box-shadow: 0 4px 10px rgba(0, 0, 0, .35);
   transform-origin: 0 0;
+  transform: rotateZ(calc(var(--spin) * -1deg)) rotateX(calc(var(--tilt) * -1deg)) translate(-50%, -100%);
   cursor: pointer;
+  animation: fz3-pop .45s calc(.75s + var(--i) * .09s) cubic-bezier(.2, .9, .3, 1.4) backwards;
+  transition: height .25s, font-size .25s, padding .25s;
 }
-.fz3-tag.is-active { width: 40px; height: 40px; font-size: 20px; box-shadow: 0 0 0 4px rgba(255, 255, 255, .35), 0 6px 14px rgba(0, 0, 0, .4); }
+.fz3-tag.is-active { height: 40px; padding: 0 16px; font-size: 18px; box-shadow: 0 0 0 4px rgba(255, 255, 255, .35), 0 6px 14px rgba(0, 0, 0, .4); }
+
+.fz3-ctrls { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; z-index: 2; }
+.fz3-ctrl {
+  padding: 7px 12px;
+  border: 1px solid rgba(255, 255, 255, .22);
+  border-radius: 999px;
+  background: rgba(0, 30, 22, .55);
+  color: #fff;
+  font: 600 12.5px/1 'Outfit', system-ui, sans-serif;
+  letter-spacing: .02em;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.fz3-ctrl[aria-pressed='true'] { background: #f2dfb4; color: #075140; border-color: #f2dfb4; }
+.fz3-ctrl:active { transform: scale(.95); }
 
 .fz3-hint {
   position: absolute;
@@ -111,8 +135,15 @@
   letter-spacing: .04em;
   color: rgba(255, 255, 255, .62);
   pointer-events: none;
+  transition: opacity .3s;
 }
+.fz3.has-pick .fz3-hint { opacity: 0; }
+
+@keyframes fz3-in { from { opacity: 0; } }
+@keyframes fz3-rise { from { transform: translateZ(-24px) scale(.7); opacity: 0; } }
+@keyframes fz3-pop { from { opacity: 0; scale: .3; } }
+@keyframes fz3-glow { 50% { box-shadow: inset 0 0 0 3px #fff, 0 0 0 7px var(--edge); } }
 
 @media (prefers-reduced-motion: reduce) {
-  .fz3-zone, .fz3-tag-anchor { transition: none; }
+  .fz3-zone, .fz3-tag-anchor, .fz3-tag, .fz3-base, .fz3-pool-layer, .fz3-zone.is-active .fz3-top { animation: none; transition: none; }
 }
