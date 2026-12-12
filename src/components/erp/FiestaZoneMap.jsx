@@ -5,7 +5,7 @@
  */
 
 // Rectángulos de cada zona en el dibujo (coordenadas del flyer).
-const ZONE_SHAPES = {
+export const ZONE_SHAPES = {
   1: { x: 118, y: 371, w: 110, h: 199, label: [173, 498] },
   2: { x: 256, y: 371, w: 168, h: 95, label: [372, 424] },
   3: { x: 60, y: 222, w: 168, h: 121, label: [110, 248] },

@@ -1,5 +1,5 @@
 import { macroSandboxEnabled } from './app/macroSandbox';
-import { useState, useEffect, useRef, useCallback, useMemo, startTransition } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo, startTransition, lazy, Suspense } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { keepPageAtTop } from './lib/scrollPage';
 import Navbar from './components/Navbar';
@@ -10,6 +10,9 @@ import ClubRoutes from './app/routes/ClubRoutes';
 import useErpStore from './hooks/useErpStore';
 import { AlertsBanner } from './components/erp/AlertsPanel';
 import SessionStatusBar from './components/SessionStatusBar';
+import RouteFallback from './app/routes/RouteFallback';
+
+const FiestasPublicView = lazy(() => import('./views/FiestasPublicView'));
 import { useAuth } from './context/AuthContext';
 import { canAccessAdmin, allowedAdminTabs } from './domain/auth/roles';
 import { isDemoFacilityId, isRealBookableSpace, OFFICIAL_FACILITY_IDS, RETIRED_FACILITY_IDS, FACILITIES } from './domain/reservations/facilities';
@@ -2427,6 +2430,15 @@ export default function ClubPortal() {
       return [...list, entry];
     });
   };
+
+  // /fiestas es pública: no espera la sesión ni muestra la barra de la app.
+  if (location.pathname === '/fiestas' || location.pathname.startsWith('/fiestas/')) {
+    return (
+      <Suspense fallback={<RouteFallback />}>
+        <FiestasPublicView signedIn={isAuthenticated} />
+      </Suspense>
+    );
+  }
 
   if (authLoading) {
     return (
