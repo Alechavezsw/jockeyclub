@@ -339,3 +339,30 @@ describe('poolAccess', () => {
     )).toBe(false);
   });
 });
+
+describe('ingreso de pileta con autorización individual', () => {
+  const today = '2026-12-12';
+  const child = { id: 'child-uuid', memberId: '11', name: 'Integrante', status: 'active',
+    tier: 'grupo_familiar_familiar', familyPrincipalNumber: '10' };
+  const holder = { id: 'holder-uuid', memberId: '10', status: 'active', tier: 'socio_familiar',
+    outstandingBalance: 140000, gateSocialPeriods: [
+      { dueOn: '2026-11-10', capital: 70000, kind: 'cuota_social' },
+      { dueOn: '2026-12-10', capital: 70000, kind: 'cuota_social' },
+    ], verifiedGateAdmissionExceptions: [{ memberId: child.id, memberNumber: child.memberId, holderId: 'holder-uuid',
+      validFrom: '2026-12-12', validThrough: '2027-03-31', periods: [
+        { dueOn: '2026-11-10', maxCapital: 70000 }, { dueOn: '2026-12-10', maxCapital: 70000 },
+      ] }] };
+  const pass = { id: 'pass', date: today, kind: 'member', memberId: child.memberId,
+    status: 'active', entered: false, payment: { amount: 90000, scope: 'season' } };
+  const withMedical = attachPoolMedical(child, { fileName: 'apto.pdf', uploadedAt: '2026-12-01T12:00:00Z' });
+  it('habilita asistencia con pase previo y apto, sin habilitar otro cobro', () => {
+    const opts = { today, members: [holder, withMedical], accesses: [pass] };
+    const result = evaluatePoolAccess(withMedical, opts);
+    expect(result).toMatchObject({ admissionException: true, seasonPaid: true, canEnable: true, canPayCanon: false });
+    expect(recordPoolAttendance({ member: withMedical, ...opts }).entry.payment.amount).toBe(0);
+  });
+  it('mantiene el control médico y no habilita si falta el pase abonado', () => {
+    expect(evaluatePoolAccess(child, { today, members: [holder, child], accesses: [pass] }).canEnable).toBe(false);
+    expect(evaluatePoolAccess(withMedical, { today, members: [holder, withMedical], accesses: [] }).canEnable).toBe(false);
+  });
+});

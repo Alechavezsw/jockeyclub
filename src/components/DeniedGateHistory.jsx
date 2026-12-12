@@ -19,8 +19,8 @@ function Denial({ log, members, onOpenMember }) {
       if (!member) setStanding('No se encontró la ficha actual.');
       else if (!isOperationalMember(member)) setStanding('La ficha sigue sin habilitación para ingresar.');
       else {
-        const gate = clubEntryGate(member, { members: gateMembers });
-        setStanding(gate.blocked ? gate.reason : 'Habilitado por cuota social. Puede volver a presentar la credencial.');
+        const gate = clubEntryGate(member, { members: gateMembers, allowIndividualAdmissionException: true });
+        setStanding(gate.blocked ? gate.reason : gate.admissionException ? 'Ingreso autorizado individualmente. La deuda sigue vigente. Puede volver a presentar la credencial.' : 'Habilitado por cuota social. Puede volver a presentar la credencial.');
       }
     } catch {
       setStanding('No se pudo verificar la cuenta actual. Volvé a consultar.');

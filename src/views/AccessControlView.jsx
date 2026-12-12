@@ -262,7 +262,7 @@ export default function AccessControlView({
     lastAdmitRef.current = { id: member.memberId, at: nowMs };
 
     const isSuspended = !isOperationalMember(member);
-    const entry = clubEntryGate(member, { today: todayISODateAR(), settings: poolCfg, members: gateMembers });
+    const entry = clubEntryGate(member, { today: todayISODateAR(), settings: poolCfg, members: gateMembers, allowIndividualAdmissionException: true });
     const { holder, owed, hasDebt, currentMonthOnly } = entry;
     const isAllowed = !isSuspended && !entry.blocked;
     const status = isAllowed ? 'granted' : 'denied';
@@ -272,7 +272,9 @@ export default function AccessControlView({
       : via === 'qr'
         ? 'QR'
         : 'Búsqueda manual';
-    const standingNote = currentMonthOnly
+    const standingNote = entry.admissionException
+      ? `Ingreso autorizado individualmente · deuda del titular ${formatCurrency(owed)}`
+      : currentMonthOnly
       ? `Mes en curso pendiente${owed > 0.01 ? ` (${formatCurrency(owed)})` : ''} · puede pasar`
       : 'Al día';
     let coloniaNote = '';

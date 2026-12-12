@@ -25,6 +25,9 @@ export function withGateHolder(roster, holder) {
   const previous = roster.find(row => String(row.memberId) === String(holder.memberId));
   const current = previous ? { ...previous,
     gateSocialPeriods: holder.gateSocialPeriods,
+    verifiedGateAdmissionExceptions: holder.verifiedGateAdmissionExceptions || [],
+    status: holder.status ?? previous.status,
+    bajaFecha: holder.bajaFecha ?? previous.bajaFecha,
     tier: holder.tier ?? previous.tier,
     cuotaCategories: holder.cuotaCategories ?? previous.cuotaCategories,
     outstandingBalance: holder.outstandingBalance ?? previous.outstandingBalance,

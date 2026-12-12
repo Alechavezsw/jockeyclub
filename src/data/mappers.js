@@ -63,6 +63,9 @@ export function memberFromRow(row, payments = []) {
   const meta = row.meta && typeof row.meta === 'object' ? row.meta : {};
   const mapped = {
     ...meta,
+    // Estos datos de portería solo se confirman mediante la lectura privada actual.
+    gateSocialPeriods: undefined,
+    verifiedGateAdmissionExceptions: undefined,
     meta,
     id: row.id,
     updatedAt: row.updated_at ?? row.updatedAt,
