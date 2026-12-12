@@ -468,3 +468,37 @@ describe('solo la cuota social condiciona el ingreso', () => {
     expect(piletaPayAccess(child, paid).canPay).toBe(true);
   });
 });
+
+describe('autorización individual de ingreso', () => {
+  const holder = { ...familiar, id: 'holder-uuid', memberId: '10', familyPrincipalNumber: '10',
+    gateSocialPeriods: [
+      { dueOn: '2026-11-10', capital: 70000, kind: 'cuota_social' },
+      { dueOn: '2026-12-10', capital: 70000, kind: 'cuota_social' },
+    ],
+    verifiedGateAdmissionExceptions: [{ memberId: 'dependent-uuid', memberNumber: '11',
+      holderId: 'holder-uuid', validFrom: '2026-12-12', validThrough: '2027-03-31',
+      periods: [{ dueOn: '2026-11-10', maxCapital: 70000 }, { dueOn: '2026-12-10', maxCapital: 70000 }] }],
+  };
+  const child = { id: 'dependent-uuid', memberId: '11', familyPrincipalNumber: '10', status: 'active', tier: 'grupo_familiar_familiar' };
+  const gate = (member = child, account = holder, today = '2026-12-12') => clubEntryGate(member, {
+    today, members: [member, account], allowIndividualAdmissionException: true,
+  });
+  it('permite solo el ingreso del beneficiario y conserva la deuda y el bloqueo de cobros', () => {
+    expect(gate()).toMatchObject({ blocked: false, admissionException: true, owed: 140000 });
+    expect(clubEntryGate(child, { today: '2026-12-12', members: [child, holder] }).blocked).toBe(true);
+    expect(accessDuesDebt(child, [child, holder], { today: '2026-12-12' }).owed).toBe(140000);
+    expect(piletaPayAccess(child, { today: '2026-12-12', members: [child, holder] }).canPay).toBe(false);
+  });
+  it('no habilita a la titular, otro integrante, fichas suspendidas ni períodos nuevos vencidos', () => {
+    expect(gate(holder).blocked).toBe(true);
+    expect(gate({ ...child, id: 'other-uuid', memberId: '12' }).blocked).toBe(true);
+    expect(gate({ ...child, status: 'suspended' }).blocked).toBe(true);
+    expect(gate(child, { ...holder, gateSocialPeriods: [...holder.gateSocialPeriods,
+      { dueOn: '2027-01-10', capital: 70000, kind: 'cuota_social' }] }, '2027-01-11').blocked).toBe(true);
+  });
+  it('vence y no confía en metadata de una ficha no verificada', () => {
+    expect(gate(child, holder, '2027-04-01').blocked).toBe(true);
+    expect(gate(child, { ...holder, verifiedGateAdmissionExceptions: undefined, gateAdmissionExceptions: holder.verifiedGateAdmissionExceptions }).blocked).toBe(true);
+    expect(gate(child, { ...holder, gateSocialPeriods: [...holder.gateSocialPeriods, { dueOn: '2026-12-10', capital: 1000, kind: 'reinstatement_hold' }] }).blocked).toBe(true);
+  });
+});
