@@ -48,7 +48,7 @@ export default function ConnectEntry() {
   const splash = <div className="app-container"><BrandSplash page message="Cargando sesión…" detail="Validando credenciales." /></div>;
   // /fiestas es pública: no espera la sesión ni pasa por el login (el enlace se comparte en redes).
   if (isFiestasPublicPath(pathname)) {
-    return <Suspense fallback={splash}><FiestasPublicView signedIn={isAuthenticated} /></Suspense>;
+    return <Suspense fallback={splash}><FiestasPublicView /></Suspense>;
   }
   if (loading) return splash;
   if (isSupabaseConfigured && !isAuthenticated) {
