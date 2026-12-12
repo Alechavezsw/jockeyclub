@@ -5,6 +5,8 @@
   "rewrites": [
     { "source": "/powerpoint", "destination": "/powerpoint/index.html" },
     { "source": "/powerpoint/", "destination": "/powerpoint/index.html" },
+    { "source": "/fiestas", "destination": "/fiestas.html" },
+    { "source": "/fiestas/", "destination": "/fiestas.html" },
     { "source": "/(.*)", "destination": "/index.html" }
   ],
   "headers": [
